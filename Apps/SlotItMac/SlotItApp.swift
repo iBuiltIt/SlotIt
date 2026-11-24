@@ -1,0 +1,168 @@
+import SwiftUI
+import SlotItDomain
+import SlotItStore
+
+@main
+struct SlotItApp: App {
+    var body: some Scene {
+        Window("SlotIt", id: "calendar") {
+            CalendarWindow()
+                .frame(minWidth: 640, minHeight: 420)
+        }
+        .defaultSize(width: 760, height: 540)
+        .commands {
+            CommandGroup(replacing: .help) { HelpCommand() }
+        }
+
+        Window("SlotIt Help", id: "help") {
+            HelpView()
+                .frame(minWidth: 420, minHeight: 350)
+        }
+        .defaultSize(width: 560, height: 500)
+    }
+}
+
+private struct HelpCommand: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("SlotIt Help") { openWindow(id: "help") }
+            .keyboardShortcut("?", modifiers: .command)
+    }
+}
+
+struct CalendarWindow: View {
+    @State private var practice: CalendarPractice?
+    @State private var couldNotOpen = false
+
+    var body: some View {
+        Group {
+            if let practice {
+                CalendarView(practice: practice)
+            } else if couldNotOpen {
+                ContentUnavailableView {
+                    Label("SlotIt couldn’t open your calendar", systemImage: "calendar.badge.exclamationmark")
+                } actions: {
+                    Button("Try again", action: open)
+                }
+            } else {
+                ProgressView("Opening calendar…")
+            }
+        }
+        .task { if practice == nil { open() } }
+    }
+
+    private func open() {
+        do {
+            let directory = URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory)
+            let store = try PracticeStore(url: directory.appending(path: "Practice.sqlite"))
+            practice = try CalendarPractice(store: store)
+            couldNotOpen = false
+        } catch {
+            couldNotOpen = true
+        }
+    }
+}
+
+@Observable
+@MainActor
+final class CalendarPractice {
+    let store: PracticeStore
+    private(set) var clients: [Client]
+    private(set) var appointments: [Appointment]
+    private(set) var standingSlots: [StandingSlot]
+
+    init(store: PracticeStore) throws {
+        self.store = store
+        clients = try store.clients()
+        appointments = try store.appointments()
+        standingSlots = try store.standingSlots()
+    }
+
+    var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = store.timeZone
+        return calendar
+    }
+
+    func addClient(_ name: String) throws {
+        clients.append(try store.addClient(name: name))
+        clients.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func standingVisits(on day: Date) -> [StandingVisit] {
+        let booked = Set(appointments.map(\.id))
+        return standingSlots.compactMap { $0.visit(on: day) }
+            .filter { !booked.contains($0.id) }
+            .sorted {
+                let lhs = $0.slot.firstTime.minuteOfDay
+                let rhs = $1.slot.firstTime.minuteOfDay
+                return lhs != rhs ? lhs < rhs : $0.slot.client.name.localizedStandardCompare($1.slot.client.name) == .orderedAscending
+            }
+    }
+
+    func addStandingSlot(_ draft: BookingDraft) throws -> StandingSlot {
+        guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
+        let slot = try store.addStandingSlot(clientID: id, startingAt: appointmentTime(for: draft))
+        standingSlots.append(slot)
+        return slot
+    }
+
+    func bookStandingVisit(_ visit: StandingVisit, on day: Date) throws {
+        update(try store.bookStandingVisit(slotID: visit.slot.id, on: day))
+    }
+
+    func save(_ draft: BookingDraft) throws -> Appointment {
+        let time = try appointmentTime(for: draft)
+        let appointment: Appointment
+        if let id = draft.appointmentID {
+            appointment = try store.move(appointmentID: id, to: time)
+        } else {
+            guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
+            appointment = try store.book(clientID: id, at: time)
+        }
+        update(appointment)
+        return appointment
+    }
+
+    private func appointmentTime(for draft: BookingDraft) throws -> AppointmentTime {
+        let clock = CalendarView.clock
+        let minute = clock.component(.hour, from: draft.clockTime) * 60
+            + clock.component(.minute, from: draft.clockTime)
+        return try AppointmentTime(day: draft.day, minuteOfDay: minute, zone: store.timeZone,
+                                   duration: Int(draft.duration) ?? 0)
+    }
+
+    private func update(_ appointment: Appointment) {
+        appointments.removeAll { $0.id == appointment.id }
+        appointments.append(appointment)
+        appointments.sort { $0.time.start < $1.time.start }
+    }
+
+}
+
+extension View {
+    func saveError(_ message: Binding<String?>) -> some View {
+        alert("Couldn’t save", isPresented: Binding(
+            get: { message.wrappedValue != nil },
+            set: { if !$0 { message.wrappedValue = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(message.wrappedValue ?? "")
+        }
+    }
+}
+
+func saveMessage(_ error: Error) -> String {
+    switch error as? ScheduleError {
+    case .missingClientName: "Enter a name for the client."
+    case .invalidTime: "That time isn’t available on this date. Choose another time."
+    case .invalidDuration: "Enter a duration from 1 to 1,440 minutes."
+    case .overlap(let client): "That time overlaps an appointment with \(client). Choose another time."
+    case .clientUnavailable: "Choose a client."
+    case .appointmentUnavailable: "Close this editor and open the appointment again from the calendar."
+    case .standingVisitUnavailable: "That standing visit isn’t available on this date."
+    case nil: "Try again. If it still won’t save, reopen SlotIt and check the calendar."
+    }
+}

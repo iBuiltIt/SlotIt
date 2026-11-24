@@ -1,0 +1,16 @@
+.DS_Store
+
+# SwiftPM and Xcode build output
+/.build/
+/DerivedData/
+/.swiftpm/configuration/
+xcuserdata/
+*.xcuserstate
+
+# Local practice databases and sidecars
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*

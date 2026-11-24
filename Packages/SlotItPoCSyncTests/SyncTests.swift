@@ -1,0 +1,392 @@
+import CloudKit
+import XCTest
+@testable import SlotItPoCDomain
+@testable import SlotItPoCHarness
+@testable import SlotItPoCStore
+@testable import SlotItPoCSync
+
+final class SyncTests: XCTestCase {
+    private let date = CivilDate(year: 2026, month: 11, day: 18)
+    private let zone = "Europe/Amsterdam"
+
+    private func uid(_ value: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", value))!
+    }
+
+    private func create(id: UUID, opId: UUID, minutes: Int = 15 * 60) -> AppointmentOp {
+        AppointmentOp.manualCreate(opId: opId, appointmentId: id, date: date, minutes: minutes, zone: zone, duration: 90)
+    }
+
+    private func move(_ appointment: UUID, opId: UUID, minutes: Int, predecessors: [UUID]) -> AppointmentOp {
+        AppointmentOp(
+            opId: opId,
+            appointmentId: appointment,
+            kind: .move,
+            idempotencyKey: "move:\(opId.uuidString)",
+            predecessorOpIds: predecessors,
+            civilDate: date,
+            minutesFromMidnight: minutes,
+            timeZoneIdentifier: zone,
+            durationMinutes: 90
+        )
+    }
+
+    private func cancel(_ appointment: UUID, opId: UUID, predecessors: [UUID]) -> AppointmentOp {
+        AppointmentOp(
+            opId: opId,
+            appointmentId: appointment,
+            kind: .cancel,
+            idempotencyKey: "cancel:\(opId.uuidString)",
+            predecessorOpIds: predecessors
+        )
+    }
+
+    private func syncedCreate() throws -> (LocalStore, LocalStore, AppointmentOp) {
+        let left = try LocalStore()
+        let right = try LocalStore()
+        let op = create(id: uid(1), opId: uid(2))
+        try left.commit(op)
+        try TwoStoreSimulation.exchange(left, right)
+        return (left, right, op)
+    }
+
+    func testSendFinishedClearsTheSendingPhase() throws {
+        let store = try LocalStore()
+        let session = SyncSession(store: store)
+        session.noteSending()
+        XCTAssertEqual(session.phase, .syncing)
+        session.noteSendFinished()
+        XCTAssertEqual(session.phase, .caughtUp)
+        try store.commit(create(id: uid(1), opId: uid(2)))
+        session.noteSending()
+        session.noteSendFinished()
+        XCTAssertEqual(session.phase, .pending)
+        session.noteFailed("stopped")
+        session.noteSendFinished()
+        XCTAssertEqual(session.phase, .failed)
+        XCTAssertEqual(session.lastEvent, "stopped")
+    }
+
+    func testUnsignedBuildDoesNotClaimTheCloudKitEntitlement() {
+        #if os(macOS)
+        XCTAssertFalse(CloudKitEntitlement.containerIsEntitled())
+        #endif
+    }
+
+    func testRestoreSendsTheGenerationLast() throws {
+        var sequencer = RestoreSequencer()
+        let op = create(id: uid(1), opId: uid(2))
+        let snapshot = SnapshotEnvelope(generation: 2, appointmentOps: [op], ledgerOps: [], contentHash: "x")
+        sequencer.start(snapshot: snapshot)
+        XCTAssertEqual(sequencer.uploadableRecordNames(), [])
+        sequencer.zoneDeleteFinished()
+        XCTAssertEqual(sequencer.uploadableRecordNames(), [])
+        sequencer.zoneSaveFinished()
+        XCTAssertEqual(sequencer.uploadableRecordNames(), [op.opId.uuidString])
+        XCTAssertFalse(sequencer.uploadableRecordNames().contains(PoCConstants.generationRecordName))
+        sequencer.recordsSaved([op.opId.uuidString])
+        XCTAssertEqual(sequencer.uploadableRecordNames(), [PoCConstants.generationRecordName])
+        sequencer.recordsSaved([PoCConstants.generationRecordName])
+        XCTAssertEqual(sequencer.stage, .done)
+    }
+
+    func testZoneNotFoundDoesNotWipeTheLog() throws {
+        let store = try LocalStore()
+        let op = create(id: uid(1), opId: uid(2))
+        try store.commit(op)
+        try store.acknowledge([op.opId])
+        try store.setHasFetchedZone(true)
+        let session = SyncSession(store: store)
+        let decision = try session.handleZoneNotFound(keychainReset: false)
+        XCTAssertEqual(decision, ZoneNotFoundHandling(phase: .failed, saveZone: false, dropPendingSends: true))
+        XCTAssertEqual(try store.appointmentOps().count, 1)
+
+        let fresh = SyncSession(store: try LocalStore())
+        let first = try fresh.handleZoneNotFound(keychainReset: false)
+        XCTAssertTrue(first.saveZone)
+        XCTAssertFalse(first.dropPendingSends)
+
+        let reset = SyncSession(store: try LocalStore())
+        let keychain = try reset.handleZoneNotFound(keychainReset: true)
+        XCTAssertEqual(keychain.phase, .needsKeychainResetConfirmation)
+        XCTAssertFalse(keychain.saveZone)
+        XCTAssertFalse(reset.mayUpload)
+        reset.confirmKeychainReset()
+        XCTAssertTrue(reset.mayUpload)
+
+        let restoring = SyncSession(store: try LocalStore())
+        let snapshot = SnapshotEnvelope(generation: 1, appointmentOps: [op], ledgerOps: [], contentHash: contentHash(opIds: [op.opId]))
+        try restoring.startRestore(snapshot: snapshot)
+        let duringDelete = try restoring.handleZoneNotFound(keychainReset: false)
+        XCTAssertTrue(duringDelete.saveZone)
+        XCTAssertEqual(try restoring.store.appointmentOps().map(\.opId), [op.opId])
+    }
+
+    func testSimulationCreateMoveCancelAndLedger() throws {
+        let (mac, phone, created) = try syncedCreate()
+        let appointment = created.appointmentId
+        try phone.commit(move(appointment, opId: uid(3), minutes: 12 * 60, predecessors: [created.opId]))
+        try TwoStoreSimulation.exchange(mac, phone)
+        let moved = try mac.projection().schedule.appointments[0]
+        guard case .confirmed(let noon) = moved.phase else { return XCTFail("expected 12:00") }
+        XCTAssertEqual(noon.minutesFromMidnight, 12 * 60)
+
+        try mac.commit(move(appointment, opId: uid(4), minutes: 16 * 60, predecessors: [created.opId, uid(3)]))
+        try phone.commit(cancel(appointment, opId: uid(5), predecessors: [created.opId, uid(3)]))
+        try TwoStoreSimulation.exchange(mac, phone)
+        guard case .conflictHold(let holds) = try mac.projection().schedule.appointments[0].phase else {
+            return XCTFail("expected a hold")
+        }
+        XCTAssertEqual(Set(holds.map(\.minutesFromMidnight)), [12 * 60, 16 * 60])
+        XCTAssertEqual(try phone.projection().schedule, try mac.projection().schedule)
+
+        let other = uid(8)
+        try mac.commit(create(id: other, opId: uid(9)))
+        try TwoStoreSimulation.exchange(mac, phone)
+        try mac.commit(LedgerOp.attendance(appointmentId: other, reason: .attended, opId: uid(10)))
+        try phone.commit(LedgerOp.attendance(appointmentId: other, reason: .attended, opId: uid(11)))
+        try TwoStoreSimulation.exchange(mac, phone)
+        XCTAssertEqual(try mac.materializedBalance(), -1)
+        XCTAssertEqual(try phone.projection().ledger.suppressedOpIds.count, 1)
+
+        let third = uid(12)
+        try mac.commit(create(id: third, opId: uid(13)))
+        try TwoStoreSimulation.exchange(mac, phone)
+        try mac.commit(LedgerOp.attendance(appointmentId: third, reason: .attended, opId: uid(14)))
+        try phone.commit(LedgerOp.attendance(appointmentId: third, reason: .noShow, opId: uid(15)))
+        try TwoStoreSimulation.exchange(mac, phone)
+        XCTAssertEqual(try mac.materializedBalance(), -1)
+        XCTAssertEqual(try mac.projection().ledger.outcomes[third], .unresolved)
+        XCTAssertEqual(try phone.projection().ledger.conflicts.count, 1)
+    }
+
+    func testSimulationAppointmentResolveLeavesAttendance() throws {
+        let (mac, phone, created) = try syncedCreate()
+        let appointment = created.appointmentId
+        try mac.commit(move(appointment, opId: uid(3), minutes: 12 * 60, predecessors: [created.opId]))
+        try mac.commit(LedgerOp.attendance(appointmentId: appointment, reason: .attended, opId: uid(5)))
+        try phone.commit(move(appointment, opId: uid(4), minutes: 16 * 60, predecessors: [created.opId]))
+        try phone.commit(LedgerOp.attendance(appointmentId: appointment, reason: .attended, opId: uid(6)))
+        try TwoStoreSimulation.exchange(mac, phone)
+        let before = try mac.projection().ledger
+        XCTAssertEqual(before.balanceContribution, -1)
+        XCTAssertTrue(try mac.projection().schedule.appointments[0].isConflict)
+        try mac.commit(AppointmentOp(
+            opId: uid(7),
+            appointmentId: appointment,
+            kind: .resolve,
+            idempotencyKey: "resolve:schedule",
+            predecessorOpIds: [uid(3), uid(4)],
+            resolvesOpIds: [uid(4)]
+        ))
+        try TwoStoreSimulation.exchange(mac, phone)
+        guard case .confirmed(let slot) = try phone.projection().schedule.appointments[0].phase else {
+            return XCTFail("expected 16:00")
+        }
+        XCTAssertEqual(slot.minutesFromMidnight, 16 * 60)
+        XCTAssertEqual(try mac.projection().ledger, before)
+        XCTAssertEqual(try phone.projection().ledger, before)
+        XCTAssertEqual(try phone.materializedBalance(), -1)
+    }
+
+    func testSimulationLedgerResolveLeavesTheAppointmentConflict() throws {
+        let (mac, phone, created) = try syncedCreate()
+        let appointment = created.appointmentId
+        try mac.commit(move(appointment, opId: uid(3), minutes: 12 * 60, predecessors: [created.opId]))
+        try mac.commit(LedgerOp.attendance(appointmentId: appointment, reason: .attended, opId: uid(5)))
+        try phone.commit(cancel(appointment, opId: uid(4), predecessors: [created.opId]))
+        try phone.commit(LedgerOp.attendance(appointmentId: appointment, reason: .noShow, opId: uid(6)))
+        try TwoStoreSimulation.exchange(mac, phone)
+        let scheduleBefore = try mac.projection().schedule
+        XCTAssertTrue(scheduleBefore.appointments[0].isConflict)
+        XCTAssertEqual(try mac.materializedBalance(), 0)
+        try phone.commit(LedgerOp(
+            opId: uid(7),
+            idempotencyKey: "resolve-ledger",
+            appointmentId: appointment,
+            reason: .resolve,
+            units: 0,
+            resolvesOpIds: [uid(5), uid(6)],
+            chosenOpId: uid(5)
+        ))
+        try TwoStoreSimulation.exchange(mac, phone)
+        XCTAssertEqual(try mac.projection().schedule, scheduleBefore)
+        XCTAssertEqual(try phone.projection().schedule, scheduleBefore)
+        XCTAssertEqual(try mac.materializedBalance(), -1)
+        XCTAssertEqual(try phone.projection().ledger.outcomes[appointment], .attended)
+    }
+
+    func testFullZoneReadQuarantinesUnsentCreateWithoutDeletionEvent() throws {
+        let phone = try LocalStore()
+        let kept = create(id: uid(1), opId: uid(2))
+        let extra = create(id: uid(3), opId: uid(4))
+        try phone.commit(kept)
+        try phone.acknowledge([kept.opId])
+        try phone.commit(extra)
+        let session = SyncSession(store: phone)
+        let hash = contentHash(opIds: [kept.opId])
+        try DirectZoneRead.apply(
+            records: [
+                .appointment(kept),
+                .generation(generation: 2, contentHash: hash, opCount: 1),
+            ],
+            knownOpIds: [kept.opId, extra.opId],
+            truncated: false,
+            to: session
+        )
+        XCTAssertEqual(try phone.appointmentOps().map(\.opId), [kept.opId])
+        XCTAssertTrue(try phone.outboxIds().isEmpty)
+        XCTAssertEqual(try phone.quarantineReason(opId: extra.opId), "obsolete-after-restore")
+        XCTAssertEqual(try phone.acceptedGeneration(), 2)
+        XCTAssertTrue(session.mayUpload)
+    }
+
+    func testFullZoneReadWithoutGenerationKeepsUnsentCreate() throws {
+        let phone = try LocalStore()
+        let kept = create(id: uid(1), opId: uid(2))
+        let extra = create(id: uid(3), opId: uid(4))
+        try phone.commit(kept)
+        try phone.acknowledge([kept.opId])
+        try phone.commit(extra)
+        let session = SyncSession(store: phone)
+        try DirectZoneRead.apply(
+            records: [.appointment(kept)],
+            knownOpIds: [kept.opId, extra.opId],
+            truncated: false,
+            to: session
+        )
+        XCTAssertEqual(Set(try phone.appointmentOps().map(\.opId)), [kept.opId, extra.opId])
+        XCTAssertEqual(try phone.outboxIds(), [extra.opId])
+        XCTAssertTrue(try phone.quarantinedIds().isEmpty)
+    }
+
+    func testSimulationReconnectAfterRestoreWithoutDeletion() throws {
+        let phone = try LocalStore()
+        let created = create(id: uid(1), opId: uid(2))
+        try phone.commit(created)
+        try phone.acknowledge([created.opId])
+        try phone.markGenerationUploaded(1)
+        let moved = move(created.appointmentId, opId: uid(3), minutes: 12 * 60, predecessors: [created.opId])
+        let attended = LedgerOp.attendance(appointmentId: created.appointmentId, reason: .attended, opId: uid(4))
+        try phone.commit(moved)
+        try phone.commit(attended)
+        let session = SyncSession(store: phone)
+        let hash = contentHash(opIds: [created.opId])
+        let action = try session.applyFetched(
+            records: [
+                .appointment(created),
+                .generation(generation: 2, contentHash: hash, opCount: 1),
+            ],
+            fetchIsFullSnapshot: true
+        )
+        XCTAssertEqual(action, .adoptRemoteAndQuarantine([moved.opId, attended.opId]))
+        XCTAssertTrue(try phone.outboxIds().isEmpty)
+        XCTAssertEqual(try phone.materializedBalance(), 0)
+        XCTAssertEqual(try phone.quarantineReason(opId: attended.opId), "obsolete-after-restore")
+        XCTAssertFalse(session.sawZoneDeletion)
+    }
+
+    func testDeletionWithoutACompleteCopySendsNothing() throws {
+        let phone = try LocalStore()
+        let created = create(id: uid(1), opId: uid(2))
+        try phone.commit(created)
+        try phone.acknowledge([created.opId])
+        try phone.markGenerationUploaded(1)
+        try phone.commit(move(created.appointmentId, opId: uid(3), minutes: 12 * 60, predecessors: [created.opId]))
+        let session = SyncSession(store: phone)
+        session.noteZoneDeletion()
+        let action = try session.applyFetched(records: [], fetchIsFullSnapshot: false)
+        XCTAssertEqual(action, .waitForCompleteGeneration)
+        XCTAssertEqual(try phone.appointmentOps().count, 2)
+        XCTAssertEqual(try phone.outboxIds().count, 1)
+        XCTAssertFalse(session.mayUpload)
+        XCTAssertEqual(try phone.acceptedGeneration(), 1)
+    }
+
+    func testRecordRoundTripAndUnknownPayload() throws {
+        let zoneID = CKRecordZone.ID(zoneName: PoCConstants.zoneName, ownerName: CKCurrentUserDefaultName)
+        var op = create(id: uid(1), opId: uid(2))
+        op.note = "bring the file"
+        op.predecessorOpIds = [uid(9)]
+        let encoded = RecordCodec.appointmentRecord(op, zoneID: zoneID, systemFields: nil)
+        let decoded = try XCTUnwrap(RecordCodec.decode(encoded))
+        guard case .appointment(let back) = decoded.record else { return XCTFail("appointment") }
+        XCTAssertEqual(back.opId, op.opId)
+        XCTAssertEqual(back.note, "bring the file")
+        XCTAssertEqual(back.predecessorOpIds, [uid(9)])
+        XCTAssertEqual(back.minutesFromMidnight, 15 * 60)
+
+        let fields = RecordCodec.systemFieldData(encoded)
+        let restored = RecordCodec.appointmentRecord(op, zoneID: zoneID, systemFields: fields)
+        XCTAssertEqual(restored.recordID.recordName, op.opId.uuidString)
+
+        let ledger = LedgerOp.attendance(appointmentId: uid(1), reason: .noShow, units: 1, opId: uid(4))
+        let ledgerRecord = RecordCodec.ledgerRecord(ledger, zoneID: zoneID, systemFields: nil)
+        guard case .ledger(let ledgerBack) = RecordCodec.decode(ledgerRecord)?.record else { return XCTFail("ledger") }
+        XCTAssertEqual(ledgerBack, ledger)
+
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((decoded.rawPayload ?? "").utf8)) as? [String: Any])
+        payload["futureField"] = "keep-me"
+        let raw = String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        let store = try LocalStore()
+        try store.importRemote([.appointment(back)], rawPayloads: [back.opId: raw])
+        XCTAssertTrue(try XCTUnwrap(store.debugPayload(opId: back.opId)).contains("keep-me"))
+
+        let userInfo: [String: Any] = [CKErrorUserDidResetEncryptedDataKey: NSNumber(value: true)]
+        XCTAssertTrue(RecordCodec.cloudKitKeychainReset(userInfo))
+        XCTAssertFalse(RecordCodec.cloudKitKeychainReset([:]))
+        XCTAssertEqual(Array(OutboxBatch.prefix(Array(0..<300))).count, 250)
+    }
+
+    func testServerRecordChangedKeepsTheLocalLabel() throws {
+        let store = try LocalStore()
+        let op = create(id: uid(1), opId: uid(2))
+        try store.commit(op)
+        let session = SyncSession(store: store)
+        try session.noteServerRecordChanged(opId: op.opId, recordType: "AppointmentOp", payload: "local")
+        XCTAssertEqual(try store.outboxIds(), [])
+        XCTAssertEqual(try store.appointmentOps().first?.clientLabel, "Stefan")
+        XCTAssertEqual(try store.quarantineReason(opId: op.opId), "serverRecordChanged")
+        XCTAssertEqual(session.phase, .conflict)
+    }
+
+    func testDefaultZoneEngineStateDoesNotCountAsTheCustomZone() throws {
+        XCTAssertFalse(EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: nil))
+        XCTAssertFalse(EngineZoneKnowledge.containsZone("", inEngineStateJSON: Data("{}".utf8)))
+        let defaultOnly = Data("pending zone _defaultZone_ owner __defaultOwner__".utf8)
+        let missing = try JSONSerialization.data(withJSONObject: ["data": defaultOnly.base64EncodedString()])
+        XCTAssertFalse(EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: missing))
+        let custom = Data("zone \(PoCConstants.zoneName) owner __defaultOwner__".utf8)
+        let present = try JSONSerialization.data(withJSONObject: ["data": custom.base64EncodedString()])
+        XCTAssertTrue(EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: present))
+    }
+
+    @MainActor
+    func testHarnessButtonsKeepAttendanceWhenTheAppointmentIsResolved() throws {
+        let model = HarnessModel(store: try LocalStore(), startSync: false)
+        XCTAssertEqual(HarnessCopy.patternLine, "pattern not modified")
+        model.createStefan()
+        let appointment = try XCTUnwrap(model.rows.first?.id)
+        model.selected = appointment
+        model.moveSelected(to: 12 * 60)
+        model.markAttendance(.attended)
+        let phone = try LocalStore()
+        try TwoStoreSimulation.exchange(model.session.store, phone)
+        let created = try XCTUnwrap(model.session.store.appointmentOps().first { $0.kind == .create })
+        try phone.commit(move(appointment, opId: uid(40), minutes: 16 * 60, predecessors: [created.opId]))
+        try TwoStoreSimulation.exchange(model.session.store, phone)
+        model.reload()
+        XCTAssertFalse(model.conflictLines.isEmpty)
+        let ledgerBefore = try model.session.store.projection().ledger
+        model.resolveScheduleToLatestMove()
+        XCTAssertEqual(try model.session.store.projection().ledger, ledgerBefore)
+        XCTAssertEqual(model.balance, -1)
+        XCTAssertTrue(model.rows[0].title.contains("16:00"))
+        model.signOut()
+        XCTAssertEqual(model.session.phase, .needsDiscardOrExport)
+        XCTAssertFalse(model.rows.isEmpty)
+        model.discardUnsent()
+        model.signOut()
+        XCTAssertTrue(model.rows.isEmpty)
+    }
+}

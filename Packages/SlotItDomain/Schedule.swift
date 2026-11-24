@@ -1,0 +1,139 @@
+import CryptoKit
+import Foundation
+
+public struct Client: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let name: String
+
+    public init(id: UUID, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+public struct Appointment: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let client: Client
+    public let time: AppointmentTime
+
+    public init(id: UUID, client: Client, time: AppointmentTime) {
+        self.id = id
+        self.client = client
+        self.time = time
+    }
+}
+
+public struct AppointmentTime: Equatable, Sendable {
+    public let civilDate: String
+    public let minuteOfDay: Int
+    public let zone: TimeZone
+    public let duration: Int
+    public let start: Date
+
+    public var end: Date { start.addingTimeInterval(TimeInterval(duration * 60)) }
+
+    public init(day: Date, minuteOfDay: Int, zone: TimeZone, duration: Int) throws {
+        // Round-trip the wall time so a spring-forward gap isn't moved silently.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        var components = calendar.dateComponents([.year, .month, .day], from: day)
+        components.hour = minuteOfDay / 60
+        components.minute = minuteOfDay % 60
+        guard (0..<1440).contains(minuteOfDay),
+              let start = calendar.date(from: components),
+              calendar.dateComponents([.year, .month, .day, .hour, .minute], from: start) == components
+        else { throw ScheduleError.invalidTime }
+        try self.init(civilDate: Self.dayKey(day, in: calendar), minuteOfDay: minuteOfDay,
+                      zone: zone, duration: duration, start: start)
+    }
+
+    public init(civilDate: String, minuteOfDay: Int, zone: TimeZone, duration: Int) throws {
+        let parts = civilDate.split(separator: "-").compactMap { Int($0) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard parts.count == 3,
+              let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)),
+              Self.dayKey(day, in: calendar) == civilDate
+        else { throw ScheduleError.invalidTime }
+        try self.init(day: day, minuteOfDay: minuteOfDay, zone: zone, duration: duration)
+    }
+
+    private init(civilDate: String, minuteOfDay: Int, zone: TimeZone, duration: Int, start: Date) throws {
+        guard (1...1440).contains(duration) else { throw ScheduleError.invalidDuration }
+        self.civilDate = civilDate
+        self.minuteOfDay = minuteOfDay
+        self.zone = zone
+        self.duration = duration
+        self.start = start
+    }
+
+    public func overlaps(_ other: AppointmentTime) -> Bool {
+        start < other.end && other.start < end
+    }
+
+    fileprivate static func dayKey(_ date: Date, in calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+    }
+}
+
+public enum ScheduleError: Error, Equatable {
+    case missingClientName
+    case invalidTime
+    case invalidDuration
+    case overlap(client: String)
+    case clientUnavailable
+    case appointmentUnavailable
+    case standingVisitUnavailable
+}
+
+public struct StandingSlot: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let client: Client
+    public let firstTime: AppointmentTime
+
+    public init(id: UUID, client: Client, firstTime: AppointmentTime) {
+        self.id = id
+        self.client = client
+        self.firstTime = firstTime
+    }
+
+    public func visit(on day: Date) -> StandingVisit? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = firstTime.zone
+        let civilDate = AppointmentTime.dayKey(day, in: calendar)
+        guard civilDate >= firstTime.civilDate,
+              calendar.component(.weekday, from: day) == calendar.component(.weekday, from: firstTime.start)
+        else { return nil }
+        let time = try? AppointmentTime(day: day, minuteOfDay: firstTime.minuteOfDay,
+                                        zone: firstTime.zone, duration: firstTime.duration)
+        return StandingVisit(slot: self, civilDate: civilDate, time: time)
+    }
+}
+
+public struct StandingVisit: Identifiable, Equatable, Sendable {
+    public let slot: StandingSlot
+    public let civilDate: String
+    // A recurring wall time may fall in a daylight-saving gap on this date.
+    public let time: AppointmentTime?
+
+    public var id: UUID {
+        let key = "pattern:\(slot.id.uuidString):date:\(civilDate)"
+        let namespace = UUID(uuidString: "6F1C2A40-9C3E-5B17-8D44-0E5A7C91B2D6")!
+        return ScheduleIdentity.version5(namespace: namespace, name: key)
+    }
+}
+
+public enum ScheduleIdentity {
+    public static func version5(namespace: UUID, name: String) -> UUID {
+        var namespaceBytes = namespace.uuid
+        let input = withUnsafeBytes(of: &namespaceBytes) { Array($0) } + Array(name.utf8)
+        var bytes = Array(Insecure.SHA1.hash(data: Data(input)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+    }
+}

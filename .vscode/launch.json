@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:SlotIt}",
+            "name": "Debug SlotItPoCMac",
+            "target": "SlotItPoCMac",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug SlotItPoCMac"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:SlotIt}",
+            "name": "Release SlotItPoCMac",
+            "target": "SlotItPoCMac",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release SlotItPoCMac"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:SlotIt}",
+            "name": "Debug SlotItPoCIOS",
+            "target": "SlotItPoCIOS",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug SlotItPoCIOS"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:SlotIt}",
+            "name": "Release SlotItPoCIOS",
+            "target": "SlotItPoCIOS",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release SlotItPoCIOS"
+        }
+    ]
+}
