@@ -54,6 +54,7 @@ accessibility values differed from their visible times during the run.
 | Commit selected proposals | Default to a day or week selection, up to seven consecutive dates per action. Preview blocked or conflicting rows and require an explicit valid selection. Revalidate on save and commit the selected rows locally in one transaction. The owner can prepare multiple weeks in successive actions. |
 | Add or edit a proposal | Saving Add commits a manual booking. Saving a proposed occurrence at another time commits it under its original occurrence ID. Selecting Confirm or Cancel on a proposal materializes the booking and the chosen action together. Use that path for changes the owner intends to communicate or has already communicated outside SlotIt. |
 | Confirm | Record agreement about the current saved schedule effect. A saved booking without that agreement is Scheduled and occupies time. Record agreement independently from any communication status and outcome. |
+| Unconfirm | Withdraw the known confirmations for the current saved visit. The visit stays booked at its current time and becomes eligible for a move, subject to the usual checks. Record the withdrawal in history. |
 | Move or change duration | Keep the same appointment ID and original occurrence date, even across days. Validate the destination and record both times and an optional reason. Recheck working time, client availability, proposals, and holds. Allow an explicit owner override of a client's *availability window* for a manual booking after agreement. Overlaps with a booked or held interval and a professional block require clearing the conflict first. A changed date, time, or duration requires fresh confirmation. The previous confirmation remains in history. |
 | Cancel | Save a dated cancellation and cause, freeing the slot when the cancel is settled. Show the proposed financial outcome and allow the owner to record it explicitly in the same local transaction. Keep the dated identity and suppress regeneration for the original occurrence. A concurrent move can keep the slot held. Rebooking a cancelled occurrence is an explicit audited reinstatement of that identity after validation. Reinstatement or resolution can make a booking active again with an existing cancellation outcome. Flag that combination for the separate ledger workflow in §3. |
 
@@ -190,7 +191,7 @@ All synced business facts use an immutable record envelope with op UUID as recor
 | Pattern revision | Pattern UUID, client ID, effective range, weekday, civil start, zone, duration, flexibility, preferred windows and hard availability. Each revision carries the effective timeline for that slot, including retirement. |
 | Exception operation | Exception UUID, practice or client scope, civil start/end, zone, reason, action (set or withdraw), predecessors. Editing is a new set. Competing live intervals or withdraw-versus-edit show a conflict and conservatively block the union of applicable set intervals until resolved. |
 | Appointment operation | Appointment UUID, kind (create, move, cancel, reinstate, resolve), slot/cause, origin (manual or pattern ID and original civil date), optional exception reference and explanation. Manual UUIDv4. Generated UUIDv5 uses the ADR namespace and `pattern:<PatternID>:date:<YYYY-MM-DD>` even after a move. |
-| Confirmation operation | Appointment ID, confirmed schedule effect (date, start, zone, duration and its op provenance), authoring time and optional channel. Identical concurrent confirmations coalesce for display. A newly settled slot after a move or time dispute requires explicit confirmation of the current version unless that version was confirmed on the winning causal branch. Returning to a previously used slot does not revive an older confirmation. |
+| Confirmation operation | Appointment ID, confirmed schedule effect (date, start, zone, duration and its op provenance), authoring time and optional channel. Identical concurrent confirmations coalesce for display. An unconfirm operation withdraws the confirmation operations it observed. A separately recorded agreement remains active when it was outside that set. A newly settled slot after a move or time dispute requires explicit confirmation of the current version unless that version was confirmed on the winning causal branch. Returning to a previously used slot does not revive an older confirmation. |
 | Outcome and ledger operations | Appointment and client IDs for attendance, classification, actual and observed scheduled time, charge reason, units and policy version. Purchase/refund/adjustment entries carry effective date, signed units, money in minor units where applicable, currency, reason and correction refs. A clear-outcome correction names the settled outcome decision it supersedes and has zero replacement debit. Resolves reference every current competing entry. |
 | Local only | Rebuilt appointment, confirmation, outcome, client balance and conflict projections. Outbox, account/zone binding, CloudKit system fields and serialized engine state, restore journal, accepted account and generation binding, acknowledged baseline metadata, quarantine, file-access grants, and redacted recent errors. Local derived balances can be discarded and rebuilt. |
 
@@ -358,11 +359,20 @@ checks with the owner.
   keep their times. The [vacancy workflow](#2-scheduling-and-commitment)
   covers targeted moves into known openings.
 - Let the trainer add a visit and manually change its time or duration on a
-  selected date. Explore dragging and resizing as ways to make those edits.
-  Decide whether a resize can shift other proposals, which visits can move,
-  and when a manual edit should take precedence for one visit or the whole
-  day. Check the effect on nearby visits and bookings through the existing
-  commitment and overlap rules.
+  selected date. In the Mac day timeline, drag a booked visit in 15-minute
+  steps or open it to enter an exact date and time. When a same-day move
+  keeps the visit's duration, put the selected visit at the requested time
+  and shift overlapping unconfirmed bookings forward in their original order
+  to the end of the previous visit. Stop at the first gap that fits without
+  shifting another booking. Review every affected time and save all changes
+  together. A confirmed visit stays fixed, and the whole insert is refused if
+  it would displace one. Holds, recorded outcomes, trainer blocks, standing
+  reservations, practice hours, and client availability are checked before
+  any change is saved. Cross-date moves and duration edits use the single-visit
+  rules. [Mac verification](status.md#mac-day-timeline-and-visit-insertion)
+- The Mac day timeline has a right-click menu with **Confirm visit** or
+  **Unconfirm visit** for the dated booking. The iPhone tap menu and drag
+  resizing remain future slices. [Mac verification](status.md#mac-visit-confirmation-menu)
 - Carry forward easy entry and review of trainer blackouts for part of a
   day, a full day, or a range of dates. Show affected visits so the trainer
   can review and move or cancel them.

@@ -15,6 +15,21 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-006 — Mac day timeline and visit insertion
+
+2026-11-24 · [Mac day timeline and visit insertion](status.md#mac-day-timeline-and-visit-insertion)
+
+Update the calendar topic for standing proposals, booked cards, and confirmed
+visits. Show how to book a proposal, drag a booked visit, and press Return to
+enter an exact date and time. Capture the review that moves Jamie Example to
+11 a.m. and Robin Example to 12:30 p.m. Show the message when Robin is
+confirmed and the drop is blocked.
+
+2026-11-25 · [Mac visit confirmation menu](status.md#mac-visit-confirmation-menu)
+
+Show the Mac right-click menu with **Confirm visit** and **Unconfirm visit**.
+Capture Robin's lock and the 12:30 p.m. proposal after unconfirming.
+
 ### MAN-002 — Standing weekly appointments
 
 2026-11-24 · [Standing weekly appointments](status.md#standing-weekly-appointments)

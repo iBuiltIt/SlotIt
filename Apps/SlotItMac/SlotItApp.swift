@@ -68,17 +68,22 @@ struct CalendarWindow: View {
 @MainActor
 final class CalendarPractice {
     let store: PracticeStore
+    let hours: PracticeHours
     private(set) var clients: [Client]
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
+    private(set) var confirmedBookingIDs: Set<UUID>
     private var materializedBookingIDs: Set<UUID>
 
     init(store: PracticeStore) throws {
         self.store = store
+        hours = try store.practiceHours()
         clients = try store.clients()
         appointments = try store.appointments()
         standingSlots = try store.standingSlots()
-        materializedBookingIDs = Set(try store.bookingStates().map(\.id))
+        let bookings = try store.bookingStates()
+        materializedBookingIDs = Set(bookings.map(\.id))
+        confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
     }
 
     var calendar: Calendar {
@@ -113,17 +118,33 @@ final class CalendarPractice {
         update(try store.bookStandingVisit(slotID: visit.slot.id, on: day))
     }
 
+    func setConfirmation(_ confirmed: Bool, for appointment: Appointment) throws {
+        try store.setBookingConfirmation(confirmed, for: appointment)
+        if confirmed {
+            confirmedBookingIDs.insert(appointment.id)
+        } else {
+            confirmedBookingIDs.remove(appointment.id)
+        }
+    }
+
     func save(_ draft: BookingDraft) throws -> Appointment {
         let time = try appointmentTime(for: draft)
-        let appointment: Appointment
-        if let id = draft.appointmentID {
-            appointment = try store.move(appointmentID: id, to: time)
-        } else {
-            guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
-            appointment = try store.book(clientID: id, at: time)
-        }
+        guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
+        let appointment = try store.book(clientID: id, at: time)
         update(appointment)
         return appointment
+    }
+
+    func previewMove(_ draft: BookingDraft) throws -> BookingMovePreview {
+        guard let id = draft.appointmentID else { throw ScheduleError.appointmentUnavailable }
+        return try store.previewBookingMove(appointmentID: id, to: appointmentTime(for: draft))
+    }
+
+    func saveMove(_ preview: BookingMovePreview) throws -> Date {
+        let changed = try store.saveBookingMove(preview)
+        guard let first = changed.first else { throw ScheduleError.appointmentUnavailable }
+        for appointment in changed { update(appointment) }
+        return first.time.start
     }
 
     private func appointmentTime(for draft: BookingDraft) throws -> AppointmentTime {
@@ -167,6 +188,10 @@ func saveMessage(_ error: Error) -> String {
             return "Enter a reason for cancelling the appointment."
         case .invalidOperation, .selectionExceedsSevenDays:
             return "Check the selected dates and try again."
+        case .confirmedVisitLocked:
+            return "A confirmed visit is fixed. Choose another time."
+        case .visitHasRecordedOutcome:
+            return "A visit with recorded attendance or a missed-visit outcome is fixed. Choose another time."
         }
     }
     return switch error as? ScheduleError {

@@ -7,6 +7,16 @@ public struct StandingBookingPreview: Sendable {
     public let issue: ScheduleError?
 }
 
+public struct BookingMovePreview: Equatable, Sendable {
+    public struct Change: Equatable, Sendable {
+        public let appointment: Appointment
+        public let originalTime: AppointmentTime
+        fileprivate let expectedHeads: Set<UUID>
+    }
+
+    public let changes: [Change]
+}
+
 extension PracticeStore {
     public func bookingStates() throws -> [BookingState] {
         try db.read { try bookingStates(in: $0) }
@@ -103,10 +113,39 @@ extension PracticeStore {
         }
     }
 
+    public func previewBookingMove(appointmentID: UUID, to time: AppointmentTime) throws -> BookingMovePreview {
+        try db.read { try bookingMovePreview(appointmentID: appointmentID, to: time, in: $0) }
+    }
+
+    public func saveBookingMove(_ preview: BookingMovePreview) throws -> [Appointment] {
+        guard let selected = preview.changes.first else { throw BookingError.invalidOperation }
+        return try db.write { db in
+            let current = try bookingMovePreview(appointmentID: selected.appointment.id,
+                                                 to: selected.appointment.time, in: db)
+            guard current == preview else { throw BookingError.appointmentChanged }
+            let states = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
+            for change in current.changes.reversed() where change.originalTime != change.appointment.time {
+                try appendBooking(change.appointment, kind: .move, after: change.expectedHeads,
+                                  inheriting: states[change.appointment.id]?.heads.first, in: db)
+            }
+            return current.changes.map(\.appointment)
+        }
+    }
+
     public func confirm(appointmentID: UUID, expectedHeads: Set<UUID>? = nil) throws {
         try db.write { db in
             let current = try state(appointmentID, expectedHeads: expectedHeads, in: db)
             try confirm(current, in: db)
+        }
+    }
+
+    public func setBookingConfirmation(_ confirmed: Bool, for appointment: Appointment) throws {
+        try db.write { db in
+            let current = try state(appointment.id, in: db)
+            guard current.time == appointment.time, current.clientID == appointment.client.id else {
+                throw BookingError.appointmentChanged
+            }
+            try setConfirmation(confirmed, current: current, in: db)
         }
     }
 
@@ -204,9 +243,9 @@ extension PracticeStore {
             }, by: \.id)
             for operation in incoming {
                 let parents = operation.predecessors.compactMap { byID[$0] }
-                guard parents.allSatisfy({ $0.appointmentID == operation.appointmentID && $0.kind != .confirm }),
+                guard parents.allSatisfy({ acceptsParent($0, for: operation) }),
                       children[operation.id, default: []].allSatisfy({
-                          $0.child.appointmentID == operation.appointmentID && operation.kind != .confirm
+                          acceptsParent(operation, for: $0.child)
                       })
                 else { throw BookingError.invalidOperation }
                 var seen: Set<UUID> = []
@@ -226,12 +265,20 @@ extension PracticeStore {
         }
     }
 
+    private func acceptsParent(_ parent: BookingOperation, for child: BookingOperation) -> Bool {
+        guard parent.appointmentID == child.appointmentID else { return false }
+        if child.kind == .unconfirm { return parent.kind == .confirm && parent.time == child.time }
+        return !parent.kind.isConfirmationChange
+    }
+
     private func validateEffect(_ operation: BookingOperation, parents: [BookingOperation]) throws {
         guard !parents.isEmpty, parents.count == operation.predecessors.count else { return }
         let valid: Bool
         switch operation.kind {
         case .confirm, .cancel:
             valid = parents.allSatisfy { !$0.isCancelled && $0.time == operation.time }
+        case .unconfirm:
+            valid = parents.allSatisfy { acceptsParent($0, for: operation) }
         case .move:
             valid = parents.allSatisfy { !$0.isCancelled && $0.time == parents[0].time }
         case .reinstate:
@@ -321,13 +368,52 @@ extension PracticeStore {
         )
     }
 
+    private func bookingMovePreview(appointmentID: UUID, to time: AppointmentTime, in db: Database) throws
+        -> BookingMovePreview {
+        let validation = try bookingValidation(in: db)
+        guard let selected = validation.states[appointmentID] else { throw ScheduleError.appointmentUnavailable }
+        if selected.phase == .confirmed { throw BookingError.confirmedVisitLocked }
+        guard selected.phase != .conflict, selected.overlappingBookingIDs.isEmpty else { throw BookingError.unresolvedConflict }
+        guard let original = selected.time, selected.phase == .scheduled else { throw ScheduleError.appointmentUnavailable }
+        let client = try Self.client(withID: selected.clientID, in: db)
+        let target = Appointment(id: selected.id, client: client, time: time)
+        let first = BookingMovePreview.Change(appointment: target, originalTime: original, expectedHeads: selected.headIDs)
+        guard time != original else { return BookingMovePreview(changes: [first]) }
+
+        var changes = [first]
+        if original.civilDate == time.civilDate, original.duration == time.duration {
+            let displaced = try BookingSchedule.displacedBookings(by: target, among: Array(validation.states.values))
+            for (state, destination) in displaced {
+                guard let prior = state.time else { throw BookingError.invalidOperation }
+                let client = try Self.client(withID: state.clientID, in: db)
+                changes.append(.init(appointment: Appointment(id: state.id, client: client, time: destination),
+                                     originalTime: prior, expectedHeads: state.headIDs))
+            }
+        }
+        let ledger = try ledgerSnapshot(db)
+        let movedIDs = Set(changes.map(\.appointment.id))
+        var placed: [Appointment] = []
+        for change in changes {
+            let appointment = change.appointment
+            if ledger.outcomes[appointment.id]?.decision != nil ||
+                ledger.outcomes[appointment.id]?.needsResolution == true || ledger.hasPendingOutcome(appointment.id) {
+                throw BookingError.visitHasRecordedOutcome
+            }
+            try validateDestination(appointment, using: validation, added: placed, replacing: movedIDs, in: db)
+            placed.append(appointment)
+        }
+        try checkCrossDateMove(selected, to: time, accepted: false, in: db)
+        return BookingMovePreview(changes: changes)
+    }
+
     func validateDestination(_ appointment: Appointment, overridingAvailability: Bool = false, in db: Database) throws {
         try validateDestination(appointment, overridingAvailability: overridingAvailability,
                                 using: bookingValidation(in: db), in: db)
     }
 
     private func validateDestination(_ appointment: Appointment, overridingAvailability: Bool = false,
-                                     using validation: BookingValidation, added: [Appointment] = [], in db: Database) throws {
+                                     using validation: BookingValidation, added: [Appointment] = [],
+                                     replacing: Set<UUID> = [], in db: Database) throws {
         let time = appointment.time
         guard time.zone == timeZone else { throw ScheduleError.invalidTime }
         guard appointment.client.isActive(on: time.civilDate) else { throw ScheduleError.clientInactive }
@@ -335,7 +421,7 @@ extension PracticeStore {
         guard validation.hours.allows(time) else { throw ScheduleError.outsidePracticeHours }
 
         let storedConflict = validation.occupied.filter {
-            $0.appointmentID != appointment.id && $0.time.overlaps(time)
+            $0.appointmentID != appointment.id && !replacing.contains($0.appointmentID) && $0.time.overlaps(time)
         }.min { $0.time.start < $1.time.start }
         let newConflict = added.filter { $0.time.overlaps(time) }.min { $0.time.start < $1.time.start }
         if let newConflict, storedConflict.map({ newConflict.time.start < $0.time.start }) ?? true {
@@ -418,12 +504,18 @@ extension PracticeStore {
     }
 
     private func confirm(_ current: BookingState, in db: Database) throws {
+        try setConfirmation(true, current: current, in: db)
+    }
+
+    private func setConfirmation(_ confirmed: Bool, current: BookingState, in db: Database) throws {
         guard current.overlappingBookingIDs.isEmpty else { throw BookingError.unresolvedConflict }
-        if current.phase == .confirmed { return }
         guard let time = current.time else { throw ScheduleError.appointmentUnavailable }
+        guard confirmed != (current.phase == .confirmed) else { return }
         let client = try Self.client(withID: current.clientID, in: db)
-        try appendBooking(Appointment(id: current.id, client: client, time: time), kind: .confirm,
-                          after: current.headIDs, inheriting: current.heads.first, in: db)
+        try appendBooking(Appointment(id: current.id, client: client, time: time),
+                          kind: confirmed ? .confirm : .unconfirm,
+                          after: confirmed ? current.headIDs : current.confirmationIDs,
+                          inheriting: current.heads.first, in: db)
     }
 
     func cancellationReason(_ reason: String) throws -> String {

@@ -306,6 +306,42 @@ import Testing
     #expect(try store.appointments() == [booking])
 }
 
+@Test func replayUnconfirmWaitsForItsConfirmationAndPreservesIndependentAgreement() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let robin = try store.addClient(name: "Robin Example")
+    let original = try practice.time(practice.dates[0], at: 660)
+    let appointment = try store.book(clientID: robin.id, at: original)
+    let peer = try bookingPeer(from: practice)
+    let other = try peer.open()
+    try store.setBookingConfirmation(true, for: appointment)
+    try store.setBookingConfirmation(false, for: appointment)
+    let history = try store.bookingHistory(appointmentID: appointment.id)
+    let confirm = try #require(history.first { $0.kind == .confirm })
+    let unconfirm = try #require(history.first { $0.kind == .unconfirm })
+    let booking = try #require(history.first { $0.kind == .create })
+    #expect(unconfirm.predecessors == [confirm.id])
+    #expect(try store.bookingStates().first?.headIDs == [booking.id])
+
+    let malformed = BookingOperation(appointmentID: appointment.id, clientID: robin.id, kind: .unconfirm,
+                                     time: original, predecessors: [booking.id], recordedAt: original.start)
+    #expect(throws: BookingError.invalidOperation) { try other.replayBookingOperations([malformed]) }
+    try other.replayBookingOperations([unconfirm])
+    #expect(try other.bookingStates().first?.phase == .scheduled)
+    try other.setBookingConfirmation(true, for: appointment)
+    let independent = try #require(try other.bookingStates().first?.confirmationIDs.first)
+    try other.replayBookingOperations([confirm, unconfirm])
+    #expect(try other.bookingStates().first?.confirmationIDs == [independent])
+    let independentOp = try #require(try other.bookingHistory(appointmentID: appointment.id).first { $0.id == independent })
+    try store.replayBookingOperations([independentOp])
+    #expect(try store.bookingStates() == other.bookingStates())
+
+    let destination = try practice.time(practice.dates[0], at: 840)
+    try store.move(appointmentID: appointment.id, to: destination)
+    #expect(throws: BookingError.appointmentChanged) { try store.setBookingConfirmation(false, for: appointment) }
+    #expect(try store.bookingStates().first?.phase == .scheduled)
+}
+
 private func bookingPeer(from practice: VacancyPractice) throws -> VacancyPractice {
     let peer = VacancyPractice()
     try FileManager.default.createDirectory(at: peer.directory, withIntermediateDirectories: true)

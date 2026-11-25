@@ -7,11 +7,15 @@ public enum BookingError: Error, Equatable {
     case invalidOperation
     case sameDayVisitNeedsReview
     case cancellationReasonRequired
+    case confirmedVisitLocked
+    case visitHasRecordedOutcome
 }
 
 public struct BookingOperation: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
-        case create, move, confirm, cancel, reinstate, resolve, resolveCancellation
+        case create, move, confirm, unconfirm, cancel, reinstate, resolve, resolveCancellation
+
+        public var isConfirmationChange: Bool { self == .confirm || self == .unconfirm }
     }
 
     public let id: UUID
@@ -55,6 +59,7 @@ public struct BookingState: Identifiable, Equatable, Sendable {
     public let phase: Phase
     public let time: AppointmentTime?
     public let heads: [BookingOperation]
+    public let confirmationIDs: Set<UUID>
     public let heldTimes: [AppointmentTime]
     public let overlappingBookingIDs: Set<UUID>
 
@@ -69,6 +74,39 @@ public struct BookingState: Identifiable, Equatable, Sendable {
 }
 
 public enum BookingSchedule {
+    public static func displacedBookings(by selected: Appointment, among bookings: [BookingState]) throws
+        -> [(state: BookingState, target: AppointmentTime)] {
+        let occupied = bookings.filter { $0.id != selected.id }.flatMap { booking in
+            booking.occupiedTimes.map { (booking, $0) }
+        }.sorted {
+            if $0.1.start != $1.1.start { return $0.1.start < $1.1.start }
+            return $0.0.id.uuidString < $1.0.id.uuidString
+        }
+        let requested = selected.time
+        var end = requested.end
+        var result: [(BookingState, AppointmentTime)] = []
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = requested.zone
+        for (booking, current) in occupied {
+            if current.end <= requested.start { continue }
+            if current.start >= end { break }
+            if booking.phase == .confirmed { throw BookingError.confirmedVisitLocked }
+            guard booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty else {
+                throw BookingError.unresolvedConflict
+            }
+            let clock = calendar.dateComponents([.hour, .minute], from: end)
+            let minute = (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
+            let target = try AppointmentTime(civilDate: requested.civilDate, minuteOfDay: minute,
+                                             zone: requested.zone, duration: current.duration)
+            guard current.civilDate == requested.civilDate, target.start == end,
+                  let day = calendar.dateInterval(of: .day, for: requested.start), target.end <= day.end
+            else { throw ScheduleError.invalidTime }
+            result.append((booking, target))
+            end = target.end
+        }
+        return result
+    }
+
     public static func project(_ operations: [BookingOperation]) -> [BookingState] {
         let groups = Dictionary(grouping: operations, by: \.appointmentID)
         let bookings = groups.values.compactMap(projectBooking)
@@ -87,7 +125,8 @@ public enum BookingSchedule {
         }
         return bookings.map { booking in
             BookingState(id: booking.id, clientID: booking.clientID, phase: booking.phase,
-                         time: booking.time, heads: booking.heads, heldTimes: booking.heldTimes,
+                         time: booking.time, heads: booking.heads, confirmationIDs: booking.confirmationIDs,
+                         heldTimes: booking.heldTimes,
                          overlappingBookingIDs: overlaps[booking.id, default: []])
         }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
@@ -106,7 +145,7 @@ public enum BookingSchedule {
             pending.removeAll { readyIDs.contains($0.id) }
         }
 
-        let changes = applied.filter { $0.kind != .confirm }
+        let changes = applied.filter { !$0.kind.isConfirmationChange }
         let superseded = Set(changes.flatMap(\.predecessors))
         let heads = changes.filter { !superseded.contains($0.id) }.sorted { $0.id.uuidString < $1.id.uuidString }
         guard let first = heads.first else { return nil }
@@ -114,6 +153,7 @@ public enum BookingSchedule {
         let phase: BookingState.Phase
         let time: AppointmentTime?
         var holds: [AppointmentTime] = []
+        var confirmationIDs: Set<UUID> = []
         if heads.allSatisfy(\.isCancelled) {
             phase = .cancelled
             time = nil
@@ -126,9 +166,12 @@ public enum BookingSchedule {
                     choices.append(previous)
                 }
             }
-            let confirmed = applied.contains { $0.kind == .confirm && $0.time == first.time &&
-                !$0.predecessors.isDisjoint(with: confirmationTargets) }
-            phase = confirmed ? .confirmed : .scheduled
+            let withdrawn = Set(applied.filter { $0.kind == .unconfirm }.flatMap(\.predecessors))
+            confirmationIDs = Set(applied.filter {
+                $0.kind == .confirm && $0.time == first.time && !withdrawn.contains($0.id) &&
+                    !$0.predecessors.isDisjoint(with: confirmationTargets)
+            }.map(\.id))
+            phase = confirmationIDs.isEmpty ? .scheduled : .confirmed
             time = first.time
         } else {
             phase = .conflict
@@ -136,6 +179,6 @@ public enum BookingSchedule {
             for head in heads where !holds.contains(head.time) { holds.append(head.time) }
         }
         return BookingState(id: first.appointmentID, clientID: first.clientID, phase: phase, time: time,
-                            heads: heads, heldTimes: holds, overlappingBookingIDs: [])
+                            heads: heads, confirmationIDs: confirmationIDs, heldTimes: holds, overlappingBookingIDs: [])
     }
 }

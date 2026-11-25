@@ -1,22 +1,59 @@
 # Project status
 
-Updated 2026-11-24.
+Updated 2026-11-25.
 
 SlotIt is Apple-only. The existing Mac calendar supports dated and standing
 weekly appointments. The iPhone sync proof of concept remains separate.
 
 ## Next slice
 
-The [backend progress checklist](backend-development-plan.md#progress-checklist)
-marks representative practice verification complete. The
-[Mac UI design handoff](backend-development-plan.md#mac-ui-design-handoff)
-can use the measured workflows, schedule examples, and recovery evidence
-below.
+The Mac day calendar and the right-click confirmation menu are ready for the
+owner to try. The corresponding iPhone menu remains a future slice.
 
 The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
 open work on session pricing and purchase quotes, fitting flexible visits
 into a day, schedule and renewal follow-up, and Mac and iPhone views. UI and
-first daily-use choices remain open.
+first daily-use choices remain open beyond the first day calendar slice.
+
+## Mac visit confirmation menu
+
+Right-click a dated booking and choose **Confirm visit** to lock it in place.
+Choose **Unconfirm visit** on a confirmed card to make it eligible to move
+again. The menu changes confirmation for that dated visit. The confirmed
+card shows a lock and **Confirmed**.
+
+In the isolated Mac Debug build, confirming Robin Example at 11 a.m. blocked
+the drop of Jamie Example at 11 a.m. Both times stayed in place. Unconfirming
+Robin kept the 11 a.m. booking and let the same drop open a review proposing
+Jamie at 11 a.m. and Robin at 12:30 p.m. Cancelling the review preserved both
+times. The Mac build and all 52 product and 42 prototype tests passed. The
+tests covered outbox rollback and retry, reopening, a stale move after
+reconfirmation, and confirmation replay out of order. Signed product sync
+and VoiceOver speech remain unverified.
+
+## Mac day timeline and visit insertion
+
+The day timeline distinguishes standing proposals, booked visits, and
+confirmed visits. **Book this visit** saves one date. Drag a booked card to
+move it in 15-minute steps. Focus the card and press Return to enter an exact
+date and start time. If a same-day move overlaps an unconfirmed booking,
+SlotIt proposes moving it forward and shows each affected visit before
+**Save moves**. A confirmed visit stops the insert. Cross-date moves and
+duration edits use the existing destination checks for one visit.
+
+On November 24, the isolated Mac Debug build booked Jamie Example's 3 p.m.
+proposal and dragged it to 11 a.m. The review showed Robin Example moving to
+12:30 p.m. Cancel preserved both original times. Saving applied both moves.
+Return opened the exact-time editor, which moved Jamie to November 25 at
+2:07 p.m. The next Tuesday still showed Jamie's 3 p.m. standing proposal.
+Relaunch preserved both saved times. With Robin confirmed in the fake
+practice, a conflicting drop showed an error and preserved both bookings.
+
+The Mac scheme built, and 51 product tests and 42 prototype tests passed.
+The new store checks covered a three-visit chain, a stale preview after a
+trainer block or confirmation, an interrupted outbox write, and retry. An
+insert and its outbox writes commit together. Physical trackpad and VoiceOver
+speech checks remain open.
 
 ## Representative practice verification
 
