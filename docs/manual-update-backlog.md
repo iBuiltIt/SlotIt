@@ -70,6 +70,12 @@ Show how to right-click a finished booked or confirmed visit and choose
 **Attended** or **No Show**. Capture the menu and the saved outcome on the
 calendar card. Explain when each choice uses sessions.
 
+2026-11-25 · [Mac attendance corrections](status.md#mac-attendance-corrections)
+
+Show how to switch a recorded outcome or clear it from the same menu.
+Capture an example with a returned fractional session and show **Attended**
+and **No Show** available again after clearing.
+
 2026-11-24 · [Attendance and ledger](status.md#attendance-prepaid-sessions-and-daily-value)
 
 When the controls are available, add a day reconciliation example with a

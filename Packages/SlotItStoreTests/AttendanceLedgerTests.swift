@@ -109,6 +109,68 @@ import Testing
     }.count == 2)
 }
 
+@Test func menuCorrectionsApplyTheDisplayedChangeAndPreserveHistory() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    try store.confirm(appointmentID: visit.id)
+    try store.setVisitGuest(VisitGuest(attending: true, terms: GuestTerms(usage: .quarter)), appointmentID: visit.id)
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: visit.id)
+
+    func save(_ preview: AttendanceCorrectionPreview, id: UUID = UUID(),
+              expectedImpact: AttendanceImpact? = nil) throws {
+        try store.correctAttendance(appointmentID: visit.id, expectedHeads: preview.outcomeHeads,
+                                    replacement: preview.replacement, note: "Corrected from the visit menu",
+                                    expectedBookingHeads: preview.bookingHeads,
+                                    expectedImpact: expectedImpact ?? preview.impact, id: id)
+    }
+
+    let attended = try store.previewAttendanceCorrections(for: visit, replacements: [AttendanceInput(.noShow), nil])
+    #expect(attended.map(\.impact.balanceChangeInQuarterUnits) == [5, 5])
+    #expect(try practice.ledgerCounts() == [2, 2])
+    let noShow = try #require(attended.first)
+    #expect(throws: AttendanceError.outcomeChanged) {
+        try save(noShow, expectedImpact: AttendanceImpact(previous: nil, proposed: noShow.impact.proposed))
+    }
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_ledger_outbox BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    let id = UUID()
+    #expect(throws: DatabaseError.self) { try save(noShow, id: id) }
+    #expect(try practice.ledgerCounts() == [2, 2])
+    #expect(try practice.open().sessionBalance(for: client.id).usedQuarterUnits == 5)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_ledger_outbox") }
+    try save(noShow, id: id)
+    try save(noShow, id: id)
+    #expect(try store.sessionBalance(for: client.id).usedQuarterUnits == 0)
+    let staleClear = try #require(attended.last)
+    #expect(throws: AttendanceError.outcomeChanged) { try save(staleClear) }
+
+    let missed = try store.previewAttendanceCorrections(for: visit, replacements: [AttendanceInput(.attended), nil])
+    #expect(missed.map(\.impact.balanceChangeInQuarterUnits) == [-5, 0])
+    let switchBack = try #require(missed.first)
+    try save(switchBack)
+    #expect(try store.sessionBalance(for: client.id).usedQuarterUnits == 5)
+    let clear = try #require(store.previewAttendanceCorrections(for: visit, replacements: [nil]).first)
+    try save(clear)
+
+    let reopened = try practice.open()
+    #expect(try reopened.sessionBalance(for: client.id).usedQuarterUnits == 0)
+    #expect(try reopened.attendanceReview(appointmentID: visit.id).decision == nil)
+    #expect(try reopened.bookingStates().first?.phase == .confirmed)
+    let outcomes = try reopened.ledgerHistory(for: client.id).compactMap { entry -> OutcomeOperation? in
+        if case .outcome(let operation) = entry.fact { return operation }
+        return nil
+    }
+    #expect(outcomes.count == 4)
+    #expect(outcomes.filter { $0.note == "Corrected from the visit menu" && $0.predecessors.count == 1 }.count == 3)
+    #expect(try practice.ledgerCounts() == [5, 5])
+}
+
 @Test func cancellationsAndOutcomesAreExplicitAndOutboxFailureRollsBackTogether() throws {
     let practice = LedgerPractice()
     let store = try practice.open()

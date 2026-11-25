@@ -68,6 +68,19 @@ enum VisitAttendance: String {
     case attended = "Attended"
     case noShow = "No Show"
     case needsReview = "Attendance needs review"
+
+    init?(review: AttendanceReview) {
+        if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
+            self = .needsReview
+            return
+        }
+        switch review.decision?.kind {
+        case .attended: self = .attended
+        case .noShow: self = .noShow
+        case nil: return nil
+        default: self = .needsReview
+        }
+    }
 }
 
 @Observable
@@ -91,16 +104,7 @@ final class CalendarPractice {
         let bookings = try store.bookingStates()
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
-        visitAttendance = try store.attendanceReviews().mapValues { review in
-            if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
-                return .needsReview
-            }
-            return switch review.decision?.kind {
-            case .attended: .attended
-            case .noShow: .noShow
-            default: .needsReview
-            }
-        }
+        visitAttendance = try store.attendanceReviews().compactMapValues(VisitAttendance.init(review:))
     }
 
     var calendar: Calendar {
@@ -151,6 +155,38 @@ final class CalendarPractice {
         try store.recordAttendance(AttendanceInput(kind), appointmentID: appointment.id,
                                    expectedBookingHeads: booking.headIDs)
         visitAttendance[appointment.id] = kind == .attended ? .attended : .noShow
+    }
+
+    func attendanceCorrections(for appointment: Appointment) -> [AttendanceCorrectionPreview] {
+        let current: AttendanceKind
+        let replacement: AttendanceKind
+        switch visitAttendance[appointment.id] {
+        case .attended: (current, replacement) = (.attended, .noShow)
+        case .noShow: (current, replacement) = (.noShow, .attended)
+        default: return []
+        }
+        let previews = try? store.previewAttendanceCorrections(for: appointment, replacements: [AttendanceInput(replacement), nil])
+        return previews?.filter { $0.impact.previous?.kind == current } ?? []
+    }
+
+    func correctAttendance(_ preview: AttendanceCorrectionPreview, id: UUID) throws {
+        let outcome: VisitAttendance?
+        switch preview.replacement?.kind {
+        case .attended: outcome = .attended
+        case .noShow: outcome = .noShow
+        case nil: outcome = nil
+        default: throw AttendanceError.invalidEntry
+        }
+        let note = outcome.map { "Changed attendance to \($0.rawValue)" } ?? "Cleared attendance"
+        defer {
+            if let review = try? store.attendanceReview(appointmentID: preview.appointmentID) {
+                visitAttendance[preview.appointmentID] = VisitAttendance(review: review)
+            }
+        }
+        try store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
+                                    replacement: preview.replacement, note: note,
+                                    expectedBookingHeads: preview.bookingHeads, expectedImpact: preview.impact, id: id)
+        visitAttendance[preview.appointmentID] = outcome
     }
 
     func save(_ draft: BookingDraft) throws -> Appointment {
@@ -208,7 +244,7 @@ func saveMessage(_ error: Error) -> String {
     case .appointmentNotEligible:
         return "Attendance can be recorded after the visit ends and any scheduling conflict is cleared."
     case .outcomeChanged:
-        return "This visit already has a recorded outcome."
+        return "This visit’s attendance has changed. Open the visit menu again."
     case .outcomeNeedsReview:
         return "This visit’s attendance needs review before you can record another outcome."
     case .billingTermsNeedReview:

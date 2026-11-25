@@ -54,7 +54,8 @@ struct CalendarView: View {
                             appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
                             attendance: practice.visitAttendance, proposals: standingVisits,
                             edit: edit, move: move, book: bookStanding, setConfirmation: setConfirmation,
-                            recordAttendance: recordAttendance)
+                            recordAttendance: recordAttendance, attendanceCorrections: practice.attendanceCorrections,
+                            correctAttendance: correctAttendance)
                 .id(interval.start)
             }
         }
@@ -141,6 +142,14 @@ struct CalendarView: View {
         }
     }
 
+    private func correctAttendance(_ preview: AttendanceCorrectionPreview, id: UUID) {
+        do {
+            try practice.correctAttendance(preview, id: id)
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+
     private func move(_ appointment: Appointment, to time: AppointmentTime) {
         do {
             let preview = try practice.store.previewBookingMove(appointmentID: appointment.id, to: time)
@@ -188,6 +197,8 @@ private struct DayTimeline: View {
     let book: (StandingVisit) -> Void
     let setConfirmation: (Bool, Appointment) -> Void
     let recordAttendance: (AttendanceKind, Appointment) -> Void
+    let attendanceCorrections: (Appointment) -> [AttendanceCorrectionPreview]
+    let correctAttendance: (AttendanceCorrectionPreview, UUID) -> Void
 
     @State private var drag: DragPreview?
     private let hourHeight: CGFloat = 76
@@ -419,7 +430,25 @@ private struct DayTimeline: View {
         if attendance[appointment.id] == nil && appointment.time.end <= .now {
             Button(VisitAttendance.attended.rawValue) { recordAttendance(.attended, appointment) }
             Button(VisitAttendance.noShow.rawValue) { recordAttendance(.noShow, appointment) }
+        } else {
+            ForEach(attendanceCorrections(appointment), id: \.replacement?.kind) { preview in
+                let id = UUID()
+                Button(correctionLabel(preview)) { correctAttendance(preview, id) }
+            }
         }
+    }
+
+    private func correctionLabel(_ preview: AttendanceCorrectionPreview) -> String {
+        let action = switch preview.replacement?.kind {
+        case .attended: "Change to Attended"
+        case .noShow: "Change to No Show"
+        default: "Clear attendance"
+        }
+        let change = preview.impact.balanceChangeInQuarterUnits
+        guard change != 0 else { return "\(action) (no session change)" }
+        let quantity = (Double(abs(change)) / 4).formatted()
+        let sessions = change.magnitude == 4 ? "\(quantity) session" : "\(quantity) sessions"
+        return change > 0 ? "\(action) (returns \(sessions))" : "\(action) (uses \(sessions))"
     }
 
     private func bookingStatus(confirmed: Bool, outcome: VisitAttendance?) -> String {

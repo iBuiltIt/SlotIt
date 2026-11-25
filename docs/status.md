@@ -7,15 +7,33 @@ weekly appointments. The iPhone sync proof of concept remains separate.
 
 ## Next slice
 
-The Mac day calendar, confirmation menu, and per-visit attendance are ready
-for the owner to try. Continue with Mac workflows. All iPhone app work, including
-companion design and signed Mac–iPhone verification, is deferred until the
-owner has tried the Mac app and says it meets the practice's needs.
+The Mac day calendar, confirmation menu, and per-visit attendance and
+corrections are ready for the owner to try. Continue with Mac workflows.
+All iPhone app work, including companion design and signed Mac–iPhone
+verification, is deferred until the owner has tried the Mac app and says it
+meets the practice's needs.
 
 The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
 open work on session pricing and purchase quotes, fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
+
+## Mac attendance corrections
+
+Right-click a visit marked **Attended** or **No Show** to switch its outcome
+or choose **Clear attendance**. Each action shows the sessions it returns
+or uses, including guest fractions. An action with no charge difference
+shows **no session change**. Clearing a finished visit makes **Attended**
+and **No Show** available again.
+
+On November 25, the Mac Debug build and all 54 product and 42 prototype
+tests passed. A fake-practice run through the calendar model returned 1.25
+sessions when switching to No Show, used 1.25 when switching back, and
+returned 1.25 when clearing. Reopening preserved the balance, confirmation,
+and linked history. An interrupted outbox write rolled back, retry applied
+the change once, and a stale menu choice was refused. The native menu check
+exercised both switches and clear on a confirmed card and checked the
+return, use, and no-session-change labels. VoiceOver speech remains open.
 
 ## Mac visit attendance
 

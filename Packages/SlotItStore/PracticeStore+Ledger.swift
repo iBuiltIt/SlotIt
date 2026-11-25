@@ -10,6 +10,14 @@ public struct AttendanceReview: Equatable, Sendable {
     public let hasActiveCancellation: Bool
 }
 
+public struct AttendanceCorrectionPreview: Sendable {
+    public let appointmentID: UUID
+    public let bookingHeads: Set<UUID>
+    public let outcomeHeads: Set<UUID>
+    public let replacement: AttendanceInput?
+    public let impact: AttendanceImpact
+}
+
 extension PracticeStore {
     public func ledgerHistory(for clientID: UUID? = nil) throws -> [LedgerEntry] {
         try db.read { try LedgerRecords.entries(in: $0).filter { clientID == nil || $0.clientID == clientID } }
@@ -223,6 +231,27 @@ extension PracticeStore {
         }
     }
 
+    public func previewAttendanceCorrections(for appointment: Appointment,
+                                             replacements: [AttendanceInput?]) throws -> [AttendanceCorrectionPreview] {
+        try db.read { db in
+            let booking = try ledgerBooking(appointment.id, in: db)
+            guard booking.time == appointment.time, booking.clientID == appointment.client.id
+            else { throw BookingError.appointmentChanged }
+            let snapshot = try ledgerSnapshot(db)
+            guard let current = snapshot.outcomes[appointment.id] else { throw AttendanceError.outcomeChanged }
+            return try replacements.compactMap { replacement in
+                do {
+                    let impact = try correctionImpact(booking: booking, expectedHeads: current.headIDs,
+                                                      replacement: replacement, snapshot: snapshot)
+                    return AttendanceCorrectionPreview(appointmentID: appointment.id, bookingHeads: booking.headIDs,
+                                                       outcomeHeads: current.headIDs, replacement: replacement, impact: impact)
+                } catch AttendanceError.billingTermsNeedReview {
+                    return nil
+                }
+            }
+        }
+    }
+
     public func recordAttendance(_ input: AttendanceInput, appointmentID: UUID,
                                  expectedBookingHeads: Set<UUID>? = nil, expectedDecision: AttendanceDecision? = nil,
                                  id: UUID = UUID()) throws {
@@ -271,7 +300,9 @@ extension PracticeStore {
     }
 
     public func correctAttendance(appointmentID: UUID, expectedHeads: Set<UUID>,
-                                  replacement: AttendanceInput?, note: String, id: UUID = UUID()) throws {
+                                  replacement: AttendanceInput?, note: String,
+                                  expectedBookingHeads: Set<UUID>? = nil, expectedImpact: AttendanceImpact? = nil,
+                                  id: UUID = UUID()) throws {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { throw AttendanceError.invalidEntry }
         try db.write { db in
@@ -284,9 +315,10 @@ extension PracticeStore {
                 else { throw AttendanceError.invalidEntry }
                 return
             }
-            let booking = try ledgerBooking(appointmentID, in: db)
+            let booking = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
             let impact = try correctionImpact(booking: booking, expectedHeads: expectedHeads,
                                               replacement: replacement, snapshot: snapshot)
+            if let expectedImpact, impact != expectedImpact { throw AttendanceError.outcomeChanged }
             let op = OutcomeOperation(appointmentID: appointmentID, decision: impact.proposed,
                                       predecessors: expectedHeads, note: note)
             try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(op)), in: db)
