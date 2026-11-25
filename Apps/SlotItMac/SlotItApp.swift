@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SlotItDomain
 import SlotItStore
@@ -67,7 +68,7 @@ struct CalendarWindow: View {
 private enum WorkspaceRoute: Equatable {
     case calendar
     case clients(UUID?)
-    case sessionLog(UUID)
+    case clientLog(UUID, ClientLogKind)
 }
 
 struct WorkspaceView: View {
@@ -78,6 +79,8 @@ struct WorkspaceView: View {
     @State private var forward: [WorkspaceRoute] = []
     @State private var lastClientID: UUID?
     @State private var profileDrafts: [UUID: ClientProfileDraft] = [:]
+    @State private var clientList = ClientListKind.active
+    @State private var clientSearch = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,13 +90,13 @@ struct WorkspaceView: View {
             case .calendar:
                 CalendarView(practice: practice, day: $day)
             case .clients(let clientID):
-                ClientsView(practice: practice, clientID: clientID,
+                ClientsView(practice: practice, clientID: clientID, list: $clientList, search: $clientSearch,
                             selectClient: { open(.clients($0)) },
                             profileDraft: draft(for:),
-                            openSessionLog: { open(.sessionLog($0)) })
-            case .sessionLog(let clientID):
-                SessionLogView(practice: practice, clientID: clientID)
-                    .id(clientID)
+                            openLog: { open(.clientLog($0, $1)) })
+            case .clientLog(let clientID, let kind):
+                ClientLogView(practice: practice, clientID: clientID, kind: kind)
+                    .id(ClientLogIdentity(clientID: clientID, kind: kind))
             }
         }
         .environment(\.calendar, practice.calendar)
@@ -116,7 +119,7 @@ struct WorkspaceView: View {
             Button("Calendar", systemImage: "calendar") { open(.calendar) }
                 .disabled(route == .calendar)
             Button("Clients", systemImage: "person.2") {
-                open(.clients(lastClientID ?? practice.clients.first?.id))
+                open(.clients(lastClientID ?? practice.activeClients.first?.id))
             }
             .disabled(isClients)
             Spacer()
@@ -156,8 +159,12 @@ struct WorkspaceView: View {
 
     private func show(_ destination: WorkspaceRoute) {
         switch destination {
-        case .clients(let id): lastClientID = id
-        case .sessionLog(let id): lastClientID = id
+        case .clients(let id):
+            lastClientID = id
+            if let client = practice.clients.first(where: { $0.id == id }) {
+                clientList = practice.isArchived(client) ? .archived : .active
+            }
+        case .clientLog(let id, _): lastClientID = id
         case .calendar: break
         }
         route = destination
@@ -189,6 +196,7 @@ final class CalendarPractice {
     let store: PracticeStore
     let hours: PracticeHours
     private(set) var clients: [Client]
+    private(set) var clientReferences: [UUID: [ClientReference]]
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
     private(set) var confirmedBookingIDs: Set<UUID>
@@ -199,7 +207,9 @@ final class CalendarPractice {
     init(store: PracticeStore) throws {
         self.store = store
         hours = try store.practiceHours()
-        clients = try store.clients()
+        let profiles = try store.clientProfiles()
+        clients = profiles.map(\.client)
+        clientReferences = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, $0.details.references) })
         appointments = try store.appointments()
         standingSlots = try store.standingSlots()
         let bookings = try store.bookingStates()
@@ -215,28 +225,80 @@ final class CalendarPractice {
         return calendar
     }
 
-    func addClient(_ name: String) throws {
-        let client = try store.addClient(name: name)
-        clients.append(client)
-        clients.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        refreshBalance(for: client.id)
+    var activeClients: [Client] { clients.filter { !isArchived($0) } }
+
+    func isArchived(_ client: Client) -> Bool {
+        let today = AppointmentTime.dayKey(.now, in: calendar)
+        return client.isArchived(on: today)
+    }
+
+    func addClient(_ draft: ClientProfileDraft) throws -> Client {
+        let profile = try store.addClientProfile(name: draft.name, details: draft.savedDetails(),
+                                                 fileLocations: draft.fileLocations)
+        updateClient(profile)
+        refreshBalance(for: profile.client.id)
+        return profile.client
     }
 
     func saveClientProfile(_ draft: ClientProfileDraft) throws -> ClientProfile {
-        let profile = try store.updateClientProfile(clientID: draft.clientID, expectedRevisionID: draft.revisionID,
-                                                    name: draft.name, details: draft.details)
+        guard let clientID = draft.clientID, let revisionID = draft.revisionID else { throw ScheduleError.clientUnavailable }
+        let profile = try store.updateClientProfile(clientID: clientID, expectedRevisionID: revisionID,
+                                                    name: draft.name, details: draft.savedDetails(),
+                                                    fileLocations: draft.fileLocations)
+        updateClient(profile)
+        return profile
+    }
+
+    func setClientArchived(_ archived: Bool, profile: ClientProfile) throws -> ClientProfile {
+        let updated = try store.setClientArchived(archived, clientID: profile.client.id, expectedRevisionID: profile.revisionID)
+        updateClient(updated)
+        return updated
+    }
+
+    private func updateClient(_ profile: ClientProfile) {
         let client = profile.client
+        clientReferences[client.id] = profile.details.references
         if let index = clients.firstIndex(where: { $0.id == client.id }) {
             clients[index] = client
-            clients.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        } else {
+            clients.append(client)
         }
+        clients.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         appointments = appointments.map {
             $0.client.id == client.id ? Appointment(id: $0.id, client: client, time: $0.time) : $0
         }
         standingSlots = standingSlots.map {
             $0.client.id == client.id ? StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime) : $0
         }
-        return profile
+    }
+
+    func openReference(_ reference: ClientReference, clientID: UUID) -> String? {
+        switch reference.target {
+        case .web(let url):
+            return NSWorkspace.shared.open(url) ? nil : "Check the URL and try again."
+        case .desktopFile:
+            do {
+                guard let location = try store.clientFileLocator(clientID: clientID, referenceID: reference.id) else {
+                    return "This file hasn’t been linked on this Mac."
+                }
+                let url: URL
+                if let bookmark = location.bookmark {
+                    var stale = false
+                    url = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                                  relativeTo: nil, bookmarkDataIsStale: &stale)
+                } else {
+                    url = location.url
+                }
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                guard FileManager.default.isReadableFile(atPath: url.path), NSWorkspace.shared.open(url) else {
+                    return "SlotIt couldn’t find or open this file. Add it again from Edit Profile."
+                }
+                return nil
+            } catch {
+                return "SlotIt couldn’t open this file. Add it again from Edit Profile."
+            }
+        }
     }
 
     func refreshBalance(for clientID: UUID) {
@@ -250,7 +312,7 @@ final class CalendarPractice {
 
     func standingVisits(on day: Date) -> [StandingVisit] {
         return standingSlots.compactMap { $0.visit(on: day) }
-            .filter { !materializedBookingIDs.contains($0.id) }
+            .filter { $0.slot.client.isActive(on: $0.civilDate) && !materializedBookingIDs.contains($0.id) }
             .sorted {
                 let lhs = $0.slot.firstTime.minuteOfDay
                 let rhs = $1.slot.firstTime.minuteOfDay
@@ -360,6 +422,17 @@ final class CalendarPractice {
 }
 
 extension View {
+    func referenceOpenAlert(_ message: Binding<String?>) -> some View {
+        alert("Couldn’t open reference", isPresented: Binding(
+            get: { message.wrappedValue != nil },
+            set: { if !$0 { message.wrappedValue = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(message.wrappedValue ?? "")
+        }
+    }
+
     func saveError(_ message: Binding<String?>) -> some View {
         alert("Couldn’t save", isPresented: Binding(
             get: { message.wrappedValue != nil },

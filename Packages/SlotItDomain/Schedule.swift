@@ -4,18 +4,31 @@ import Foundation
 public struct Client: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let name: String
+    public let nickname: String?
     public let activeFrom: String?
     public let inactiveFrom: String?
+    public let archivePeriods: [ClientArchivePeriod]
 
-    public init(id: UUID, name: String, activeFrom: String? = nil, inactiveFrom: String? = nil) {
+    public init(id: UUID, name: String, activeFrom: String? = nil, inactiveFrom: String? = nil,
+                archivePeriods: [ClientArchivePeriod] = [], nickname: String? = nil) {
         self.id = id
         self.name = name
+        self.nickname = nickname
         self.activeFrom = activeFrom
         self.inactiveFrom = inactiveFrom
+        self.archivePeriods = archivePeriods
     }
 
     public func isActive(on civilDate: String) -> Bool {
-        (activeFrom.map { $0 <= civilDate } ?? true) && (inactiveFrom.map { civilDate < $0 } ?? true)
+        (activeFrom.map { $0 <= civilDate } ?? true) && !isArchived(on: civilDate)
+    }
+
+    public func isArchived(on civilDate: String) -> Bool {
+        (inactiveFrom.map { $0 <= civilDate } ?? false) || archivePeriods.contains { $0.contains(civilDate) }
+    }
+
+    public func matchesName(_ query: String) -> Bool {
+        name.localizedStandardContains(query) || (nickname?.localizedStandardContains(query) ?? false)
     }
 }
 
@@ -99,7 +112,7 @@ public struct AppointmentTime: Equatable, Sendable {
         return start..<end
     }
 
-    fileprivate static func dayKey(_ date: Date, in calendar: Calendar) -> String {
+    public static func dayKey(_ date: Date, in calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }

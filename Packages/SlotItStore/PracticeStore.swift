@@ -2,6 +2,16 @@ import Foundation
 import GRDB
 import SlotItDomain
 
+public struct ClientFileLocation: Equatable, Sendable {
+    public let url: URL
+    public let bookmark: Data?
+
+    public init(url: URL, bookmark: Data? = nil) {
+        self.url = url
+        self.bookmark = bookmark
+    }
+}
+
 public final class PracticeStore {
     let db: DatabaseQueue
     let now: () -> Date
@@ -63,12 +73,17 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeDataRecords.migration, migrate: PracticeDataRecords.migrate)
         migrator.registerMigration(BookingRecords.migration, migrate: BookingRecords.migrate)
         migrator.registerMigration(LedgerRecords.migration, migrate: LedgerRecords.migrate)
+        let bookmarkMigration = "client-file-bookmarks"
+        migrator.registerMigration(bookmarkMigration) { db in
+            try db.execute(sql: "ALTER TABLE client_file_location ADD COLUMN bookmark BLOB")
+        }
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
             if !applied.contains(PracticeDataRecords.migration) { return "client-profiles-and-hours" }
             if !applied.contains(BookingRecords.migration) { return BookingRecords.migration }
-            return applied.contains(LedgerRecords.migration) ? nil : LedgerRecords.migration
+            if !applied.contains(LedgerRecords.migration) { return LedgerRecords.migration }
+            return applied.contains(bookmarkMigration) ? nil : bookmarkMigration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
@@ -89,12 +104,15 @@ public final class PracticeStore {
     }
 
     @discardableResult
-    public func addClientProfile(name: String, details: ClientDetails = ClientDetails()) throws -> ClientProfile {
+    public func addClientProfile(name: String, details: ClientDetails = ClientDetails(),
+                                 fileLocations: [UUID: ClientFileLocation] = [:]) throws -> ClientProfile {
         let profile = try makeProfile(clientID: UUID(), name: name, details: details)
+        try validateFileLocations(fileLocations, for: details)
         try db.write { db in
             try db.execute(sql: "INSERT INTO client_revision (id, client_id, name) VALUES (?, ?, ?)",
                            arguments: [profile.revisionID, profile.client.id, profile.client.name])
             try PracticeDataRecords.append(profile, in: db)
+            try saveFileLocations(fileLocations, clientID: profile.client.id, in: db)
         }
         return profile
     }
@@ -103,15 +121,34 @@ public final class PracticeStore {
         try db.read { try PracticeDataRecords.profile(for: id, in: $0) }
     }
 
+    public func clientProfiles() throws -> [ClientProfile] {
+        try db.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.profile)
+                .sorted { $0.client.name.localizedStandardCompare($1.client.name) == .orderedAscending }
+        }
+    }
+
     @discardableResult
     public func updateClientProfile(clientID: UUID, expectedRevisionID: UUID, name: String,
-                                    details: ClientDetails) throws -> ClientProfile {
+                                    details: ClientDetails, fileLocations: [UUID: ClientFileLocation] = [:]) throws -> ClientProfile {
         let profile = try makeProfile(clientID: clientID, name: name, details: details)
+        try validateFileLocations(fileLocations, for: details)
         return try db.write { db in
             let current = try PracticeDataRecords.profile(for: clientID, in: db)
-            if current.client == profile.client, current.details == profile.details { return current }
+            if current.client == profile.client, current.details == profile.details {
+                if current.revisionID == expectedRevisionID {
+                    try saveFileLocations(fileLocations, clientID: clientID, in: db)
+                } else {
+                    for (id, location) in fileLocations {
+                        guard try fileLocation(clientID: clientID, referenceID: id, in: db) == location
+                        else { throw ScheduleError.clientProfileChanged }
+                    }
+                }
+                return current
+            }
             guard current.revisionID == expectedRevisionID else { throw ScheduleError.clientProfileChanged }
             try PracticeDataRecords.append(profile, replacing: current.revisionID, in: db)
+            try saveFileLocations(fileLocations, clientID: clientID, in: db)
             let retainedFiles = Set(details.references.filter { $0.target == .desktopFile }.map(\.id))
             for reference in current.details.references where reference.target == .desktopFile && !retainedFiles.contains(reference.id) {
                 try db.execute(sql: "DELETE FROM client_file_location WHERE client_id = ? AND reference_id = ?",
@@ -121,11 +158,49 @@ public final class PracticeStore {
         }
     }
 
+    public func setClientArchived(_ archived: Bool, clientID: UUID, expectedRevisionID: UUID) throws -> ClientProfile {
+        let current = try clientProfile(id: clientID)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let today = AppointmentTime.dayKey(now(), in: calendar)
+        guard current.client.isArchived(on: today) != archived else { return current }
+        var details = current.details
+        if archived {
+            details.archive(from: today)
+        } else {
+            details.restore(from: today)
+        }
+        return try updateClientProfile(clientID: clientID, expectedRevisionID: expectedRevisionID,
+                                       name: current.client.name, details: details)
+    }
+
     public func clientFileLocation(clientID: UUID, referenceID: UUID) throws -> URL? {
-        try db.read { db in
-            let url = try String.fetchOne(db, sql: "SELECT url FROM client_file_location WHERE client_id = ? AND reference_id = ?",
-                                          arguments: [clientID, referenceID])
-            return url.flatMap { URL(string: $0) }
+        try clientFileLocator(clientID: clientID, referenceID: referenceID)?.url
+    }
+
+    public func clientFileLocator(clientID: UUID, referenceID: UUID) throws -> ClientFileLocation? {
+        try db.read { try fileLocation(clientID: clientID, referenceID: referenceID, in: $0) }
+    }
+
+    private func fileLocation(clientID: UUID, referenceID: UUID, in db: Database) throws -> ClientFileLocation? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT url, bookmark FROM client_file_location WHERE client_id = ? AND reference_id = ?",
+                                         arguments: [clientID, referenceID]),
+              let url = URL(string: row["url"]) else { return nil }
+        return ClientFileLocation(url: url, bookmark: row["bookmark"])
+    }
+
+    private func validateFileLocations(_ locations: [UUID: ClientFileLocation], for details: ClientDetails) throws {
+        let fileIDs = Set(details.references.filter { $0.target == .desktopFile }.map(\.id))
+        guard locations.allSatisfy({ fileIDs.contains($0.key) && $0.value.url.isFileURL && $0.value.url.path.hasPrefix("/") })
+        else { throw ScheduleError.invalidReference }
+    }
+
+    private func saveFileLocations(_ locations: [UUID: ClientFileLocation], clientID: UUID, in db: Database) throws {
+        for (id, location) in locations {
+            try db.execute(sql: """
+                INSERT INTO client_file_location (client_id, reference_id, url, bookmark) VALUES (?, ?, ?, ?)
+                ON CONFLICT (client_id, reference_id) DO UPDATE SET url = excluded.url, bookmark = excluded.bookmark
+                """, arguments: [clientID, id, location.url.absoluteString, location.bookmark])
         }
     }
 
@@ -136,10 +211,7 @@ public final class PracticeStore {
             guard profile.details.references.contains(where: { $0.id == referenceID && $0.target == .desktopFile })
             else { throw ScheduleError.invalidReference }
             if let url {
-                try db.execute(sql: """
-                    INSERT INTO client_file_location (client_id, reference_id, url) VALUES (?, ?, ?)
-                    ON CONFLICT (client_id, reference_id) DO UPDATE SET url = excluded.url
-                    """, arguments: [clientID, referenceID, url.absoluteString])
+                try saveFileLocations([referenceID: ClientFileLocation(url: url)], clientID: clientID, in: db)
             } else {
                 try db.execute(sql: "DELETE FROM client_file_location WHERE client_id = ? AND reference_id = ?",
                                arguments: [clientID, referenceID])
@@ -151,7 +223,8 @@ public final class PracticeStore {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw ScheduleError.missingClientName }
         try details.validate(in: timeZone)
-        let client = Client(id: clientID, name: name, activeFrom: details.activeFrom, inactiveFrom: details.inactiveFrom)
+        let client = Client(id: clientID, name: name, activeFrom: details.activeFrom, inactiveFrom: details.inactiveFrom,
+                            archivePeriods: details.archivePeriods ?? [], nickname: details.nickname)
         return ClientProfile(client: client, details: details, revisionID: UUID())
     }
 
@@ -445,7 +518,7 @@ public final class PracticeStore {
 
     func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {
         try Row.fetchAll(db, sql: """
-            SELECT slot.*, client.name, client.active_from, client.inactive_from FROM standing_slot slot
+            SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
             WHERE (? IS NULL OR slot.client_id = ?)
             ORDER BY slot.first_date, slot.minute_of_day, slot.id
@@ -455,14 +528,14 @@ public final class PracticeStore {
     private func standingSlot(_ row: Row) throws -> StandingSlot {
         let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: row["minute_of_day"],
                                        zone: timeZone, duration: row["duration"])
-        return StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time)
+        return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time)
     }
 
     static func client(withID id: UUID, in db: Database) throws -> Client {
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM current_client WHERE client_id = ?",
                                          arguments: [id])
         else { throw ScheduleError.clientUnavailable }
-        return PracticeDataRecords.client(row)
+        return try PracticeDataRecords.client(row)
     }
 
     private static func currentBookings(_ db: Database, for clientID: UUID? = nil) throws -> [Appointment] {

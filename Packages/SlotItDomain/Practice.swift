@@ -17,20 +17,56 @@ public struct ClientReference: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
+public struct ClientAddress: Equatable, Sendable, Codable {
+    public var line1: String
+    public var line2: String
+    public var city: String
+    public var postalCode: String
+
+    public init(line1: String = "", line2: String = "", city: String = "", postalCode: String = "") {
+        self.line1 = line1
+        self.line2 = line2
+        self.city = city
+        self.postalCode = postalCode
+    }
+}
+
+public struct ClientArchivePeriod: Equatable, Sendable, Codable {
+    public let archivedFrom: String
+    public let restoredFrom: String?
+
+    public init(archivedFrom: String, restoredFrom: String? = nil) {
+        self.archivedFrom = archivedFrom
+        self.restoredFrom = restoredFrom
+    }
+
+    func contains(_ civilDate: String) -> Bool {
+        archivedFrom <= civilDate && (restoredFrom.map { civilDate < $0 } ?? true)
+    }
+}
+
 public struct ClientDetails: Equatable, Sendable, Codable {
+    public var firstName: String?
+    public var lastName: String?
     public var nickname: String?
     public var address: String?
+    public var postalAddress: ClientAddress?
     public var email: String?
     public var phone: String?
     public var notes: String?
     public var activeFrom: String?
     public var inactiveFrom: String?
+    public var archivePeriods: [ClientArchivePeriod]?
     public var references: [ClientReference]
 
     public init(nickname: String? = nil, address: String? = nil, email: String? = nil, phone: String? = nil, notes: String? = nil,
-                activeFrom: String? = nil, inactiveFrom: String? = nil, references: [ClientReference] = []) {
+                activeFrom: String? = nil, inactiveFrom: String? = nil, references: [ClientReference] = [],
+                firstName: String? = nil, lastName: String? = nil, postalAddress: ClientAddress? = nil) {
+        self.firstName = firstName
+        self.lastName = lastName
         self.nickname = nickname
         self.address = address
+        self.postalAddress = postalAddress
         self.email = email
         self.phone = phone
         self.notes = notes
@@ -39,12 +75,48 @@ public struct ClientDetails: Equatable, Sendable, Codable {
         self.references = references
     }
 
+    public var greetingName: String? { nickname ?? firstName }
+
+    public mutating func archive(from date: String) {
+        archivePeriods = (archivePeriods ?? []) + [ClientArchivePeriod(archivedFrom: date)]
+    }
+
+    public mutating func restore(from date: String) {
+        let periods = archivePeriods ?? []
+        var start = periods.last.flatMap { $0.restoredFrom == nil ? $0.archivedFrom : nil }
+        if let inactiveFrom, inactiveFrom <= date {
+            start = min(start ?? inactiveFrom, inactiveFrom)
+            self.inactiveFrom = nil
+        }
+        guard let start else { return }
+
+        // Fold any overlapping legacy inactivity into the closed archive period.
+        var closed = Array(periods.prefix { ($0.restoredFrom ?? date) <= start && $0.restoredFrom != nil })
+        let firstAffectedDate = min(start, periods.dropFirst(closed.count).first?.archivedFrom ?? start)
+        if firstAffectedDate < date {
+            closed.append(ClientArchivePeriod(archivedFrom: firstAffectedDate, restoredFrom: date))
+        }
+        archivePeriods = closed.isEmpty ? nil : closed
+    }
+
     public func validate(in zone: TimeZone) throws {
         for date in [activeFrom, inactiveFrom].compactMap({ $0 }) {
             _ = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: zone, duration: 1)
         }
         if let activeFrom, let inactiveFrom, activeFrom >= inactiveFrom {
             throw ScheduleError.invalidTime
+        }
+        var previousRestore: String?
+        for (index, period) in (archivePeriods ?? []).enumerated() {
+            _ = try AppointmentTime(civilDate: period.archivedFrom, minuteOfDay: 720, zone: zone, duration: 1)
+            if index > 0 {
+                guard let previousRestore, previousRestore <= period.archivedFrom else { throw ScheduleError.invalidTime }
+            }
+            if let restored = period.restoredFrom {
+                _ = try AppointmentTime(civilDate: restored, minuteOfDay: 720, zone: zone, duration: 1)
+                guard period.archivedFrom < restored else { throw ScheduleError.invalidTime }
+            }
+            previousRestore = period.restoredFrom
         }
         guard Set(references.map(\.id)).count == references.count else { throw ScheduleError.invalidReference }
         for reference in references {

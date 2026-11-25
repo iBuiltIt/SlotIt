@@ -7,9 +7,9 @@ weekly appointments. The iPhone sync proof of concept remains separate.
 
 ## Next slice
 
-The Mac day calendar, per-visit attendance and corrections, full Clients
-view, and Session Log are ready for the owner to try. Continue with Mac
-workflows.
+The Mac day calendar, per-visit attendance and corrections, and the Clients
+view with archive, search, and both logs are ready for the owner to try.
+Continue with Mac workflows.
 All iPhone app work, including companion design and signed Mac–iPhone
 verification, is deferred until the owner has tried the Mac app and says it
 meets the practice's needs.
@@ -18,6 +18,49 @@ The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
 open work on session pricing and purchase quotes, fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
+
+## Mac appointment files and URLs
+
+Booked and confirmed cards offer **Files** and **URLs** when the client has
+those references. A single item opens directly. With several items, the
+button opens a menu using the names from the client profile. The profile
+editor shows **Name** with the filename or URL.
+
+On November 25, the Mac Debug build and all 57 product and 42 prototype
+tests passed. In the isolated Mac build, a single file and a single URL
+opened in their default apps. After adding a second of each, the appointment
+menus listed the saved names and opened the selected items. The menus
+remained available on confirmation and after relaunch. The booked card
+still opened its time editor. VoiceOver speech remains unverified.
+
+## Mac client profiles, archive, and purchases
+
+The Mac **Clients** view can add clients with **+**, filter the selected
+**Active** or **Archived** list by name or nickname, and clear the search.
+Profiles have separate first and last names, an editable nickname that
+defaults to the first name, four address fields, and growing multiline
+notes. The profile scrolls and can hold multiple file links and URLs.
+
+**Archive…** asks for confirmation. It stops new standing proposals from
+the practice-local date and keeps dated bookings and ledger history.
+**Restore** moves the client back to **Active** and resumes proposals from
+that date. Both lists offer **Session Log** and **Purchase Log**. The latter
+shows the date, sessions bought, and amount paid for each purchase.
+
+On November 25, the Mac Debug build and all 57 product and 42 prototype
+tests passed. The store tests verified structured fields across reopen,
+atomic file-link and outbox writes, archive and restore, retained bookings,
+attendance and purchases, and rejection of a stale restore. In the isolated
+Mac app, `Ter` found Terry Example and Terrance Example. The walkthrough
+checked both lists, clear search, archive cancellation and confirmation,
+restore, and both logs for a recorded eight-session purchase. Enter kept
+five lines in Notes, and the saved profile and links reopened after relaunch.
+The test file and URL launched their default apps. VoiceOver speech remains
+open.
+
+The updated Debug build kept the sidebar at the same left edge and width
+when switching from Active to an empty Archived list. The native check
+also verified that **+** was enabled in Active and disabled in Archived.
 
 ## Mac Clients and Session Log
 

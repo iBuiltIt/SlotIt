@@ -27,7 +27,7 @@ Phase A's verdict was **Fit to harden later**. Automatic sync was active on both
 | Reconcile attendance | Open Unrecorded for a selected day. Review a preselected list of eligible past bookings and explicitly apply attendance. Change individual outcomes, enter actual time if needed, and correct prior entries from history. Enter purchases, refunds, and adjustments in the client ledger. | Mark an individual booking's outcome and see the charge before saving. Show the updated balance and local/cloud state. Send ledger disputes and corrections to the Mac. |
 | Resolve and recover | Review schedule and ledger conflicts separately, with both intents and their effects. Export a snapshot, inspect its summary, and run Replace when needed. | See and inspect conflicts, held times, and sync details. Resolve dated schedule conflicts through the same validations as the Mac, provisionally. Recover the restored view through sync. Limit phone export to owner-authorized recovery of unsent work at sign-out. |
 
-The client profile provides a basic date-range attendance and ledger history on the Mac. It answers date lookup, counts, actual duration, purchases, and available units. The dedicated report, mail composition, and template workflows follow the initial vertical slices. A later Mac reference action opens one reference directly and offers a picker for multiple references. Sync URL and labelled desktop-only reference metadata. Keep device-specific file access grants local. After moving to another Mac, relink missing files against the stable reference ID. The iPhone may open web URLs with the system browser.
+The client profile provides a basic date-range attendance and ledger history on the Mac. It answers date lookup, counts, actual duration, purchases, and available units. The dedicated report, mail composition, and template workflows follow the initial vertical slices. Mac booked and confirmed cards show **Files** and **URLs** when the client has those references. Each button opens a single reference directly or lists multiple references by their profile names. The profile editor shows **Name** beside the filename or URL. Sync URL and labelled desktop-only reference metadata. Keep device-specific file access grants local. After moving to another Mac, relink missing files against the stable reference ID. The iPhone may open web URLs with the system browser.
 
 ## 2. Scheduling and commitment
 
@@ -104,10 +104,24 @@ operation and its outbox entry atomically.
 The client profile backend stores contact details, notes, labelled web and
 desktop file references, and optional active and inactive dates. Visits can
 start on or after the active date and before the inactive date. Standing
-proposals and vacancy suggestions use those dates.
+proposals and vacancy suggestions use those dates and archive periods.
 Existing bookings keep their identities and times, and affected bookings
 appear in the activity review list. The desktop file locator is local to the
-installation and keyed by the stable reference ID.
+installation and keyed by the stable reference ID. The Mac saves read-only
+security-scoped bookmarks for files selected through the picker in the same
+transaction as the profile revision and pending operation.
+
+The Mac Clients view uses the same form for adding and editing profiles.
+First and last names are stored separately from the display name. A greeting
+uses the nickname when supplied and the first name otherwise. For older
+profiles the editor proposes a name split for review and puts the legacy
+address text in Line 1. The Active and Archived lists share a fixed-width
+sidebar and each filter by name or nickname as the owner types. The add
+button is available in Active. Archive takes effect on the practice-local date.
+Restore reopens scheduling from the restoration date. Dates spent archived
+stay excluded from standing proposals. Archived clients remain accessible
+with their profile, Session Log, and Purchase Log. The Purchase Log shows
+purchase entries newest first, using the same ledger as the Session Log.
 
 Practice hours default to 08:00–22:00 every day. A saved weekday can have
 split hours or be closed. The entire visit must fit the applicable hours,

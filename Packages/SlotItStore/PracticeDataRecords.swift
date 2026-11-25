@@ -56,12 +56,21 @@ enum PracticeDataRecords {
     static func profile(for clientID: UUID, in db: Database) throws -> ClientProfile {
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM current_client WHERE client_id = ?", arguments: [clientID])
         else { throw ScheduleError.clientUnavailable }
-        return ClientProfile(client: client(row), details: try JSONDecoder().decode(ClientDetails.self, from: row["details"]),
-                             revisionID: row["revision_id"])
+        return try profile(row)
     }
 
-    static func client(_ row: Row) -> Client {
-        Client(id: row["client_id"], name: row["name"], activeFrom: row["active_from"], inactiveFrom: row["inactive_from"])
+    static func profile(_ row: Row) throws -> ClientProfile {
+        let details = try JSONDecoder().decode(ClientDetails.self, from: row["details"])
+        return ClientProfile(client: client(row, details: details), details: details, revisionID: row["revision_id"])
+    }
+
+    static func client(_ row: Row) throws -> Client {
+        try client(row, details: JSONDecoder().decode(ClientDetails.self, from: row["details"]))
+    }
+
+    private static func client(_ row: Row, details: ClientDetails) -> Client {
+        Client(id: row["client_id"], name: row["name"], activeFrom: row["active_from"],
+               inactiveFrom: row["inactive_from"], archivePeriods: details.archivePeriods ?? [], nickname: details.nickname)
     }
 
     static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, in db: Database) throws {

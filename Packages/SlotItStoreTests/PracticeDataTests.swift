@@ -4,6 +4,78 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test func structuredProfilesSaveFileBookmarksWithTheProfileAndOutbox() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let file = ClientReference(label: "Training notes", target: .desktopFile)
+    let intake = ClientReference(label: "Intake", target: .web(try #require(URL(string: "https://example.com/intake"))))
+    let location = ClientFileLocation(url: URL(fileURLWithPath: "/Example/Private/Training notes.txt"), bookmark: Data([1, 2, 3]))
+    let address = ClientAddress(line1: "123 Example Street", line2: "Unit 2", city: "Vancouver", postalCode: "V6B 0A1")
+    let details = ClientDetails(notes: "First line\nSecond line", references: [file, intake],
+                                firstName: "Terrance", lastName: "Example", postalAddress: address)
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_file_bookmark BEFORE INSERT ON client_file_location
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END;
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.addClientProfile(name: "Terrance Example", details: details, fileLocations: [file.id: location])
+    }
+    #expect(try store.clients().isEmpty)
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM practice_data_outbox") } == 0)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_file_bookmark") }
+
+    let saved = try store.addClientProfile(name: "Terrance Example", details: details, fileLocations: [file.id: location])
+    let reopened = try practice.open()
+    #expect(try reopened.clientProfile(id: saved.client.id).details == details)
+    #expect(details.greetingName == "Terrance")
+    #expect(saved.client.matchesName("ter"))
+    #expect(!saved.client.matchesName("Tess"))
+    #expect(try reopened.clientFileLocator(clientID: saved.client.id, referenceID: file.id) == location)
+    let payload = try db.read { try Data.fetchOne($0, sql: "SELECT details FROM client_profile_op") }
+    #expect(!String(decoding: try #require(payload), as: UTF8.self).contains("Private"))
+}
+
+@Test func archiveAndRestoreKeepBookingsPurchasesAndEarlierArchiveDates() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let profile = try store.addClientProfile(name: "Terry Example", details: ClientDetails(nickname: "T"))
+    let id = profile.client.id
+    let bookedDay = try practice.time(practice.dates[0], at: 720)
+    let archivedDay = try practice.time(practice.dates[1], at: 720)
+    let restoredDay = try practice.time(practice.dates[2], at: 720)
+    let slot = try store.addStandingSlot(clientID: id, startingAt: bookedDay)
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: bookedDay.start)
+    let past = try store.book(clientID: id, at: practice.time("2026-11-24", at: 480))
+    let purchase = SessionPurchase(date: "2026-11-24", sessions: 8, amount: 56_000)
+    try store.recordPurchase(purchase, clientID: id)
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: past.id)
+    let log = try store.sessionLog(for: id)
+    #expect(Set(log.map(\.id)).contains(.visit(past.id)))
+    #expect(log.contains { $0.activity == .purchase(purchase) })
+    #expect(try store.projectedStandingVisits(on: archivedDay.start).count == 1)
+
+    let archived = try store.setClientArchived(true, clientID: id, expectedRevisionID: profile.revisionID)
+    #expect(archived.client.isArchived(on: archivedDay.civilDate))
+    #expect(archived.client.matchesName("Ter"))
+    #expect(try store.setClientArchived(true, clientID: id, expectedRevisionID: profile.revisionID) == archived)
+    #expect(try store.projectedStandingVisits(on: archivedDay.start).isEmpty)
+    #expect(try store.appointments(for: id).map(\.id) == [past.id, booked.id])
+    #expect(try store.appointments(for: id).map(\.client.name) == ["Terry Example", "Terry Example"])
+    #expect(try store.sessionLog(for: id) == log)
+    #expect(throws: ScheduleError.clientProfileChanged) {
+        try store.setClientArchived(false, clientID: id, expectedRevisionID: profile.revisionID)
+    }
+
+    let later = try PracticeStore(url: practice.database, now: { restoredDay.start })
+    let restored = try later.setClientArchived(false, clientID: id, expectedRevisionID: archived.revisionID)
+    #expect(!restored.client.isArchived(on: restoredDay.civilDate))
+    #expect(try later.projectedStandingVisits(on: archivedDay.start).isEmpty)
+    #expect(try later.projectedStandingVisits(on: restoredDay.start).map(\.slot.id) == [slot.id])
+    #expect(try later.appointments(for: id).map(\.time) == [past.time, booked.time])
+    #expect(try later.sessionLog(for: id) == log)
+}
+
 @Test func profilesPersistContactsReferencesAndDeviceLocalLocations() throws {
     let practice = VacancyPractice()
     let web = ClientReference(label: "Intake form", target: .web(try #require(URL(string: "https://example.com/intake"))))

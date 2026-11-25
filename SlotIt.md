@@ -140,10 +140,11 @@ Settle a clear commitment policy before building the standing-schedule workflow.
 
 A client profile holds:
 
-- Name (including a display name), address/location as needed, email, phone, and optional notes or other contact information.
-- Start date and optional inactive/end date; deactivation does not delete history.
+- First and last names, with an editable nickname that defaults to the first name for greetings. Address line 1, address line 2, city, postal code or ZIP, email, phone, and multiline notes.
+- Start date and archive history. The Mac Clients view has searchable Active and Archived lists. Archiving stops new standing proposals and keeps dated bookings, attendance, and payment history. Restoring makes the client active again.
 - One or more recurring appointment rules, with the ability to add/remove a row (`[+]`).
 - Session/payment account information: purchases, dates, amounts, remaining balance, and transactions.
+- A Purchase Log with the date, number of sessions bought, and amount paid for each purchase. The Session Log shows recorded visits and session transactions.
 - Dated appointment and attendance history.
 - Files and external URL references (zero to many), with optional descriptive labels.
 - Possibly client-level reminder/notification preferences in a later version.
@@ -180,7 +181,7 @@ Explore controls for exact times, time ranges, and broad periods (morning/aftern
 - Appointments display client names, start times, durations, and useful status indicators.
 - Clear visual distinction between provisional, confirmed, completed, cancelled, and conflict/unplaced states (exact statuses to be designed).
 - Allow editing the appointment: drag to another available slot, change duration, cancel, or otherwise adjust. Provide keyboard-accessible alternatives to drag-and-drop.
-- Where one file/URL is associated with the client, an action opens it directly; with multiple references, present a picker.
+- Booked appointment cards show **Files** and **URLs** when the client has those references. Each button opens a single item directly or offers a named picker for multiple items of its type.
 - Standard OS file associations should open external file paths; URLs should open in the default browser.
 - Show warnings or simple indicators for clients with low/zero prepaid-session balances.
 
@@ -293,7 +294,7 @@ A client profile may contain multiple:
 - External file paths, such as a `.docx` training plan.
 - Web URLs, such as a Google Docs document.
 
-Provide `Files [+]` and `URLs [+]` controls in the profile, with optional descriptive labels. Store **references, not file contents** by default, so SlotIt remains a scheduler rather than a document-management service.
+Provide `Files [+]` and `URLs [+]` controls in the profile. Show the editable **Name** alongside the file or URL. Use the filename or URL as the default name. Store **references, not file contents** by default, so SlotIt remains a scheduler rather than a document-management service.
 
 In the calendar, show a discreet file/link action when references are present:
 

@@ -19,6 +19,7 @@ struct CalendarView: View {
     @State private var draft: BookingDraft?
     @State private var addingClient = false
     @State private var error: String?
+    @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
 
     // A fixed UTC day keeps the time control independent of the day picker’s DST transitions.
@@ -53,7 +54,10 @@ struct CalendarView: View {
                 DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
                             appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
                             attendance: practice.visitAttendance, sessionBalances: practice.sessionBalances,
-                            proposals: standingVisits,
+                            proposals: standingVisits, clientReferences: practice.clientReferences,
+                            openReference: { reference, clientID in
+                                referenceError = practice.openReference(reference, clientID: clientID)
+                            },
                             edit: edit, move: move, book: bookStanding, setConfirmation: setConfirmation,
                             recordAttendance: recordAttendance, attendanceCorrections: practice.attendanceCorrections,
                             correctAttendance: correctAttendance)
@@ -69,14 +73,14 @@ struct CalendarView: View {
                     Label("Add standing appointment", systemImage: "repeat")
                 }
                 .help("Add standing appointment")
-                .disabled(practice.clients.isEmpty)
+                .disabled(practice.activeClients.isEmpty)
                 Button { book() } label: { Label("Book appointment", systemImage: "plus") }
                     .keyboardShortcut("n")
                     .help("Book appointment")
-                    .disabled(practice.clients.isEmpty)
+                    .disabled(practice.activeClients.isEmpty)
             }
         }
-        .sheet(isPresented: $addingClient) { AddClientView(practice: practice) }
+        .sheet(isPresented: $addingClient) { AddClientView(practice: practice) { _ in } }
         .sheet(item: $draft) { initial in
             BookingEditor(practice: practice, draft: initial) { savedDate in
                 day = savedDate
@@ -90,6 +94,7 @@ struct CalendarView: View {
                 }
             }
         }
+        .referenceOpenAlert($referenceError)
         .saveError($error)
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
@@ -170,7 +175,7 @@ struct CalendarView: View {
     }
 
     private func book(isStanding: Bool = false) {
-        draft = BookingDraft(clientID: practice.clients.first?.id, day: day,
+        draft = BookingDraft(clientID: practice.activeClients.first?.id, day: day,
                              clockTime: clockTime(9 * 60), duration: "60", isStanding: isStanding)
     }
 
@@ -194,6 +199,8 @@ private struct DayTimeline: View {
     let attendance: [UUID: VisitAttendance]
     let sessionBalances: [UUID: SessionBalance]
     let proposals: [StandingVisit]
+    let clientReferences: [UUID: [ClientReference]]
+    let openReference: (ClientReference, UUID) -> Void
     let edit: (Appointment) -> Void
     let move: (Appointment, AppointmentTime) -> Void
     let book: (StandingVisit) -> Void
@@ -256,7 +263,9 @@ private struct DayTimeline: View {
                         }
                         if let drag, drag.time.start >= bounds.start, drag.time.start < bounds.end {
                             let height = cardHeight(drag.time, in: bounds)
-                            bookedFace(client: drag.appointment.client, time: drag.time, compact: height < 49)
+                            bookingSurface(for: drag.appointment.client) {
+                                bookedFace(client: drag.appointment.client, time: drag.time, compact: height < 49)
+                            }
                                 .frame(width: width - 5, height: height)
                                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2) }
                                 .offset(x: labelWidth, y: position(of: drag.time.start, from: bounds.start) + 2)
@@ -357,40 +366,13 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval) -> some View {
-        let outcome = attendance[card.id]
-        if let appointment = card.appointment, confirmedIDs.contains(card.id) {
-            bookedFace(client: card.client, time: card.time, compact: compact, confirmed: true, outcome: outcome)
-                .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: true, outcome: outcome))
-                .accessibilityAction(named: Text("Unconfirm visit")) { setConfirmation(false, appointment) }
-                .accessibilityActions { attendanceActions(for: appointment) }
-                .contextMenu {
-                    confirmationAction(for: appointment, confirm: false)
-                    attendanceActions(for: appointment)
+        if let appointment = card.appointment {
+            bookingSurface(for: card.client) {
+                HStack(spacing: 0) {
+                    bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds)
+                    referenceButtons(for: card.client.id)
                 }
-        } else if let appointment = card.appointment {
-            bookedFace(client: card.client, time: card.time, compact: compact, outcome: outcome)
-                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-                .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
-                .gesture(dragGesture(for: appointment, bounds: bounds).exclusively(before:
-                    TapGesture().onEnded { edit(appointment) }
-                ))
-                .focusable(interactions: .activate)
-                .onKeyPress(.return) { edit(appointment); return .handled }
-                .onKeyPress(.space) { edit(appointment); return .handled }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: false, outcome: outcome))
-                .accessibilityHint("Activate to enter an exact date and time")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { edit(appointment) }
-                .accessibilityAction(named: Text("Confirm visit")) { setConfirmation(true, appointment) }
-                .accessibilityActions { attendanceActions(for: appointment) }
-                .contextMenu {
-                    confirmationAction(for: appointment, confirm: true)
-                    attendanceActions(for: appointment)
-                }
-                .help("Drag to move, or click to enter a date and time")
+            }
         } else if let proposal = card.proposal {
             HStack(spacing: 10) {
                 cardDetails(client: card.client, status: "Standing proposal", time: card.time, compact: compact)
@@ -415,6 +397,72 @@ private struct DayTimeline: View {
                     .allowsHitTesting(false)
             }
             .accessibilityElement(children: .contain)
+        }
+    }
+
+    @ViewBuilder
+    private func bookedCardContent(_ card: Card, appointment: Appointment, compact: Bool, height: CGFloat,
+                                   bounds: DateInterval) -> some View {
+        let outcome = attendance[card.id]
+        if confirmedIDs.contains(card.id) {
+            bookedFace(client: card.client, time: card.time, compact: compact, confirmed: true, outcome: outcome)
+                .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: true, outcome: outcome))
+                .accessibilityAction(named: Text("Unconfirm visit")) { setConfirmation(false, appointment) }
+                .accessibilityActions { attendanceActions(for: appointment) }
+                .contextMenu {
+                    confirmationAction(for: appointment, confirm: false)
+                    attendanceActions(for: appointment)
+                }
+        } else {
+            bookedFace(client: card.client, time: card.time, compact: compact, outcome: outcome)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
+                .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
+                .gesture(dragGesture(for: appointment, bounds: bounds).exclusively(before:
+                    TapGesture().onEnded { edit(appointment) }
+                ))
+                .focusable(interactions: .activate)
+                .onKeyPress(.return) { edit(appointment); return .handled }
+                .onKeyPress(.space) { edit(appointment); return .handled }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: false, outcome: outcome))
+                .accessibilityHint("Activate to enter an exact date and time")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { edit(appointment) }
+                .accessibilityAction(named: Text("Confirm visit")) { setConfirmation(true, appointment) }
+                .accessibilityActions { attendanceActions(for: appointment) }
+                .contextMenu {
+                    confirmationAction(for: appointment, confirm: true)
+                    attendanceActions(for: appointment)
+                }
+                .help("Drag to move, or click to enter a date and time")
+        }
+    }
+
+    @ViewBuilder
+    private func referenceButtons(for clientID: UUID) -> some View {
+        if let references = clientReferences[clientID], !references.isEmpty {
+            HStack(spacing: 6) {
+                referenceButton("Files", references: references.filter { $0.target == .desktopFile }, clientID: clientID)
+                referenceButton("URLs", references: references.filter { $0.target != .desktopFile }, clientID: clientID)
+            }
+            .controlSize(.mini)
+            .fixedSize()
+            .padding(.trailing, 10)
+        }
+    }
+
+    @ViewBuilder
+    private func referenceButton(_ title: String, references: [ClientReference], clientID: UUID) -> some View {
+        if references.count == 1, let reference = references.first {
+            Button(title) { openReference(reference, clientID) }
+        } else if !references.isEmpty {
+            Menu(title) {
+                ForEach(references) { reference in
+                    Button(reference.label) { openReference(reference, clientID) }
+                }
+            }
         }
     }
 
@@ -457,7 +505,6 @@ private struct DayTimeline: View {
     private func bookedFace(client: Client, time: AppointmentTime, compact: Bool, confirmed: Bool = false,
                             outcome: VisitAttendance? = nil) -> some View {
         let remaining = sessionBalances[client.id]?.prepaidRemainingQuarterUnits
-        let tint = bookingTint(remaining)
         return HStack(spacing: 8) {
             cardDetails(client: client, status: bookingStatus(confirmed: confirmed, outcome: outcome), time: time,
                         compact: compact, locked: confirmed)
@@ -470,11 +517,17 @@ private struct DayTimeline: View {
                     .layoutPriority(1)
             }
         }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func bookingSurface<Content: View>(for client: Client, @ViewBuilder content: () -> Content) -> some View {
+        let tint = bookingTint(sessionBalances[client.id]?.prepaidRemainingQuarterUnits)
+        return content()
             .background(tint.opacity(0.17), in: RoundedRectangle(cornerRadius: 7))
             .overlay(alignment: .leading) {
                 Capsule().fill(tint).frame(width: 3).padding(.vertical, 5)
+                    .allowsHitTesting(false)
             }
     }
 
@@ -555,41 +608,6 @@ private struct DayTimeline: View {
     }
 }
 
-private struct AddClientView: View {
-    let practice: CalendarPractice
-    @Environment(\.dismiss) private var dismiss
-    @FocusState private var focusName: Bool
-    @State private var name = ""
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Add client").font(.headline)
-            TextField("Name", text: $name)
-                .focused($focusName)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Add client") {
-                    do {
-                        try practice.addClient(name)
-                        dismiss()
-                    } catch {
-                        self.error = saveMessage(error)
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(22)
-        .frame(width: 360)
-        .onAppear { focusName = true }
-        .saveError($error)
-    }
-}
-
 private struct BookingEditor: View {
     let practice: CalendarPractice
     @State var draft: BookingDraft
@@ -622,7 +640,7 @@ private struct BookingEditor: View {
             Form {
                 if draft.appointmentID == nil {
                     Picker("Client", selection: $draft.clientID) {
-                        ForEach(practice.clients) { client in Text(client.name).tag(Optional(client.id)) }
+                        ForEach(practice.activeClients) { client in Text(client.name).tag(Optional(client.id)) }
                     }
                 } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
                     LabeledContent("Client", value: client.name)

@@ -391,6 +391,7 @@ func stripClientProfilesAndHoursSchema(from db: Database) throws {
         DELETE FROM grdb_migrations WHERE identifier = 'booking-lifecycle';
         DROP VIEW current_client;
         DROP TABLE client_file_location;
+        DELETE FROM grdb_migrations WHERE identifier = 'client-file-bookmarks';
         DROP TABLE practice_data_outbox;
         DROP TABLE practice_hours_op;
         DROP TABLE client_profile_op;

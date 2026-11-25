@@ -30,6 +30,12 @@ confirmed and the drop is blocked.
 Show the Mac right-click menu with **Confirm visit** and **Unconfirm visit**.
 Capture Robin's lock and the 12:30 p.m. proposal after unconfirming.
 
+2026-11-25 · [Mac appointment files and URLs](status.md#mac-appointment-files-and-urls)
+
+Show how a single **Files** or **URLs** item opens from an appointment and
+how multiple items appear by name in the menu. Capture a profile edit
+showing **Name** and **File**, and the resulting menu on the calendar card.
+
 ### MAN-002 — Standing weekly appointments
 
 2026-11-24 · [Standing weekly appointments](status.md#standing-weekly-appointments)
@@ -69,6 +75,15 @@ omitted from automatic move suggestions.
 Replace the Clients sheet walkthrough with the full Clients view. Show a
 profile edit, **Session Log**, and **⌘[** and **⌘]**. Capture the profile,
 the separate log, and the **Add Sessions…** purchase dialog.
+
+2026-11-25 · [Mac client profiles, archive, and purchases](status.md#mac-client-profiles-archive-and-purchases)
+
+Show how to add and edit a client, including the default nickname, address
+fields, multiline notes, and the Files and URLs controls. Capture the search
+field and clear button, the Active and Archived lists, the archive
+confirmation, Restore, and a Purchase Log with several purchases. Explain
+what happens to standing proposals and already-booked visits when a client
+is archived. Show the add button in Active and its disabled state in Archived.
 
 2026-11-25 · [Mac prepaid purchases and balances](status.md#mac-prepaid-purchases-and-balances)
 
