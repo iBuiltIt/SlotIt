@@ -1,0 +1,36 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+enum LedgerRecords {
+    static let migration = "attendance-and-prepaid-ledger"
+
+    static func migrate(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE ledger_op (
+                id TEXT PRIMARY KEY NOT NULL,
+                client_id TEXT REFERENCES client_revision(client_id),
+                created_at REAL NOT NULL,
+                payload BLOB NOT NULL
+            );
+            CREATE INDEX ledger_client_history ON ledger_op(client_id, created_at);
+            CREATE TABLE ledger_outbox (op_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_op(id));
+            """)
+    }
+
+    static func entries(in db: Database) throws -> [LedgerEntry] {
+        let decoder = JSONDecoder()
+        return try Data.fetchAll(db, sql: "SELECT payload FROM ledger_op ORDER BY created_at, id").map {
+            try decoder.decode(LedgerEntry.self, from: $0)
+        }
+    }
+
+    static func append(_ entry: LedgerEntry, pendingUpload: Bool = true, in db: Database) throws {
+        try db.execute(sql: "INSERT INTO ledger_op VALUES (?, ?, ?, ?)", arguments: [
+            entry.id, entry.clientID, entry.recordedAt.timeIntervalSince1970, try JSONEncoder().encode(entry)
+        ])
+        if pendingUpload {
+            try db.execute(sql: "INSERT INTO ledger_outbox VALUES (?)", arguments: [entry.id])
+        }
+    }
+}

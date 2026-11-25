@@ -1,0 +1,165 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+extension PracticeStore {
+    /// Replays accepted ledger fixtures without putting received entries in the local outbox.
+    public func replayLedgerEntries(_ entries: [LedgerEntry]) throws {
+        try db.write { db in
+            let saved = try ledgerSnapshot(db)
+            var combined = saved.byID
+            var incoming: [LedgerEntry] = []
+            for entry in entries {
+                if let prior = combined[entry.id] {
+                    guard prior == entry else { throw AttendanceError.invalidEntry }
+                    continue
+                }
+                try validateLedgerEntry(entry, in: db)
+                combined[entry.id] = entry
+                incoming.append(entry)
+            }
+            for entry in combined.values {
+                try validateDependencies(entry, with: combined)
+            }
+            for entry in incoming {
+                try LedgerRecords.append(entry, pendingUpload: false, in: db)
+            }
+        }
+    }
+
+    func validateLedgerEntry(_ entry: LedgerEntry, in db: Database) throws {
+        guard entry.recordedAt.timeIntervalSince1970.isFinite else { throw AttendanceError.invalidEntry }
+        if let clientID = entry.clientID { _ = try Self.client(withID: clientID, in: db) }
+        switch entry.fact {
+        case .billing(let revision):
+            guard BillingScope(revision.change, clientID: entry.clientID) != nil else { throw AttendanceError.invalidEntry }
+            switch revision.change {
+            case .practice(let terms):
+                try validateAmounts(terms.visitRate, terms.guest.price)
+            case .client(let terms):
+                try validateAmounts(terms.visitRate, terms.guest.price)
+            case .visit(let appointmentID, let guest):
+                try validateAmounts(guest.terms.price)
+                try validateLedgerClient(entry, appointmentID: appointmentID, in: db)
+            }
+        case .outcome(let operation):
+            try validateLedgerClient(entry, appointmentID: operation.appointmentID, in: db)
+            if let choice = operation.chosenOperationID {
+                guard operation.predecessors.count > 1, operation.predecessors.contains(choice)
+                else { throw AttendanceError.invalidEntry }
+            } else if operation.decision == nil {
+                guard !operation.predecessors.isEmpty, operation.note?.isEmpty == false
+                else { throw AttendanceError.invalidEntry }
+            }
+            if let decision = operation.decision {
+                try validateAmounts(decision.regularValue, decision.guestValue)
+                guard decision.scheduled.zone == timeZone,
+                      decision.actual == nil || (decision.kind == .attended && decision.actual?.zone == timeZone),
+                      decision.reportedCancellation == nil || decision.kind.isCancellation,
+                      !decision.chargedMissedVisit || (decision.policyRevision != nil &&
+                          (decision.kind == .noShow || decision.kind == .lateCancellation))
+                else { throw AttendanceError.invalidEntry }
+            }
+        case .purchase(let purchase):
+            try validateLedgerDate(purchase.date)
+            try validateAmounts(purchase.amount, purchase.listedRate)
+            guard entry.clientID != nil, (1...1_000_000).contains(purchase.sessions)
+            else { throw AttendanceError.invalidEntry }
+        case .refund(let refund):
+            try validateLedgerDate(refund.date)
+            try validateAmounts(refund.amount)
+            guard entry.clientID != nil, (0...1_000_000).contains(refund.sessions), refund.sessions > 0 || refund.amount > 0
+            else { throw AttendanceError.invalidEntry }
+        case .resolveRefunds(let resolution):
+            guard entry.clientID != nil, resolution.predecessors.count > 1 else { throw AttendanceError.invalidEntry }
+        }
+    }
+
+    func validateDependencies(_ entry: LedgerEntry, with entries: [UUID: LedgerEntry]) throws {
+        let predecessors = previousEntries(for: entry)
+        for id in predecessors {
+            guard id != entry.id else { throw AttendanceError.invalidEntry }
+            if let prior = entries[id], !sameStream(entry, prior) { throw AttendanceError.invalidEntry }
+        }
+        var remaining = Array(predecessors)
+        var ancestors: Set<UUID> = []
+        while let id = remaining.popLast() {
+            guard id != entry.id else { throw AttendanceError.invalidEntry }
+            if ancestors.insert(id).inserted, let prior = entries[id] {
+                remaining.append(contentsOf: previousEntries(for: prior))
+            }
+        }
+        switch entry.fact {
+        case .outcome(let operation):
+            if let decision = operation.decision, decision.chargedMissedVisit,
+               let policyID = decision.policyRevision, let policy = entries[policyID] {
+                guard case .billing(let revision) = policy.fact, case .practice(let terms) = revision.change,
+                      terms.permitsCharge(for: decision.kind) else { throw AttendanceError.invalidEntry }
+            }
+            if let chosen = operation.chosenOperationID, let selected = entries[chosen] {
+                guard case .outcome(let prior) = selected.fact, prior.decision == operation.decision
+                else { throw AttendanceError.invalidEntry }
+            }
+        case .refund(let refund):
+            if let purchase = entries[refund.purchaseID] {
+                guard purchase.clientID == entry.clientID, case .purchase(let original) = purchase.fact,
+                      refund.date >= original.date, refund.sessions <= original.sessions, refund.amount <= original.amount
+                else { throw AttendanceError.invalidEntry }
+            }
+        case .resolveRefunds(let resolution):
+            if let purchase = entries[resolution.purchaseID] {
+                guard purchase.clientID == entry.clientID, case .purchase = purchase.fact
+                else { throw AttendanceError.invalidEntry }
+            }
+            if ancestors.allSatisfy({ entries[$0] != nil }) {
+                guard resolution.keeping.isSubset(of: ancestors), resolution.keeping.allSatisfy({
+                    if case .refund = entries[$0]?.fact { return true }
+                    return false
+                }) else { throw AttendanceError.invalidEntry }
+            }
+        default:
+            break
+        }
+    }
+
+    private func validateAmounts(_ amounts: Int?...) throws {
+        guard amounts.compactMap({ $0 }).allSatisfy({ (0...1_000_000_000).contains($0) })
+        else { throw AttendanceError.invalidEntry }
+    }
+
+    private func validateLedgerClient(_ entry: LedgerEntry, appointmentID: UUID, in db: Database) throws {
+        guard let clientID = entry.clientID else { throw AttendanceError.invalidEntry }
+        let local = try BookingRecords.operations(in: db, appointmentID: appointmentID)
+        guard local.allSatisfy({ $0.clientID == clientID }) else { throw AttendanceError.invalidEntry }
+    }
+
+    private func previousEntries(for entry: LedgerEntry) -> Set<UUID> {
+        switch entry.fact {
+        case .billing(let revision): revision.predecessors
+        case .outcome(let outcome): outcome.predecessors
+        case .refund(let refund): refund.predecessors
+        case .resolveRefunds(let resolution): resolution.predecessors
+        case .purchase: []
+        }
+    }
+
+    private func sameStream(_ entry: LedgerEntry, _ prior: LedgerEntry) -> Bool {
+        guard entry.clientID == prior.clientID else { return false }
+        switch (entry.fact, prior.fact) {
+        case (.billing(let lhs), .billing(let rhs)):
+            return BillingScope(lhs.change, clientID: entry.clientID) == BillingScope(rhs.change, clientID: prior.clientID)
+        case (.outcome(let lhs), .outcome(let rhs)):
+            return lhs.appointmentID == rhs.appointmentID
+        case (.refund(let lhs), .refund(let rhs)):
+            return lhs.purchaseID == rhs.purchaseID
+        case (.refund(let lhs), .resolveRefunds(let rhs)):
+            return lhs.purchaseID == rhs.purchaseID
+        case (.resolveRefunds(let lhs), .refund(let rhs)):
+            return lhs.purchaseID == rhs.purchaseID
+        case (.resolveRefunds(let lhs), .resolveRefunds(let rhs)):
+            return lhs.purchaseID == rhs.purchaseID
+        default:
+            return false
+        }
+    }
+}

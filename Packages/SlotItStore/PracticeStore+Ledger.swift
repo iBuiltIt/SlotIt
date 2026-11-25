@@ -1,0 +1,439 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+public struct AttendanceReview: Equatable, Sendable {
+    public let decision: AttendanceDecision?
+    public let headIDs: Set<UUID>
+    public let hasLedgerConflict: Bool
+    public let hasPendingOutcome: Bool
+    public let hasActiveCancellation: Bool
+}
+
+extension PracticeStore {
+    public func ledgerHistory(for clientID: UUID? = nil) throws -> [LedgerEntry] {
+        try db.read { try LedgerRecords.entries(in: $0).filter { clientID == nil || $0.clientID == clientID } }
+    }
+
+    public func sessionBalance(for clientID: UUID) throws -> SessionBalance {
+        try db.read { db in
+            _ = try Self.client(withID: clientID, in: db)
+            return try ledgerSnapshot(db).balance(for: clientID)
+        }
+    }
+
+    public func attendanceHistory(for clientID: UUID, from firstDate: String,
+                                  through lastDate: String) throws -> [AttendanceDecision] {
+        try validateLedgerDate(firstDate)
+        try validateLedgerDate(lastDate)
+        guard firstDate <= lastDate else { throw AttendanceError.invalidEntry }
+        return try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            let matched: [(id: UUID, decision: AttendanceDecision)] = snapshot.outcomes.compactMap { id, outcome in
+                guard snapshot.outcomeClients[id] == clientID, let decision = outcome.decision,
+                      (firstDate...lastDate).contains(decision.visitDate) else { return nil }
+                return (id, decision)
+            }
+            return matched.sorted {
+                let left = ($0.decision.actual ?? $0.decision.scheduled).start
+                let right = ($1.decision.actual ?? $1.decision.scheduled).start
+                return (left, $0.id.uuidString) < (right, $1.id.uuidString)
+            }.map(\.decision)
+        }
+    }
+
+    public func attendanceReview(appointmentID: UUID) throws -> AttendanceReview {
+        try db.read { db in
+            let booking = try ledgerBooking(appointmentID, in: db)
+            let snapshot = try ledgerSnapshot(db)
+            let outcome = snapshot.outcomes[appointmentID]
+            return AttendanceReview(decision: outcome?.decision, headIDs: outcome?.headIDs ?? [],
+                                    hasLedgerConflict: outcome?.needsResolution ?? false,
+                                    hasPendingOutcome: snapshot.hasPendingOutcome(appointmentID),
+                                    hasActiveCancellation: activeCancellation(booking, outcome: outcome))
+        }
+    }
+
+    public func eligibleForReconciliation(on date: String) throws -> [UUID] {
+        try validateLedgerDate(date)
+        let cutoff = now()
+        return try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            return try bookingStates(in: db).filter { booking in
+                guard let time = booking.time, time.civilDate == date, time.end <= cutoff,
+                      booking.overlappingBookingIDs.isEmpty else { return false }
+                let outcome = snapshot.outcomes[booking.id]
+                return outcome?.decision == nil && outcome?.needsResolution != true && !snapshot.hasPendingOutcome(booking.id)
+            }.map(\.id)
+        }
+    }
+
+    public func dailyValue(on date: String) throws -> DailyPracticeValue {
+        try validateLedgerDate(date)
+        return try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            let recorded = snapshot.outcomes.values.compactMap(\.decision)
+                .filter { $0.visitDate == date }.reduce(0) { $0 + $1.value }
+            let projected = try bookingStates(in: db).reduce(into: 0) { total, booking in
+                let outcome = snapshot.outcomes[booking.id]
+                guard booking.time?.civilDate == date, booking.overlappingBookingIDs.isEmpty,
+                      outcome?.decision == nil, outcome?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id)
+                else { return }
+                let terms = try snapshot.terms(for: booking)
+                total += terms.rate + (terms.guest.price ?? 0)
+            }
+            return DailyPracticeValue(projected: projected, recorded: recorded, paymentsCollected: snapshot.payments(on: date))
+        }
+    }
+
+    public func practiceBilling() throws -> PracticeBilling {
+        try db.read { try ledgerSnapshot($0).practiceBilling().settings }
+    }
+
+    public func clientBilling(clientID: UUID) throws -> ClientBilling {
+        try db.read { try ledgerSnapshot($0).clientBilling(clientID) }
+    }
+
+    public func visitGuest(appointmentID: UUID) throws -> VisitGuest {
+        try db.read { try ledgerSnapshot($0).visitGuest(appointmentID) }
+    }
+
+    public func setPracticeBilling(_ settings: PracticeBilling) throws {
+        try db.write { try writeBilling(.practice(settings), clientID: nil, in: $0) }
+    }
+
+    public func setClientBilling(_ settings: ClientBilling, clientID: UUID) throws {
+        try db.write { try writeBilling(.client(settings), clientID: clientID, in: $0) }
+    }
+
+    public func setVisitGuest(_ guest: VisitGuest, appointmentID: UUID) throws {
+        try db.write { db in
+            let booking = try ledgerBooking(appointmentID, in: db)
+            guard booking.canEdit else { throw AttendanceError.appointmentNotEligible }
+            try writeBilling(.visit(appointmentID: appointmentID, guest), clientID: booking.clientID, in: db)
+        }
+    }
+
+    @discardableResult
+    public func recordPurchase(_ purchase: SessionPurchase, clientID: UUID, id: UUID = UUID()) throws -> UUID {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            let fact = LedgerEntry.Fact.purchase(purchase)
+            if try previouslySaved(id, clientID: clientID, fact: fact, snapshot: snapshot) { return id }
+            let entry = LedgerEntry(id: id, clientID: clientID, recordedAt: now(), fact: fact)
+            try validateLedgerEntry(entry, in: db)
+            try LedgerRecords.append(entry, in: db)
+            return id
+        }
+    }
+
+    public func refundState(purchaseID: UUID) throws -> LedgerProjection.RefundState {
+        try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            let (_, purchase) = try purchaseEntry(purchaseID, snapshot: snapshot)
+            return snapshot.refundState(purchaseID: purchaseID, purchase: purchase)
+        }
+    }
+
+    public func previewRefund(purchaseID: UUID, on date: String, sessions: Int, amount: Int) throws -> RefundImpact {
+        try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            let (clientID, purchase) = try purchaseEntry(purchaseID, snapshot: snapshot)
+            let refund = try approvedRefund(purchaseID: purchaseID, purchase: purchase, clientID: clientID, date: date,
+                                            sessions: sessions, amount: amount, note: nil, snapshot: snapshot, in: db)
+            return RefundImpact(remainingQuarterUnits: snapshot.balance(for: clientID).remainingQuarterUnits - 4 * refund.sessions,
+                                returnedAmount: refund.amount)
+        }
+    }
+
+    @discardableResult
+    public func refundPurchase(_ purchaseID: UUID, on date: String, sessions: Int, amount: Int,
+                               note: String? = nil, id: UUID = UUID()) throws -> UUID {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            let (clientID, purchase) = try purchaseEntry(purchaseID, snapshot: snapshot)
+            if let saved = snapshot.byID[id] {
+                guard saved.clientID == clientID, case .refund(let refund) = saved.fact,
+                      refund.purchaseID == purchaseID, refund.date == date, refund.sessions == sessions,
+                      refund.amount == amount, refund.note == note else { throw AttendanceError.invalidEntry }
+                return id
+            }
+            let refund = try approvedRefund(purchaseID: purchaseID, purchase: purchase, clientID: clientID, date: date,
+                                            sessions: sessions, amount: amount, note: note, snapshot: snapshot, in: db)
+            let entry = LedgerEntry(id: id, clientID: clientID, recordedAt: now(), fact: .refund(refund))
+            try LedgerRecords.append(entry, in: db)
+            return id
+        }
+    }
+
+    public func resolveRefunds(purchaseID: UUID, expectedHeads: Set<UUID>, keeping refundIDs: Set<UUID>) throws {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            let (clientID, purchase) = try purchaseEntry(purchaseID, snapshot: snapshot)
+            let refunds = snapshot.refundState(purchaseID: purchaseID, purchase: purchase)
+            let resolution = RefundResolution(purchaseID: purchaseID, predecessors: expectedHeads, keeping: refundIDs)
+            if refunds.headIDs.count == 1, let id = refunds.headIDs.first,
+               snapshot.byID[id]?.fact == .resolveRefunds(resolution) { return }
+            guard expectedHeads == refunds.headIDs else { throw AttendanceError.outcomeChanged }
+            guard refunds.needsResolution, Set(refunds.applied.keys).isSubset(of: refundIDs)
+            else { throw AttendanceError.invalidEntry }
+            let entry = LedgerEntry(clientID: clientID, recordedAt: now(), fact: .resolveRefunds(resolution))
+            try validateDependencies(entry, with: snapshot.byID)
+            let updated = LedgerProjection.refunds(for: purchaseID, purchase: purchase, entries: snapshot.entries + [entry])
+            guard !updated.needsResolution else { throw AttendanceError.refundExceedsAvailable }
+            try LedgerRecords.append(entry, in: db)
+        }
+    }
+
+    public func previewAttendance(_ input: AttendanceInput, appointmentID: UUID,
+                                  cancellingBooking: Bool = false) throws -> AttendanceImpact {
+        try db.read { db in
+            let booking = try ledgerBooking(appointmentID, in: db)
+            let snapshot = try ledgerSnapshot(db)
+            return AttendanceImpact(previous: nil, proposed: try newDecision(
+                input, booking: booking, cancellingBooking: cancellingBooking, snapshot: snapshot
+            ))
+        }
+    }
+
+    public func previewAttendanceCorrection(appointmentID: UUID, expectedHeads: Set<UUID>,
+                                            replacement: AttendanceInput?) throws -> AttendanceImpact {
+        try db.read { db in
+            let booking = try ledgerBooking(appointmentID, in: db)
+            let snapshot = try ledgerSnapshot(db)
+            return try correctionImpact(booking: booking, expectedHeads: expectedHeads,
+                                        replacement: replacement, snapshot: snapshot)
+        }
+    }
+
+    public func recordAttendance(_ input: AttendanceInput, appointmentID: UUID,
+                                 expectedBookingHeads: Set<UUID>? = nil, expectedDecision: AttendanceDecision? = nil,
+                                 id: UUID = UUID()) throws {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            if try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) { return }
+            let booking = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
+            try record(input, booking: booking, id: id, expectedDecision: expectedDecision, snapshot: snapshot, in: db)
+        }
+    }
+
+    public func reconcileAttendance(_ selection: [UUID: AttendanceInput]) throws {
+        try db.write { db in
+            let bookings = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
+            let snapshot = try ledgerSnapshot(db)
+            for id in selection.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+                guard let input = selection[id], let booking = bookings[id], !input.kind.isCancellation,
+                      booking.canEdit, booking.overlappingBookingIDs.isEmpty
+                else { throw AttendanceError.appointmentNotEligible }
+                try record(input, booking: booking, id: UUID(), snapshot: snapshot, in: db)
+            }
+        }
+    }
+
+    public func recordStandingAttendance(_ input: AttendanceInput, slotID: UUID, on day: Date) throws {
+        try db.write { db in
+            let visit = try standingVisit(slotID: slotID, on: day, in: db)
+            _ = try commit(visit, requireSelectedTime: true, in: db)
+            try record(input, booking: ledgerBooking(visit.id, in: db), id: UUID(), snapshot: ledgerSnapshot(db), in: db)
+        }
+    }
+
+    public func cancelBookingRecordingOutcome(appointmentID: UUID, reason: String, outcome input: AttendanceInput,
+                                              expectedBookingHeads: Set<UUID>? = nil,
+                                              expectedDecision: AttendanceDecision? = nil, id: UUID = UUID()) throws {
+        guard input.kind.isCancellation else { throw AttendanceError.invalidEntry }
+        let reason = try cancellationReason(reason)
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            if try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) { return }
+            let before = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
+            try cancel(before, reason: reason, in: db)
+            let after = try ledgerBooking(appointmentID, in: db)
+            try record(input, booking: after, id: id, expectedDecision: expectedDecision, snapshot: snapshot, in: db)
+        }
+    }
+
+    public func correctAttendance(appointmentID: UUID, expectedHeads: Set<UUID>,
+                                  replacement: AttendanceInput?, note: String, id: UUID = UUID()) throws {
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.isEmpty else { throw AttendanceError.invalidEntry }
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            if let saved = snapshot.byID[id] {
+                guard case .outcome(let outcome) = saved.fact, outcome.appointmentID == appointmentID,
+                      outcome.predecessors == expectedHeads, outcome.note == note,
+                      outcome.decision.map({ decision in replacement.map { matches(decision, input: $0) } ?? false })
+                          ?? (replacement == nil)
+                else { throw AttendanceError.invalidEntry }
+                return
+            }
+            let booking = try ledgerBooking(appointmentID, in: db)
+            let impact = try correctionImpact(booking: booking, expectedHeads: expectedHeads,
+                                              replacement: replacement, snapshot: snapshot)
+            let op = OutcomeOperation(appointmentID: appointmentID, decision: impact.proposed,
+                                      predecessors: expectedHeads, note: note)
+            try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(op)), in: db)
+        }
+    }
+
+    public func resolveAttendance(appointmentID: UUID, expectedHeads: Set<UUID>, choosing selectedID: UUID) throws {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            let current = snapshot.outcomes[appointmentID]
+            if let current, current.headIDs.count == 1, let id = current.headIDs.first,
+               case .outcome(let resolution) = snapshot.byID[id]?.fact,
+               resolution.predecessors == expectedHeads, resolution.chosenOperationID == selectedID { return }
+            guard let current, current.headIDs == expectedHeads else { throw AttendanceError.outcomeChanged }
+            guard !snapshot.hasPendingOutcome(appointmentID),
+                  current.needsResolution, expectedHeads.contains(selectedID),
+                  let selected = snapshot.byID[selectedID], case .outcome(let operation) = selected.fact
+            else { throw AttendanceError.invalidEntry }
+            let resolution = OutcomeOperation(appointmentID: appointmentID, decision: operation.decision,
+                                              predecessors: expectedHeads, chosenOperationID: selectedID)
+            try LedgerRecords.append(LedgerEntry(clientID: selected.clientID, recordedAt: now(), fact: .outcome(resolution)), in: db)
+        }
+    }
+
+    private func savedOutcome(_ id: UUID, appointmentID: UUID, input: AttendanceInput,
+                              snapshot: LedgerSnapshot) throws -> Bool {
+        guard let saved = snapshot.byID[id] else { return false }
+        guard case .outcome(let op) = saved.fact, op.appointmentID == appointmentID,
+              let decision = op.decision, matches(decision, input: input) else { throw AttendanceError.invalidEntry }
+        return true
+    }
+
+    private func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
+                        expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot, in db: Database) throws {
+        let current = snapshot.outcomes[booking.id]
+        if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
+           let decision = current?.decision, matches(decision, input: input) { return }
+        let decision = try newDecision(input, booking: booking, snapshot: snapshot)
+        if let expectedDecision, expectedDecision != decision { throw AttendanceError.outcomeChanged }
+        let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [])
+        try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)), in: db)
+    }
+
+    private func newDecision(_ input: AttendanceInput, booking: BookingState, cancellingBooking: Bool = false,
+                             snapshot: LedgerSnapshot) throws -> AttendanceDecision {
+        let current = snapshot.outcomes[booking.id]
+        guard current?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id),
+              !activeCancellation(booking, outcome: current)
+        else { throw AttendanceError.outcomeNeedsReview }
+        guard current?.decision == nil else { throw AttendanceError.outcomeChanged }
+        return try makeDecision(input, booking: booking, cancellingBooking: cancellingBooking, snapshot: snapshot)
+    }
+
+    private func correctionImpact(booking: BookingState, expectedHeads: Set<UUID>, replacement: AttendanceInput?,
+                                  snapshot: LedgerSnapshot) throws -> AttendanceImpact {
+        guard let current = snapshot.outcomes[booking.id], current.headIDs == expectedHeads
+        else { throw AttendanceError.outcomeChanged }
+        guard !current.needsResolution, !snapshot.hasPendingOutcome(booking.id), let previous = current.decision
+        else { throw AttendanceError.outcomeNeedsReview }
+        if replacement != nil, activeCancellation(booking, outcome: current) { throw AttendanceError.outcomeNeedsReview }
+        let decision = try replacement.map { try makeDecision($0, booking: booking, historical: previous, snapshot: snapshot) }
+        return AttendanceImpact(previous: previous, proposed: decision)
+    }
+
+    private func makeDecision(_ input: AttendanceInput, booking: BookingState, historical: AttendanceDecision? = nil,
+                              cancellingBooking: Bool = false, snapshot: LedgerSnapshot) throws -> AttendanceDecision {
+        let cutoff = now()
+        guard input.actual == nil || (input.kind == .attended && input.actual?.zone == timeZone &&
+                                     input.actual.map { $0.end <= cutoff } == true),
+              input.reportedCancellation == nil || (input.kind.isCancellation &&
+                                                   input.reportedCancellation.map { $0 <= cutoff } == true)
+        else { throw AttendanceError.invalidEntry }
+        let observed: AppointmentTime
+        if cancellingBooking && !input.kind.isCancellation { throw AttendanceError.invalidEntry }
+        if input.kind.isCancellation {
+            guard booking.phase == .cancelled || (cancellingBooking && booking.canEdit),
+                  let time = booking.heads.first?.time else { throw AttendanceError.appointmentNotEligible }
+            observed = time
+        } else if let historical, !historical.kind.isCancellation, historical.scheduled.end <= cutoff {
+            observed = historical.scheduled
+        } else {
+            guard let time = booking.time, time.end <= cutoff, booking.overlappingBookingIDs.isEmpty
+            else { throw AttendanceError.appointmentNotEligible }
+            observed = time
+        }
+        if let historical {
+            let (policy, revision) = try snapshot.practiceBilling()
+            guard !input.chargeMissedVisit || policy.permitsCharge(for: input.kind) else { throw AttendanceError.invalidEntry }
+            return AttendanceDecision(input: input, scheduled: observed, regularValue: historical.regularValue,
+                                      guestValue: historical.guestValue, guestUsage: historical.guestUsage,
+                                      policyRevision: input.chargeMissedVisit ? revision : historical.policyRevision)
+        }
+        let terms = try snapshot.terms(for: booking)
+        guard !input.chargeMissedVisit || terms.practice.permitsCharge(for: input.kind)
+        else { throw AttendanceError.invalidEntry }
+        return AttendanceDecision(input: input, scheduled: observed, regularValue: terms.rate,
+                                  guestValue: terms.guest.price ?? 0, guestUsage: terms.guest.usage ?? .none,
+                                  policyRevision: terms.revision)
+    }
+
+    private func matches(_ decision: AttendanceDecision, input: AttendanceInput) -> Bool {
+        decision.kind == input.kind && decision.actual == input.actual &&
+            decision.reportedCancellation == input.reportedCancellation &&
+            decision.chargedMissedVisit == input.chargeMissedVisit
+    }
+
+    private func activeCancellation(_ booking: BookingState, outcome: OutcomeState?) -> Bool {
+        booking.canEdit && outcome?.decision?.kind.isCancellation == true
+    }
+
+    func ledgerBooking(_ id: UUID, expectedHeads: Set<UUID>? = nil, in db: Database) throws -> BookingState {
+        guard let booking = try bookingStates(in: db).first(where: { $0.id == id })
+        else { throw ScheduleError.appointmentUnavailable }
+        if let expectedHeads, booking.headIDs != expectedHeads { throw BookingError.appointmentChanged }
+        return booking
+    }
+
+    func ledgerSnapshot(_ db: Database) throws -> LedgerSnapshot {
+        let rows = try Row.fetchAll(db, sql: "SELECT DISTINCT appointment_id, client_id FROM appointment_op")
+        var clients: [UUID: UUID] = [:]
+        for row in rows { clients[row["appointment_id"]] = row["client_id"] }
+        return try LedgerSnapshot(LedgerRecords.entries(in: db), bookingClients: clients)
+    }
+
+    private func writeBilling(_ change: BillingChange, clientID: UUID?, in db: Database) throws {
+        guard let scope = BillingScope(change, clientID: clientID) else { throw AttendanceError.invalidEntry }
+        let heads = try ledgerSnapshot(db).billingHeads(for: scope)
+        if heads.count == 1, case .billing(let current) = heads[0].fact, current.change == change { return }
+        let revision = BillingRevision(change: change, predecessors: Set(heads.map(\.id)))
+        let entry = LedgerEntry(clientID: clientID, recordedAt: now(), fact: .billing(revision))
+        try validateLedgerEntry(entry, in: db)
+        try LedgerRecords.append(entry, in: db)
+    }
+
+    private func previouslySaved(_ id: UUID, clientID: UUID, fact: LedgerEntry.Fact,
+                                 snapshot: LedgerSnapshot) throws -> Bool {
+        guard let saved = snapshot.byID[id] else { return false }
+        guard saved.clientID == clientID, saved.fact == fact else { throw AttendanceError.invalidEntry }
+        return true
+    }
+
+    private func approvedRefund(purchaseID: UUID, purchase: SessionPurchase, clientID: UUID, date: String,
+                                sessions: Int, amount: Int, note: String?, snapshot: LedgerSnapshot,
+                                in db: Database) throws -> SessionRefund {
+        let refunds = snapshot.refundState(purchaseID: purchaseID, purchase: purchase)
+        guard !refunds.needsResolution else { throw AttendanceError.outcomeNeedsReview }
+        let refund = SessionRefund(purchaseID: purchaseID, date: date, sessions: sessions, amount: amount,
+                                   predecessors: refunds.headIDs, note: note)
+        let entry = LedgerEntry(clientID: clientID, recordedAt: now(), fact: .refund(refund))
+        try validateLedgerEntry(entry, in: db)
+        guard date >= purchase.date, sessions <= purchase.sessions - refunds.sessions,
+              amount <= purchase.amount - refunds.amount,
+              sessions == 0 || 4 * sessions <= snapshot.balance(for: clientID).remainingQuarterUnits
+        else { throw AttendanceError.refundExceedsAvailable }
+        return refund
+    }
+
+    private func purchaseEntry(_ id: UUID, snapshot: LedgerSnapshot) throws -> (UUID, SessionPurchase) {
+        guard let entry = snapshot.byID[id], let clientID = entry.clientID, case .purchase(let purchase) = entry.fact
+        else { throw AttendanceError.invalidEntry }
+        return (clientID, purchase)
+    }
+
+    func validateLedgerDate(_ date: String) throws {
+        _ = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: timeZone, duration: 1)
+    }
+}

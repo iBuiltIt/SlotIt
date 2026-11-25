@@ -19,6 +19,20 @@ Run `swift test` for the calendar and proof-of-concept packages. The calendar
 tests use temporary SQLite stores and fake clients. The Mac slice is local
 and uses an independent app container.
 
+## Representative practice verification
+
+Run the opt-in end-to-end SQLite scenario in Release for performance
+measurements. It creates temporary fake practice stores and removes them
+after the run.
+
+```sh
+SLOTIT_VERIFY_PRACTICE=1 swift test -c release --filter verifyRepresentativePractice
+```
+
+Run without `--filter` to include the full package suite. Keep Release and
+Debug timings separate. The benchmark prints warm read times, record counts,
+and the size of the recovered SQLite file.
+
 ## Sync proof of concept
 
 The disposable prototype declares macOS 14 and iOS 17 as minimum targets.

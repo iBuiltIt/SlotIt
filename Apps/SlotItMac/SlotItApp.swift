@@ -71,12 +71,14 @@ final class CalendarPractice {
     private(set) var clients: [Client]
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
+    private var materializedBookingIDs: Set<UUID>
 
     init(store: PracticeStore) throws {
         self.store = store
         clients = try store.clients()
         appointments = try store.appointments()
         standingSlots = try store.standingSlots()
+        materializedBookingIDs = Set(try store.bookingStates().map(\.id))
     }
 
     var calendar: Calendar {
@@ -91,9 +93,8 @@ final class CalendarPractice {
     }
 
     func standingVisits(on day: Date) -> [StandingVisit] {
-        let booked = Set(appointments.map(\.id))
         return standingSlots.compactMap { $0.visit(on: day) }
-            .filter { !booked.contains($0.id) }
+            .filter { !materializedBookingIDs.contains($0.id) }
             .sorted {
                 let lhs = $0.slot.firstTime.minuteOfDay
                 let rhs = $1.slot.firstTime.minuteOfDay
@@ -134,6 +135,7 @@ final class CalendarPractice {
     }
 
     private func update(_ appointment: Appointment) {
+        materializedBookingIDs.insert(appointment.id)
         appointments.removeAll { $0.id == appointment.id }
         appointments.append(appointment)
         appointments.sort { $0.time.start < $1.time.start }
@@ -155,16 +157,30 @@ extension View {
 }
 
 func saveMessage(_ error: Error) -> String {
-    switch error as? ScheduleError {
+    if let bookingError = error as? BookingError {
+        switch bookingError {
+        case .sameDayVisitNeedsReview:
+            return "This client has a standing visit that day. Choose a different date."
+        case .appointmentChanged, .unresolvedConflict:
+            return "This appointment has changed. Open it again from the calendar."
+        case .cancellationReasonRequired:
+            return "Enter a reason for cancelling the appointment."
+        case .invalidOperation, .selectionExceedsSevenDays:
+            return "Check the selected dates and try again."
+        }
+    }
+    return switch error as? ScheduleError {
     case .missingClientName: "Enter a name for the client."
     case .invalidTime: "That time isn’t available on this date. Choose another time."
     case .invalidDuration: "Enter a duration from 1 to 1,440 minutes."
     case .overlap(let client): "That time overlaps an appointment with \(client). Choose another time."
+    case .standingOverlap(let client): "That time is reserved for a standing visit with \(client). Choose another time."
     case .clientUnavailable: "Choose a client."
     case .appointmentUnavailable: "Close this editor and open the appointment again from the calendar."
     case .standingVisitUnavailable: "That standing visit isn’t available on this date."
     case .trainerBlocked: "This appointment overlaps time you’ve blocked. Choose another time."
     case .outsidePracticeHours: "Choose a time within your practice hours."
+    case .outsideClientAvailability: "Choose a time when the client is available."
     case .clientInactive: "This client is inactive on that date. Choose another date."
     case .clientProfileChanged: "This client’s details have changed. Open the latest record and try again."
     case .invalidReference: "Check the reference label and link."

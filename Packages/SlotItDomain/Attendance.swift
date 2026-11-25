@@ -1,0 +1,317 @@
+import Foundation
+
+public enum AttendanceError: Error, Equatable {
+    case invalidEntry
+    case appointmentNotEligible
+    case outcomeChanged
+    case outcomeNeedsReview
+    case refundExceedsAvailable
+    case billingTermsNeedReview
+}
+
+public enum AttendanceKind: String, Codable, Sendable {
+    case attended, noShow, onTimeCancellation, lateCancellation, professionalCancellation
+
+    public var isCancellation: Bool {
+        self == .onTimeCancellation || self == .lateCancellation || self == .professionalCancellation
+    }
+}
+
+public enum GuestUsage: Int, Codable, Sendable {
+    case none = 0, quarter = 1, half = 2, one = 4
+}
+
+public struct GuestTerms: Equatable, Codable, Sendable {
+    public let price: Int?
+    public let usage: GuestUsage?
+
+    public init(price: Int? = nil, usage: GuestUsage? = nil) {
+        self.price = price
+        self.usage = usage
+    }
+
+    public func over(_ fallback: GuestTerms) -> GuestTerms {
+        GuestTerms(price: price ?? fallback.price, usage: usage ?? fallback.usage)
+    }
+}
+
+public struct PracticeBilling: Equatable, Codable, Sendable {
+    public static let currency = "CAD"
+    public let visitRate: Int
+    public let guest: GuestTerms
+    public let allowsLateCancellationCharge: Bool
+    public let allowsNoShowCharge: Bool
+
+    public init(visitRate: Int = 0, guest: GuestTerms = GuestTerms(),
+                allowsLateCancellationCharge: Bool = false, allowsNoShowCharge: Bool = false) {
+        self.visitRate = visitRate
+        self.guest = guest
+        self.allowsLateCancellationCharge = allowsLateCancellationCharge
+        self.allowsNoShowCharge = allowsNoShowCharge
+    }
+
+    public func permitsCharge(for kind: AttendanceKind) -> Bool {
+        (kind == .lateCancellation && allowsLateCancellationCharge) || (kind == .noShow && allowsNoShowCharge)
+    }
+}
+
+public struct ClientBilling: Equatable, Codable, Sendable {
+    public let visitRate: Int?
+    public let guest: GuestTerms
+
+    public init(visitRate: Int? = nil, guest: GuestTerms = GuestTerms()) {
+        self.visitRate = visitRate
+        self.guest = guest
+    }
+}
+
+public struct VisitGuest: Equatable, Codable, Sendable {
+    public let attending: Bool
+    public let terms: GuestTerms
+
+    public init(attending: Bool, terms: GuestTerms = GuestTerms()) {
+        self.attending = attending
+        self.terms = terms
+    }
+}
+
+public struct AttendanceInput: Equatable, Sendable {
+    public let kind: AttendanceKind
+    public let actual: AppointmentTime?
+    public let reportedCancellation: Date?
+    public let chargeMissedVisit: Bool
+
+    public init(_ kind: AttendanceKind, actual: AppointmentTime? = nil,
+                reportedCancellation: Date? = nil, chargeMissedVisit: Bool = false) {
+        self.kind = kind
+        self.actual = actual
+        self.reportedCancellation = reportedCancellation
+        self.chargeMissedVisit = chargeMissedVisit
+    }
+}
+
+public struct AttendanceDecision: Equatable, Codable, Sendable {
+    public let kind: AttendanceKind
+    public let scheduled: AppointmentTime
+    public let actual: AppointmentTime?
+    public let reportedCancellation: Date?
+    public let regularValue: Int
+    public let guestValue: Int
+    public let guestUsage: GuestUsage
+    public let chargedMissedVisit: Bool
+    public let policyRevision: UUID?
+
+    public var visitDate: String { (actual ?? scheduled).civilDate }
+    public var quarterUnits: Int {
+        if kind == .attended { return 4 + guestUsage.rawValue }
+        return chargedMissedVisit ? 4 : 0
+    }
+    public var value: Int {
+        if kind == .attended { return regularValue + guestValue }
+        return chargedMissedVisit ? regularValue : 0
+    }
+
+    public init(input: AttendanceInput, scheduled: AppointmentTime, regularValue: Int, guestValue: Int,
+                guestUsage: GuestUsage, policyRevision: UUID?) {
+        kind = input.kind
+        actual = input.actual
+        reportedCancellation = input.reportedCancellation
+        chargedMissedVisit = input.chargeMissedVisit
+        self.scheduled = scheduled
+        self.regularValue = regularValue
+        self.guestValue = guestValue
+        self.guestUsage = guestUsage
+        self.policyRevision = policyRevision
+    }
+}
+
+extension AppointmentTime: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case civilDate, minuteOfDay, zone, duration
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(civilDate: values.decode(String.self, forKey: .civilDate),
+                      minuteOfDay: values.decode(Int.self, forKey: .minuteOfDay),
+                      zone: values.decode(TimeZone.self, forKey: .zone),
+                      duration: values.decode(Int.self, forKey: .duration))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(civilDate, forKey: .civilDate)
+        try values.encode(minuteOfDay, forKey: .minuteOfDay)
+        try values.encode(zone, forKey: .zone)
+        try values.encode(duration, forKey: .duration)
+    }
+}
+
+public struct OutcomeOperation: Equatable, Codable, Sendable {
+    public let appointmentID: UUID
+    public let decision: AttendanceDecision?
+    public let predecessors: Set<UUID>
+    public let note: String?
+    public let chosenOperationID: UUID?
+
+    public var debitKey: String? { decision.map { "appt:\(appointmentID.uuidString):reason:\($0.kind.rawValue)" } }
+
+    public init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID> = [],
+                note: String? = nil, chosenOperationID: UUID? = nil) {
+        self.appointmentID = appointmentID
+        self.decision = decision
+        self.predecessors = predecessors
+        self.note = note
+        self.chosenOperationID = chosenOperationID
+    }
+}
+
+public struct SessionPurchase: Equatable, Codable, Sendable {
+    public let date: String
+    public let sessions: Int
+    public let amount: Int
+    public let listedRate: Int?
+    public let note: String?
+
+    public var currency: String { PracticeBilling.currency }
+
+    public init(date: String, sessions: Int, amount: Int, listedRate: Int? = nil, note: String? = nil) {
+        self.date = date
+        self.sessions = sessions
+        self.amount = amount
+        self.listedRate = listedRate
+        self.note = note
+    }
+}
+
+public struct SessionRefund: Equatable, Codable, Sendable {
+    public let purchaseID: UUID
+    public let date: String
+    public let sessions: Int
+    public let amount: Int
+    public let predecessors: Set<UUID>
+    public let note: String?
+
+    public init(purchaseID: UUID, date: String, sessions: Int, amount: Int,
+                predecessors: Set<UUID> = [], note: String? = nil) {
+        self.purchaseID = purchaseID
+        self.date = date
+        self.sessions = sessions
+        self.amount = amount
+        self.predecessors = predecessors
+        self.note = note
+    }
+}
+
+public struct RefundResolution: Equatable, Codable, Sendable {
+    public let purchaseID: UUID
+    public let predecessors: Set<UUID>
+    public let keeping: Set<UUID>
+
+    public init(purchaseID: UUID, predecessors: Set<UUID>, keeping: Set<UUID>) {
+        self.purchaseID = purchaseID
+        self.predecessors = predecessors
+        self.keeping = keeping
+    }
+}
+
+public enum BillingChange: Equatable, Codable, Sendable {
+    case practice(PracticeBilling)
+    case client(ClientBilling)
+    case visit(appointmentID: UUID, VisitGuest)
+}
+
+public struct BillingRevision: Equatable, Codable, Sendable {
+    public let change: BillingChange
+    public let predecessors: Set<UUID>
+
+    public init(change: BillingChange, predecessors: Set<UUID> = []) {
+        self.change = change
+        self.predecessors = predecessors
+    }
+}
+
+public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
+    public enum Fact: Equatable, Codable, Sendable {
+        case billing(BillingRevision)
+        case outcome(OutcomeOperation)
+        case purchase(SessionPurchase)
+        case refund(SessionRefund)
+        case resolveRefunds(RefundResolution)
+    }
+
+    public let id: UUID
+    public let clientID: UUID?
+    public let recordedAt: Date
+    public let fact: Fact
+
+    public init(id: UUID = UUID(), clientID: UUID?, recordedAt: Date, fact: Fact) {
+        self.id = id
+        self.clientID = clientID
+        self.recordedAt = recordedAt
+        self.fact = fact
+    }
+}
+
+public struct OutcomeState: Equatable, Sendable {
+    public let decision: AttendanceDecision?
+    public let headIDs: Set<UUID>
+    public let needsResolution: Bool
+    public let hasPendingOperations: Bool
+}
+
+public struct SessionBalance: Equatable, Sendable {
+    public enum Warning: Equatable, Sendable {
+        case oneRemaining, depleted
+    }
+
+    public let purchased: Int
+    public let refunded: Int
+    public let usedQuarterUnits: Int
+    public var remainingQuarterUnits: Int { 4 * (purchased - refunded) - usedQuarterUnits }
+    public var warning: Warning? {
+        if remainingQuarterUnits <= 0 { return .depleted }
+        return remainingQuarterUnits <= 4 ? .oneRemaining : nil
+    }
+
+    public init(purchased: Int, refunded: Int, usedQuarterUnits: Int) {
+        self.purchased = purchased
+        self.refunded = refunded
+        self.usedQuarterUnits = usedQuarterUnits
+    }
+}
+
+public struct AttendanceImpact: Equatable, Sendable {
+    public let previous: AttendanceDecision?
+    public let proposed: AttendanceDecision?
+    public let balanceChangeInQuarterUnits: Int
+
+    public init(previous: AttendanceDecision?, proposed: AttendanceDecision?) {
+        self.previous = previous
+        self.proposed = proposed
+        balanceChangeInQuarterUnits = (previous?.quarterUnits ?? 0) - (proposed?.quarterUnits ?? 0)
+    }
+}
+
+public struct RefundImpact: Equatable, Sendable {
+    public let remainingQuarterUnits: Int
+    public let returnedAmount: Int
+
+    public init(remainingQuarterUnits: Int, returnedAmount: Int) {
+        self.remainingQuarterUnits = remainingQuarterUnits
+        self.returnedAmount = returnedAmount
+    }
+}
+
+public struct DailyPracticeValue: Equatable, Sendable {
+    public let projected: Int
+    public let recorded: Int
+    public let paymentsCollected: Int
+    public var estimated: Int { projected + recorded }
+
+    public init(projected: Int, recorded: Int, paymentsCollected: Int) {
+        self.projected = projected
+        self.recorded = recorded
+        self.paymentsCollected = paymentsCollected
+    }
+}

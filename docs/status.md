@@ -8,11 +8,130 @@ weekly appointments. The iPhone sync proof of concept remains separate.
 ## Next slice
 
 The [backend progress checklist](backend-development-plan.md#progress-checklist)
-marks client records and practice hours complete. Booking lifecycle and
-schedule conflicts are the next batch.
+marks representative practice verification complete. The
+[Mac UI design handoff](backend-development-plan.md#mac-ui-design-handoff)
+can use the measured workflows, schedule examples, and recovery evidence
+below.
 
-Use the owner's [Mac UI design handoff](backend-development-plan.md#mac-ui-design-handoff)
-once the backend scenarios and performance measurements are ready.
+## Representative practice verification
+
+On November 24, the run used 30 fake clients, 36 standing slots, and 576
+visits over 16 weeks. Visits lasted 60–90 minutes. The fixture included
+purchases, client rates, a guest, attendance, cancellations, and no-shows.
+The recovered SQLite file was 768 KiB and contained 597 booking operations
+and 618 ledger operations. Its appointment and ledger outboxes contained
+596 and 617 entries respectively.
+
+The vacancy check offered four Wednesday moves from 3:30 p.m. to 11 a.m.
+and accepted November 25 and December 9. December 2 and 16 kept their
+3:30 p.m. proposals. On December 23, both clients returned to their usual
+proposals. The ledger checks preserved the guest visit's 1.25-session
+debit and $110 value until an explicit correction. The test also verified
+the separate cash total and a two-session, $140 refund.
+
+The first Debug run found that a week booking preview rebuilt the schedule
+for each proposed visit. Preview and batch booking now reuse one database
+snapshot per transaction. Batch saves check earlier selections before
+writing the next visit. Week reads share one standing schedule, and
+appointment reads fetch client records together. In Debug, median week
+preview fell from 1,037 ms to 52 ms, and the week schedule read fell from
+240 ms to 57 ms. The 16-week booking setup fell from 16.9 seconds to
+0.67 seconds.
+
+| Local read | Release median | Release p95 |
+| --- | ---: | ---: |
+| Calendar day | 25.07 ms | 25.60 ms |
+| Calendar week | 25.97 ms | 26.38 ms |
+| Week booking preview | 25.66 ms | 26.24 ms |
+| Four vacancy suggestions | 19.49 ms | 20.60 ms |
+| Historical daily value | 24.69 ms | 25.12 ms |
+| Client balance | 13.87 ms | 14.18 ms |
+
+Timings are warm reads from the Swift store on arm64 macOS 27.2.1
+(26B131), Swift 6.4.2, using temporary local SQLite databases. Each row used
+30 measured repetitions after one warm-up, with 12 for the week booking
+preview. Read checks wrote zero booking or ledger operations. The run
+measures backend calls. Mac UI rendering and signed device delivery remain
+separate checks.
+
+An injected outbox failure interrupted the second vacancy booking. A separate
+failure interrupted the refund. Reopening preserved the prior state and
+outboxes in both cases, and retries saved each change once. Two independently
+edited SQLite copies converged after replaying a move versus cancellation
+and two incompatible attendance corrections. Both candidate times stayed
+held until schedule resolution. Resolving the schedule and ledger in either
+order preserved the other stream's dispute until its own resolution.
+
+The upgrade preserved all 30 client IDs, 576 visit IDs, and the pending
+booking work. The migration backup passed an integrity check from a
+standalone file, including the committed name change. A fresh store
+recovered the mature schedule, ledger, balances, daily value, and pending
+work from a checked SQLite copy. Migration now checks that its backup is out
+of WAL mode and passes SQLite's quick integrity check before upgrading the
+source. Product export and Replace, account isolation, and signed
+rotating-zone restore remain pending.
+
+The full package suite passed 49 product tests and 42 prototype tests. The
+representative scenario also passed in Release, and the Mac sources passed
+Swift 6 type checking for the macOS 14 target. See the
+[verification command](building.md#representative-practice-verification).
+
+## Attendance, prepaid sessions, and daily value
+
+On November 24, the full Swift package run passed 48 product tests and 42
+prototype tests. The Mac sources passed Swift 6 type checking for macOS 14.
+
+One attended visit uses one prepaid session, with optional guest usage in
+quarter-session units. Missed visits default to zero. The practice can allow
+an explicit one-session charge on a late cancellation or no-show. The
+backend uses CAD and an initial visit rate of zero until a rate is entered.
+Discounted payments affect cash collected. Daily visit value uses the
+applicable practice, client, and guest rates and retains them with each
+recorded outcome.
+
+In a fake practice, a day estimated at $180 dropped to $100 after an
+uncharged no-show. A discounted $750 payment stayed in the separate cash
+total. A guest visit applied the client usage override and the visit price
+override. Its actual date drove attendance history and recorded daily value.
+Advancing the clock alone created no charge.
+
+SQLite tests checked a migration backup, eligibility, atomic reconciliation,
+rollback during a combined cancellation and charge, preview revalidation,
+and repeat saves. Duplicate attendance charged once. Competing initial
+outcomes withheld their debit, incompatible corrections kept the prior
+settled charge, and over-limit competing refunds preserved the prior refund.
+Reinstated and moved bookings kept their cancellation outcomes pending
+explicit correction. Replay checked both delivery orders with separate fake
+SQLite stores. Mac ledger controls and signed CloudKit delivery remain
+future checks.
+
+## Booking lifecycle and schedule conflicts
+
+On November 24, the full Swift package run passed 38 product tests and 42
+prototype tests. The Mac sources passed Swift 6 type checking for macOS 14.
+
+A weekly preview wrote zero operations. A seven-date selection could commit
+its selected standing visits together, and an eighth date was refused.
+A second connection's trainer block and an interrupted outbox write each
+left the whole selection unsaved. Retrying a successful selection wrote no
+duplicates. Reopening SQLite preserved a visit's identity and original
+standing date through confirmation, a move, cancellation, and reinstatement.
+A confirmation from a second connection invalidated a pending automatic
+move and rolled back the rest of that selection.
+
+In two copies of the same fake practice, one edit moved Jamie Example from
+noon to 4 p.m. while the other cancelled noon. Both replay orders produced
+the same two holds. An incomplete resolution was refused, and an interrupted
+resolution left both holds in place. Choosing the confirmed move freed noon
+and kept 4 p.m. occupied. Choosing the cancellation on the alternate replay
+freed both. Additional cases checked divergent moves, overlapping independent
+bookings, identical standing commits, missing predecessors, and duplicate
+delivery. The migration kept prior booked times, occurrence identity, and
+pending operations.
+
+The existing Mac booking and move controls use the updated validation. Mac
+controls for the new lifecycle and conflict actions and signed CloudKit
+delivery remain future work.
 
 ## Temporary vacancy backend
 
@@ -172,11 +291,10 @@ earlier in this run. VoiceOver speech remains unverified.
 
 ## What comes up as the app grows
 
-- The Mac commits one standing visit at a time. Settle exceptions,
-  confirmation, and any broader scheduling actions with their slices. Settle what a prepaid unit means, when a missed
-  visit charges, and how corrections work before implementing those ledger
-  behaviors. Confirm the detailed iPhone workflow and daily-use scope with
-  the owner when those slices are discussed. [Open choices and suggested defaults](Phase-B-design.md#7-owner-decisions)
+- The Mac calendar currently commits one standing visit at a time. Carry
+  backend batch selection, exceptions, and confirmation into the Mac design
+  handoff alongside attendance and ledger workflows. Confirm the detailed
+  iPhone workflow and daily-use scope when those slices are discussed. [Open choices and suggested defaults](Phase-B-design.md#7-owner-decisions)
 - Put a dated edit through signed Mac and iPhone builds in the dedicated
   development environment. Check account isolation, retries, conflicts, and
   rotating-zone restore before calling that sync milestone ready. Measure

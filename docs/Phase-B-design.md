@@ -57,7 +57,7 @@ accessibility values differed from their visible times during the run.
 | Move or change duration | Keep the same appointment ID and original occurrence date, even across days. Validate the destination and record both times and an optional reason. Recheck working time, client availability, proposals, and holds. Allow an explicit owner override of a client's *availability window* for a manual booking after agreement. Overlaps with a booked or held interval and a professional block require clearing the conflict first. A changed date, time, or duration requires fresh confirmation. The previous confirmation remains in history. |
 | Cancel | Save a dated cancellation and cause, freeing the slot when the cancel is settled. Show the proposed financial outcome and allow the owner to record it explicitly in the same local transaction. Keep the dated identity and suppress regeneration for the original occurrence. A concurrent move can keep the slot held. Rebooking a cancelled occurrence is an explicit audited reinstatement of that identity after validation. Reinstatement or resolution can make a booking active again with an existing cancellation outcome. Flag that combination for the separate ledger workflow in §3. |
 
-In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from suggestions by default. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
+In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from automatic suggestions. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
 
 The first vacancy backend takes one absence and one moving standing slot with
 explicit availability and preference windows. Each suggestion identifies the
@@ -113,6 +113,25 @@ and a pending sync entry together. The additive migration takes a
 self-contained SQLite snapshot before upgrading existing stores.
 [Verification](status.md#client-records-and-practice-hours)
 
+The November 24 owner decision sets the selected standing booking limit at
+seven consecutive practice-local dates per action and excludes confirmed
+visits from automatic move suggestions. The vacancy workflow can propose
+moves for unbooked occurrences or scheduled standing bookings still at their
+usual time. Acceptance rechecks confirmation and occupancy in the write
+transaction. Moving preserves the original occurrence and its confirmation
+history. Cancellation requires a reason and retains the dated history.
+Cancelling a proposal creates a dated cancellation that releases its
+reservation. Reinstatement rechecks the destination.
+
+Local booking operations and their outbox entries commit together. SQLite
+replay stages a change until its predecessors arrive. Identical standing
+commits coalesce, competing schedule effects hold their times, and distinct
+overlapping bookings remain visible. Resolution names every current
+competing change and the chosen intent. Confirmation on the winning branch
+still applies to that schedule effect. Mac lifecycle controls and signed
+CloudKit validation are future milestones.
+[Verification](status.md#booking-lifecycle-and-schedule-conflicts)
+
 ## 3. Attendance and prepaid sessions
 
 The [billing and daily-value slice](backend-development-plan.md#3-record-attendance-and-calculate-charges-and-daily-value)
@@ -123,13 +142,32 @@ Keep schedule, confirmation, and outcome visible as distinct facts. A past appoi
 
 | Outcome or ledger action | Recommended result |
 | --- | --- |
-| Attended | Debit one session per visit, including a 90-minute visit, **subject to owner confirmation that packages are sold per visit**. If the owner sells duration-specific packages or credits, choose that basis before data entry. Balance warnings appear at one remaining and at zero or below. Allow a negative balance so attendance can be recorded before payment. |
+| Attended | Debit one session per visit regardless of duration. Balance warnings appear at one session or less remaining and at zero or below. Allow a negative balance so attendance can be recorded before payment. |
 | On-time client cancellation or professional cancellation | Record the reason and zero debit. |
-| Late client cancellation or no-show | Classify explicitly and show zero debit by default. If the owner confirms an existing policy, allow a visible one-session charge for the selected reason. Start with owner classification of lateness. Capture the reported cancellation time when known, without inferring lateness from data-entry time. |
-| Purchase or refund | A Mac purchase records date, session count, amount, currency, and optional rate/discount and note. Use one practice currency and integer minor units. Record a refund as an explicit reversal against a purchase, with units and money shown before save. Cap cumulative refunds at the original purchase's refundable quantities and route incompatible concurrent refunds to review. Defer instalments, tax accounting, invoices, expiry, and package allocation. |
+| Late client cancellation or no-show | Classify explicitly. Default to zero debit. A practice setting can allow a one-session charge for either reason, and the trainer selects the charge on the individual visit. Capture the reported cancellation time when known. |
+| Purchase or refund | Record the payment date, session count, actual amount, and optional listed rate and note. This slice uses CAD in integer cents. Preview the refund amount and remaining balance. Cap refunds at the original purchase's available amounts and the client's available prepaid sessions, and route incompatible concurrent refunds to review. Defer instalments, tax accounting, invoices, expiry, and package allocation. |
 | Undo or correction | Append a linked correction that reverses the prior applied effect and, where needed, substitutes the correct outcome and charge. Show what changed, why, and the net balance effect. Never edit a historical entry or the balance field. |
 
 An outcome and its charge intent commit together locally, including zero-charge outcomes. A schedule cancellation alone never debits the ledger. Where the owner records a cancellation outcome during the same save, it is an explicit ledger decision with the observed appointment context. Use a single outcome operation carrying its charge intent so a remote device never applies half of that decision. Within the ledger stream, use the ADR debit key `appt:<id>:reason:<reason>` for initial debits. Identical concurrent decisions apply once. Incompatible reasons, including an attended/uncharged no-show pair, or differing quantities for the same key apply zero appointment debit until reviewed. Corrections and resolutions are causal successors with explicit links to the entries they settle, so reinstating a charge after a reversal does not reuse the original effect as a second debit. Store the policy version and quantity chosen at the time. A later policy revision applies prospectively. Genuine purchases have independent IDs, even when their values match. Attendance count and balance derive from settled outcomes and applied entries respectively.
+
+The November 24 backend batch uses the applicable visit rate for daily value.
+The practice rate starts at zero until entered. A client rate overrides the
+practice rate. For a visit with a guest, price and extra usage each resolve
+from visit, client, and practice terms in that order. Extra usage can be
+zero, a quarter, a half, or one session. A charged missed visit uses the
+regular visit rate. Attendance keeps its observed schedule, actual time when
+provided, and the price and usage applied at recording. Daily value assigns
+attendance to its actual date when known. Discounted payments and refunds
+affect cash collected on their transaction dates. The local read APIs expose
+projected value, recorded value, and cash collected separately.
+
+The backend provides read-only previews for an outcome, a correction, and a
+refund. Reconciliation commits explicit selections in one transaction.
+Scheduling a cancellation alone writes no outcome or debit. Choosing an
+outcome during cancellation writes both local operations and their outbox
+entries together.
+
+[SQLite and replay verification](status.md#attendance-prepaid-sessions-and-daily-value)
 
 ### When a booking returns after a cancellation outcome
 
@@ -194,9 +232,7 @@ Confirm or change a provisional default when its slice comes up.
 
 | Priority | Decision | Recommended default and tradeoff |
 | --- | --- | --- |
-| Before prepaid ledger | What exactly is sold as one prepaid unit? | One visit, regardless of duration, with one practice currency. It keeps the ledger simple if the business already sells visits. If 60- and 90-minute entitlements differ, settle minute or credit denominations and conversion examples before development. Confirm whether partial refunds or expiry are actually needed for the first usable release. |
-| Before prepaid ledger | Which late cancellations or no-shows charge, and when is late? | Record the outcome and charge zero by default. If the trainer already charges, write down the policy, cutoff or discretion, exceptions, and examples. Manual classification initially handles real-world discretion at the cost of an extra choice. Confirm the one-session warning and whether a negative balance reflects the intended workflow. |
-| Before standing schedule and exceptions | When is a date durable and when is it confirmed? | Explicit saves and selected day/week commits, with optional confirmation per booked visit on either device. Reconfirm following a time or duration change. This adds an action when plans are agreed but gives a clear distinction between a working calendar and client agreement. Confirm whether a seven-day batch is enough, whether to warn and require explicit acceptance for extra transition visits, and whether confirmed visits may be considered for suggested moves. |
+| Before standing rule changes | How should a weekday revision with an extra visit in the transition week be reviewed? | Preview both visits and require explicit acceptance before committing the additional visit. The backend already applies this review when a dated move leaves a separate standing proposal on the destination day. The owner approved the seven-date batch limit and exclusion of confirmed visits from automatic suggestions on November 24. |
 | Before standing schedule and exceptions | Which constraints should the first calendar enforce? | One practice zone, real availability ranges, inclusive dated absences, and review of existing bookings when exceptions change. Use dated blocks first. Add weekly repeating professional blocks in the initial usable target only if the trainer needs them regularly. |
 | Before the affected iPhone work | Which actions belong on the phone? | Add, move, cancel, confirm, show contacts and balance, record outcomes, and resolve dated schedule conflicts. A Mac-only conflict resolution option reduces phone UI work but can leave the trainer unable to release a held slot while away from the Mac. Keep policy, purchases, refunds, and ledger dispute resolution on Mac. Limit phone export to pending-work recovery at sign-out, with verification of the original account. |
 | Before release criteria | How fresh must the schedule be while either app is in the background? | Require no-relaunch delivery after foregrounding or Wi-Fi return under the tested conditions and provide Sync Now. Measure background Mac and cellular-only iPhone separately. Accept best-effort passive delivery with honest status unless the workflow requires a background freshness guarantee. A hard requirement would reopen the sync design if device results miss it. |
@@ -218,7 +254,7 @@ is fixed and verified.
 | --- | --- |
 | Existing local Mac calendar | See the dated booking, standing appointment, and bundled Help results in [project status](status.md). |
 | Client and scheduling backend | Check stable occurrence identity, civil time, commitment, absence handling, vacancy suggestions, and booked history with the relevant domain and local-store cases below. |
-| Attendance, ledger, and daily value backend | Check confirmation, explicit outcomes, client and guest charging, corrections, and daily value through the Swift packages. Run the representative-practice checks in the backend plan. |
+| Attendance, ledger, and daily value backend | Check confirmation, explicit outcomes, client and guest charging, corrections, and daily value through the Swift packages. The November 24 representative run verified these workflows and measured the main reads at 30 clients. [Evidence](status.md#representative-practice-verification) |
 | Mac UI design and implementation | Start with the owner's design handoff. Verify the approved workflows through the app, including accessible date/time entry and attendance and charge review. |
 | iPhone companion and signed two-device sync | Use fake clients and a separate development environment. Verify a dated edit, accurate status, immutable operations, account isolation, real-offline conflicts, and generation fencing. The signed account and restore cases below are required before advancing this milestone. |
 | Recovery and real-client readiness | Run a verified backup and restore drill through the app and check account controls, privacy copy, and owner-selected daily-use cases. |

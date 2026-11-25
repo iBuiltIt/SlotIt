@@ -30,17 +30,20 @@ progress depends on the owner.
   labelled references, and saved weekly hours with the 08:00–22:00 default.
   Verified schedule reads, booking checks, migration, and history preservation.
   [Evidence](status.md#client-records-and-practice-hours)
-- [ ] **Next batch: booking lifecycle and schedule conflicts.** Complete explicit
-  commitment, confirmation, and cancellation. Replay competing edits and
-  verify holds and resolution. Settle the commitment and confirmation rules
-  that affect this batch together.
-- [ ] **Attendance, prepaid sessions, and daily value.** Settle what a
-  prepaid unit buys, when missed visits charge, and how discounts affect
-  daily value. Build and test the agreed workflow as a batch.
-- [ ] **Representative practice verification.** Run the scenarios with
-  roughly 30 fake clients. Measure reads and suggestions, exercise recovery,
-  and fix findings within the agreed backend scope.
-- [ ] **Mac design handoff.** Use the verified workflows and measurements to
+- [x] **Booking lifecycle and schedule conflicts.** Commit selected standing
+  visits across up to seven consecutive dates. Record confirmation, moves,
+  cancellation, and reinstatement. Exclude confirmed visits from automatic
+  move suggestions. Verify conflict holds and resolution with SQLite replay.
+  [Evidence](status.md#booking-lifecycle-and-schedule-conflicts)
+- [x] **Attendance, prepaid sessions, and daily value.** Record outcomes,
+  session usage, purchases, refunds, corrections, and daily value. Verify
+  the separate visit and cash totals, and replay competing ledger decisions.
+  [Evidence](status.md#attendance-prepaid-sessions-and-daily-value)
+- [x] **Representative practice verification.** Ran 30 fake clients and 16
+  weeks of history. Measured reads and suggestions, fixed repeated schedule
+  reads, and verified migration, rollback, and local SQLite recovery.
+  [Evidence](status.md#representative-practice-verification)
+- [ ] **Next batch: Mac design handoff.** Use the verified workflows and measurements to
   design the Mac interface with the owner.
 
 ## 1. Find and fill a temporary vacancy
@@ -115,9 +118,11 @@ Verify that advancing the clock by itself adds no attendance or charge.
 Support a practice rate and client-specific rates. For a guest, support a
 practice-wide default with client and visit overrides for price and extra
 usage. The extra usage can be zero, a quarter, a half, or one session, applied
-to the attending client's account. Before this slice, agree on what a
-purchased session covers, when a missed visit is charged, and how discounted
-prepaid packages contribute to daily value.
+to the attending client's account. Use one session per attended visit,
+regardless of duration. Missed visits default to zero charge. The practice
+can enable an explicit one-session charge for late cancellations or no-shows.
+Use the applicable visit rate for daily value and the actual discounted
+amount for payment and refund totals.
 
 Provide a daily estimate that updates as outcomes come in. For example, a
 day with visits valued at $80 and $100 drops from $180 to $100 when the

@@ -89,9 +89,8 @@ import Testing
     try #require(suggestions.count == 2)
 
     let otherStore = try practice.open()
-    let overlapping = try practice.time(practice.dates[1], at: 809, duration: 1)
-    // A dated booking for the absent client stays occupied even during the absence.
-    let booking = try otherStore.book(clientID: slots.vacant.client.id, at: overlapping)
+    // The request's preview-only absence has not been saved in the other connection.
+    let booking = try otherStore.bookStandingVisit(slotID: slots.vacant.id, on: days[1])
     #expect(try store.previewVacancyMoves(on: days, for: request) == Array(suggestions.prefix(1)))
     #expect(throws: VacancyError.suggestionUnavailable) {
         try store.acceptVacancyMoves(suggestions, for: request)
@@ -135,7 +134,7 @@ import Testing
         let slots = try practice.seed(in: store)
         let usual = try practice.time(practice.dates[0], at: 900)
         let initial = try store.bookStandingVisit(slotID: slots.moving.id, on: usual.start)
-        booked = try store.move(appointmentID: initial.id, to: practice.time(practice.dates[0], at: 720))
+        booked = try store.move(appointmentID: initial.id, to: practice.time(practice.dates[0], at: 600))
     }
     let db = try DatabaseQueue(path: practice.database.path)
     try db.write { db in
@@ -152,6 +151,10 @@ import Testing
     let reopened = try practice.open()
     #expect(try reopened.appointments() == [booked])
     #expect(try reopened.standingSlots().count == 2)
+    let history = try reopened.bookingHistory(appointmentID: booked.id)
+    #expect(Set(history.map(\.kind)) == [.create, .move])
+    #expect(history.allSatisfy { $0.standingSlotID != nil && $0.occurrenceDate == practice.dates[0] })
+    #expect(try reopened.bookingStates().first?.phase == .scheduled)
     #expect(try practice.operationCounts() == [2, 2])
     #expect(try reopened.trainerBlocks().isEmpty)
 }
@@ -372,6 +375,20 @@ import Testing
 
 func stripClientProfilesAndHoursSchema(from db: Database) throws {
     try db.execute(sql: """
+        DROP TABLE ledger_outbox;
+        DROP TABLE ledger_op;
+        DELETE FROM grdb_migrations WHERE identifier = 'attendance-and-prepaid-ledger';
+        UPDATE appointment_op SET predecessor_id = (
+            SELECT parent_id FROM appointment_parent WHERE child_id = appointment_op.id
+        );
+        UPDATE appointment_op SET standing_id = NULL, occurrence_date = NULL WHERE predecessor_id IS NOT NULL;
+        DROP TABLE appointment_parent;
+        ALTER TABLE appointment_op DROP COLUMN kind;
+        ALTER TABLE appointment_op DROP COLUMN reason;
+        ALTER TABLE appointment_op DROP COLUMN chosen_operation_id;
+        DROP INDEX standing_occurrence;
+        CREATE UNIQUE INDEX standing_occurrence ON appointment_op(standing_id, occurrence_date);
+        DELETE FROM grdb_migrations WHERE identifier = 'booking-lifecycle';
         DROP VIEW current_client;
         DROP TABLE client_file_location;
         DROP TABLE practice_data_outbox;

@@ -1,0 +1,407 @@
+import Foundation
+import GRDB
+import SlotItDomain
+import SlotItStore
+import Testing
+
+@Test func dailyValueSeparatesDiscountedCashAndChangesOnlyWhenOutcomesAreRecorded() throws {
+    let practice = LedgerPractice()
+    let morning = try practice.open(on: "2026-11-25", minute: 480)
+    let jamie = try morning.addClient(name: "Jamie Example")
+    let robin = try morning.addClient(name: "Robin Example")
+    #expect(try morning.practiceBilling() == PracticeBilling())
+    try morning.setPracticeBilling(PracticeBilling(visitRate: 10_000))
+    try morning.setClientBilling(ClientBilling(visitRate: 8_000), clientID: jamie.id)
+    let early = try morning.book(clientID: jamie.id, at: practice.time(540))
+    let late = try morning.book(clientID: robin.id, at: practice.time(660))
+    let purchase = SessionPurchase(date: practice.date, sessions: 10, amount: 75_000, listedRate: 8_000)
+    let purchaseID = try morning.recordPurchase(purchase, clientID: jamie.id)
+    #expect(try morning.recordPurchase(purchase, clientID: jamie.id, id: purchaseID) == purchaseID)
+    #expect(try morning.dailyValue(on: practice.date) ==
+        DailyPracticeValue(projected: 18_000, recorded: 0, paymentsCollected: 75_000))
+    #expect(try morning.eligibleForReconciliation(on: practice.date).isEmpty)
+    #expect(throws: AttendanceError.appointmentNotEligible) {
+        try morning.recordAttendance(AttendanceInput(.attended), appointmentID: early.id)
+    }
+
+    let store = try practice.open()
+    #expect(try store.sessionBalance(for: jamie.id).remainingQuarterUnits == 40)
+    #expect(Set(try store.eligibleForReconciliation(on: practice.date)) == [early.id, late.id])
+    try store.recordAttendance(AttendanceInput(.noShow), appointmentID: early.id)
+    #expect(try store.dailyValue(on: practice.date).estimated == 10_000)
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: late.id)
+    #expect(try store.sessionBalance(for: robin.id).remainingQuarterUnits == -4)
+    #expect(try store.sessionBalance(for: robin.id).warning == .depleted)
+    try store.setPracticeBilling(PracticeBilling(visitRate: 12_000, allowsNoShowCharge: true))
+    #expect(try practice.open().dailyValue(on: practice.date) ==
+        DailyPracticeValue(projected: 0, recorded: 10_000, paymentsCollected: 75_000))
+    #expect(try store.sessionBalance(for: jamie.id).usedQuarterUnits == 0)
+}
+
+@Test func attendanceSnapshotsGuestOverridesAndUsesActualDateInHistoryAndDailyValue() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    try store.setPracticeBilling(PracticeBilling(visitRate: 8_000, guest: GuestTerms(price: 2_000, usage: .quarter)))
+    try store.setClientBilling(ClientBilling(visitRate: 9_000, guest: GuestTerms(usage: .half)), clientID: client.id)
+    let booking = try store.book(clientID: client.id, at: practice.time(660))
+    try store.setVisitGuest(VisitGuest(attending: true, terms: GuestTerms(price: 1_500)), appointmentID: booking.id)
+    let next = "2026-11-26"
+    let actual = try practice.time(675, on: next, duration: 75)
+    let requestID = UUID()
+    let input = AttendanceInput(.attended, actual: actual)
+    #expect(try store.dailyValue(on: practice.date).projected == 10_500)
+    try store.recordAttendance(input, appointmentID: booking.id, id: requestID)
+    try store.recordAttendance(input, appointmentID: booking.id, id: requestID)
+    let reopened = try practice.open()
+    let history = try reopened.attendanceHistory(for: client.id, from: next, through: next)
+    #expect(history.first?.scheduled == booking.time)
+    #expect(history.first?.actual == actual)
+    #expect(history.first?.quarterUnits == 6)
+    #expect(history.first?.value == 10_500)
+    #expect(try reopened.attendanceHistory(for: client.id, from: practice.date, through: practice.date).isEmpty)
+    #expect(try reopened.dailyValue(on: next).recorded == 10_500)
+    #expect(try reopened.dailyValue(on: practice.date).estimated == 0)
+    #expect(try reopened.sessionBalance(for: client.id).remainingQuarterUnits == -6)
+    let old = try reopened.attendanceReview(appointmentID: booking.id)
+    let correction = try reopened.previewAttendanceCorrection(appointmentID: booking.id, expectedHeads: old.headIDs,
+                                                                replacement: AttendanceInput(.noShow))
+    #expect(correction.balanceChangeInQuarterUnits == 6)
+    #expect(try reopened.sessionBalance(for: client.id).usedQuarterUnits == 6)
+    try reopened.correctAttendance(appointmentID: booking.id, expectedHeads: old.headIDs,
+                                   replacement: AttendanceInput(.noShow), note: "Corrected the attendance")
+    #expect(try reopened.sessionBalance(for: client.id).usedQuarterUnits == 0)
+    #expect(try reopened.dailyValue(on: next).recorded == 0)
+    #expect(try reopened.ledgerHistory(for: client.id).filter {
+        if case .outcome = $0.fact { return true }
+        return false
+    }.count == 2)
+}
+
+@Test func cancellationsAndOutcomesAreExplicitAndOutboxFailureRollsBackTogether() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let cash = SessionPurchase(date: practice.date, sessions: 2, amount: 10_000)
+    try store.recordPurchase(cash, clientID: client.id)
+    try store.setPracticeBilling(PracticeBilling(visitRate: 5_000, allowsLateCancellationCharge: true))
+    let booking = try store.book(clientID: client.id, at: practice.time(540))
+    let second = try store.book(clientID: client.id, at: practice.time(660))
+    let third = try store.book(clientID: client.id, at: practice.time(780))
+    let reported = try practice.time(510).start
+    let charge = AttendanceInput(.lateCancellation, reportedCancellation: reported, chargeMissedVisit: true)
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_ledger_outbox BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.cancelBookingRecordingOutcome(appointmentID: booking.id, reason: "Called before the visit", outcome: charge)
+    }
+    #expect(try store.bookingHistory(appointmentID: booking.id).count == 1)
+    #expect(try store.attendanceReview(appointmentID: booking.id).decision == nil)
+    #expect(try practice.ledgerCounts() == [2, 2])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_ledger_outbox") }
+    let requestID = UUID()
+    try store.cancelBookingRecordingOutcome(appointmentID: booking.id, reason: "Called before the visit", outcome: charge, id: requestID)
+    try store.cancelBookingRecordingOutcome(appointmentID: booking.id, reason: "Called before the visit", outcome: charge, id: requestID)
+    try store.cancel(appointmentID: second.id, reason: "Client cancelled")
+    #expect(try store.attendanceReview(appointmentID: second.id).decision == nil)
+    try store.recordAttendance(AttendanceInput(.onTimeCancellation), appointmentID: second.id)
+    try store.cancelBookingRecordingOutcome(appointmentID: third.id, reason: "Trainer unavailable",
+                                           outcome: AttendanceInput(.professionalCancellation))
+    let reopened = try practice.open()
+    let review = try reopened.attendanceReview(appointmentID: booking.id)
+    #expect(review.decision?.reportedCancellation == reported)
+    #expect(review.decision?.quarterUnits == 4)
+    #expect(try reopened.sessionBalance(for: client.id).remainingQuarterUnits == 4)
+    #expect(try reopened.sessionBalance(for: client.id).warning == .oneRemaining)
+    #expect(try reopened.dailyValue(on: practice.date).recorded == 5_000)
+    #expect(try practice.ledgerCounts() == [5, 5])
+}
+
+@Test func duplicateAttendanceAndCompetingInitialOutcomesConvergeWithoutDoubleDebits() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let one = try store.book(clientID: client.id, at: practice.time(540))
+    let two = try store.book(clientID: client.id, at: practice.time(660))
+    let peer = try practice.peer()
+    let other = try peer.open()
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: one.id)
+    try other.recordAttendance(AttendanceInput(.attended), appointmentID: one.id)
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: two.id)
+    try other.recordAttendance(AttendanceInput(.noShow), appointmentID: two.id)
+    let local = try store.ledgerHistory()
+    let remote = try other.ledgerHistory()
+    try store.replayLedgerEntries(remote + remote.reversed())
+    try other.replayLedgerEntries(local.reversed())
+    #expect(try store.sessionBalance(for: client.id).usedQuarterUnits == 4)
+    #expect(try other.sessionBalance(for: client.id) == store.sessionBalance(for: client.id))
+    let conflict = try store.attendanceReview(appointmentID: two.id)
+    #expect(conflict == (try other.attendanceReview(appointmentID: two.id)))
+    #expect(conflict.hasLedgerConflict)
+    #expect(conflict.decision == nil)
+    let choice = try #require(local.first {
+        if case .outcome(let op) = $0.fact { return op.appointmentID == two.id }
+        return false
+    })
+    #expect(throws: AttendanceError.outcomeChanged) {
+        try store.resolveAttendance(appointmentID: two.id, expectedHeads: [choice.id], choosing: choice.id)
+    }
+    try store.resolveAttendance(appointmentID: two.id, expectedHeads: conflict.headIDs, choosing: choice.id)
+    try store.resolveAttendance(appointmentID: two.id, expectedHeads: conflict.headIDs, choosing: choice.id)
+    try other.replayLedgerEntries(store.ledgerHistory().reversed())
+    #expect(try store.sessionBalance(for: client.id).usedQuarterUnits == 8)
+    #expect(try other.attendanceReview(appointmentID: two.id) == store.attendanceReview(appointmentID: two.id))
+    #expect(try peer.ledgerCounts() == [5, 2])
+}
+
+@Test func movedCancelledBookingRetainsChargeUntilConflictingCorrectionsAreSettled() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    try store.recordPurchase(SessionPurchase(date: practice.date, sessions: 10, amount: 80_000), clientID: client.id)
+    try store.setPracticeBilling(PracticeBilling(visitRate: 8_000, allowsLateCancellationCharge: true))
+    let booking = try store.book(clientID: client.id, at: practice.time(540))
+    let peer = try practice.peer()
+    let other = try peer.open()
+    try store.cancelBookingRecordingOutcome(appointmentID: booking.id, reason: "Late call",
+                                           outcome: AttendanceInput(.lateCancellation, chargeMissedVisit: true))
+    let moved = try other.move(appointmentID: booking.id, to: practice.time(660))
+    let move = try #require(try other.bookingHistory(appointmentID: booking.id).first { $0.kind == .move })
+    try store.replayBookingOperations([move])
+    let scheduleConflict = try #require(try store.bookingStates().first)
+    #expect(try store.sessionBalance(for: client.id).remainingQuarterUnits == 36)
+    try store.resolveBookingConflict(appointmentID: booking.id, expectedHeads: scheduleConflict.headIDs, choosing: move.id)
+    #expect(try store.appointments() == [moved])
+    let review = try store.attendanceReview(appointmentID: booking.id)
+    #expect(review.hasActiveCancellation)
+    #expect(try store.eligibleForReconciliation(on: practice.date).isEmpty)
+    #expect(throws: AttendanceError.outcomeNeedsReview) {
+        try store.recordAttendance(AttendanceInput(.attended), appointmentID: booking.id)
+    }
+    let second = try practice.peer()
+    let third = try practice.peer()
+    // One peer saw the cancellation before the move and corrected its classification.
+    try other.replayBookingOperations(store.bookingHistory(appointmentID: booking.id).filter { $0.kind == .cancel })
+    try other.resolveBookingConflict(appointmentID: booking.id, expectedHeads: scheduleConflict.headIDs,
+                                    choosing: try #require(scheduleConflict.heads.first { $0.kind == .cancel }).id)
+    try other.replayLedgerEntries(store.ledgerHistory())
+    try other.correctAttendance(appointmentID: booking.id, expectedHeads: review.headIDs,
+                                replacement: AttendanceInput(.onTimeCancellation), note: "Corrected the classification")
+    try store.correctAttendance(appointmentID: booking.id, expectedHeads: review.headIDs, replacement: nil, note: "Visit reinstated")
+    let reopenedSecond = try second.open()
+    try reopenedSecond.correctAttendance(appointmentID: booking.id, expectedHeads: review.headIDs,
+                                        replacement: nil, note: "Cleared old cancellation")
+    let cleared = try #require(try store.ledgerHistory().first {
+        if case .outcome(let operation) = $0.fact { return operation.decision == nil }
+        return false
+    })
+    let changed = try #require(try other.ledgerHistory().first {
+        if case .outcome(let operation) = $0.fact { return operation.decision?.kind == .onTimeCancellation }
+        return false
+    })
+    try reopenedSecond.replayLedgerEntries([cleared])
+    #expect(try reopenedSecond.sessionBalance(for: client.id).remainingQuarterUnits == 40)
+    try store.replayLedgerEntries([changed])
+    let reverse = try third.open()
+    try reverse.replayLedgerEntries([changed, cleared])
+    let disputed = try store.attendanceReview(appointmentID: booking.id)
+    #expect(disputed == (try reverse.attendanceReview(appointmentID: booking.id)))
+    #expect(disputed.hasLedgerConflict && disputed.hasActiveCancellation)
+    #expect(try store.sessionBalance(for: client.id).remainingQuarterUnits == 36)
+    try store.resolveAttendance(appointmentID: booking.id, expectedHeads: disputed.headIDs, choosing: cleared.id)
+    #expect(try store.sessionBalance(for: client.id).remainingQuarterUnits == 40)
+    #expect(try store.eligibleForReconciliation(on: practice.date) == [booking.id])
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: booking.id)
+    #expect(try store.sessionBalance(for: client.id).remainingQuarterUnits == 36)
+    #expect(try store.appointments() == [moved])
+}
+
+@Test func competingRefundsPreservePriorRefundAndRequireExplicitResolution() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let purchase = try store.recordPurchase(SessionPurchase(date: practice.date, sessions: 10, amount: 90_000), clientID: client.id)
+    let settled = try store.refundPurchase(purchase, on: practice.date, sessions: 2, amount: 18_000)
+    let preview = try store.previewRefund(purchaseID: purchase, on: practice.date, sessions: 5, amount: 45_000)
+    #expect(preview == RefundImpact(remainingQuarterUnits: 12, returnedAmount: 45_000))
+    #expect(try practice.ledgerCounts() == [2, 2])
+    let peer = try practice.peer()
+    let other = try peer.open()
+    let first = try store.refundPurchase(purchase, on: practice.date, sessions: 5, amount: 45_000)
+    let second = try other.refundPurchase(purchase, on: practice.date, sessions: 6, amount: 54_000)
+    let local = try store.ledgerHistory()
+    let remote = try other.ledgerHistory()
+    try store.replayLedgerEntries(remote.reversed())
+    try other.replayLedgerEntries(local.reversed())
+    let conflict = try store.refundState(purchaseID: purchase)
+    #expect(conflict == (try other.refundState(purchaseID: purchase)))
+    #expect(conflict.needsResolution)
+    #expect(Set(conflict.applied.keys) == [settled])
+    #expect(try store.dailyValue(on: practice.date).paymentsCollected == 72_000)
+    #expect(throws: AttendanceError.refundExceedsAvailable) {
+        try store.resolveRefunds(purchaseID: purchase, expectedHeads: [first, second], keeping: [settled, first, second])
+    }
+    try store.resolveRefunds(purchaseID: purchase, expectedHeads: [first, second], keeping: [settled, first])
+    try store.resolveRefunds(purchaseID: purchase, expectedHeads: [first, second], keeping: [settled, first])
+    let history = try store.ledgerHistory()
+    try other.replayLedgerEntries(history.reversed())
+    #expect(try store.sessionBalance(for: client.id).remainingQuarterUnits == 12)
+    #expect(try other.sessionBalance(for: client.id) == store.sessionBalance(for: client.id))
+    #expect(try store.dailyValue(on: practice.date).paymentsCollected == 27_000)
+    #expect(throws: AttendanceError.refundExceedsAvailable) {
+        try store.refundPurchase(purchase, on: practice.date, sessions: 4, amount: 1)
+    }
+}
+
+@Test func reconcileAndPastStandingAttendanceSaveAllAtOnce() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let past = try store.book(clientID: client.id, at: practice.time(540))
+    let future = try store.book(clientID: client.id, at: practice.time(540, on: "2026-12-09"))
+    let proposal = try store.addStandingSlot(clientID: client.id, startingAt: practice.time(720))
+    let outcome = AttendanceInput(.attended)
+    #expect(throws: AttendanceError.appointmentNotEligible) {
+        try store.reconcileAttendance([past.id: outcome, future.id: outcome])
+    }
+    #expect(try practice.ledgerCounts() == [0, 0])
+    try store.reconcileAttendance([past.id: outcome])
+    try store.reconcileAttendance([past.id: outcome])
+    try store.recordStandingAttendance(outcome, slotID: proposal.id, on: proposal.firstTime.start)
+    #expect(try store.appointments().count == 3)
+    #expect(try store.sessionBalance(for: client.id).remainingQuarterUnits == -8)
+    #expect(try practice.ledgerCounts() == [2, 2])
+}
+
+@Test func optedInNoShowChargeRequiresExplicitSelectionAndWaitsForItsPolicyOnReplay() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let booking = try store.book(clientID: client.id, at: practice.time(540))
+    let peer = try practice.peer()
+    let other = try peer.open()
+    let charge = AttendanceInput(.noShow, chargeMissedVisit: true)
+    #expect(throws: AttendanceError.invalidEntry) { try store.previewAttendance(charge, appointmentID: booking.id) }
+    try store.setPracticeBilling(PracticeBilling(visitRate: 9_000, allowsNoShowCharge: true))
+    let upToDate = try store.previewAttendance(charge, appointmentID: booking.id)
+    #expect(upToDate.proposed?.value == 9_000)
+    #expect(upToDate.balanceChangeInQuarterUnits == -4)
+    try store.setClientBilling(ClientBilling(visitRate: 8_000), clientID: client.id)
+    #expect(throws: AttendanceError.outcomeChanged) {
+        try store.recordAttendance(charge, appointmentID: booking.id, expectedDecision: upToDate.proposed)
+    }
+    let refreshed = try store.previewAttendance(charge, appointmentID: booking.id)
+    try store.recordAttendance(charge, appointmentID: booking.id, expectedDecision: refreshed.proposed)
+    let entries = try store.ledgerHistory()
+    let outcome = try #require(entries.first {
+        if case .outcome = $0.fact { return true }
+        return false
+    })
+    try other.replayLedgerEntries([outcome])
+    #expect(try other.sessionBalance(for: client.id).usedQuarterUnits == 0)
+    #expect(try other.attendanceReview(appointmentID: booking.id).hasPendingOutcome)
+    #expect(try other.eligibleForReconciliation(on: practice.date).isEmpty)
+    #expect(throws: AttendanceError.outcomeNeedsReview) {
+        try other.recordAttendance(AttendanceInput(.attended), appointmentID: booking.id)
+    }
+    try other.replayLedgerEntries(entries.reversed())
+    #expect(try other.sessionBalance(for: client.id).usedQuarterUnits == 4)
+    #expect(try other.dailyValue(on: practice.date).recorded == 8_000)
+}
+
+@Test func zeroChargeCancellationStillNeedsClearingAfterReinstatement() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let booking = try store.book(clientID: client.id, at: practice.time(540))
+    let outcome = AttendanceInput(.onTimeCancellation)
+    let preview = try store.previewAttendance(outcome, appointmentID: booking.id, cancellingBooking: true)
+    #expect(preview.balanceChangeInQuarterUnits == 0)
+    try store.cancelBookingRecordingOutcome(appointmentID: booking.id, reason: "Client called", outcome: outcome,
+                                           expectedDecision: preview.proposed)
+    try store.reinstate(appointmentID: booking.id, at: booking.time)
+    let review = try store.attendanceReview(appointmentID: booking.id)
+    #expect(review.hasActiveCancellation)
+    #expect(try store.eligibleForReconciliation(on: practice.date).isEmpty)
+    try store.correctAttendance(appointmentID: booking.id, expectedHeads: review.headIDs,
+                                replacement: nil, note: "Reinstated by request")
+    #expect(try store.eligibleForReconciliation(on: practice.date) == [booking.id])
+    #expect(try store.sessionBalance(for: client.id).remainingQuarterUnits == 0)
+}
+
+@Test func upgradingBookingStoreStartsWithAnEmptyLedgerAndPreservesExistingBookings() throws {
+    let practice = LedgerPractice()
+    let booking: Appointment
+    do {
+        let store = try practice.open()
+        let client = try store.addClient(name: "Jamie Example")
+        booking = try store.book(clientID: client.id, at: practice.time(540))
+    }
+    let prior = try DatabaseQueue(path: practice.database.path)
+    try prior.write { db in
+        try db.execute(sql: """
+            DROP TABLE ledger_outbox;
+            DROP TABLE ledger_op;
+            DELETE FROM grdb_migrations WHERE identifier = 'attendance-and-prepaid-ledger';
+            """)
+    }
+    let upgraded = try practice.open()
+    #expect(try upgraded.appointments() == [booking])
+    #expect(try upgraded.attendanceReview(appointmentID: booking.id).decision == nil)
+    #expect(try upgraded.eligibleForReconciliation(on: practice.date) == [booking.id])
+    #expect(try practice.ledgerCounts() == [0, 0])
+    let files = try FileManager.default.contentsOfDirectory(at: practice.directory, includingPropertiesForKeys: nil)
+    let backup = try #require(files.first {
+        $0.lastPathComponent.contains(".before-attendance-and-prepaid-ledger.") && $0.pathExtension == "sqlite"
+    })
+    var configuration = Configuration()
+    configuration.readonly = true
+    let copied = try DatabaseQueue(path: backup.path, configuration: configuration)
+    let snapshot = try copied.read { db in
+        let integrity = try String.fetchOne(db, sql: "PRAGMA integrity_check")
+        let outboxCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM appointment_outbox")
+        return (integrity, outboxCount, try db.tableExists("ledger_op"))
+    }
+    #expect(snapshot.0 == "ok")
+    #expect(snapshot.1 == 1)
+    #expect(!snapshot.2)
+}
+
+private final class LedgerPractice {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let date = "2026-11-25"
+    var database: URL { directory.appending(path: "Practice.sqlite") }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    func time(_ minute: Int, on date: String? = nil, duration: Int = 90) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: date ?? self.date, minuteOfDay: minute, zone: .gmt, duration: duration)
+    }
+
+    func open(on date: String = "2026-12-03", minute: Int = 600) throws -> PracticeStore {
+        let now = try time(minute, on: date).start
+        return try PracticeStore(url: database, initialTimeZone: .gmt, now: { now })
+    }
+
+    func ledgerCounts() throws -> [Int] {
+        let db = try DatabaseQueue(path: database.path)
+        return try db.read { db in
+            try [
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ledger_op") ?? 0,
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ledger_outbox") ?? 0
+            ]
+        }
+    }
+
+    func peer() throws -> LedgerPractice {
+        let peer = LedgerPractice()
+        try FileManager.default.createDirectory(at: peer.directory, withIntermediateDirectories: true)
+        let source = try DatabaseQueue(path: database.path)
+        let target = try DatabaseQueue(path: peer.database.path)
+        try source.backup(to: target)
+        return peer
+    }
+}

@@ -3,8 +3,8 @@ import GRDB
 import SlotItDomain
 
 public final class PracticeStore {
-    private let db: DatabaseQueue
-    private let now: () -> Date
+    let db: DatabaseQueue
+    let now: () -> Date
     public let timeZone: TimeZone
 
     public init(url: URL, initialTimeZone: TimeZone = .current, now: @escaping () -> Date = Date.init) throws {
@@ -61,10 +61,16 @@ public final class PracticeStore {
         migrator.registerMigration("client-schedule-records", migrate: ClientScheduleRecords.migrate)
         migrator.registerMigration("trainer-block-records", migrate: TrainerBlockRecords.migrate)
         migrator.registerMigration(PracticeDataRecords.migration, migrate: PracticeDataRecords.migrate)
-        let needsBackup = try db.read { db in
-            try db.tableExists("practice") && !migrator.appliedIdentifiers(db).contains(PracticeDataRecords.migration)
+        migrator.registerMigration(BookingRecords.migration, migrate: BookingRecords.migrate)
+        migrator.registerMigration(LedgerRecords.migration, migrate: LedgerRecords.migrate)
+        let backupLabel = try db.read { db -> String? in
+            guard try db.tableExists("practice") else { return nil }
+            let applied = try migrator.appliedIdentifiers(db)
+            if !applied.contains(PracticeDataRecords.migration) { return "client-profiles-and-hours" }
+            if !applied.contains(BookingRecords.migration) { return BookingRecords.migration }
+            return applied.contains(LedgerRecords.migration) ? nil : LedgerRecords.migration
         }
-        if needsBackup { try Self.backUpBeforeMigration(db, at: url) }
+        if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
         let zoneID = try db.write { db in
             try db.execute(
@@ -170,7 +176,7 @@ public final class PracticeStore {
     }
 
     public func appointments(for clientID: UUID? = nil) throws -> [Appointment] {
-        try db.read { try Self.currentBookings($0, for: clientID).map(\.appointment) }
+        try db.read { try Self.currentBookings($0, for: clientID) }
     }
 
     @discardableResult
@@ -261,7 +267,7 @@ public final class PracticeStore {
         let asOf = now()
         return try db.read { db in
             let records = try ClientScheduleRecords(in: db, zone: timeZone)
-            return try Self.currentBookings(db).map(\.appointment).filter { appointment in
+            return try Self.currentBookings(db).filter { appointment in
                 appointment.time.end > asOf && records.absences.values.contains {
                     $0.absence.overlaps(clientID: appointment.client.id, time: appointment.time)
                 }
@@ -288,7 +294,7 @@ public final class PracticeStore {
         let asOf = now()
         return try db.read { db in
             let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
-            return try Self.currentBookings(db).map(\.appointment).filter { appointment in
+            return try Self.currentBookings(db).filter { appointment in
                 appointment.time.end > asOf && blocks.contains { $0.overlaps(appointment.time) }
             }
         }
@@ -298,7 +304,7 @@ public final class PracticeStore {
         let asOf = now()
         return try db.read { db in
             let hours = try PracticeDataRecords.hours(in: db)
-            return try Self.currentBookings(db).map(\.appointment).filter {
+            return try Self.currentBookings(db).filter {
                 $0.time.end > asOf && !hours.allows($0.time)
             }
         }
@@ -307,7 +313,7 @@ public final class PracticeStore {
     public func appointmentsNeedingClientActivityReview() throws -> [Appointment] {
         let asOf = now()
         return try db.read { db in
-            try Self.currentBookings(db).map(\.appointment).filter {
+            try Self.currentBookings(db).filter {
                 $0.time.end > asOf && !$0.client.isActive(on: $0.time.civilDate)
             }
         }
@@ -319,6 +325,13 @@ public final class PracticeStore {
         }
     }
 
+    public func projectedStandingVisits(on days: [Date]) throws -> [[StandingVisit]] {
+        guard !days.isEmpty else { return [] }
+        return try readStandingSchedule { schedule, absences in
+            days.map { schedule.visits(on: $0, during: absences) }
+        }
+    }
+
     public func standingVisitsNeedingNewTime(on day: Date) throws -> [StandingVisit] {
         try readStandingSchedule { schedule, absences in
             schedule.visitsNeedingNewTime(on: day, during: absences)
@@ -327,11 +340,7 @@ public final class PracticeStore {
 
     private func readStandingSchedule<T>(_ read: (StandingSchedule, [ClientAbsence]) -> T) throws -> T {
         try db.read { db in
-            let schedule = StandingSchedule(
-                slots: try standingSlots(in: db), bookings: try Self.currentBookings(db).map(\.appointment),
-                trainerBlocks: try TrainerBlockRecords.active(in: db, zone: timeZone),
-                practiceHours: try PracticeDataRecords.hours(in: db)
-            )
+            let schedule = try standingSchedule(slots: standingSlots(in: db), in: db)
             let records = try ClientScheduleRecords(in: db, zone: timeZone)
             return read(schedule, records.absences.values.map(\.absence))
         }
@@ -360,11 +369,7 @@ public final class PracticeStore {
         return try db.read { db in
             let slots = try standingSlots(in: db)
             let suggest = try rules(db, slots)
-            let schedule = StandingSchedule(
-                slots: slots, bookings: try Self.currentBookings(db).map(\.appointment),
-                trainerBlocks: try TrainerBlockRecords.active(in: db, zone: timeZone),
-                practiceHours: try PracticeDataRecords.hours(in: db)
-            )
+            let schedule = try standingSchedule(slots: slots, in: db)
             return distinctDays.compactMap { suggest(schedule, $0, asOf) }
         }
     }
@@ -388,24 +393,25 @@ public final class PracticeStore {
             let asOf = now()
             let slots = try standingSlots(in: db)
             let suggest = try rules(db, slots)
-            let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
-            let hours = try PracticeDataRecords.hours(in: db)
-            var bookings = try Self.currentBookings(db).map(\.appointment)
             return try selected.map { suggestion in
                 let visit = suggestion.original
                 guard visit.slot.id == movingSlotID else { throw VacancyError.suggestionUnavailable }
-                if let booked = bookings.first(where: { $0.id == visit.id && $0.time == suggestion.destination }) {
-                    return booked
+                let states = try bookingStates(in: db)
+                let current = states.first { $0.id == visit.id }
+                if let current, current.phase == .scheduled, current.overlappingBookingIDs.isEmpty,
+                   current.time == suggestion.destination {
+                    let client = try Self.client(withID: current.clientID, in: db)
+                    return Appointment(id: current.id, client: client, time: suggestion.destination)
                 }
-                let schedule = StandingSchedule(slots: slots, bookings: bookings, trainerBlocks: blocks, practiceHours: hours)
+                let schedule = try standingSchedule(slots: slots, states: states, in: db)
                 guard let refreshed = suggest(schedule, suggestion.destination.start, asOf),
                       refreshed.original.id == visit.id, refreshed.original.time == visit.time,
                       refreshed.vacantVisit.id == suggestion.vacantVisit.id,
                       refreshed.destination == suggestion.destination
                 else { throw VacancyError.suggestionUnavailable }
                 let appointment = Appointment(id: visit.id, client: refreshed.original.slot.client, time: refreshed.destination)
-                try save(appointment, after: nil, occurrence: refreshed.original, in: db)
-                bookings.append(appointment)
+                try appendBooking(appointment, kind: current == nil ? .create : .move,
+                                  after: current?.headIDs ?? [], occurrence: refreshed.original, in: db)
                 return appointment
             }
         }
@@ -426,83 +432,23 @@ public final class PracticeStore {
     }
 
     @discardableResult
-    public func bookStandingVisit(slotID: UUID, on day: Date) throws -> Appointment {
-        try db.write { db in
-            guard let row = try Row.fetchOne(db, sql: """
-                SELECT slot.*, client.name, client.active_from, client.inactive_from FROM standing_slot slot
-                JOIN current_client client ON client.client_id = slot.client_id
-                WHERE slot.id = ?
-                """, arguments: [slotID]),
-                  let visit = try standingSlot(row).visit(on: day)
-            else { throw ScheduleError.standingVisitUnavailable }
-            guard let time = visit.time else { throw ScheduleError.invalidTime }
-            if let existing = try Self.currentBookings(db).first(where: { $0.appointment.id == visit.id }) {
-                return existing.appointment
-            }
-            let records = try ClientScheduleRecords(in: db, zone: timeZone)
-            guard !records.absences.values.contains(where: { $0.absence.overlaps(clientID: visit.slot.client.id, time: time) })
-            else { throw ScheduleError.standingVisitUnavailable }
-            let appointment = Appointment(id: visit.id, client: visit.slot.client, time: time)
-            try save(appointment, after: nil, occurrence: visit, in: db)
-            return appointment
-        }
-    }
-
-    @discardableResult
-    public func book(clientID: UUID, at time: AppointmentTime) throws -> Appointment {
+    public func book(clientID: UUID, at time: AppointmentTime,
+                     overridingAvailability: Bool = false) throws -> Appointment {
         try db.write { db in
             let client = try Self.client(withID: clientID, in: db)
             let appointment = Appointment(id: UUID(), client: client, time: time)
-            try save(appointment, after: nil, in: db)
+            try validateDestination(appointment, overridingAvailability: overridingAvailability, in: db)
+            try appendBooking(appointment, kind: .create, in: db)
             return appointment
         }
     }
 
-    @discardableResult
-    public func move(appointmentID: UUID, to time: AppointmentTime) throws -> Appointment {
-        try db.write { db in
-            guard let current = try Self.currentBookings(db).first(where: { $0.appointment.id == appointmentID })
-            else { throw ScheduleError.appointmentUnavailable }
-            let appointment = Appointment(id: appointmentID, client: current.appointment.client, time: time)
-            if current.appointment != appointment {
-                try save(appointment, after: current.opID, in: db)
-            }
-            return appointment
-        }
-    }
-
-    private func save(_ appointment: Appointment, after predecessor: UUID?,
-                      occurrence: StandingVisit? = nil, in db: Database) throws {
-        let time = appointment.time
-        guard time.zone == timeZone else { throw ScheduleError.invalidTime }
-        guard appointment.client.isActive(on: time.civilDate) else { throw ScheduleError.clientInactive }
-        let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
-        guard !blocks.contains(where: { $0.overlaps(time) }) else { throw ScheduleError.trainerBlocked }
-        guard try PracticeDataRecords.hours(in: db).allows(time) else { throw ScheduleError.outsidePracticeHours }
-        let conflict = try Self.currentBookings(db).map(\.appointment).first {
-            $0.id != appointment.id && $0.time.overlaps(time)
-        }
-        if let conflict { throw ScheduleError.overlap(client: conflict.client.name) }
-        let opID = UUID()
-        try db.execute(
-            sql: """
-                INSERT INTO appointment_op (id, appointment_id, client_id, predecessor_id, civil_date,
-                                            minute_of_day, time_zone, duration, created_at, standing_id,
-                                            occurrence_date)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-            arguments: [opID, appointment.id, appointment.client.id, predecessor,
-                        time.civilDate, time.minuteOfDay, time.zone.identifier, time.duration,
-                        now().timeIntervalSince1970, occurrence?.slot.id, occurrence?.civilDate]
-        )
-        try db.execute(sql: "INSERT INTO appointment_outbox (op_id) VALUES (?)", arguments: [opID])
-    }
-
-    private func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {
+    func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {
         try Row.fetchAll(db, sql: """
             SELECT slot.*, client.name, client.active_from, client.inactive_from FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
             WHERE (? IS NULL OR slot.client_id = ?)
+            ORDER BY slot.first_date, slot.minute_of_day, slot.id
             """, arguments: [clientID, clientID]).map(standingSlot)
     }
 
@@ -512,31 +458,28 @@ public final class PracticeStore {
         return StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time)
     }
 
-    private static func client(withID id: UUID, in db: Database) throws -> Client {
+    static func client(withID id: UUID, in db: Database) throws -> Client {
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM current_client WHERE client_id = ?",
                                          arguments: [id])
         else { throw ScheduleError.clientUnavailable }
         return PracticeDataRecords.client(row)
     }
 
-    private static func currentBookings(_ db: Database, for clientID: UUID? = nil) throws -> [(opID: UUID, appointment: Appointment)] {
-        try Row.fetchAll(db, sql: """
-            SELECT op.*, client.name, client.active_from, client.inactive_from FROM appointment_op op
-            JOIN current_client client ON client.client_id = op.client_id
-            WHERE NOT EXISTS (SELECT 1 FROM appointment_op next WHERE next.predecessor_id = op.id)
-            AND (? IS NULL OR op.client_id = ?)
-            """, arguments: [clientID, clientID]).map { row in
-            guard let zone = TimeZone(identifier: row["time_zone"]) else { throw ScheduleError.invalidTime }
-            let time = try AppointmentTime(civilDate: row["civil_date"], minuteOfDay: row["minute_of_day"],
-                                           zone: zone, duration: row["duration"])
-            return (row["id"], Appointment(id: row["appointment_id"], client: PracticeDataRecords.client(row), time: time))
-        }
-        .sorted { $0.appointment.time.start < $1.appointment.time.start }
+    private static func currentBookings(_ db: Database, for clientID: UUID? = nil) throws -> [Appointment] {
+        let clients = try Row.fetchAll(db, sql: """
+            SELECT * FROM current_client WHERE (? IS NULL OR client_id = ?)
+            """, arguments: [clientID, clientID]).map(PracticeDataRecords.client)
+        let byID = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
+        return try BookingSchedule.project(BookingRecords.operations(in: db)).compactMap { state in
+            guard let time = state.time, clientID == nil || state.clientID == clientID else { return nil }
+            guard let client = byID[state.clientID] else { throw ScheduleError.clientUnavailable }
+            return Appointment(id: state.id, client: client, time: time)
+        }.sorted { ($0.time.start, $0.id.uuidString) < ($1.time.start, $1.id.uuidString) }
     }
 
-    private static func backUpBeforeMigration(_ source: DatabaseQueue, at url: URL) throws {
+    private static func backUpBeforeMigration(_ source: DatabaseQueue, at url: URL, label: String) throws {
         let backup = url.deletingLastPathComponent().appendingPathComponent(
-            "\(url.lastPathComponent).before-client-profiles-and-hours.\(UUID().uuidString).sqlite"
+            "\(url.lastPathComponent).before-\(label).\(UUID().uuidString).sqlite"
         )
         let files = FileManager.default
         guard files.createFile(atPath: backup.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
@@ -546,7 +489,11 @@ public final class PracticeStore {
             let destination = try DatabaseQueue(path: backup.path)
             try source.backup(to: destination)
             // Finish with a self-contained backup that can be opened read-only.
-            try destination.inDatabase { try $0.execute(sql: "PRAGMA journal_mode = DELETE") }
+            try destination.inDatabase { db in
+                guard try String.fetchOne(db, sql: "PRAGMA journal_mode = DELETE") == "delete",
+                      try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok"
+                else { throw CocoaError(.fileWriteUnknown) }
+            }
         } catch {
             try? files.removeItem(at: backup)
             throw error

@@ -170,7 +170,7 @@ import Testing
     do {
         let store = try practice.open()
         slots = try practice.seed(in: store)
-        appointment = try store.book(clientID: slots.vacant.client.id, at: practice.time(practice.dates[0], at: 720))
+        appointment = try store.bookStandingVisit(slotID: slots.vacant.id, on: practice.time(practice.dates[0], at: 720).start)
         try store.setWeeklyAvailability(WeeklyAvailability(weekday: 4, window: 720..<990), for: slots.moving.client.id)
     }
     let legacyClientID = UUID()

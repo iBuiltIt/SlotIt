@@ -53,8 +53,8 @@ import Testing
     let jamie = try store.addClient(name: "Jamie Example")
     let robin = try store.addClient(name: "Robin Example")
     let time = try AppointmentTime(civilDate: "2026-11-25", minuteOfDay: 900, zone: store.timeZone, duration: 60)
-    let slot = try store.addStandingSlot(clientID: jamie.id, startingAt: time)
     let existing = try store.book(clientID: robin.id, at: time)
+    let slot = try store.addStandingSlot(clientID: jamie.id, startingAt: time)
 
     #expect(throws: ScheduleError.overlap(client: robin.name)) {
         try store.bookStandingVisit(slotID: slot.id, on: time.start)

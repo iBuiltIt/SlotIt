@@ -110,11 +110,13 @@ public enum ScheduleError: Error, Equatable {
     case invalidTime
     case invalidDuration
     case overlap(client: String)
+    case standingOverlap(client: String)
     case clientUnavailable
     case appointmentUnavailable
     case standingVisitUnavailable
     case trainerBlocked
     case outsidePracticeHours
+    case outsideClientAvailability
     case clientInactive
     case clientProfileChanged
     case invalidReference

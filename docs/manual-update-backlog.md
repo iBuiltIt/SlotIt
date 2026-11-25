@@ -34,3 +34,27 @@ requires the full visit to fit practice hours. Use Jamie Example for a visit
 that runs past closing, then show a time that fits. Capture the message when
 refreshing the booking example. Document profile and hours controls when
 they are available in the app.
+
+### MAN-004 — Booking validation and lifecycle
+
+2026-11-24 · [Booking lifecycle and schedule conflicts](status.md#booking-lifecycle-and-schedule-conflicts)
+
+Update the calendar topic to show how a standing visit reserves its time and
+how availability and same-day standing visits affect a dated move. Use Jamie
+Example and refresh the booking message when updating the example. Once Mac
+controls are available, show selected booking across up to seven dates,
+confirmation after a move, cancellation and reinstatement, and how to clear
+a hold from competing edits. Include an example of a confirmed visit being
+omitted from automatic move suggestions.
+
+### MAN-005 — Attendance, sessions, and money on the calendar
+
+2026-11-24 · [Attendance and ledger](status.md#attendance-prepaid-sessions-and-daily-value)
+
+When the controls are available, add a day reconciliation example with a
+90-minute visit, an uncharged no-show, and a guest. Show balance warnings,
+purchase and refund history, and how clearing a cancellation outcome restores
+units after the booking returns. Use fake clients to illustrate the daily
+estimate and cash collected, with money values revealed only after the
+trainer chooses to show them. Capture the reconciliation, correction, and
+totals views.
