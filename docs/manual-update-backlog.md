@@ -64,6 +64,18 @@ omitted from automatic move suggestions.
 
 ### MAN-005 — Attendance, sessions, and money on the calendar
 
+2026-11-25 · [Mac Clients and Session Log](status.md#mac-clients-and-session-log)
+
+Replace the Clients sheet walkthrough with the full Clients view. Show a
+profile edit, **Session Log**, and **⌘[** and **⌘]**. Capture the profile,
+the separate log, and the **Add Sessions…** purchase dialog.
+
+2026-11-25 · [Mac prepaid purchases and balances](status.md#mac-prepaid-purchases-and-balances)
+
+Show how to open **Clients**, record a purchase, and read sessions bought,
+used, and remaining. Capture the client view and booked cards with several
+sessions left and with one session left.
+
 2026-11-25 · [Mac visit attendance](status.md#mac-visit-attendance)
 
 Show how to right-click a finished booked or confirmed visit and choose
@@ -72,9 +84,10 @@ calendar card. Explain when each choice uses sessions.
 
 2026-11-25 · [Mac attendance corrections](status.md#mac-attendance-corrections)
 
-Show how to switch a recorded outcome or clear it from the same menu.
-Capture an example with a returned fractional session and show **Attended**
-and **No Show** available again after clearing.
+Show how **Clear attendance** returns the charge on an attended visit.
+Capture an example with a returned fractional session and show
+**Attended** and **No Show** available again after clearing. Show how to
+change a recorded **No Show** to **Attended**.
 
 2026-11-24 · [Attendance and ledger](status.md#attendance-prepaid-sessions-and-daily-value)
 

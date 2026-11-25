@@ -7,8 +7,9 @@ weekly appointments. The iPhone sync proof of concept remains separate.
 
 ## Next slice
 
-The Mac day calendar, confirmation menu, and per-visit attendance and
-corrections are ready for the owner to try. Continue with Mac workflows.
+The Mac day calendar, per-visit attendance and corrections, full Clients
+view, and Session Log are ready for the owner to try. Continue with Mac
+workflows.
 All iPhone app work, including companion design and signed Mac–iPhone
 verification, is deferred until the owner has tried the Mac app and says it
 meets the practice's needs.
@@ -18,16 +19,67 @@ open work on session pricing and purchase quotes, fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
 
+## Mac Clients and Session Log
+
+**Clients** opens in the main window with the client list on the left and
+the selected profile and balance on the right. **Edit Profile** lets the
+trainer update the name, nickname, address, phone, email, and notes in
+place. **Session Log** opens a separate view of purchases, applied refunds,
+and recorded visit outcomes. **⌘[** goes back and **⌘]** goes forward
+through the calendar, selected profiles, and session logs.
+
+**Add Sessions…** opens the purchase dialog for the selected client.
+**Charge** is the total paid, including tax. The planned pricing slice
+will calculate included sales tax at the practice's configured rate and
+show the amount before tax. Gym fees are outside the pricing scope.
+
+On November 25, the Mac Debug build and all 55 product and 42 prototype
+tests passed. The native fake-practice walkthrough used both shortcuts to
+return from the Session Log through two selected profiles to the calendar,
+then reopen the same log. A nickname draft survived leaving and returning
+to the profile, and reopening SQLite found the saved nickname. Adding two
+sessions for CAD 120 raised the remaining balance from nine to eleven.
+The store checks covered applied refunds, corrected visits, and isolation
+between client logs. VoiceOver speech remains unverified.
+
+## Mac prepaid purchases and balances
+
+The initial Clients sheet showed sessions bought, used, and remaining.
+**Record Purchase** saved the practice-local purchase date, session count,
+and amount paid in CAD. The full Clients view now opens this form from
+**Add Sessions…**.
+
+Booked visits for clients with a purchase show the current sessions left.
+The booking editor shows the same count. The card starts blending from the
+accent color toward red below five sessions, reaching red at one session
+left and staying red as the balance drops further. Purchases, attendance,
+and corrections update the count and tint.
+
+On November 25, the Mac Debug build and all 55 product and 42 prototype
+tests passed. In a native test window with fake clients, recording 10
+sessions for CAD 750.50 showed 10 bought, zero used, and 10 remaining.
+Choosing Attended showed 9 left on the card, and changing to No Show put
+it back to 10. The booking editor showed the same count. Cards with four,
+two, and one session left showed progressively warmer tints. Reopening
+SQLite preserved the purchase and balance. The store test also verified
+rollback on an interrupted outbox write and a single credit on retry.
+VoiceOver speech remains unverified.
+
 ## Mac attendance corrections
 
-Right-click a visit marked **Attended** or **No Show** to switch its outcome
-or choose **Clear attendance**. Each action shows the sessions it returns
-or uses, including guest fractions. An action with no charge difference
-shows **no session change**. Clearing a finished visit makes **Attended**
-and **No Show** available again.
+Right-click an **Attended** visit and choose **Clear attendance** to return
+its session charge, including any guest fraction. The label shows the
+amount, such as **Clear attendance (return 1 session)**. A recorded
+**No Show** can be changed to **Attended** or cleared. An action with no
+charge difference shows **no session change**. Clearing a finished visit
+makes **Attended** and **No Show** available again.
 
-On November 25, the Mac Debug build and all 54 product and 42 prototype
-tests passed. A fake-practice run through the calendar model returned 1.25
+On November 25, the Mac Debug build passed and the native menu on an
+attended fake visit showed one attendance action, **Clear attendance
+(return 1 session)**. Selecting it restored the balance from nine to ten.
+
+Before the menu was simplified, all 54 product and 42 prototype tests
+passed. A fake-practice run through the calendar model returned 1.25
 sessions when switching to No Show, used 1.25 when switching back, and
 returned 1.25 when clearing. Reopening preserved the balance, confirmation,
 and linked history. An interrupted outbox write rolled back, retry applied

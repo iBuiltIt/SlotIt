@@ -12,6 +12,7 @@
 		DD0000000000000000000013 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* CalendarView.swift */; };
 		DD0000000000000000000014 /* HelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* HelpView.swift */; };
 		DD0000000000000000000015 /* manual in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* manual */; };
+		DD0000000000000000000016 /* ClientsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000006 /* ClientsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,6 +21,7 @@
 		AA0000000000000000000003 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000004 /* HelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000005 /* manual */ = {isa = PBXFileReference; lastKnownFileType = folder; path = manual; sourceTree = "<group>"; };
+		AA0000000000000000000006 /* ClientsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -40,6 +42,7 @@
 				AA0000000000000000000001 /* SlotItApp.swift */,
 				AA0000000000000000000003 /* CalendarView.swift */,
 				AA0000000000000000000004 /* HelpView.swift */,
+				AA0000000000000000000006 /* ClientsView.swift */,
 			);
 			path = Apps/SlotItMac;
 			sourceTree = "<group>";
@@ -152,6 +155,7 @@
 				DD0000000000000000000011 /* SlotItApp.swift in Sources */,
 				DD0000000000000000000013 /* CalendarView.swift in Sources */,
 				DD0000000000000000000014 /* HelpView.swift in Sources */,
+				DD0000000000000000000016 /* ClientsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

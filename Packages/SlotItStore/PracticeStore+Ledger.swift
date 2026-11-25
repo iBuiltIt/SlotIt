@@ -18,6 +18,23 @@ public struct AttendanceCorrectionPreview: Sendable {
     public let impact: AttendanceImpact
 }
 
+public struct SessionLogEntry: Identifiable, Equatable, Sendable {
+    public enum ID: Hashable, Sendable {
+        case transaction(UUID)
+        case visit(UUID)
+    }
+
+    public enum Activity: Equatable, Sendable {
+        case purchase(SessionPurchase)
+        case refund(SessionRefund)
+        case visit(AttendanceDecision)
+    }
+
+    public let id: ID
+    public let date: String
+    public let activity: Activity
+}
+
 extension PracticeStore {
     public func ledgerHistory(for clientID: UUID? = nil) throws -> [LedgerEntry] {
         try db.read { try LedgerRecords.entries(in: $0).filter { clientID == nil || $0.clientID == clientID } }
@@ -27,6 +44,38 @@ extension PracticeStore {
         try db.read { db in
             _ = try Self.client(withID: clientID, in: db)
             return try ledgerSnapshot(db).balance(for: clientID)
+        }
+    }
+
+    public func sessionBalances() throws -> [UUID: SessionBalance] {
+        try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            let clients = try UUID.fetchAll(db, sql: "SELECT client_id FROM current_client")
+            return Dictionary(uniqueKeysWithValues: clients.map { ($0, snapshot.balance(for: $0)) })
+        }
+    }
+
+    public func sessionLog(for clientID: UUID) throws -> [SessionLogEntry] {
+        try db.read { db in
+            _ = try Self.client(withID: clientID, in: db)
+            let snapshot = try ledgerSnapshot(db)
+            var log: [(entry: SessionLogEntry, time: Date, tieBreak: String)] = []
+
+            for (entry, purchase) in snapshot.purchases where entry.clientID == clientID {
+                log.append((SessionLogEntry(id: .transaction(entry.id), date: purchase.date, activity: .purchase(purchase)),
+                            entry.recordedAt, entry.id.uuidString))
+                for (id, refund) in snapshot.refundState(purchaseID: entry.id, purchase: purchase).applied {
+                    log.append((SessionLogEntry(id: .transaction(id), date: refund.date, activity: .refund(refund)),
+                                snapshot.byID[id]?.recordedAt ?? entry.recordedAt, id.uuidString))
+                }
+            }
+            for (id, outcome) in snapshot.outcomes where snapshot.outcomeClients[id] == clientID {
+                guard let decision = outcome.decision else { continue }
+                log.append((SessionLogEntry(id: .visit(id), date: decision.visitDate, activity: .visit(decision)),
+                            (decision.actual ?? decision.scheduled).start, id.uuidString))
+            }
+
+            return log.sorted { ($0.entry.date, $0.time, $0.tieBreak) > ($1.entry.date, $1.time, $1.tieBreak) }.map(\.entry)
         }
     }
 

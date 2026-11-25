@@ -181,12 +181,13 @@ applicable session usage and **No Show** debits zero. The card shows the
 outcome alongside its booking status. If the menu grows, revisit grouping
 the choices in an **Attendance** submenu. [Mac verification](status.md#mac-visit-attendance)
 
-On a Mac visit with a settled **Attended** or **No Show** outcome, the same
-menu offers the other outcome and **Clear attendance**. The label shows
-the net session change, including recorded guest usage. The selected action
-saves immediately. The store checks the booking, the current outcome, and
-the displayed impact before appending a linked correction with an audit
-note. Clearing lets the trainer choose a new outcome.
+On a Mac visit with a settled **Attended** outcome, **Clear attendance**
+returns the charged sessions. A recorded **No Show** can be changed to
+**Attended** or cleared. The label shows the net session change, including
+recorded guest usage. The selected action saves immediately. The store
+checks the booking, the current outcome, and the displayed impact before
+appending a linked correction with an audit note. Clearing lets the
+trainer choose a new outcome.
 [Mac verification](status.md#mac-attendance-corrections)
 
 ### When a booking returns after a cancellation outcome
@@ -352,6 +353,17 @@ checks with the owner.
 
 ### Session pricing, purchases, and client history
 
+- **Clients** opens in the main Mac window with a client list and the
+  selected profile and session balance. Edit name, nickname, address,
+  phone, email, and notes in place. **Session Log** opens purchases, applied
+  refunds, and recorded visit outcomes in a separate view. **⌘[** and
+  **⌘]** traverse the calendar, profiles, and log in visited order.
+  **Add Sessions…** opens a purchase dialog for the selected client. The
+  booking editor and booked card show the current remaining balance once
+  the client has a purchase. The card tint blends from the accent color at
+  five or more sessions toward red at one or fewer.
+  [Mac verification](status.md#mac-clients-and-session-log)
+
 - Let the trainer add, edit, and remove named session types with a duration
   and price. A catalog can include 60- and 90-minute singles and doubles
   at regular or grandfathered rates. Copy a session type into a client
@@ -363,6 +375,12 @@ checks with the owner.
   $1,760. Cancel the quote and verify zero ledger changes. Save the paid
   purchase and verify the amount, applied rate and discount, and 20 added
   sessions exactly once.
+- For the planned purchase pricing dialog, **Charge** is the total the
+  client pays, including tax. Use the practice's configured sales-tax rate
+  to show the amount before tax and the included tax. An $810.00 charge
+  with 12% included tax shows $723.21 before tax and $86.79 in tax. Preserve
+  the rate and breakdown recorded with the purchase. Gym fees are outside
+  this scope.
 - Carry full name and nickname, address, email, multiple phone numbers,
   and a preferred contact method (email, call, or text) into the client
   profile. Show bought, used, and remaining sessions from the ledger.

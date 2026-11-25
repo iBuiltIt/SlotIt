@@ -18,6 +18,7 @@ public struct ClientReference: Identifiable, Equatable, Sendable, Codable {
 }
 
 public struct ClientDetails: Equatable, Sendable, Codable {
+    public var nickname: String?
     public var address: String?
     public var email: String?
     public var phone: String?
@@ -26,8 +27,9 @@ public struct ClientDetails: Equatable, Sendable, Codable {
     public var inactiveFrom: String?
     public var references: [ClientReference]
 
-    public init(address: String? = nil, email: String? = nil, phone: String? = nil, notes: String? = nil,
+    public init(nickname: String? = nil, address: String? = nil, email: String? = nil, phone: String? = nil, notes: String? = nil,
                 activeFrom: String? = nil, inactiveFrom: String? = nil, references: [ClientReference] = []) {
+        self.nickname = nickname
         self.address = address
         self.email = email
         self.phone = phone

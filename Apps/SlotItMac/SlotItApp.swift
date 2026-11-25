@@ -38,7 +38,7 @@ struct CalendarWindow: View {
     var body: some View {
         Group {
             if let practice {
-                CalendarView(practice: practice)
+                WorkspaceView(practice: practice)
             } else if couldNotOpen {
                 ContentUnavailableView {
                     Label("SlotIt couldn’t open your calendar", systemImage: "calendar.badge.exclamationmark")
@@ -61,6 +61,106 @@ struct CalendarWindow: View {
         } catch {
             couldNotOpen = true
         }
+    }
+}
+
+private enum WorkspaceRoute: Equatable {
+    case calendar
+    case clients(UUID?)
+    case sessionLog(UUID)
+}
+
+struct WorkspaceView: View {
+    let practice: CalendarPractice
+    @State private var day = Date.now
+    @State private var route = WorkspaceRoute.calendar
+    @State private var back: [WorkspaceRoute] = []
+    @State private var forward: [WorkspaceRoute] = []
+    @State private var lastClientID: UUID?
+    @State private var profileDrafts: [UUID: ClientProfileDraft] = [:]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            navigationBar
+            Divider()
+            switch route {
+            case .calendar:
+                CalendarView(practice: practice, day: $day)
+            case .clients(let clientID):
+                ClientsView(practice: practice, clientID: clientID,
+                            selectClient: { open(.clients($0)) },
+                            profileDraft: draft(for:),
+                            openSessionLog: { open(.sessionLog($0)) })
+            case .sessionLog(let clientID):
+                SessionLogView(practice: practice, clientID: clientID)
+                    .id(clientID)
+            }
+        }
+        .environment(\.calendar, practice.calendar)
+        .environment(\.timeZone, practice.store.timeZone)
+    }
+
+    private var navigationBar: some View {
+        HStack(spacing: 10) {
+            Button(action: goBack) { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Back")
+                .help("Back (⌘[)")
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(back.isEmpty)
+            Button(action: goForward) { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Forward")
+                .help("Forward (⌘])")
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(forward.isEmpty)
+            Divider().frame(height: 16)
+            Button("Calendar", systemImage: "calendar") { open(.calendar) }
+                .disabled(route == .calendar)
+            Button("Clients", systemImage: "person.2") {
+                open(.clients(lastClientID ?? practice.clients.first?.id))
+            }
+            .disabled(isClients)
+            Spacer()
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 8)
+    }
+
+    private var isClients: Bool {
+        if case .clients = route { return true }
+        return false
+    }
+
+    private func draft(for clientID: UUID) -> Binding<ClientProfileDraft?> {
+        Binding(get: { profileDrafts[clientID] }, set: { profileDrafts[clientID] = $0 })
+    }
+
+    private func open(_ destination: WorkspaceRoute) {
+        guard destination != route else { return }
+        back.append(route)
+        forward.removeAll()
+        show(destination)
+    }
+
+    private func goBack() {
+        guard let previous = back.popLast() else { return }
+        forward.append(route)
+        show(previous)
+    }
+
+    private func goForward() {
+        guard let next = forward.popLast() else { return }
+        back.append(route)
+        show(next)
+    }
+
+    private func show(_ destination: WorkspaceRoute) {
+        switch destination {
+        case .clients(let id): lastClientID = id
+        case .sessionLog(let id): lastClientID = id
+        case .calendar: break
+        }
+        route = destination
     }
 }
 
@@ -93,6 +193,7 @@ final class CalendarPractice {
     private(set) var standingSlots: [StandingSlot]
     private(set) var confirmedBookingIDs: Set<UUID>
     private(set) var visitAttendance: [UUID: VisitAttendance]
+    private(set) var sessionBalances: [UUID: SessionBalance]
     private var materializedBookingIDs: Set<UUID>
 
     init(store: PracticeStore) throws {
@@ -105,6 +206,7 @@ final class CalendarPractice {
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
         visitAttendance = try store.attendanceReviews().compactMapValues(VisitAttendance.init(review:))
+        sessionBalances = try store.sessionBalances()
     }
 
     var calendar: Calendar {
@@ -114,8 +216,36 @@ final class CalendarPractice {
     }
 
     func addClient(_ name: String) throws {
-        clients.append(try store.addClient(name: name))
+        let client = try store.addClient(name: name)
+        clients.append(client)
         clients.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        refreshBalance(for: client.id)
+    }
+
+    func saveClientProfile(_ draft: ClientProfileDraft) throws -> ClientProfile {
+        let profile = try store.updateClientProfile(clientID: draft.clientID, expectedRevisionID: draft.revisionID,
+                                                    name: draft.name, details: draft.details)
+        let client = profile.client
+        if let index = clients.firstIndex(where: { $0.id == client.id }) {
+            clients[index] = client
+            clients.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+        appointments = appointments.map {
+            $0.client.id == client.id ? Appointment(id: $0.id, client: client, time: $0.time) : $0
+        }
+        standingSlots = standingSlots.map {
+            $0.client.id == client.id ? StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime) : $0
+        }
+        return profile
+    }
+
+    func refreshBalance(for clientID: UUID) {
+        sessionBalances[clientID] = try? store.sessionBalance(for: clientID)
+    }
+
+    func recordPurchase(_ purchase: SessionPurchase, clientID: UUID, id: UUID) throws {
+        try store.recordPurchase(purchase, clientID: clientID, id: id)
+        refreshBalance(for: clientID)
     }
 
     func standingVisits(on day: Date) -> [StandingVisit] {
@@ -155,17 +285,18 @@ final class CalendarPractice {
         try store.recordAttendance(AttendanceInput(kind), appointmentID: appointment.id,
                                    expectedBookingHeads: booking.headIDs)
         visitAttendance[appointment.id] = kind == .attended ? .attended : .noShow
+        refreshBalance(for: appointment.client.id)
     }
 
     func attendanceCorrections(for appointment: Appointment) -> [AttendanceCorrectionPreview] {
         let current: AttendanceKind
-        let replacement: AttendanceKind
+        let replacements: [AttendanceInput?]
         switch visitAttendance[appointment.id] {
-        case .attended: (current, replacement) = (.attended, .noShow)
-        case .noShow: (current, replacement) = (.noShow, .attended)
+        case .attended: (current, replacements) = (.attended, [nil])
+        case .noShow: (current, replacements) = (.noShow, [AttendanceInput(.attended), nil])
         default: return []
         }
-        let previews = try? store.previewAttendanceCorrections(for: appointment, replacements: [AttendanceInput(replacement), nil])
+        let previews = try? store.previewAttendanceCorrections(for: appointment, replacements: replacements)
         return previews?.filter { $0.impact.previous?.kind == current } ?? []
     }
 
@@ -173,7 +304,6 @@ final class CalendarPractice {
         let outcome: VisitAttendance?
         switch preview.replacement?.kind {
         case .attended: outcome = .attended
-        case .noShow: outcome = .noShow
         case nil: outcome = nil
         default: throw AttendanceError.invalidEntry
         }
@@ -181,6 +311,9 @@ final class CalendarPractice {
         defer {
             if let review = try? store.attendanceReview(appointmentID: preview.appointmentID) {
                 visitAttendance[preview.appointmentID] = VisitAttendance(review: review)
+            }
+            if let clientID = appointments.first(where: { $0.id == preview.appointmentID })?.client.id {
+                refreshBalance(for: clientID)
             }
         }
         try store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,

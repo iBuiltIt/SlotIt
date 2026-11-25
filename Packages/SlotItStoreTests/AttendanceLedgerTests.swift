@@ -4,6 +4,55 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test func clientBalancesReflectPurchasesAttendanceAndCorrectionsAfterReopening() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let other = try store.addClient(name: "Robin Example")
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    let empty = SessionBalance(purchased: 0, refunded: 0, usedQuarterUnits: 0)
+    #expect(try store.sessionBalances() == [client.id: empty, other.id: empty])
+
+    let purchase = SessionPurchase(date: practice.date, sessions: 10, amount: 75_050)
+    let requestID = UUID()
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_ledger_outbox BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.recordPurchase(purchase, clientID: client.id, id: requestID)
+    }
+    #expect(try practice.ledgerCounts() == [0, 0])
+    #expect(try practice.open().sessionBalances()[client.id] == empty)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_ledger_outbox") }
+
+    try store.recordPurchase(purchase, clientID: client.id, id: requestID)
+    try store.recordPurchase(purchase, clientID: client.id, id: requestID)
+    #expect(try store.sessionBalances()[client.id]?.remainingQuarterUnits == 40)
+    #expect(try store.ledgerHistory(for: client.id).map(\.fact) == [.purchase(purchase)])
+    #expect(try practice.ledgerCounts() == [1, 1])
+
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: visit.id)
+    #expect(try store.sessionBalances()[client.id]?.remainingQuarterUnits == 36)
+    let review = try store.attendanceReview(appointmentID: visit.id)
+    try store.correctAttendance(appointmentID: visit.id, expectedHeads: review.headIDs,
+                                replacement: AttendanceInput(.noShow), note: "Changed to No Show")
+    let reopened = try practice.open()
+    #expect(try reopened.sessionBalances() == [
+        client.id: SessionBalance(purchased: 10, refunded: 0, usedQuarterUnits: 0), other.id: empty,
+    ])
+    #expect(try practice.ledgerCounts() == [3, 3])
+    let refundID = try reopened.refundPurchase(requestID, on: "2026-11-26", sessions: 1, amount: 7_500)
+    let log = try practice.open().sessionLog(for: client.id)
+    #expect(log.map(\.id) == [.transaction(refundID), .transaction(requestID), .visit(visit.id)])
+    #expect(log.map(\.date) == ["2026-11-26", practice.date, practice.date])
+    let outcome = try #require(reopened.attendanceReview(appointmentID: visit.id).decision)
+    #expect(log.last?.activity == .visit(outcome))
+    #expect(outcome.kind == .noShow)
+    #expect(try reopened.sessionLog(for: other.id).isEmpty)
+}
+
 @Test func dailyValueSeparatesDiscountedCashAndChangesOnlyWhenOutcomesAreRecorded() throws {
     let practice = LedgerPractice()
     let morning = try practice.open(on: "2026-11-25", minute: 480)

@@ -15,7 +15,7 @@ struct BookingDraft: Identifiable {
 
 struct CalendarView: View {
     let practice: CalendarPractice
-    @State private var day = Date.now
+    @Binding var day: Date
     @State private var draft: BookingDraft?
     @State private var addingClient = false
     @State private var error: String?
@@ -52,7 +52,8 @@ struct CalendarView: View {
             } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
                 DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
                             appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
-                            attendance: practice.visitAttendance, proposals: standingVisits,
+                            attendance: practice.visitAttendance, sessionBalances: practice.sessionBalances,
+                            proposals: standingVisits,
                             edit: edit, move: move, book: bookStanding, setConfirmation: setConfirmation,
                             recordAttendance: recordAttendance, attendanceCorrections: practice.attendanceCorrections,
                             correctAttendance: correctAttendance)
@@ -191,6 +192,7 @@ private struct DayTimeline: View {
     let appointments: [Appointment]
     let confirmedIDs: Set<UUID>
     let attendance: [UUID: VisitAttendance]
+    let sessionBalances: [UUID: SessionBalance]
     let proposals: [StandingVisit]
     let edit: (Appointment) -> Void
     let move: (Appointment, AppointmentTime) -> Void
@@ -360,7 +362,7 @@ private struct DayTimeline: View {
             bookedFace(client: card.client, time: card.time, compact: compact, confirmed: true, outcome: outcome)
                 .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(card.client.name), \(bookingStatus(confirmed: true, outcome: outcome)), \(timeRange(card.time))")
+                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: true, outcome: outcome))
                 .accessibilityAction(named: Text("Unconfirm visit")) { setConfirmation(false, appointment) }
                 .accessibilityActions { attendanceActions(for: appointment) }
                 .contextMenu {
@@ -378,7 +380,7 @@ private struct DayTimeline: View {
                 .onKeyPress(.return) { edit(appointment); return .handled }
                 .onKeyPress(.space) { edit(appointment); return .handled }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(card.client.name), \(bookingStatus(confirmed: false, outcome: outcome)), \(timeRange(card.time))")
+                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: false, outcome: outcome))
                 .accessibilityHint("Activate to enter an exact date and time")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { edit(appointment) }
@@ -439,16 +441,12 @@ private struct DayTimeline: View {
     }
 
     private func correctionLabel(_ preview: AttendanceCorrectionPreview) -> String {
-        let action = switch preview.replacement?.kind {
-        case .attended: "Change to Attended"
-        case .noShow: "Change to No Show"
-        default: "Clear attendance"
-        }
+        let action = preview.replacement == nil ? "Clear attendance" : "Change to Attended"
         let change = preview.impact.balanceChangeInQuarterUnits
         guard change != 0 else { return "\(action) (no session change)" }
-        let quantity = (Double(abs(change)) / 4).formatted()
+        let quantity = sessionCountText(abs(change))
         let sessions = change.magnitude == 4 ? "\(quantity) session" : "\(quantity) sessions"
-        return change > 0 ? "\(action) (returns \(sessions))" : "\(action) (uses \(sessions))"
+        return change > 0 ? "\(action) (return \(sessions))" : "\(action) (uses \(sessions))"
     }
 
     private func bookingStatus(confirmed: Bool, outcome: VisitAttendance?) -> String {
@@ -458,14 +456,41 @@ private struct DayTimeline: View {
 
     private func bookedFace(client: Client, time: AppointmentTime, compact: Bool, confirmed: Bool = false,
                             outcome: VisitAttendance? = nil) -> some View {
-        cardDetails(client: client, status: bookingStatus(confirmed: confirmed, outcome: outcome), time: time,
-                    compact: compact, locked: confirmed)
+        let remaining = sessionBalances[client.id]?.prepaidRemainingQuarterUnits
+        let tint = bookingTint(remaining)
+        return HStack(spacing: 8) {
+            cardDetails(client: client, status: bookingStatus(confirmed: confirmed, outcome: outcome), time: time,
+                        compact: compact, locked: confirmed)
+            Spacer(minLength: 0)
+            if let remaining {
+                Text("\(sessionCountText(remaining)) left")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+        }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+            .background(tint.opacity(0.17), in: RoundedRectangle(cornerRadius: 7))
             .overlay(alignment: .leading) {
-                Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, 5)
+                Capsule().fill(tint).frame(width: 3).padding(.vertical, 5)
             }
+    }
+
+    private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
+        let label = "\(card.client.name), \(bookingStatus(confirmed: confirmed, outcome: outcome)), \(timeRange(card.time))"
+        guard let remaining = sessionBalances[card.client.id]?.prepaidRemainingQuarterUnits else { return label }
+        let quantity = sessionCountText(remaining)
+        return remaining == 4 ? "\(label), \(quantity) session remaining" : "\(label), \(quantity) sessions remaining"
+    }
+
+    private func bookingTint(_ remaining: Int?) -> Color {
+        guard let remaining, remaining < 20 else { return .accentColor }
+        guard remaining > 4 else { return Color(nsColor: .systemRed) }
+        let fraction = CGFloat(20 - remaining) / 16
+        let tint = NSColor.controlAccentColor.blended(withFraction: fraction, of: .systemRed)
+        return tint.map { Color(nsColor: $0) } ?? .accentColor
     }
 
     private func cardDetails(client: Client, status: String, time: AppointmentTime, compact: Bool,
@@ -602,6 +627,9 @@ private struct BookingEditor: View {
                 } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
                     LabeledContent("Client", value: client.name)
                 }
+                if let id = draft.clientID, let remaining = practice.sessionBalances[id]?.prepaidRemainingQuarterUnits {
+                    LabeledContent("Sessions remaining", value: sessionCountText(remaining))
+                }
                 DatePicker(draft.isStanding ? "First date" : "Date", selection: $draft.day, displayedComponents: .date)
                 if draft.appointmentID != nil {
                     TextField("Start time (24-hour)", text: $exactStartTime, prompt: Text("HH:MM"))
@@ -684,6 +712,10 @@ private struct BookingEditor: View {
         else { return nil }
         return hour * 60 + minute
     }
+}
+
+private extension SessionBalance {
+    var prepaidRemainingQuarterUnits: Int? { purchased > 0 ? remainingQuarterUnits : nil }
 }
 
 private struct MoveReview: View {

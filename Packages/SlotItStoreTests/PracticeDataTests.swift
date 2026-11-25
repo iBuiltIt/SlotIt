@@ -9,7 +9,7 @@ import Testing
     let web = ClientReference(label: "Intake form", target: .web(try #require(URL(string: "https://example.com/intake"))))
     let file = ClientReference(label: "Training notes", target: .desktopFile)
     let location = URL(fileURLWithPath: "/Example/Private/Training notes.txt")
-    let details = ClientDetails(address: "123 Example Street", email: "jamie@example.com", phone: "555-0100",
+    let details = ClientDetails(nickname: "Jay", address: "123 Example Street", email: "jamie@example.com", phone: "555-0100",
                                 notes: "Prefers Wednesdays.", activeFrom: "2026-11-25", references: [web, file])
     let profile: ClientProfile
     do {
@@ -23,6 +23,7 @@ import Testing
     let store = try practice.open()
     let clientID = profile.client.id
     #expect(try store.clientProfile(id: clientID) == profile)
+    #expect(try store.clientProfile(id: clientID).details.nickname == "Jay")
     #expect(profile.client.name == "Jamie Example")
     #expect(try store.clientFileLocation(clientID: clientID, referenceID: file.id) == location)
     let db = try DatabaseQueue(path: practice.database.path)
