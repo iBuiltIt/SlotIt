@@ -15,6 +15,37 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-009 — Mac profile draft safeguards
+
+2026-11-25 · [Mac profile draft safeguards](status.md#mac-profile-draft-safeguards)
+
+Show the pencil next to clients with an open editor and the warning on
+Quit or Close. Use two fake profiles to demonstrate switching clients,
+reviewing a hidden draft, saving with **⌘S**, and cancelling with Escape
+or **Cancel**. Capture the warning choices for discarding a changed draft
+and show how Escape or Return returns to the draft. Show that Escape
+dismisses the Quit and Close warnings while keeping all drafts.
+
+### MAN-008 — Mac saved profile Undo and Redo
+
+2026-11-25 · [Mac saved profile Undo and Redo](status.md#mac-saved-profile-undo-and-redo)
+
+Show the Edit menu after a saved profile change and after Undo. Explain
+the difference between reversing typing and reversing a saved edit,
+how long history lasts, and what clears it. Use a fake client profile
+with a file or URL.
+
+### MAN-007 — Mac keyboard driving
+
+2026-11-25 · [Mac keyboard driving](status.md#mac-keyboard-driving)
+
+Add a shortcut reference and a keyboard-only Clients example with fake
+clients. Show opening Clients, finding and selecting a match, editing and
+saving a profile, switching to Archived, and adding a client from Active.
+Show that Tab and Shift-Tab move through Notes and Return adds a line.
+Show how the editor scrolls to keep the focused field visible.
+Show where the commands appear in the File, Navigate, and Clients menus.
+
 ### MAN-006 — Mac day timeline and visit insertion
 
 2026-11-24 · [Mac day timeline and visit insertion](status.md#mac-day-timeline-and-visit-insertion)

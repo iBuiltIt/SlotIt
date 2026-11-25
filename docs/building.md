@@ -19,6 +19,30 @@ Run `swift test` for the calendar and proof-of-concept packages. The calendar
 tests use temporary SQLite stores and fake clients. The Mac slice is local
 and uses an independent app container.
 
+### Isolated Mac walkthroughs
+
+Reuse `dev.slotit.KeyboardVerification` for Mac walkthroughs with fake
+clients, regardless of the feature under test. Its sandbox keeps test data
+separate from the regular app. Reusing the identifier keeps the app
+identity consistent for Computer Use approvals.
+
+Quit the verification app before replacing it. Open the rebuilt copy from
+the established test path so Launch Services can resolve the same app on
+each run.
+
+```sh
+mkdir -p /private/tmp/slotit-keyboard-verification &&
+  xcodebuild -project SlotIt.xcodeproj -scheme SlotIt -destination 'platform=macOS' \
+    -derivedDataPath .build/mac-verification PRODUCT_BUNDLE_IDENTIFIER=dev.slotit.KeyboardVerification build &&
+  ditto .build/mac-verification/Build/Products/Debug/SlotIt.app /private/tmp/slotit-keyboard-verification/SlotIt.app &&
+  open /private/tmp/slotit-keyboard-verification/SlotIt.app
+```
+
+Use temporary fake stores for automated scenarios that need a fresh
+practice. If Computer Use asks for approval while the owner is away,
+continue independent implementation and automated checks and record
+the native walkthrough as pending.
+
 ## Representative practice verification
 
 Run the opt-in end-to-end SQLite scenario in Release for performance

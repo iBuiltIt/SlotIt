@@ -5,11 +5,19 @@ Updated 2026-11-25.
 SlotIt is Apple-only. The existing Mac calendar supports dated and standing
 weekly appointments. The iPhone sync proof of concept remains separate.
 
-## Next slice
+## Next Mac slices
 
 The Mac day calendar, per-visit attendance and corrections, and the Clients
 view with archive, search, and both logs are ready for the owner to try.
 Continue with Mac workflows.
+
+The owner approved [keyboard driving and Undo / Redo](Phase-B-design.md#mac-keyboard-driving-and-undo--redo)
+in that order. Both are available in the Mac Debug build and passed
+the native walkthroughs with fake clients.
+
+The Mac draft indicator and warning before losing unsaved profile changes
+passed an isolated walkthrough. [Draft safeguards](#mac-profile-draft-safeguards)
+
 All iPhone app work, including companion design and signed Mac–iPhone
 verification, is deferred until the owner has tried the Mac app and says it
 meets the practice's needs.
@@ -18,6 +26,87 @@ The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
 open work on session pricing and purchase quotes, fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
+
+## Mac keyboard driving
+
+Use **⌘1** for Calendar and **⌘2** for Clients. Opening Clients focuses
+search. Use **⌘F** to return to search, Up or Down to highlight a matching
+client, and Return to open the match. Use **⌘E** to edit the selected
+active client's profile, **⌘S** to save it, and **⇧⌘A** to switch lists.
+**⌘N** adds a client in Active and opens the booking editor in Calendar.
+Find these actions in the File, Navigate, and Clients menus.
+
+On November 25, the isolated Mac walkthrough used **⌘1**, **⌘2**, and
+**⌘F**, selected a search match with arrows and Return, and checked that
+an unmatched query could not open an unrelated profile by shortcut.
+**⌘E** focused First name, Tab and Shift-Tab crossed Notes, and Return
+kept two lines in Notes when saved with **⌘S**. The walkthrough checked
+an existing client in Archived, disabled Add and Edit there, adding
+clients with **⌘N** and **⌘S**, Calendar's booking shortcut, and **⌘[**
+and **⌘]** history. VoiceOver speech remains open.
+
+A follow-up check reproduced Tab moving focus below the visible profile.
+The updated isolated build scrolled to Postal code / ZIP, Notes, and a
+URL field, and scrolled back up on Shift-Tab. In Add Client, tabbing to
+Notes also kept the caret visible. The same run selected Terry Walkthrough Example,
+the second **Ter** match, with two Down presses and Return.
+
+## Mac profile draft safeguards
+
+A pencil marks each client with an open profile editor. Saving or
+cancelling removes that client's pencil. Quit and Close warn about
+changed profile drafts, including drafts on other clients and those
+hidden by search. **Review Changes** opens the first changed draft and
+keeps the other drafts. **Leave Without Saving** allows departure.
+Escape dismisses either warning and leaves the workspace and drafts
+as they were.
+
+On November 25, the isolated Mac walkthrough used two fake clients and
+the existing `dev.slotit.KeyboardVerification` bundle ID. Both pencils
+showed while editing. **⌘Q** caught a change on the other client, and
+**⌘W** counted both drafts with one hidden by search. Review preserved
+the typed text. **⌘S** and **Cancel** cleared their respective pencils.
+Closing an untouched editor raised no warning. Leave Without Saving
+discarded the changed draft on Close and on Quit. After relaunch, the
+saved change remained and discarded changes stayed out of both profiles.
+
+In a follow-up with the same bundle ID, Escape closed an untouched
+profile editor and cleared its pencil. Escape from a changed nickname
+or Notes opened the discard warning. Return chose **Keep Editing** and
+preserved the draft. **Discard Changes** closed the editor and kept the
+saved profile. The **Cancel** button showed the same warning.
+The same verification bundle confirmed that Escape and Return dismiss
+the warning and return to the previously focused field with its draft
+text intact. The warning starts on **Keep Editing**. **Discard Changes**
+and Escape on an untouched profile still close the editor.
+
+In the same verification bundle, Escape on the **⌘Q** and **⌘W**
+warnings kept the workspace open and preserved the current field and
+typed text. The Close check also preserved a second draft hidden by
+search. Return still reviewed the changes, and **Leave Without Saving**
+still quit the verification app.
+VoiceOver speech remains open.
+
+## Mac saved profile Undo and Redo
+
+The Edit menu offers **Undo Edit Profile** with **⌘Z** and **Redo Edit
+Profile** with **⇧⌘Z** for saved edits to existing client profiles in the
+current workspace. Typing uses text undo and redo. Finish or cancel the
+visible profile draft to use saved history. Saving a new profile edit
+clears Redo. Archiving or restoring a client clears that client's history.
+
+On November 25, the Mac Debug build and all 60 product and 42 prototype
+tests passed. Temporary stores verified linked revisions and outbox
+entries, bookmark recovery, reopen, rollback on an interrupted write and
+retry, and rejection of stale profiles and local file links. An in-process
+AppKit and model check verified menu titles, shortcut modifiers and
+action dispatch, repeated undo and redo across two clients, a new edit
+after undo, text undo precedence, and refresh on a stale edit. In the
+isolated Mac walkthrough the Edit menu showed the named Undo and Redo
+actions. The menu and shortcuts reversed and reapplied two saved edits,
+ordinary typing had its own Undo and Redo, and a new save cleared Redo.
+Relaunch kept the saved profile and cleared the menu history.
+VoiceOver speech remains open.
 
 ## Mac appointment files and URLs
 

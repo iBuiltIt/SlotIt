@@ -36,6 +36,108 @@ import Testing
     #expect(!String(decoding: try #require(payload), as: UTF8.self).contains("Private"))
 }
 
+@Test func reversingAProfileEditRestoresBookmarksAndAppendsRevisions() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let oldFile = ClientReference(label: "Training notes", target: .desktopFile)
+    let newFile = ClientReference(label: "Mobility plan", target: .desktopFile)
+    let oldLocation = ClientFileLocation(url: URL(fileURLWithPath: "/Example/Training.txt"), bookmark: Data([1, 2]))
+    let newLocation = ClientFileLocation(url: URL(fileURLWithPath: "/Example/Mobility.txt"), bookmark: Data([3, 4]))
+    let original = try store.addClientProfile(name: "Jamie Example", details: ClientDetails(references: [oldFile]),
+                                              fileLocations: [oldFile.id: oldLocation])
+    let id = original.client.id
+    let edit = try store.editClientProfile(clientID: id, expectedRevisionID: original.revisionID,
+                                           name: "Jamie Revised", details: ClientDetails(references: [newFile]),
+                                           fileLocations: [newFile.id: newLocation])
+    #expect(edit.before.profile == original)
+    #expect(edit.before.fileLocations == [oldFile.id: oldLocation])
+    #expect(edit.after.fileLocations == [newFile.id: newLocation])
+    #expect(try store.clientFileLocator(clientID: id, referenceID: oldFile.id) == nil)
+
+    let undone = try store.restoreClientProfileEdit(edit.before, ifCurrent: edit.after)
+    #expect(undone.profile.client == original.client)
+    #expect(undone.profile.details == original.details)
+    #expect(undone.profile.revisionID != original.revisionID)
+    #expect(try store.clientFileLocator(clientID: id, referenceID: oldFile.id) == oldLocation)
+    #expect(try store.clientFileLocator(clientID: id, referenceID: newFile.id) == nil)
+
+    let redone = try store.restoreClientProfileEdit(edit.after, ifCurrent: undone)
+    let reopened = try practice.open()
+    #expect(try reopened.clientProfile(id: id) == redone.profile)
+    #expect(redone.profile.client == edit.after.profile.client)
+    #expect(redone.profile.revisionID != edit.after.profile.revisionID)
+    #expect(try reopened.clientFileLocator(clientID: id, referenceID: newFile.id) == newLocation)
+    #expect(try reopened.clientFileLocator(clientID: id, referenceID: oldFile.id) == nil)
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.read { db throws -> Void in
+        let outbox = try UUID.fetchAll(db, sql: "SELECT client_op_id FROM practice_data_outbox ORDER BY rowid")
+        let revisions = [original.revisionID, edit.after.profile.revisionID, undone.profile.revisionID, redone.profile.revisionID]
+        let predecessors = try UUID.fetchAll(db, sql: "SELECT predecessor_id FROM client_profile_op WHERE predecessor_id IS NOT NULL ORDER BY sequence")
+        #expect(outbox == revisions)
+        #expect(predecessors == Array(revisions.dropLast()))
+    }
+}
+
+@Test func anInterruptedProfileReversalCanRetryAndAStaleReversalCannotWrite() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let file = ClientReference(label: "Training notes", target: .desktopFile)
+    let location = ClientFileLocation(url: URL(fileURLWithPath: "/Example/Training.txt"), bookmark: Data([1, 2]))
+    let original = try store.addClientProfile(name: "Jamie Example", details: ClientDetails(references: [file]),
+                                              fileLocations: [file.id: location])
+    let id = original.client.id
+    let edit = try store.editClientProfile(clientID: id, expectedRevisionID: original.revisionID,
+                                           name: "Jamie Edited", details: ClientDetails(), fileLocations: [:])
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_practice_outbox BEFORE INSERT ON practice_data_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END;
+        """) }
+    #expect(throws: DatabaseError.self) { try store.restoreClientProfileEdit(edit.before, ifCurrent: edit.after) }
+    let reopened = try practice.open()
+    #expect(try reopened.clientProfile(id: id) == edit.after.profile)
+    #expect(try reopened.clientFileLocator(clientID: id, referenceID: file.id) == nil)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_practice_outbox") }
+
+    let undone = try store.restoreClientProfileEdit(edit.before, ifCurrent: edit.after)
+    let newer = try reopened.updateClientProfile(clientID: id, expectedRevisionID: undone.profile.revisionID,
+                                                  name: "Jamie Newer", details: original.details)
+    #expect(throws: ScheduleError.clientProfileChanged) {
+        try store.restoreClientProfileEdit(edit.after, ifCurrent: undone)
+    }
+    #expect(try store.clientProfile(id: id) == newer)
+    #expect(try store.clientFileLocator(clientID: id, referenceID: file.id) == location)
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM practice_data_outbox") } == 4)
+}
+
+@Test func reversingALocalRelinkChecksTheBookmarkAndKeepsItOutOfTheOutbox() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let file = ClientReference(label: "Training notes", target: .desktopFile)
+    let details = ClientDetails(references: [file])
+    let original = try store.addClientProfile(name: "Jamie Example", details: details)
+    let id = original.client.id
+    let location = ClientFileLocation(url: URL(fileURLWithPath: "/Example/Training.txt"), bookmark: Data([1, 2]))
+    let edit = try store.editClientProfile(clientID: id, expectedRevisionID: original.revisionID,
+                                           name: original.client.name, details: details, fileLocations: [file.id: location])
+    #expect(edit.before.profile == edit.after.profile)
+    let undone = try store.restoreClientProfileEdit(edit.before, ifCurrent: edit.after)
+    #expect(undone == edit.before)
+    let redone = try store.restoreClientProfileEdit(edit.after, ifCurrent: undone)
+    #expect(redone == edit.after)
+
+    let other = try practice.open()
+    let newURL = URL(fileURLWithPath: "/Example/Newer.txt")
+    try other.setClientFileLocation(newURL, clientID: id, referenceID: file.id)
+    #expect(throws: ScheduleError.clientProfileChanged) {
+        try store.restoreClientProfileEdit(edit.before, ifCurrent: redone)
+    }
+    #expect(try store.clientFileLocator(clientID: id, referenceID: file.id) == ClientFileLocation(url: newURL))
+    let db = try DatabaseQueue(path: practice.database.path)
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM practice_data_outbox") } == 1)
+}
+
 @Test func archiveAndRestoreKeepBookingsPurchasesAndEarlierArchiveDates() throws {
     let practice = VacancyPractice()
     let store = try practice.open()

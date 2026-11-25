@@ -365,6 +365,65 @@ milestones above. Ordering, screen design, and inclusion in the first
 daily-use release are open. Use the examples to agree on slices and their
 checks with the owner.
 
+### Mac keyboard driving and Undo / Redo
+
+1. **Keyboard driving in Calendar and Clients.** Use **⌘1** for Calendar,
+   **⌘2** for Clients and its search field, and **⌘F** to return to search.
+   If a query is present, focusing search by shortcut selects it so typing
+   replaces it. Use Down or Up to outline a match and Return to select it.
+   Return with no outline selects the first match.
+   Use **⌘E** to edit the selected active client, **⇧⌘A** to switch between
+   Active and Archived, and **⌘N** to add a client from Active. Calendar
+   keeps its own **⌘N** booking action and **⇧⌘N** for Add Client.
+   The profile editor opens at First name. Use Tab and Shift-Tab to move
+   through fields, including Notes, and **⌘S** to save. The profile editor
+   and Add Client scroll focused fields into view. Return adds lines in Notes.
+   See the File, Navigate, and Clients menus for the commands.
+   In the isolated Mac app, go from the
+   Calendar to finding, editing, and saving an existing fake client,
+   then browse Archived, add a client, and return to Calendar without a
+   mouse. Check multiple matches, no matches, disabled actions, and
+   **⌘[** and **⌘]** history. [Verification status](status.md#mac-keyboard-driving)
+2. **Edit menu and saved profile Undo / Redo.** The Edit menu shows
+   **Undo Edit Profile** and **Redo Edit Profile** when available, with
+   **⌘Z** and **⇧⌘Z**. History covers saved edits to existing profiles in
+   the current Mac workspace. Text editing keeps ordinary text undo and
+   redo. Finish the visible profile draft before using saved history.
+   Changes to profile data append checked revisions and outbox entries.
+   The same transaction restores affected device-local file links.
+   If a newer edit prevents a reversal, leave it in place, explain the
+   conflict, and clear history for that client. An interrupted write
+   preserves the history entry so it can retry.
+   A changed profile save clears Redo. Archiving or restoring a client
+   clears that client's history. Booking and ledger changes keep profile
+   history available. Client creation, archive and restore, bookings,
+   attendance, and purchases are outside saved Undo / Redo in this slice.
+   Attendance and payment changes follow the linked correction and refund
+   rules.
+   Check labels and availability, successive edits, a new edit after Undo,
+   text-field undo, a stale revision, and a failed outbox write. Reopen
+   the store and verify the last successful change and its outbox entry.
+   [Verification status](status.md#mac-saved-profile-undo-and-redo)
+
+### Mac profile draft safeguards
+
+A pencil shows beside a client with an open profile editor,
+including when another client is selected. Saving or cancelling clears
+its pencil. Escape and **Cancel** close the current editor immediately
+when its draft is unchanged. For a changed draft they show **Keep Editing**
+and **Discard Changes**. Escape and Return both keep the draft and
+return focus to the editor.
+Quitting or closing with changed drafts shows **Review Changes**
+and **Leave Without Saving**. Escape dismisses either warning in place
+and keeps every draft. Review clears the search if needed and opens
+the first changed draft. An open editor with no changes needs no warning.
+
+With two fake clients, edit one profile and switch to the other. Verify
+the pencil remains, the warning includes the hidden draft, and reviewing
+returns to it. Save or cancel each draft and verify the pencil and warning
+clear. Check that neither quit nor close silently discards changed drafts.
+[Verification status](status.md#mac-profile-draft-safeguards)
+
 ### Session pricing, purchases, and client history
 
 - **Clients** opens in the main Mac window with a client list and the

@@ -5,13 +5,17 @@ import SlotItStore
 
 @main
 struct SlotItApp: App {
+    @NSApplicationDelegateAdaptor(ProfileUndoMenu.self) private var profileUndoMenu
+
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
-            CalendarWindow()
+            CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard)
                 .frame(minWidth: 640, minHeight: 420)
         }
         .defaultSize(width: 760, height: 540)
         .commands {
+            WorkspaceCommands()
+            ProfileUndoCommands(menu: profileUndoMenu)
             CommandGroup(replacing: .help) { HelpCommand() }
         }
 
@@ -20,6 +24,93 @@ struct SlotItApp: App {
                 .frame(minWidth: 420, minHeight: 350)
         }
         .defaultSize(width: 560, height: 500)
+    }
+}
+
+struct WorkspaceNavigation {
+    let calendar: () -> Void
+    let clients: () -> Void
+    let back: (() -> Void)?
+    let forward: (() -> Void)?
+}
+
+struct CalendarActions {
+    let bookAppointment: (() -> Void)?
+    let addClient: () -> Void
+}
+
+struct ClientListActions {
+    let search: () -> Void
+    let changeList: () -> Void
+    let otherList: ClientListKind
+    let addClient: (() -> Void)?
+}
+
+struct ClientProfileActions {
+    let edit: (() -> Void)?
+    let save: (() -> Void)?
+}
+
+extension FocusedValues {
+    @Entry var workspaceNavigation: WorkspaceNavigation?
+    @Entry var calendarActions: CalendarActions?
+    @Entry var clientListActions: ClientListActions?
+    @Entry var clientProfileActions: ClientProfileActions?
+}
+
+private struct WorkspaceCommands: Commands {
+    @FocusedValue(\.workspaceNavigation) private var navigation
+    @FocusedValue(\.calendarActions) private var calendar
+    @FocusedValue(\.clientListActions) private var clients
+    @FocusedValue(\.clientProfileActions) private var profile
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            if let calendar {
+                Button("Book Appointment…") { calendar.bookAppointment?() }
+                    .keyboardShortcut("n")
+                    .disabled(calendar.bookAppointment == nil)
+                Button("Add Client…", action: calendar.addClient)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            } else {
+                Button("Add Client…") { clients?.addClient?() }
+                    .keyboardShortcut("n")
+                    .disabled(clients?.addClient == nil)
+            }
+        }
+        CommandGroup(after: .saveItem) {
+            Button("Save Profile") { profile?.save?() }
+                .keyboardShortcut("s")
+                .disabled(profile?.save == nil)
+        }
+        CommandMenu("Navigate") {
+            Button("Calendar") { navigation?.calendar() }
+                .keyboardShortcut("1")
+                .disabled(navigation == nil)
+            Button("Clients") { navigation?.clients() }
+                .keyboardShortcut("2")
+                .disabled(navigation == nil)
+            Divider()
+            Button("Back") { navigation?.back?() }
+                .keyboardShortcut("[")
+                .disabled(navigation?.back == nil)
+            Button("Forward") { navigation?.forward?() }
+                .keyboardShortcut("]")
+                .disabled(navigation?.forward == nil)
+        }
+        CommandMenu("Clients") {
+            Button("Search Clients") { clients?.search() }
+                .keyboardShortcut("f")
+                .disabled(clients == nil)
+            Button("Edit Profile") { profile?.edit?() }
+                .keyboardShortcut("e")
+                .disabled(profile?.edit == nil)
+            Button(clients?.otherList == .active ? "Show Active Clients" : "Show Archived Clients") {
+                clients?.changeList()
+            }
+            .keyboardShortcut("a", modifiers: [.command, .shift])
+            .disabled(clients == nil)
+        }
     }
 }
 
@@ -33,13 +124,14 @@ private struct HelpCommand: View {
 }
 
 struct CalendarWindow: View {
+    let profileDraftGuard: ProfileDraftGuard
     @State private var practice: CalendarPractice?
     @State private var couldNotOpen = false
 
     var body: some View {
         Group {
             if let practice {
-                WorkspaceView(practice: practice)
+                WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard)
             } else if couldNotOpen {
                 ContentUnavailableView {
                     Label("SlotIt couldn’t open your calendar", systemImage: "calendar.badge.exclamationmark")
@@ -73,6 +165,7 @@ private enum WorkspaceRoute: Equatable {
 
 struct WorkspaceView: View {
     let practice: CalendarPractice
+    let profileDraftGuard: ProfileDraftGuard
     @State private var day = Date.now
     @State private var route = WorkspaceRoute.calendar
     @State private var back: [WorkspaceRoute] = []
@@ -81,6 +174,7 @@ struct WorkspaceView: View {
     @State private var profileDrafts: [UUID: ClientProfileDraft] = [:]
     @State private var clientList = ClientListKind.active
     @State private var clientSearch = ""
+    @State private var clientSearchRequest = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,6 +185,7 @@ struct WorkspaceView: View {
                 CalendarView(practice: practice, day: $day)
             case .clients(let clientID):
                 ClientsView(practice: practice, clientID: clientID, list: $clientList, search: $clientSearch,
+                            searchRequest: clientSearchRequest,
                             selectClient: { open(.clients($0)) },
                             profileDraft: draft(for:),
                             openLog: { open(.clientLog($0, $1)) })
@@ -99,8 +194,21 @@ struct WorkspaceView: View {
                     .id(ClientLogIdentity(clientID: clientID, kind: kind))
             }
         }
+        .background {
+            ProfileDraftWindowObserver(draftGuard: profileDraftGuard, changedClients: changedProfiles,
+                                       review: reviewProfileDraft, discard: { profileDrafts.removeAll() })
+        }
+        .focusedSceneValue(\.profileUndoContext, ProfileUndoContext(practice: practice, editingProfile: isEditingProfile))
+        .focusedSceneValue(\.workspaceNavigation, workspaceNavigation)
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
+    }
+
+    private var workspaceNavigation: WorkspaceNavigation {
+        let backAction: (() -> Void)? = back.isEmpty ? nil : { goBack() }
+        let forwardAction: (() -> Void)? = forward.isEmpty ? nil : { goForward() }
+        return WorkspaceNavigation(calendar: { open(.calendar) }, clients: { openClients() },
+                                   back: backAction, forward: forwardAction)
     }
 
     private var navigationBar: some View {
@@ -108,20 +216,18 @@ struct WorkspaceView: View {
             Button(action: goBack) { Image(systemName: "chevron.left") }
                 .accessibilityLabel("Back")
                 .help("Back (⌘[)")
-                .keyboardShortcut("[", modifiers: .command)
                 .disabled(back.isEmpty)
             Button(action: goForward) { Image(systemName: "chevron.right") }
                 .accessibilityLabel("Forward")
                 .help("Forward (⌘])")
-                .keyboardShortcut("]", modifiers: .command)
                 .disabled(forward.isEmpty)
             Divider().frame(height: 16)
             Button("Calendar", systemImage: "calendar") { open(.calendar) }
+                .help("Calendar (⌘1)")
                 .disabled(route == .calendar)
-            Button("Clients", systemImage: "person.2") {
-                open(.clients(lastClientID ?? practice.activeClients.first?.id))
-            }
-            .disabled(isClients)
+            Button("Clients", systemImage: "person.2") { openClients() }
+                .help("Clients (⌘2)")
+                .disabled(isClients)
             Spacer()
         }
         .controlSize(.small)
@@ -134,8 +240,35 @@ struct WorkspaceView: View {
         return false
     }
 
+    private var isEditingProfile: Bool {
+        guard clientList == .active, case .clients(let id?) = route,
+              let client = practice.clients.first(where: { $0.id == id }),
+              !practice.isArchived(client) else { return false }
+        return profileDrafts[id] != nil
+    }
+
+    private func openClients() {
+        if !isClients {
+            open(.clients(lastClientID ?? practice.activeClients.first?.id))
+        }
+        clientSearchRequest += 1
+    }
+
     private func draft(for clientID: UUID) -> Binding<ClientProfileDraft?> {
         Binding(get: { profileDrafts[clientID] }, set: { profileDrafts[clientID] = $0 })
+    }
+
+    private func changedProfiles() -> [Client] {
+        practice.clients.filter { profileDrafts[$0.id]?.hasChanges == true }
+    }
+
+    private func reviewProfileDraft(_ clientID: UUID) {
+        clientSearch = ""
+        if route == .clients(clientID) {
+            show(.clients(clientID))
+        } else {
+            open(.clients(clientID))
+        }
     }
 
     private func open(_ destination: WorkspaceRoute) {
@@ -202,6 +335,9 @@ final class CalendarPractice {
     private(set) var confirmedBookingIDs: Set<UUID>
     private(set) var visitAttendance: [UUID: VisitAttendance]
     private(set) var sessionBalances: [UUID: SessionBalance]
+    private(set) var clientProfileRevisions: [UUID: UUID] = [:]
+    private var undoProfileEdits: [SavedProfileEdit] = []
+    private var redoProfileEdits: [SavedProfileEdit] = []
     private var materializedBookingIDs: Set<UUID>
 
     init(store: PracticeStore) throws {
@@ -242,21 +378,76 @@ final class CalendarPractice {
 
     func saveClientProfile(_ draft: ClientProfileDraft) throws -> ClientProfile {
         guard let clientID = draft.clientID, let revisionID = draft.revisionID else { throw ScheduleError.clientUnavailable }
-        let profile = try store.updateClientProfile(clientID: clientID, expectedRevisionID: revisionID,
-                                                    name: draft.name, details: draft.savedDetails(),
-                                                    fileLocations: draft.fileLocations)
-        updateClient(profile)
-        return profile
+        let (before, after) = try store.editClientProfile(clientID: clientID, expectedRevisionID: revisionID,
+                                                         name: draft.name, details: draft.savedDetails(),
+                                                         fileLocations: draft.fileLocations)
+        if before != after {
+            if let last = undoProfileEdits.last(where: { $0.clientID == clientID }), last.after != before {
+                removeProfileHistory(for: clientID)
+            }
+            undoProfileEdits.append(SavedProfileEdit(before: before, after: after))
+            redoProfileEdits.removeAll()
+        }
+        updateClient(after.profile)
+        return after.profile
+    }
+
+    var canUndoProfileEdit: Bool { !undoProfileEdits.isEmpty }
+    var canRedoProfileEdit: Bool { !redoProfileEdits.isEmpty }
+
+    func undoProfileEdit() throws {
+        guard var edit = undoProfileEdits.last else { return }
+        let restored = try restoreProfileEdit(edit.before, ifCurrent: edit.after)
+        undoProfileEdits.removeLast()
+        if let index = undoProfileEdits.lastIndex(where: { $0.clientID == edit.clientID }),
+           undoProfileEdits[index].after == edit.before {
+            undoProfileEdits[index].after = restored
+        }
+        edit.before = restored
+        redoProfileEdits.append(edit)
+    }
+
+    func redoProfileEdit() throws {
+        guard var edit = redoProfileEdits.last else { return }
+        let restored = try restoreProfileEdit(edit.after, ifCurrent: edit.before)
+        redoProfileEdits.removeLast()
+        if let index = redoProfileEdits.lastIndex(where: { $0.clientID == edit.clientID }),
+           redoProfileEdits[index].before == edit.after {
+            redoProfileEdits[index].before = restored
+        }
+        edit.after = restored
+        undoProfileEdits.append(edit)
+    }
+
+    private func restoreProfileEdit(_ target: ClientProfileSnapshot, ifCurrent expected: ClientProfileSnapshot) throws
+        -> ClientProfileSnapshot {
+        do {
+            let restored = try store.restoreClientProfileEdit(target, ifCurrent: expected)
+            updateClient(restored.profile)
+            return restored
+        } catch ScheduleError.clientProfileChanged {
+            let id = expected.profile.client.id
+            removeProfileHistory(for: id)
+            if let current = try? store.clientProfile(id: id) { updateClient(current) }
+            throw ScheduleError.clientProfileChanged
+        }
+    }
+
+    private func removeProfileHistory(for clientID: UUID) {
+        undoProfileEdits.removeAll { $0.clientID == clientID }
+        redoProfileEdits.removeAll { $0.clientID == clientID }
     }
 
     func setClientArchived(_ archived: Bool, profile: ClientProfile) throws -> ClientProfile {
         let updated = try store.setClientArchived(archived, clientID: profile.client.id, expectedRevisionID: profile.revisionID)
+        if updated.revisionID != profile.revisionID { removeProfileHistory(for: profile.client.id) }
         updateClient(updated)
         return updated
     }
 
     private func updateClient(_ profile: ClientProfile) {
         let client = profile.client
+        clientProfileRevisions[client.id] = profile.revisionID
         clientReferences[client.id] = profile.details.references
         if let index = clients.firstIndex(where: { $0.id == client.id }) {
             clients[index] = client
@@ -419,6 +610,13 @@ final class CalendarPractice {
         appointments.sort { $0.time.start < $1.time.start }
     }
 
+}
+
+private struct SavedProfileEdit {
+    var before: ClientProfileSnapshot
+    var after: ClientProfileSnapshot
+
+    var clientID: UUID { before.profile.client.id }
 }
 
 extension View {

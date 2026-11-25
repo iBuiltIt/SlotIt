@@ -67,19 +67,21 @@ struct CalendarView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { addingClient = true } label: { Label("Add client", systemImage: "person.badge.plus") }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .help("Add client")
+                    .help("Add client (⇧⌘N)")
                 Button { book(isStanding: true) } label: {
                     Label("Add standing appointment", systemImage: "repeat")
                 }
                 .help("Add standing appointment")
                 .disabled(practice.activeClients.isEmpty)
                 Button { book() } label: { Label("Book appointment", systemImage: "plus") }
-                    .keyboardShortcut("n")
-                    .help("Book appointment")
+                    .help("Book appointment (⌘N)")
                     .disabled(practice.activeClients.isEmpty)
             }
         }
+        .focusedSceneValue(\.calendarActions, CalendarActions(
+            bookAppointment: practice.activeClients.isEmpty ? nil : { book() },
+            addClient: { addingClient = true }
+        ))
         .sheet(isPresented: $addingClient) { AddClientView(practice: practice) { _ in } }
         .sheet(item: $draft) { initial in
             BookingEditor(practice: practice, draft: initial) { savedDate in

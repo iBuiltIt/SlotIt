@@ -12,6 +12,11 @@ public struct ClientFileLocation: Equatable, Sendable {
     }
 }
 
+public struct ClientProfileSnapshot: Equatable, Sendable {
+    public let profile: ClientProfile
+    public let fileLocations: [UUID: ClientFileLocation]
+}
+
 public final class PracticeStore {
     let db: DatabaseQueue
     let now: () -> Date
@@ -135,27 +140,75 @@ public final class PracticeStore {
         try validateFileLocations(fileLocations, for: details)
         return try db.write { db in
             let current = try PracticeDataRecords.profile(for: clientID, in: db)
-            if current.client == profile.client, current.details == profile.details {
-                if current.revisionID == expectedRevisionID {
-                    try saveFileLocations(fileLocations, clientID: clientID, in: db)
-                } else {
-                    for (id, location) in fileLocations {
-                        guard try fileLocation(clientID: clientID, referenceID: id, in: db) == location
-                        else { throw ScheduleError.clientProfileChanged }
-                    }
-                }
-                return current
-            }
-            guard current.revisionID == expectedRevisionID else { throw ScheduleError.clientProfileChanged }
-            try PracticeDataRecords.append(profile, replacing: current.revisionID, in: db)
-            try saveFileLocations(fileLocations, clientID: clientID, in: db)
-            let retainedFiles = Set(details.references.filter { $0.target == .desktopFile }.map(\.id))
-            for reference in current.details.references where reference.target == .desktopFile && !retainedFiles.contains(reference.id) {
-                try db.execute(sql: "DELETE FROM client_file_location WHERE client_id = ? AND reference_id = ?",
-                               arguments: [clientID, reference.id])
-            }
-            return profile
+            return try updateClientProfile(profile, current: current, expectedRevisionID: expectedRevisionID,
+                                           fileLocations: fileLocations, in: db)
         }
+    }
+
+    public func editClientProfile(clientID: UUID, expectedRevisionID: UUID, name: String,
+                                  details: ClientDetails, fileLocations: [UUID: ClientFileLocation]) throws
+        -> (before: ClientProfileSnapshot, after: ClientProfileSnapshot) {
+        let profile = try makeProfile(clientID: clientID, name: name, details: details)
+        try validateFileLocations(fileLocations, for: details)
+        return try db.write { db in
+            let current = try PracticeDataRecords.profile(for: clientID, in: db)
+            let before = try clientProfileSnapshot(current, in: db)
+            let saved = try updateClientProfile(profile, current: current, expectedRevisionID: expectedRevisionID,
+                                                fileLocations: fileLocations, in: db)
+            return (before, try clientProfileSnapshot(saved, in: db))
+        }
+    }
+
+    public func restoreClientProfileEdit(_ target: ClientProfileSnapshot,
+                                         ifCurrent expected: ClientProfileSnapshot) throws -> ClientProfileSnapshot {
+        let clientID = expected.profile.client.id
+        guard target.profile.client.id == clientID else { throw ScheduleError.clientProfileChanged }
+        let profile = try makeProfile(clientID: clientID, name: target.profile.client.name,
+                                      details: target.profile.details)
+        try validateFileLocations(target.fileLocations, for: profile.details)
+        return try db.write { db in
+            let current = try PracticeDataRecords.profile(for: clientID, in: db)
+            guard try clientProfileSnapshot(current, in: db) == expected else { throw ScheduleError.clientProfileChanged }
+            let saved = try updateClientProfile(profile, current: current, expectedRevisionID: current.revisionID,
+                                                fileLocations: target.fileLocations, in: db)
+            let retainedFiles = Set(saved.details.references.filter { $0.target == .desktopFile }.map(\.id))
+            for id in expected.fileLocations.keys where retainedFiles.contains(id) && target.fileLocations[id] == nil {
+                try deleteFileLocation(clientID: clientID, referenceID: id, in: db)
+            }
+            return try clientProfileSnapshot(saved, in: db)
+        }
+    }
+
+    private func updateClientProfile(_ profile: ClientProfile, current: ClientProfile, expectedRevisionID: UUID,
+                                     fileLocations: [UUID: ClientFileLocation], in db: Database) throws -> ClientProfile {
+        let clientID = profile.client.id
+        if current.client == profile.client, current.details == profile.details {
+            if current.revisionID == expectedRevisionID {
+                try saveFileLocations(fileLocations, clientID: clientID, in: db)
+            } else {
+                for (id, location) in fileLocations {
+                    guard try fileLocation(clientID: clientID, referenceID: id, in: db) == location
+                    else { throw ScheduleError.clientProfileChanged }
+                }
+            }
+            return current
+        }
+        guard current.revisionID == expectedRevisionID else { throw ScheduleError.clientProfileChanged }
+        try PracticeDataRecords.append(profile, replacing: current.revisionID, in: db)
+        try saveFileLocations(fileLocations, clientID: clientID, in: db)
+        let retainedFiles = Set(profile.details.references.filter { $0.target == .desktopFile }.map(\.id))
+        for reference in current.details.references where reference.target == .desktopFile && !retainedFiles.contains(reference.id) {
+            try deleteFileLocation(clientID: clientID, referenceID: reference.id, in: db)
+        }
+        return profile
+    }
+
+    private func clientProfileSnapshot(_ profile: ClientProfile, in db: Database) throws -> ClientProfileSnapshot {
+        var locations: [UUID: ClientFileLocation] = [:]
+        for reference in profile.details.references where reference.target == .desktopFile {
+            locations[reference.id] = try fileLocation(clientID: profile.client.id, referenceID: reference.id, in: db)
+        }
+        return ClientProfileSnapshot(profile: profile, fileLocations: locations)
     }
 
     public func setClientArchived(_ archived: Bool, clientID: UUID, expectedRevisionID: UUID) throws -> ClientProfile {
@@ -204,6 +257,11 @@ public final class PracticeStore {
         }
     }
 
+    private func deleteFileLocation(clientID: UUID, referenceID: UUID, in db: Database) throws {
+        try db.execute(sql: "DELETE FROM client_file_location WHERE client_id = ? AND reference_id = ?",
+                       arguments: [clientID, referenceID])
+    }
+
     public func setClientFileLocation(_ url: URL?, clientID: UUID, referenceID: UUID) throws {
         guard url.map({ $0.isFileURL && $0.path.hasPrefix("/") }) ?? true else { throw ScheduleError.invalidReference }
         try db.write { db in
@@ -213,8 +271,7 @@ public final class PracticeStore {
             if let url {
                 try saveFileLocations([referenceID: ClientFileLocation(url: url)], clientID: clientID, in: db)
             } else {
-                try db.execute(sql: "DELETE FROM client_file_location WHERE client_id = ? AND reference_id = ?",
-                               arguments: [clientID, referenceID])
+                try deleteFileLocation(clientID: clientID, referenceID: referenceID, in: db)
             }
         }
     }

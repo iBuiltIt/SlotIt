@@ -42,6 +42,7 @@ func sessionCountText(_ quarterUnits: Int) -> String {
 struct ClientProfileDraft {
     private let originalName: String?
     private let originalParts: [String]
+    private var originalSavedDetails: ClientDetails?
     let clientID: UUID?
     let revisionID: UUID?
     var firstName: String
@@ -63,6 +64,8 @@ struct ClientProfileDraft {
         nickname = details.nickname ?? firstName
         address = details.postalAddress ?? ClientAddress(line1: details.address ?? "")
         references = details.references.map { ClientReferenceDraft($0, fileName: fileNames[$0.id]) }
+        // Use the same formatting for the baseline and the saved draft, including older profiles.
+        originalSavedDetails = try? savedDetails()
     }
 
     var name: String {
@@ -72,6 +75,10 @@ struct ClientProfileDraft {
     }
 
     var canSave: Bool { !firstName.profileTrimmed.isEmpty }
+
+    var hasChanges: Bool {
+        name != (originalName ?? "") || (try? savedDetails()) != originalSavedDetails || !fileLocations.isEmpty
+    }
 
     var fileLocations: [UUID: ClientFileLocation] {
         Dictionary(uniqueKeysWithValues: references.compactMap { reference in
@@ -150,10 +157,16 @@ struct ClientsView: View {
     let clientID: UUID?
     @Binding var list: ClientListKind
     @Binding var search: String
+    let searchRequest: Int
     let selectClient: (UUID?) -> Void
     let profileDraft: (UUID) -> Binding<ClientProfileDraft?>
     let openLog: (UUID, ClientLogKind) -> Void
     @State private var addingClient = false
+    @State private var highlightedClientID: UUID? = nil
+    @State private var searchFocused = false
+    @State private var searchFocusRequest = 0
+
+    private var otherList: ClientListKind { list == .active ? .archived : .active }
 
     private var listedClients: [Client] {
         practice.clients.filter { practice.isArchived($0) == (list == .archived) }
@@ -172,6 +185,7 @@ struct ClientsView: View {
             Group {
                 if let client = listedClients.first(where: { $0.id == clientID }) {
                     ClientProfileView(practice: practice, client: client, archived: list == .archived,
+                                      canEditUsingShortcut: matchingClients.contains { $0.id == client.id },
                                       draft: profileDraft(client.id), openLog: { openLog(client.id, $0) },
                                       didChangeArchive: { archived in
                                           if archived {
@@ -188,6 +202,14 @@ struct ClientsView: View {
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .onAppear { focusSearch() }
+        .onChange(of: searchRequest) { focusSearch() }
+        .onChange(of: search) { highlightedClientID = nil }
+        .onChange(of: list) { highlightedClientID = nil }
+        .focusedSceneValue(\.clientListActions, ClientListActions(
+            search: focusSearch, changeList: toggleList,
+            otherList: otherList, addClient: list == .active ? { addingClient = true } : nil
+        ))
         .sheet(isPresented: $addingClient) {
             AddClientView(practice: practice) { client in
                 search = ""
@@ -195,6 +217,32 @@ struct ClientsView: View {
                 selectClient(client.id)
             }
         }
+    }
+
+    private func focusSearch() {
+        highlightedClientID = nil
+        searchFocusRequest += 1
+    }
+
+    private func toggleList() {
+        list = otherList
+        focusSearch()
+    }
+
+    private func highlightMatch(by offset: Int) {
+        let matches = matchingClients
+        guard !matches.isEmpty else { return }
+        let current = matches.firstIndex { $0.id == highlightedClientID }
+        let start = offset > 0 ? -1 : matches.count
+        let next = min(max((current ?? start) + offset, 0), matches.count - 1)
+        highlightedClientID = matches[next].id
+    }
+
+    private func selectMatch() {
+        let matches = matchingClients
+        guard let match = matches.first(where: { $0.id == highlightedClientID }) ?? matches.first else { return }
+        highlightedClientID = nil
+        selectClient(match.id)
     }
 
     private var clientList: some View {
@@ -208,16 +256,16 @@ struct ClientsView: View {
                     .labelsHidden()
                     Button { addingClient = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Add client")
-                        .help("Add client")
+                        .help("Add client (⌘N)")
                         .disabled(list == .archived)
                 }
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    TextField("Search clients", text: $search)
-                        .textFieldStyle(.plain)
-                        .accessibilityLabel("Search clients")
+                    ClientSearchField(text: $search, focused: $searchFocused, focusRequest: searchFocusRequest,
+                                      highlight: highlightMatch, select: selectMatch)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain)
@@ -235,18 +283,36 @@ struct ClientsView: View {
                 ScrollView {
                     LazyVStack(spacing: 3) {
                         ForEach(matchingClients) { client in
-                            Button { selectClient(client.id) } label: {
-                                Text(client.name)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .contentShape(Rectangle())
+                            let hasDraft = profileDraft(client.id).wrappedValue != nil
+                            Button {
+                                highlightedClientID = nil
+                                selectClient(client.id)
+                            } label: {
+                                HStack {
+                                    Text(client.name)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if hasDraft {
+                                        Image(systemName: "pencil")
+                                            .foregroundStyle(.secondary)
+                                            .help("Profile edit open")
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .background(client.id == clientID ? Color.accentColor.opacity(0.16) : .clear,
                                         in: RoundedRectangle(cornerRadius: 5))
+                            .overlay {
+                                if searchFocused && client.id == highlightedClientID {
+                                    RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
+                                }
+                            }
                             .accessibilityAddTraits(client.id == clientID ? .isSelected : [])
+                            .accessibilityValue(hasDraft ? "Profile edit open" : "")
                             .id(client.id)
                         }
                         if matchingClients.isEmpty {
@@ -259,6 +325,7 @@ struct ClientsView: View {
                 }
                 .onAppear { if let clientID { scroll.scrollTo(clientID) } }
                 .onChange(of: clientID) { _, id in if let id { scroll.scrollTo(id) } }
+                .onChange(of: highlightedClientID) { _, id in if let id { scroll.scrollTo(id) } }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Clients")
@@ -268,10 +335,87 @@ struct ClientsView: View {
     }
 }
 
+private struct ClientSearchField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let focusRequest: Int
+    let highlight: (Int) -> Void
+    let select: () -> Void
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.placeholderString = "Search clients"
+        field.setAccessibilityLabel("Search clients")
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBordered = false
+        field.drawsBackground = false
+        field.font = .systemFont(ofSize: NSFont.systemFontSize)
+        field.cell?.usesSingleLineMode = true
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.field = self
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+        guard focusRequest != 0, coordinator.lastFocusRequest != focusRequest else { return }
+        coordinator.lastFocusRequest = focusRequest
+        let request = focusRequest
+        DispatchQueue.main.async { [weak field, weak coordinator] in
+            guard let field, coordinator?.lastFocusRequest == request,
+                  let window = field.window, window.attachedSheet == nil,
+                  window.makeFirstResponder(field) else { return }
+            field.selectText(nil)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(field: self) }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var field: ClientSearchField
+        var lastFocusRequest = 0
+
+        init(field: ClientSearchField) {
+            self.field = field
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            field.focused = true
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            field.focused = false
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            if let editor = notification.object as? NSTextField {
+                field.text = editor.stringValue
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            switch commandSelector {
+            case #selector(NSResponder.moveUp(_:)): field.highlight(-1)
+            case #selector(NSResponder.moveDown(_:)): field.highlight(1)
+            case #selector(NSResponder.insertNewline(_:)): field.select()
+            default: return false
+            }
+            return true
+        }
+    }
+}
+
 private struct ClientProfileView: View {
     let practice: CalendarPractice
     let client: Client
     let archived: Bool
+    let canEditUsingShortcut: Bool
     @Binding var draft: ClientProfileDraft?
     let openLog: (ClientLogKind) -> Void
     let didChangeArchive: (Bool) -> Void
@@ -279,10 +423,54 @@ private struct ClientProfileView: View {
     @State private var loadFailed = false
     @State private var addingSessions = false
     @State private var confirmingArchive = false
+    @State private var confirmingDiscard = false
     @State private var error: String?
     @State private var referenceError: String?
 
     var body: some View {
+        ScrollViewReader { scroll in
+            profileContent(scroll: scroll)
+        }
+        .task { load() }
+        .onChange(of: practice.clientProfileRevisions[client.id]) { load() }
+        .focusedSceneValue(\.clientProfileActions, ClientProfileActions(edit: editCommand, save: saveCommand))
+        .sheet(isPresented: $addingSessions) { AddSessionsView(practice: practice, client: client) }
+        .alert("Archive \(client.name)?", isPresented: $confirmingArchive, presenting: profile) { profile in
+            Button("Cancel", role: .cancel) {}
+            Button("Archive") { changeArchive(true, profile: profile) }
+        } message: { _ in
+            Text(archiveMessage)
+        }
+        .sheet(isPresented: $confirmingDiscard) {
+            discardWarning
+        }
+        .referenceOpenAlert($referenceError)
+        .saveError($error)
+    }
+
+    private var discardWarning: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Discard profile changes?", systemImage: "exclamationmark.triangle")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text("Your changes to \(client.name)’s profile will be lost.")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Keep Editing", role: .cancel) { confirmingDiscard = false }
+                    .keyboardShortcut(.defaultAction)
+                Button("Discard Changes", role: .destructive) {
+                    confirmingDiscard = false
+                    discardDraft()
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
+        .onExitCommand { confirmingDiscard = false }
+    }
+
+    private func profileContent(scroll: ScrollViewProxy) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(client.name)
@@ -303,19 +491,18 @@ private struct ClientProfileView: View {
                             Button("Restore") { changeArchive(false, profile: profile) }
                         } else if draft == nil {
                             Button("Edit Profile") { edit(profile) }
+                                .help("Edit Profile (⌘E)")
                         }
                     }
                     if !archived, let fields = Binding($draft) {
-                        ClientProfileFields(fields: fields)
+                        ClientProfileFields(fields: fields, scroll: scroll)
                         HStack {
                             Spacer()
-                            Button("Cancel") {
-                                draft = nil
-                                load()
-                            }
+                            Button("Cancel", action: cancelEdit)
+                                .keyboardShortcut(.cancelAction)
+                                .help("Cancel edit (Esc)")
                             Button("Save Profile") { save(fields.wrappedValue) }
                                 .buttonStyle(.borderedProminent)
-                                .keyboardShortcut("s", modifiers: .command)
                                 .disabled(!fields.wrappedValue.canSave)
                         }
                         Divider()
@@ -335,16 +522,16 @@ private struct ClientProfileView: View {
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task { load() }
-        .sheet(isPresented: $addingSessions) { AddSessionsView(practice: practice, client: client) }
-        .alert("Archive \(client.name)?", isPresented: $confirmingArchive, presenting: profile) { profile in
-            Button("Cancel", role: .cancel) {}
-            Button("Archive") { changeArchive(true, profile: profile) }
-        } message: { profile in
-            Text(archiveMessage(for: profile))
-        }
-        .referenceOpenAlert($referenceError)
-        .saveError($error)
+    }
+
+    private var editCommand: (() -> Void)? {
+        guard canEditUsingShortcut, !archived, draft == nil, let profile else { return nil }
+        return { edit(profile) }
+    }
+
+    private var saveCommand: (() -> Void)? {
+        guard !archived, let draft, draft.canSave else { return nil }
+        return { save(draft) }
     }
 
     @ViewBuilder
@@ -451,13 +638,23 @@ private struct ClientProfileView: View {
         }
     }
 
-    private func archiveMessage(for profile: ClientProfile) -> String {
+    private func cancelEdit() {
+        guard let draft else { return }
+        if draft.hasChanges {
+            confirmingDiscard = true
+        } else {
+            discardDraft()
+        }
+    }
+
+    private func discardDraft() {
+        draft = nil
+        load()
+    }
+
+    private var archiveMessage: String {
         let consequence = "New standing proposals will stop. Booked visits and session history will still be available."
-        guard let draft else { return consequence }
-        let original = ClientProfileDraft(profile)
-        let changed = draft.name != original.name || (try? draft.savedDetails()) != (try? original.savedDetails())
-            || !draft.fileLocations.isEmpty
-        return changed ? consequence + " Unsaved profile edits will be discarded." : consequence
+        return draft?.hasChanges == true ? consequence + " Unsaved profile edits will be discarded." : consequence
     }
 
     private func changeArchive(_ archived: Bool, profile: ClientProfile) {
@@ -473,26 +670,31 @@ private struct ClientProfileView: View {
 }
 
 private struct ClientProfileFields: View {
+    private enum Field: Hashable {
+        case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, notes
+        case referenceName(UUID), webAddress(UUID)
+    }
+
     @Binding var fields: ClientProfileDraft
+    let scroll: ScrollViewProxy
     @State private var pickingFiles = false
     @State private var importError: String?
-    @FocusState private var focusFirstName: Bool
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Form {
-                TextField("First name", text: $fields.firstName)
-                    .focused($focusFirstName)
-                TextField("Last name", text: $fields.lastName)
-                TextField("Nickname", text: $fields.nickname)
-                TextField("Phone", text: text($fields.details.phone))
-                TextField("Email", text: text($fields.details.email))
+                focus(.firstName, TextField("First name", text: $fields.firstName))
+                focus(.lastName, TextField("Last name", text: $fields.lastName))
+                focus(.nickname, TextField("Nickname", text: $fields.nickname))
+                focus(.phone, TextField("Phone", text: text($fields.details.phone)))
+                focus(.email, TextField("Email", text: text($fields.details.email)))
 
                 Section("Address") {
-                    TextField("Line 1", text: $fields.address.line1, axis: .vertical)
-                    TextField("Line 2", text: $fields.address.line2)
-                    TextField("City", text: $fields.address.city)
-                    TextField("Postal code / ZIP", text: $fields.address.postalCode)
+                    focus(.addressLine1, TextField("Line 1", text: $fields.address.line1, axis: .vertical))
+                    focus(.addressLine2, TextField("Line 2", text: $fields.address.line2))
+                    focus(.city, TextField("City", text: $fields.address.city))
+                    focus(.postalCode, TextField("Postal code / ZIP", text: $fields.address.postalCode))
                 }
 
                 LabeledContent("Notes") {
@@ -502,7 +704,13 @@ private struct ClientProfileFields: View {
             referenceEditor("Files", isFile: true) { pickingFiles = true }
             referenceEditor("URLs", isFile: false) { fields.references.append(ClientReferenceDraft()) }
         }
-        .onAppear { focusFirstName = true }
+        .task {
+            await Task.yield()
+            if !Task.isCancelled { focusedField = .firstName }
+        }
+        .onChange(of: focusedField) { _, field in
+            if let field { scroll.scrollTo(field) }
+        }
         .onChange(of: fields.firstName) { old, new in
             if fields.nickname.isEmpty || fields.nickname == old { fields.nickname = new }
         }
@@ -517,8 +725,14 @@ private struct ClientProfileFields: View {
         }
     }
 
+    private func focus(_ field: Field, _ editor: some View) -> some View {
+        editor.focused($focusedField, equals: field).id(field)
+    }
+
     private var notesEditor: some View {
         let notes = text($fields.details.notes)
+        // AppKit can report Shift-Tab as the backtab character.
+        let backTab = KeyEquivalent("\u{19}")
         return Text(notes.wrappedValue + "\u{200B}")
             .font(.body)
             .lineLimit(3...)
@@ -528,10 +742,21 @@ private struct ClientProfileFields: View {
             .hidden()
             .accessibilityHidden(true)
             .overlay {
-                TextEditor(text: notes)
+                focus(.notes, TextEditor(text: notes))
                     .font(.body)
                     .scrollDisabled(true)
                     .accessibilityLabel("Notes")
+                    .onKeyPress(keys: [.tab, backTab], phases: .down) { press in
+                        guard press.modifiers.subtracting(.shift).isEmpty, let window = NSApp.keyWindow else {
+                            return .ignored
+                        }
+                        if press.key == backTab || press.modifiers.contains(.shift) {
+                            focusedField = .postalCode
+                        } else {
+                            window.selectNextKeyView(nil)
+                        }
+                        return .handled
+                    }
             }
             .background(.background, in: RoundedRectangle(cornerRadius: 4))
             .overlay {
@@ -555,15 +780,16 @@ private struct ClientProfileFields: View {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 5) {
                             LabeledContent("Name") {
-                                TextField("Name", text: $reference.label,
-                                          prompt: Text(reference.fileName ?? reference.webAddress))
+                                focus(.referenceName(reference.id), TextField("Name", text: $reference.label,
+                                          prompt: Text(reference.fileName ?? reference.webAddress)))
                                     .accessibilityLabel("\(item) name")
                             }
                             if isFile {
                                 LabeledContent("File", value: reference.fileName ?? "Not linked on this Mac")
                             } else {
                                 LabeledContent("URL") {
-                                    TextField("URL", text: $reference.webAddress, prompt: Text("https://"))
+                                    focus(.webAddress(reference.id),
+                                          TextField("URL", text: $reference.webAddress, prompt: Text("https://")))
                                         .accessibilityLabel("URL")
                                 }
                             }
@@ -610,30 +836,34 @@ struct AddClientView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Client").font(.headline).accessibilityAddTraits(.isHeader)
-            ScrollView {
-                ClientProfileFields(fields: $draft)
-                    .padding(.trailing, 4)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    ClientProfileFields(fields: $draft, scroll: scroll)
+                        .padding(.trailing, 4)
+                }
             }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save Profile") {
-                    do {
-                        let client = try practice.addClient(draft)
-                        dismiss()
-                        didAdd(client)
-                    } catch {
-                        self.error = saveMessage(error)
-                    }
-                }
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(!draft.canSave)
+                Button("Save Profile", action: save)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!draft.canSave)
             }
         }
         .padding(22)
         .frame(width: 475, height: 440)
         .saveError($error)
+    }
+
+    private func save() {
+        do {
+            let client = try practice.addClient(draft)
+            dismiss()
+            didAdd(client)
+        } catch {
+            self.error = saveMessage(error)
+        }
     }
 }
 
