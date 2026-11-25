@@ -1,0 +1,214 @@
+import Foundation
+
+public struct ClientAbsence: Equatable, Sendable {
+    public let clientID: UUID
+    public let interval: Range<Date>
+
+    public init(clientID: UUID, interval: Range<Date>) {
+        self.clientID = clientID
+        self.interval = interval
+    }
+
+    func includes(_ visit: StandingVisit) -> Bool {
+        guard let time = visit.time else { return false }
+        return overlaps(clientID: visit.slot.client.id, time: time)
+    }
+
+    public func overlaps(clientID: UUID, time: AppointmentTime) -> Bool {
+        !interval.isEmpty && self.clientID == clientID && interval.overlaps(time.start..<time.end)
+    }
+}
+
+public struct WeeklyAvailability: Equatable, Sendable {
+    /// Gregorian weekday, with Sunday equal to 1.
+    public let weekday: Int
+    public let window: Range<Int>
+    public let preference: Range<Int>?
+
+    public init(weekday: Int, window: Range<Int>, preference: Range<Int>? = nil) throws {
+        guard (1...7).contains(weekday), Self.isValid(window),
+              preference.map(Self.isValid) ?? true
+        else { throw ScheduleError.invalidTime }
+        self.weekday = weekday
+        self.window = window
+        self.preference = preference
+    }
+
+    private static func isValid(_ window: Range<Int>) -> Bool {
+        !window.isEmpty && window.lowerBound >= 0 && window.upperBound <= 1440
+    }
+}
+
+public struct ClientAbsenceRecord: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let firstDate: String
+    public let lastDate: String
+    public let localMinutes: Range<Int>?
+    public let absence: ClientAbsence
+
+    public init(id: UUID, clientID: UUID, firstDate: String, lastDate: String, zone: TimeZone) throws {
+        guard firstDate <= lastDate else { throw ScheduleError.invalidTime }
+        let first = try AppointmentTime(civilDate: firstDate, minuteOfDay: 720, zone: zone, duration: 1)
+        let last = try AppointmentTime(civilDate: lastDate, minuteOfDay: 720, zone: zone, duration: 1)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard let end = calendar.dateInterval(of: .day, for: last.start)?.end else {
+            throw ScheduleError.invalidTime
+        }
+        self.id = id
+        self.firstDate = firstDate
+        self.lastDate = lastDate
+        localMinutes = nil
+        absence = ClientAbsence(clientID: clientID, interval: calendar.startOfDay(for: first.start)..<end)
+    }
+
+    /// One practice-local date. The exclusive end may be 1440 for the end of that date.
+    public init(id: UUID, clientID: UUID, civilDate: String, localMinutes: Range<Int>, zone: TimeZone) throws {
+        self.id = id
+        firstDate = civilDate
+        lastDate = civilDate
+        self.localMinutes = localMinutes
+        let interval = try AppointmentTime.sameDayInterval(civilDate: civilDate, localMinutes: localMinutes, zone: zone)
+        absence = ClientAbsence(clientID: clientID, interval: interval)
+    }
+}
+
+public struct VacancyRequest: Equatable, Sendable {
+    public let absence: ClientAbsence
+    public let movingSlotID: UUID
+    // Same-day windows in practice-local minutes, with an exclusive upper bound.
+    public let availability: Range<Int>
+    public let preference: Range<Int>
+
+    public init(absence: ClientAbsence, movingSlotID: UUID, availability: Range<Int>, preference: Range<Int>) {
+        self.absence = absence
+        self.movingSlotID = movingSlotID
+        self.availability = availability
+        self.preference = preference
+    }
+}
+
+public struct VacancySuggestion: Equatable, Sendable {
+    public let original: StandingVisit
+    public let destination: AppointmentTime
+    public let vacantVisit: StandingVisit
+}
+
+public enum VacancyError: Error, Equatable {
+    case suggestionUnavailable
+}
+
+public struct StandingSchedule: Sendable {
+    private let slots: [StandingSlot]
+    private let bookings: [Appointment]
+    private let bookedIDs: Set<UUID>
+    private let trainerBlocks: [TrainerBlock]
+    private let practiceHours: PracticeHours
+
+    public init(slots: [StandingSlot], bookings: [Appointment], trainerBlocks: [TrainerBlock] = [],
+                practiceHours: PracticeHours = PracticeHours()) {
+        self.slots = slots
+        self.bookings = bookings
+        self.trainerBlocks = trainerBlocks
+        self.practiceHours = practiceHours
+        bookedIDs = Set(bookings.map(\.id))
+    }
+
+    public func visits(on day: Date, during absence: ClientAbsence? = nil) -> [StandingVisit] {
+        visits(on: day, during: absence.map { [$0] } ?? [])
+    }
+
+    public func visits(on day: Date, during absences: [ClientAbsence]) -> [StandingVisit] {
+        visitsBeforeTrainerBlocks(on: day, during: absences).filter { !isBlocked($0) }
+    }
+
+    public func visitsNeedingNewTime(on day: Date, during absences: [ClientAbsence]) -> [StandingVisit] {
+        visitsBeforeTrainerBlocks(on: day, during: absences).filter(isBlocked)
+    }
+
+    private func visitsBeforeTrainerBlocks(on day: Date, during absences: [ClientAbsence]) -> [StandingVisit] {
+        uncommittedVisits(on: day).filter { visit in !absences.contains { $0.includes(visit) } }
+    }
+
+    private func isBlocked(_ visit: StandingVisit) -> Bool {
+        guard let time = visit.time else { return false }
+        return !practiceHours.allows(time) || trainerBlocks.contains { $0.overlaps(time) }
+    }
+
+    public func vacancySuggestion(on day: Date, for request: VacancyRequest, asOf now: Date) -> VacancySuggestion? {
+        vacancySuggestion(on: day, movingSlotID: request.movingSlotID, absences: [request.absence],
+                          availability: request.availability, preference: request.preference, asOf: now)
+    }
+
+    public func vacancySuggestion(
+        on day: Date, movingSlotID: UUID, absences: [ClientAbsence],
+        availability: Range<Int>, preference: Range<Int>?, asOf now: Date
+    ) -> VacancySuggestion? {
+        let visits = uncommittedVisits(on: day)
+        guard let original = visits.first(where: { $0.slot.id == movingSlotID }),
+              let usualTime = original.time, usualTime.start >= now,
+              !absences.contains(where: { $0.includes(original) }),
+              preference.map({ !fits(usualTime, within: $0) }) ?? true,
+              isOpen(usualTime, moving: original, during: absences)
+        else { return nil }
+
+        return visits.compactMap { vacancy -> VacancySuggestion? in
+            guard absences.contains(where: { $0.includes(vacancy) }) else { return nil }
+            guard let vacantTime = vacancy.time,
+                  let target = try? AppointmentTime(
+                      day: day, minuteOfDay: vacantTime.minuteOfDay, zone: usualTime.zone, duration: usualTime.duration
+                  ),
+                  target.start >= vacantTime.start, target.start >= now,
+                  target.end <= vacantTime.end,
+                  fits(target, within: availability),
+                  preference.map({ fits(target, within: $0) }) ?? (target.end < usualTime.end),
+                  practiceHours.allows(target),
+                  !absences.contains(where: { $0.overlaps(clientID: original.slot.client.id, time: target) }),
+                  isOpen(target, moving: original, during: absences)
+            else { return nil }
+            return VacancySuggestion(original: original, destination: target, vacantVisit: vacancy)
+        }.min {
+            if $0.destination.start != $1.destination.start { return $0.destination.start < $1.destination.start }
+            return $0.vacantVisit.id.uuidString < $1.vacantVisit.id.uuidString
+        }
+    }
+
+    private func uncommittedVisits(on day: Date) -> [StandingVisit] {
+        slots.compactMap { $0.visit(on: day) }.filter {
+            $0.slot.client.isActive(on: $0.civilDate) && !bookedIDs.contains($0.id)
+        }
+    }
+
+    private func isOpen(_ time: AppointmentTime, moving original: StandingVisit, during absences: [ClientAbsence]) -> Bool {
+        guard !trainerBlocks.contains(where: { $0.overlaps(time) }),
+              !bookings.contains(where: { $0.time.overlaps(time) })
+        else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = time.zone
+        // Include earlier starts that can still occupy part of this interval.
+        var day = time.start.addingTimeInterval(-24 * 60 * 60)
+        while let bounds = calendar.dateInterval(of: .day, for: day), bounds.start < time.end {
+            if visits(on: day, during: absences).contains(where: {
+                $0.id != original.id && $0.time?.overlaps(time) == true
+            }) {
+                return false
+            }
+            day = bounds.end
+        }
+        return true
+    }
+
+    private func fits(_ time: AppointmentTime, within window: Range<Int>) -> Bool {
+        guard !window.isEmpty, window.lowerBound >= 0, window.upperBound <= 1440 else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = time.zone
+        guard let day = calendar.dateInterval(of: .day, for: time.start) else { return false }
+        func boundary(_ minute: Int) -> Date? {
+            if minute == 0 { return day.start }
+            if minute == 1440 { return day.end }
+            return try? AppointmentTime(day: time.start, minuteOfDay: minute, zone: time.zone, duration: 1).start
+        }
+        guard let start = boundary(window.lowerBound), let end = boundary(window.upperBound) else { return false }
+        return start <= time.start && time.end <= end
+    }
+}

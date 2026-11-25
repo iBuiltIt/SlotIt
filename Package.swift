@@ -26,7 +26,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SlotItStoreTests",
-            dependencies: ["SlotItStore", "SlotItDomain"],
+            dependencies: ["SlotItStore", "SlotItDomain", .product(name: "GRDB", package: "GRDB.swift")],
             path: "Packages/SlotItStoreTests"
         ),
         .target(name: "SlotItPoCDomain", dependencies: ["SlotItDomain"], path: "Packages/SlotItPoCDomain"),

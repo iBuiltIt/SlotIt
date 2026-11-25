@@ -1,0 +1,97 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+enum PracticeDataRecords {
+    static let migration = "client-profiles-and-practice-hours"
+
+    static func migrate(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE client_profile_op (
+                sequence INTEGER PRIMARY KEY,
+                id TEXT NOT NULL UNIQUE,
+                client_id TEXT NOT NULL REFERENCES client_revision(client_id),
+                predecessor_id TEXT REFERENCES client_profile_op(id),
+                name TEXT NOT NULL,
+                active_from TEXT,
+                inactive_from TEXT,
+                details BLOB NOT NULL
+            );
+            CREATE INDEX client_profile_history ON client_profile_op(client_id, sequence);
+            CREATE VIEW current_client AS
+                SELECT profile.id AS revision_id, profile.client_id, profile.name,
+                       profile.active_from, profile.inactive_from, profile.details
+                FROM client_revision client JOIN client_profile_op profile
+                ON profile.sequence = (
+                    SELECT latest.sequence FROM client_profile_op latest
+                    WHERE latest.client_id = client.client_id ORDER BY latest.sequence DESC LIMIT 1
+                );
+            CREATE TABLE practice_hours_op (
+                sequence INTEGER PRIMARY KEY,
+                id TEXT NOT NULL UNIQUE,
+                weekday INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+                predecessor_id TEXT REFERENCES practice_hours_op(id),
+                windows BLOB NOT NULL
+            );
+            CREATE INDEX practice_hours_history ON practice_hours_op(weekday, sequence);
+            CREATE TABLE practice_data_outbox (
+                client_op_id TEXT UNIQUE REFERENCES client_profile_op(id),
+                hours_op_id TEXT UNIQUE REFERENCES practice_hours_op(id),
+                CHECK ((client_op_id IS NULL) != (hours_op_id IS NULL))
+            );
+            CREATE TABLE client_file_location (
+                client_id TEXT NOT NULL REFERENCES client_revision(client_id),
+                reference_id TEXT NOT NULL,
+                url TEXT NOT NULL,
+                PRIMARY KEY (client_id, reference_id)
+            );
+            """)
+        try db.execute(sql: """
+            INSERT INTO client_profile_op (id, client_id, name, details)
+            SELECT id, client_id, name, ? FROM client_revision
+            """, arguments: [try JSONEncoder().encode(ClientDetails())])
+        try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) SELECT id FROM client_profile_op")
+    }
+
+    static func profile(for clientID: UUID, in db: Database) throws -> ClientProfile {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM current_client WHERE client_id = ?", arguments: [clientID])
+        else { throw ScheduleError.clientUnavailable }
+        return ClientProfile(client: client(row), details: try JSONDecoder().decode(ClientDetails.self, from: row["details"]),
+                             revisionID: row["revision_id"])
+    }
+
+    static func client(_ row: Row) -> Client {
+        Client(id: row["client_id"], name: row["name"], activeFrom: row["active_from"], inactiveFrom: row["inactive_from"])
+    }
+
+    static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, in db: Database) throws {
+        try db.execute(sql: """
+            INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [profile.revisionID, profile.client.id, predecessor, profile.client.name, profile.details.activeFrom,
+                              profile.details.inactiveFrom, try JSONEncoder().encode(profile.details)])
+        try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [profile.revisionID])
+    }
+
+    static func hours(in db: Database) throws -> PracticeHours {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT weekday, windows FROM practice_hours_op
+            WHERE sequence IN (SELECT MAX(sequence) FROM practice_hours_op GROUP BY weekday)
+            """)
+        var overrides: [Int: [Range<Int>]] = [:]
+        let decoder = JSONDecoder()
+        for row in rows {
+            overrides[row["weekday"]] = try decoder.decode([Range<Int>].self, from: row["windows"])
+        }
+        return try PracticeHours(overrides: overrides)
+    }
+
+    static func appendHours(weekday: Int, windows: [Range<Int>], in db: Database) throws {
+        let id = UUID()
+        try db.execute(sql: """
+            INSERT INTO practice_hours_op (id, weekday, windows, predecessor_id)
+            VALUES (?, ?, ?, (SELECT id FROM practice_hours_op WHERE weekday = ? ORDER BY sequence DESC LIMIT 1))
+            """, arguments: [id, weekday, try JSONEncoder().encode(windows), weekday])
+        try db.execute(sql: "INSERT INTO practice_data_outbox (hours_op_id) VALUES (?)", arguments: [id])
+    }
+}

@@ -24,3 +24,13 @@ date** sets the weekday, and how **Book this visit** saves one date. Use
 Jamie Example to show that moving a saved visit leaves later weeks at their
 usual time. Mention that an overlapping booking needs to be moved before
 the standing visit can be booked at that time. No screenshots to refresh.
+
+### MAN-003 — Practice hours at booking
+
+2026-11-24 · [Client records and practice hours](status.md#client-records-and-practice-hours)
+
+Update the calendar topic to explain why booking or moving an appointment
+requires the full visit to fit practice hours. Use Jamie Example for a visit
+that runs past closing, then show a time that fits. Capture the message when
+refreshing the booking example. Document profile and hours controls when
+they are available in the app.

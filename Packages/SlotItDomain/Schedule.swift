@@ -4,10 +4,18 @@ import Foundation
 public struct Client: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let name: String
+    public let activeFrom: String?
+    public let inactiveFrom: String?
 
-    public init(id: UUID, name: String) {
+    public init(id: UUID, name: String, activeFrom: String? = nil, inactiveFrom: String? = nil) {
         self.id = id
         self.name = name
+        self.activeFrom = activeFrom
+        self.inactiveFrom = inactiveFrom
+    }
+
+    public func isActive(on civilDate: String) -> Bool {
+        (activeFrom.map { $0 <= civilDate } ?? true) && (inactiveFrom.map { civilDate < $0 } ?? true)
     }
 }
 
@@ -71,6 +79,26 @@ public struct AppointmentTime: Equatable, Sendable {
         start < other.end && other.start < end
     }
 
+    static func sameDayInterval(civilDate: String, localMinutes: Range<Int>, zone: TimeZone) throws -> Range<Date> {
+        guard !localMinutes.isEmpty, localMinutes.lowerBound >= 0, localMinutes.upperBound <= 1440 else {
+            throw ScheduleError.invalidTime
+        }
+        let start = try AppointmentTime(civilDate: civilDate, minuteOfDay: localMinutes.lowerBound,
+                                        zone: zone, duration: 1).start
+        let end: Date
+        if localMinutes.upperBound == 1440 {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            guard let day = calendar.dateInterval(of: .day, for: start) else { throw ScheduleError.invalidTime }
+            end = day.end
+        } else {
+            end = try AppointmentTime(civilDate: civilDate, minuteOfDay: localMinutes.upperBound,
+                                      zone: zone, duration: 1).start
+        }
+        guard start < end else { throw ScheduleError.invalidTime }
+        return start..<end
+    }
+
     fileprivate static func dayKey(_ date: Date, in calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
@@ -85,6 +113,30 @@ public enum ScheduleError: Error, Equatable {
     case clientUnavailable
     case appointmentUnavailable
     case standingVisitUnavailable
+    case trainerBlocked
+    case outsidePracticeHours
+    case clientInactive
+    case clientProfileChanged
+    case invalidReference
+}
+
+public struct TrainerBlock: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let civilDate: String
+    public let localMinutes: Range<Int>
+    public let interval: Range<Date>
+
+    /// One practice-local date. The exclusive end may be 1440 for the end of that date.
+    public init(id: UUID, civilDate: String, localMinutes: Range<Int>, zone: TimeZone) throws {
+        self.id = id
+        self.civilDate = civilDate
+        self.localMinutes = localMinutes
+        interval = try AppointmentTime.sameDayInterval(civilDate: civilDate, localMinutes: localMinutes, zone: zone)
+    }
+
+    public func overlaps(_ time: AppointmentTime) -> Bool {
+        interval.overlaps(time.start..<time.end)
+    }
 }
 
 public struct StandingSlot: Identifiable, Equatable, Sendable {

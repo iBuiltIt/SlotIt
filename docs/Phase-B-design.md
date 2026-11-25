@@ -59,6 +59,60 @@ accessibility values differed from their visible times during the run.
 
 In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from suggestions by default. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
 
+The first vacancy backend takes one absence and one moving standing slot with
+explicit availability and preference windows. Each suggestion identifies the
+vacated standing visit and fits the moving visit inside the vacant interval,
+availability, preference, and default working hours. Preview and acceptance
+share the same eligibility checks. Acceptance rechecks the chosen dates in a
+single transaction and writes each new appointment operation with its local
+outbox entry. A stale selection rolls back the batch. A retry for an unchanged
+accepted booking reuses the booking. See the
+[first-slice evidence and remaining checks](status.md#temporary-vacancy-backend).
+
+The saved-input backend accepts an inclusive whole-day client absence in the
+practice time zone and one hard window per client and weekday, with a separate
+optional preference. With a hard window alone, a selected standing slot can
+be suggested for an earlier finish. Unknown availability yields no suggestion.
+Acceptance rereads the saved inputs inside the booking transaction. Absence
+review is derived from the current dates and bookings, so withdrawing the
+absence clears its review flags while preserving the dated bookings.
+Scheduling record edits append a local operation and an outbox entry in one
+transaction. [Verification](status.md#saved-client-absences-and-weekly-availability)
+
+The saved-input backend also accepts a partial-day absence on one civil
+date. The end is exclusive and may be midnight at the end of that date.
+An overlap suppresses the entire unbooked visit or flags the entire dated
+booking for review. Visits that only touch an endpoint stay eligible.
+Partial-day records share the existing withdrawal and local outbox path.
+[Verification](status.md#partial-day-client-absences)
+
+A partial-day trainer block uses the same one-date, exclusive-end interval
+for the whole practice. Manual bookings, standing commits, dated moves, and
+vacancy acceptance check the full destination interval inside the write
+transaction. A blocked standing visit appears as needing a new time.
+Already booked visits stay occupied and appear in the trainer block review
+list. Moving a booking out of blocked time or withdrawing the last overlapping
+block clears the review. Block creation and withdrawal each save a local
+operation and its outbox entry atomically.
+[Verification](status.md#partial-day-trainer-blocks)
+
+The client profile backend stores contact details, notes, labelled web and
+desktop file references, and optional active and inactive dates. Visits can
+start on or after the active date and before the inactive date. Standing
+proposals and vacancy suggestions use those dates.
+Existing bookings keep their identities and times, and affected bookings
+appear in the activity review list. The desktop file locator is local to the
+installation and keyed by the stable reference ID.
+
+Practice hours default to 08:00–22:00 every day. A saved weekday can have
+split hours or be closed. The entire visit must fit the applicable hours,
+including across midnight. Standing proposals outside hours need a new time.
+Bookings affected by changed hours keep occupying their times and appear in
+the practice hours review list. Profile and hours edits append a revision
+and a pending sync entry together. The additive migration takes a
+self-contained SQLite snapshot before upgrading existing stores.
+[Verification](status.md#client-records-and-practice-hours)
+
 ## 3. Attendance and prepaid sessions
 
 The [billing and daily-value slice](backend-development-plan.md#3-record-attendance-and-calculate-charges-and-daily-value)

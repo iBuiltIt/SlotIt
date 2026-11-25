@@ -163,6 +163,11 @@ func saveMessage(_ error: Error) -> String {
     case .clientUnavailable: "Choose a client."
     case .appointmentUnavailable: "Close this editor and open the appointment again from the calendar."
     case .standingVisitUnavailable: "That standing visit isn’t available on this date."
+    case .trainerBlocked: "This appointment overlaps time you’ve blocked. Choose another time."
+    case .outsidePracticeHours: "Choose a time within your practice hours."
+    case .clientInactive: "This client is inactive on that date. Choose another date."
+    case .clientProfileChanged: "This client’s details have changed. Open the latest record and try again."
+    case .invalidReference: "Check the reference label and link."
     case nil: "Try again. If it still won’t save, reopen SlotIt and check the calendar."
     }
 }
