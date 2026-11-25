@@ -57,9 +57,13 @@ accessibility values differed from their visible times during the run.
 | Move or change duration | Keep the same appointment ID and original occurrence date, even across days. Validate the destination and record both times and an optional reason. Recheck working time, client availability, proposals, and holds. Allow an explicit owner override of a client's *availability window* for a manual booking after agreement. Overlaps with a booked or held interval and a professional block require clearing the conflict first. A changed date, time, or duration requires fresh confirmation. The previous confirmation remains in history. |
 | Cancel | Save a dated cancellation and cause, freeing the slot when the cancel is settled. Show the proposed financial outcome and allow the owner to record it explicitly in the same local transaction. Keep the dated identity and suppress regeneration for the original occurrence. A concurrent move can keep the slot held. Rebooking a cancelled occurrence is an explicit audited reinstatement of that identity after validation. Reinstatement or resolution can make a booking active again with an existing cancellation outcome. Flag that combination for the separate ledger workflow in §3. |
 
-The later vacancy suggestion feature is deliberately narrow. In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from suggestions by default. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
+In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from suggestions by default. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
 
 ## 3. Attendance and prepaid sessions
+
+The [billing and daily-value slice](backend-development-plan.md#3-record-attendance-and-calculate-charges-and-daily-value)
+covers client rates, guest overrides, and how recorded outcomes change the
+day's estimated value.
 
 Keep schedule, confirmation, and outcome visible as distinct facts. A past appointment is Unrecorded until the owner chooses an outcome. Default eligible bulk reconciliation to dated, uncancelled, conflict-free bookings whose scheduled end has passed. A past proposal can be booked and reconciled in one explicit action. Store actual start/duration when supplied, along with the scheduled time known when attendance was recorded. Preserve that context across a later schedule resolution.
 
@@ -150,19 +154,21 @@ Existing ADR decisions remain in force for the first release, including one prac
 
 ## 8. Milestones and acceptance
 
-Build and check each agreed slice after Go. The
-[current status](status.md) records the working slice and next steps. Run relevant
-local checks as the app grows. A failure in a data integrity check blocks
-relying on that behavior until it is fixed and verified.
+The [backend development plan](backend-development-plan.md) sets the order
+through the Mac UI design handoff. Build and check each agreed slice after Go.
+The [current status](status.md) records the working slice and next steps.
+A failure in a data integrity check blocks relying on that behavior until it
+is fixed and verified.
 
 | Working increment | Evidence required |
 | --- | --- |
-| Local Mac dated booking | Add a fake client, add and move one dated appointment, and verify overlap refusal and persistence after reopening. Open bundled Help offline. |
-| Standing appointments and dated changes | Check stable occurrence identity, civil time, commitment, absence handling, and booked history with the relevant domain and app cases below. |
-| Signed two-device sync | Use fake clients and a separate development environment. Verify a dated edit, accurate status, immutable operations, account isolation, and generation fencing. The signed account and restore cases below are required before advancing this milestone. |
-| Ledger and companion workflows | Verify confirmation and attendance through the app, charge and correction behavior, accessible date/time entry, and real-offline conflicts on signed devices. |
+| Existing local Mac calendar | See the dated booking, standing appointment, and bundled Help results in [project status](status.md). |
+| Client and scheduling backend | Check stable occurrence identity, civil time, commitment, absence handling, vacancy suggestions, and booked history with the relevant domain and local-store cases below. |
+| Attendance, ledger, and daily value backend | Check confirmation, explicit outcomes, client and guest charging, corrections, and daily value through the Swift packages. Run the representative-practice checks in the backend plan. |
+| Mac UI design and implementation | Start with the owner's design handoff. Verify the approved workflows through the app, including accessible date/time entry and attendance and charge review. |
+| iPhone companion and signed two-device sync | Use fake clients and a separate development environment. Verify a dated edit, accurate status, immutable operations, account isolation, real-offline conflicts, and generation fencing. The signed account and restore cases below are required before advancing this milestone. |
 | Recovery and real-client readiness | Run a verified backup and restore drill through the app and check account controls, privacy copy, and owner-selected daily-use cases. |
-| Further product increments | Check suggestions, references, reports, or communication against the relevant cases when included in a slice. |
+| Further product increments | Check reference opening, dedicated reports, or communication against the relevant cases when included in a slice. |
 
 **Schema promotion.** Close ADR gates 1–9 on the production-shaped design in
 the dedicated development environment. Use signed physical devices for device
@@ -219,7 +225,7 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 | D6 | **Practical companion and desktop workflows (9, 13, 16).** With a local copy and no network, navigate to any date, inspect contacts, add and move a dated appointment using the picker, confirm, cancel and record an outcome. On Mac, do the same through the keyboard-accessible form and reconcile a day with an excluded no-show. Verify the charge previews, history and sync labels. Verify the client history view answers whether a person attended on a particular date. |
 | D7 | **Lost-initiator restore recovery (14, 19).** In the signed development environment, make the initiating Mac’s journal and source snapshot unavailable and recover using a clean Mac session on the same account. Before Cutover, abort a partially staged attempt with the old zone intact. Verify the iPhone resumes editing, sends pending work to the same generation once, and retains its schedule and balance. Resume a delayed staging worker and verify it cannot retire the active zone. In separate runs lose the initiator immediately after confirming Cutover and after retirement. Attempt abort and verify refusal, then finish from the cloud baseline alone. Verify the restored operation IDs and ledger balance on Mac and iPhone, and that obsolete pending work never reaches the target. |
 
-### Later feature cases
+### Additional feature cases
 
 - **Suggestions (3, 4).** Given four noon gaps and an otherwise fixed week, show Stefan's eligible same-day moves in repeatable order. Declining writes no ops. Accept two specific dates and verify only those appointments move and the normal recurrence remains.
 - **Reports and links (9, 11, 20).** A built-in date-range report agrees with settled attendance and ledger projections. On Mac open the single reference or choose among several, with a relink action for a missing file. On iPhone a desktop-only reference is labelled and a valid web link opens through the system browser.

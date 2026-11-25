@@ -2,9 +2,19 @@
 
 Updated 2026-11-24.
 
-SlotIt is Apple-only. The Mac calendar supports dated and standing weekly appointments. Open the
-[SlotIt scheme](building.md#slotit-for-mac) to try the local day calendar.
-The iPhone sync proof of concept remains separate.
+SlotIt is Apple-only. The existing Mac calendar supports dated and standing
+weekly appointments. The iPhone sync proof of concept remains separate.
+
+## Next slice
+
+Follow the [backend development plan](backend-development-plan.md). The first
+slice is the [four-Wednesday vacancy case](backend-development-plan.md#1-find-and-fill-a-temporary-vacancy)
+and awaits **Go**. Verification runs through the Swift packages with fake
+data. Six product backend tests and 26 prototype domain and store tests
+passed on November 24 as the starting baseline.
+
+Use the owner's [Mac UI design handoff](backend-development-plan.md#mac-ui-design-handoff)
+once the backend scenarios and performance measurements are ready.
 
 ## First Mac slice
 
@@ -42,11 +52,6 @@ November 25 showed only the moved noon booking. Wednesday, December 2 still
 offered **Book this visit** at 3 p.m. The forms displayed the intended start
 times, but their macOS accessibility values reported times eight hours
 earlier in this run. VoiceOver speech remains unverified.
-
-## Next slice
-
-Try the Mac calendar with fake clients and iterate on what comes up. Discuss
-the next slice and get **Go** before expanding the workflow.
 
 ## What is settled
 

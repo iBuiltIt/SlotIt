@@ -5,6 +5,7 @@ verified. [AGENTS.md](../AGENTS.md) describes how work gets agreed and done.
 
 | Topic | Document |
 | --- | --- |
+| Backend slices, verification, and the Mac UI design handoff | [Backend development plan](backend-development-plan.md) |
 | Product goals and scheduling cases | [SlotIt product brief](../SlotIt.md) |
 | Running the current Swift package and prototype | [Build and test](building.md) |
 | Shared Swift domain, GRDB, CloudKit, and restore | [ADR-001](ADR-001-shared-engine-persistence-and-sync.md) |
