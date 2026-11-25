@@ -20,7 +20,7 @@ SlotIt should make this small, relationship-driven business easier to run **with
 
 It is not intended to be a subscription product, a cloud platform, a marketplace, or a generalized business-management suite. **No SlotIt-operated accounts, no SlotIt-hosted subscription service, and no recurring charges.** An Apple/iCloud account may be required for cross-device synchronization; define useful behavior without an iCloud connection.
 
-SlotIt supports macOS as the complete desktop experience and iOS as the focused in-gym companion. iCloud synchronization is foundational to the two-app design. Source code will be published openly. The final license and distribution model are open.
+The Mac is the complete workspace and the current development focus. Defer all iPhone app work until the owner has tried the Mac app and says it meets the practice's needs. The later iPhone companion will use iCloud synchronization with the Mac. Source code will be published openly. The final license and distribution model are open.
 
 ### Product philosophy
 
@@ -454,7 +454,7 @@ These are potential future directions **only if real needs justify them**.
 
 ## 16. First usable release (proposed MVP)
 
-Aim for a dependable daily-use application for one trainer. Build toward it in small slices the owner can try.
+Aim for a dependable Mac application for one trainer. Build toward it in small slices the owner can try.
 
 **Core MVP capabilities:**
 
@@ -470,12 +470,12 @@ Aim for a dependable daily-use application for one trainer. Build toward it in s
 10. Open external client file/URL references.
 11. Provide straightforward client session-history and balance reports.
 12. Protect client data using the approved device and iCloud controls. Verify recovery and account isolation before real-client use.
-13. Provide a focused iPhone day/date calendar that can move, add, and remove dated appointments, operating offline and reconciling safely when connectivity returns.
-14. Synchronize relevant scheduling data between the Mac and iPhone through iCloud, with visible sync state and tested conflict handling before production use.
+
+**Deferred companion work.** After the owner accepts the Mac app as meeting the practice's needs, revisit the iPhone day calendar, offline dated edits, and signed Mac–iPhone synchronization and conflict checks.
 
 **Likely post-MVP:** richer month view; customizable report builder; polished invoice/receipt generation; email notifications and confirmation requests; configurable low-balance reminders; more sophisticated pricing/credits; broader profession-specific variants.
 
-These are proposed daily-use capabilities. The owner can adjust what needs to ship after trying working slices. The [roadmap workflows](docs/Phase-B-design.md#9-roadmap-workflows) give more detail on session pricing and purchase quotes, first-pass scheduling, follow-up, and Mac and iPhone views. Screen design and the first daily-use scope for those workflows are open.
+These are proposed daily-use capabilities. The owner can adjust what needs to ship after trying working slices. The [roadmap workflows](docs/Phase-B-design.md#9-roadmap-workflows) give more detail on session pricing and purchase quotes, first-pass scheduling, follow-up, and calendar views. Screen design and the first Mac daily-use scope are open.
 
 ---
 

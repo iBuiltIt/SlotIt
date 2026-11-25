@@ -8,12 +8,14 @@ weekly appointments. The iPhone sync proof of concept remains separate.
 ## Next slice
 
 The Mac day calendar and the right-click confirmation menu are ready for the
-owner to try. The corresponding iPhone menu remains a future slice.
+owner to try. Continue with Mac workflows. All iPhone app work, including
+companion design and signed Mac–iPhone verification, is deferred until the
+owner has tried the Mac app and says it meets the practice's needs.
 
 The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
 open work on session pricing and purchase quotes, fitting flexible visits
-into a day, schedule and renewal follow-up, and Mac and iPhone views. UI and
-first daily-use choices remain open beyond the first day calendar slice.
+into a day, schedule and renewal follow-up, and calendar views. The first
+Mac daily-use scope remains open beyond the first day calendar slice.
 
 ## Mac visit confirmation menu
 
@@ -334,14 +336,13 @@ earlier in this run. VoiceOver speech remains unverified.
 ## What comes up as the app grows
 
 - The Mac calendar currently commits one standing visit at a time. Carry
-  backend batch selection, exceptions, and confirmation into the Mac design
-  handoff alongside attendance and ledger workflows. Confirm the detailed
-  iPhone workflow and daily-use scope when those slices are discussed. [Open choices and suggested defaults](Phase-B-design.md#7-owner-decisions)
-- Put a dated edit through signed Mac and iPhone builds in the dedicated
-  development environment. Check account isolation, retries, conflicts, and
-  rotating-zone restore before calling that sync milestone ready. Measure
-  background and cellular delivery against the owner's eventual freshness
-  requirement. [Product acceptance](Phase-B-design.md#8-milestones-and-acceptance)
+  backend batch selection and exceptions into Mac design alongside
+  attendance and ledger workflows. Use working Mac slices to settle the
+  daily-use scope with the owner. [Open choices and suggested defaults](Phase-B-design.md#7-owner-decisions)
+- After the owner accepts the Mac app, settle the detailed iPhone workflows
+  and run signed Mac–iPhone checks in the dedicated development environment.
+  Include account isolation, retries, conflicts, rotating-zone restore,
+  background delivery, and cellular delivery. [Product acceptance](Phase-B-design.md#8-milestones-and-acceptance)
 - Complete the applicable signed checks and recovery drill before real-client
   use. Production schema promotion requires separate owner authorization.
   Licensing and distribution are still open. [Release and real-data checks](Phase-B-design.md#8-milestones-and-acceptance)

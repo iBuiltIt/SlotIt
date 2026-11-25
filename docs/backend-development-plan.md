@@ -8,8 +8,9 @@ evidence will inform the Mac interface design.
 The Mac is the full practice workspace. The future iPhone companion will use
 the same rules and its own local store, syncing practice operations through
 iCloud. Keep stable identifiers and atomic local edits with their pending sync
-intent as the product store grows. Companion development and signed two-device
-verification follow the Mac work. [Architecture decision](ADR-001-shared-engine-persistence-and-sync.md)
+intent as the product store grows. Begin companion design, development, and
+signed Mac–iPhone verification after the owner has tried the Mac app and
+says it meets the practice's needs. [Architecture decision](ADR-001-shared-engine-persistence-and-sync.md)
 
 Agree on the scope of a backend batch and get one explicit **Go** for it. Run
 its implementation steps, fixes, and checks together. Use the product Swift
