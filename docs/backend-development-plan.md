@@ -162,4 +162,8 @@ give the following response exactly as written.
 Use the verified scenarios to discuss what data the trainer needs to see,
 what decisions and actions the interface must support, and what stays hidden
 while sharing the calendar. Design the Mac UI together from those needs.
+Use the [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) to bring
+purchase quotes, first-pass scheduling, follow-up, and device-specific views
+into those discussions. Layout, gestures, and first daily-use priorities are
+open.
 Agree on the first UI slice and get **Go** before building it.

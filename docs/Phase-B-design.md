@@ -240,7 +240,7 @@ Confirm or change a provisional default when its slice comes up.
 
 Existing ADR decisions remain in force for the first release, including one practice per Apple ID, phone attendance that can charge, the minimum OS versions, device protection without an app passphrase, protected retention of pending work on sign-out, and the deferred license/distribution choice.
 
-**Remaining scope decisions.** Confirm iPhone conflict resolution and sign-out export scope when those slices come up. Keep schedule and ledger reducers independent, sync business facts as immutable operations, and require separate authorization for schema promotion. The brief proposes suggestions, dedicated reports, and reference opening in the MVP. The first daily-use scope remains an owner decision.
+**Remaining scope decisions.** Confirm iPhone conflict resolution and sign-out export scope when those slices come up. Keep schedule and ledger reducers independent, sync business facts as immutable operations, and require separate authorization for schema promotion. The brief proposes suggestions, dedicated reports, and reference opening in the MVP. Review the [roadmap workflows](#9-roadmap-workflows) when choosing slices. The first daily-use scope remains an owner decision.
 
 ## 8. Milestones and acceptance
 
@@ -255,7 +255,7 @@ is fixed and verified.
 | Existing local Mac calendar | See the dated booking, standing appointment, and bundled Help results in [project status](status.md). |
 | Client and scheduling backend | Check stable occurrence identity, civil time, commitment, absence handling, vacancy suggestions, and booked history with the relevant domain and local-store cases below. |
 | Attendance, ledger, and daily value backend | Check confirmation, explicit outcomes, client and guest charging, corrections, and daily value through the Swift packages. The November 24 representative run verified these workflows and measured the main reads at 30 clients. [Evidence](status.md#representative-practice-verification) |
-| Mac UI design and implementation | Start with the owner's design handoff. Verify the approved workflows through the app, including accessible date/time entry and attendance and charge review. |
+| Mac UI design and implementation | Start with the owner's design handoff and use the [roadmap workflows](#9-roadmap-workflows) to choose slices. Verify the approved workflows through the app, including accessible date/time entry and attendance and charge review. |
 | iPhone companion and signed two-device sync | Use fake clients and a separate development environment. Verify a dated edit, accurate status, immutable operations, account isolation, real-offline conflicts, and generation fencing. The signed account and restore cases below are required before advancing this milestone. |
 | Recovery and real-client readiness | Run a verified backup and restore drill through the app and check account controls, privacy copy, and owner-selected daily-use cases. |
 | Further product increments | Check reference opening, dedicated reports, or communication against the relevant cases when included in a slice. |
@@ -320,3 +320,75 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 - **Suggestions (3, 4).** Given four noon gaps and an otherwise fixed week, show Stefan's eligible same-day moves in repeatable order. Declining writes no ops. Accept two specific dates and verify only those appointments move and the normal recurrence remains.
 - **Reports and links (9, 11, 20).** A built-in date-range report agrees with settled attendance and ledger projections. On Mac open the single reference or choose among several, with a relink action for a missing file. On iPhone a desktop-only reference is labelled and a valid web link opens through the system browser.
 - **Communication if selected (10).** Review affected recipients and remove one before creating drafts. Check old/new details and distinguish an update from a request for agreement. Opening a system mail draft records Prepared. A separate explicit action records owner-reported sending, and confirmation requires evidence of agreement.
+
+## 9. Roadmap workflows
+
+These workflows add detail to the [product brief](../SlotIt.md) and the
+milestones above. Ordering, screen design, and inclusion in the first
+daily-use release are open. Use the examples to agree on slices and their
+checks with the owner.
+
+### Session pricing, purchases, and client history
+
+- Let the trainer add, edit, and remove named session types with a duration
+  and price. A catalog can include 60- and 90-minute singles and doubles
+  at regular or grandfathered rates. Copy a session type into a client
+  profile and allow client-specific terms, including a zero price. Define
+  how a client can pick up later catalog changes. Preserve the terms
+  recorded on past purchases and visits.
+- Configure purchase discounts by quantity. For example, 10–19 sessions get
+  10% off and 20 or more get 12% off. Quote 20 sessions at $100 each for
+  $1,760. Cancel the quote and verify zero ledger changes. Save the paid
+  purchase and verify the amount, applied rate and discount, and 20 added
+  sessions exactly once.
+- Carry full name and nickname, address, email, multiple phone numbers,
+  and a preferred contact method (email, call, or text) into the client
+  profile. Show bought, used, and remaining sessions from the ledger.
+  Include actual date, time, and duration, optional visit notes, and a
+  one-visit charge adjustment in the attendance history. Keep client file
+  and web references available from the relevant work views.
+
+### First-pass scheduling and manual changes
+
+- Define how the first pass places flexible visits using weekday preferences,
+  availability, durations, standing reservations, and working hours. Try a
+  day with fixed visits, several flexible windows, and a trainer blackout.
+  Show the proposed placements and flag each visit that cannot fit. Verify
+  that viewing the draft writes zero bookings and that confirmed visits
+  keep their times. The [vacancy workflow](#2-scheduling-and-commitment)
+  covers targeted moves into known openings.
+- Let the trainer add a visit and manually change its time or duration on a
+  selected date. Explore dragging and resizing as ways to make those edits.
+  Decide whether a resize can shift other proposals, which visits can move,
+  and when a manual edit should take precedence for one visit or the whole
+  day. Check the effect on nearby visits and bookings through the existing
+  commitment and overlap rules.
+- Carry forward easy entry and review of trainer blackouts for part of a
+  day, a full day, or a range of dates. Show affected visits so the trainer
+  can review and move or cancel them.
+
+### Schedule and renewal follow-up
+
+- Give the trainer a way to find visits that need a new time and clients
+  below a configurable practice-wide renewal threshold. In an example with
+  a threshold of five, a client with four sessions remaining needs follow-up.
+- For a schedule disruption, let the trainer review affected clients and
+  prepare drafts using the relevant appointment details. For a renewal,
+  use each client's contact preference and support an email draft for clients
+  who prefer email. Editable templates can insert fields such as nickname,
+  remaining sessions, and appointment time. Hand the draft to the system mail
+  app for review, editing, and trainer-controlled sending, with copyable
+  text as a fallback. Verify that preparing a draft records preparation only.
+
+### Calendar, lists, and visibility on each device
+
+- Carry calendar and list views into design. Decide which views, details, and
+  editing actions belong on each device. Use the shared offline data and
+  existing signed product sync checks for selected companion workflows.
+- Make web links usable from either device and make direct desktop file
+  opening available when the Mac can access the file. Use the planned
+  relink action when a desktop file is unavailable.
+- Consider optional daily figures for visit value and hours of appointments.
+  For example, 4 hours 30 minutes counts appointment time and excludes gaps.
+  Keep money hidden until the trainer chooses to reveal it. Decide which
+  figures are available in each view and how the trainer chooses to see them.

@@ -475,7 +475,7 @@ Aim for a dependable daily-use application for one trainer. Build toward it in s
 
 **Likely post-MVP:** richer month view; customizable report builder; polished invoice/receipt generation; email notifications and confirmation requests; configurable low-balance reminders; more sophisticated pricing/credits; broader profession-specific variants.
 
-These are proposed daily-use capabilities. The owner can adjust what needs to ship after trying working slices.
+These are proposed daily-use capabilities. The owner can adjust what needs to ship after trying working slices. The [roadmap workflows](docs/Phase-B-design.md#9-roadmap-workflows) give more detail on session pricing and purchase quotes, first-pass scheduling, follow-up, and Mac and iPhone views. Screen design and the first daily-use scope for those workflows are open.
 
 ---
 

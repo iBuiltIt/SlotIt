@@ -13,6 +13,11 @@ marks representative practice verification complete. The
 can use the measured workflows, schedule examples, and recovery evidence
 below.
 
+The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
+open work on session pricing and purchase quotes, fitting flexible visits
+into a day, schedule and renewal follow-up, and Mac and iPhone views. UI and
+first daily-use choices remain open.
+
 ## Representative practice verification
 
 On November 24, the run used 30 fake clients, 36 standing slots, and 576
