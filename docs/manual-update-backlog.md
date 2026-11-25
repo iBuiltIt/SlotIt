@@ -64,6 +64,12 @@ omitted from automatic move suggestions.
 
 ### MAN-005 — Attendance, sessions, and money on the calendar
 
+2026-11-25 · [Mac visit attendance](status.md#mac-visit-attendance)
+
+Show how to right-click a finished booked or confirmed visit and choose
+**Attended** or **No Show**. Capture the menu and the saved outcome on the
+calendar card. Explain when each choice uses sessions.
+
 2026-11-24 · [Attendance and ledger](status.md#attendance-prepaid-sessions-and-daily-value)
 
 When the controls are available, add a day reconciliation example with a

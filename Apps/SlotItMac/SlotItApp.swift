@@ -64,6 +64,12 @@ struct CalendarWindow: View {
     }
 }
 
+enum VisitAttendance: String {
+    case attended = "Attended"
+    case noShow = "No Show"
+    case needsReview = "Attendance needs review"
+}
+
 @Observable
 @MainActor
 final class CalendarPractice {
@@ -73,6 +79,7 @@ final class CalendarPractice {
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
     private(set) var confirmedBookingIDs: Set<UUID>
+    private(set) var visitAttendance: [UUID: VisitAttendance]
     private var materializedBookingIDs: Set<UUID>
 
     init(store: PracticeStore) throws {
@@ -84,6 +91,16 @@ final class CalendarPractice {
         let bookings = try store.bookingStates()
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
+        visitAttendance = try store.attendanceReviews().mapValues { review in
+            if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
+                return .needsReview
+            }
+            return switch review.decision?.kind {
+            case .attended: .attended
+            case .noShow: .noShow
+            default: .needsReview
+            }
+        }
     }
 
     var calendar: Calendar {
@@ -125,6 +142,15 @@ final class CalendarPractice {
         } else {
             confirmedBookingIDs.remove(appointment.id)
         }
+    }
+
+    func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) throws {
+        guard let booking = try store.bookingStates().first(where: { $0.id == appointment.id }),
+              booking.time == appointment.time, booking.clientID == appointment.client.id
+        else { throw BookingError.appointmentChanged }
+        try store.recordAttendance(AttendanceInput(kind), appointmentID: appointment.id,
+                                   expectedBookingHeads: booking.headIDs)
+        visitAttendance[appointment.id] = kind == .attended ? .attended : .noShow
     }
 
     func save(_ draft: BookingDraft) throws -> Appointment {
@@ -178,6 +204,18 @@ extension View {
 }
 
 func saveMessage(_ error: Error) -> String {
+    switch error as? AttendanceError {
+    case .appointmentNotEligible:
+        return "Attendance can be recorded after the visit ends and any scheduling conflict is cleared."
+    case .outcomeChanged:
+        return "This visit already has a recorded outcome."
+    case .outcomeNeedsReview:
+        return "This visit’s attendance needs review before you can record another outcome."
+    case .billingTermsNeedReview:
+        return "The billing settings need review before you can record attendance."
+    default:
+        break
+    }
     if let bookingError = error as? BookingError {
         switch bookingError {
         case .sameDayVisitNeedsReview:

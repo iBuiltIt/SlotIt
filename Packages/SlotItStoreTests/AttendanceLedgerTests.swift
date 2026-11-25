@@ -38,6 +38,37 @@ import Testing
     #expect(try store.sessionBalance(for: jamie.id).usedQuarterUnits == 0)
 }
 
+@Test func directAttendanceRejectsAMovedBookingAndRecordsOnlyOneOutcome() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let booking = try store.book(clientID: client.id, at: practice.time(540))
+    let input = AttendanceInput(.attended)
+    let original = try #require(store.bookingStates().first)
+    #expect(try store.attendanceReviews().isEmpty)
+
+    let other = try practice.open()
+    let move = try other.previewBookingMove(appointmentID: booking.id, to: practice.time(660))
+    _ = try other.saveBookingMove(move)
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.recordAttendance(input, appointmentID: booking.id, expectedBookingHeads: original.headIDs)
+    }
+    #expect(try practice.ledgerCounts() == [0, 0])
+
+    let moved = try #require(store.bookingStates().first)
+    try other.setVisitGuest(VisitGuest(attending: true, terms: GuestTerms(usage: .quarter)), appointmentID: booking.id)
+    try store.recordAttendance(input, appointmentID: booking.id, expectedBookingHeads: moved.headIDs)
+    try store.recordAttendance(input, appointmentID: booking.id, expectedBookingHeads: moved.headIDs)
+    #expect(throws: AttendanceError.outcomeChanged) {
+        try store.recordAttendance(AttendanceInput(.noShow), appointmentID: booking.id,
+                                   expectedBookingHeads: moved.headIDs)
+    }
+    let reopened = try practice.open()
+    #expect(try reopened.attendanceReviews()[booking.id]?.decision?.quarterUnits == 5)
+    #expect(try reopened.sessionBalance(for: client.id).usedQuarterUnits == 5)
+    #expect(try practice.ledgerCounts() == [2, 2])
+}
+
 @Test func attendanceSnapshotsGuestOverridesAndUsesActualDateInHistoryAndDailyValue() throws {
     let practice = LedgerPractice()
     let store = try practice.open()

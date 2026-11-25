@@ -7,8 +7,8 @@ weekly appointments. The iPhone sync proof of concept remains separate.
 
 ## Next slice
 
-The Mac day calendar and the right-click confirmation menu are ready for the
-owner to try. Continue with Mac workflows. All iPhone app work, including
+The Mac day calendar, confirmation menu, and per-visit attendance are ready
+for the owner to try. Continue with Mac workflows. All iPhone app work, including
 companion design and signed Mac–iPhone verification, is deferred until the
 owner has tried the Mac app and says it meets the practice's needs.
 
@@ -16,6 +16,21 @@ The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
 open work on session pricing and purchase quotes, fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
+
+## Mac visit attendance
+
+Right-click a booked or confirmed visit after it ends and choose **Attended**
+or **No Show**. The choice saves immediately. An attended visit uses one
+session plus any guest usage already set for that visit. **No Show** uses
+zero sessions. The card shows the outcome alongside its booking status.
+
+On November 25, the Mac Debug build and all 53 product and 42 prototype tests
+passed. The calendar model recorded both choices against a fake practice.
+An elapsed visit stayed unrecorded until an outcome was chosen, a future
+visit was refused, and retrying either action wrote one outcome in total.
+Attended used one session and No Show used zero. Reopening SQLite preserved
+the outcomes, balances, and confirmation. The native menu click-through and
+VoiceOver speech remain unverified.
 
 ## Mac visit confirmation menu
 

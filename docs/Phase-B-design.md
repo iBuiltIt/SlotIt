@@ -174,6 +174,13 @@ entries together.
 
 [SQLite and replay verification](status.md#attendance-prepaid-sessions-and-daily-value)
 
+After a booked or confirmed visit ends, its Mac calendar card has
+**Attended** and **No Show** in the right-click menu. Either choice saves
+immediately after the store validates the booking. **Attended** debits the
+applicable session usage and **No Show** debits zero. The card shows the
+outcome alongside its booking status. If the menu grows, revisit grouping
+the choices in an **Attendance** submenu. [Mac verification](status.md#mac-visit-attendance)
+
 ### When a booking returns after a cancellation outcome
 
 If a concurrent move wins against a cancellation, or the owner reinstates a cancelled booking, keep the booking active and its slot occupied. Display the prior outcome and any applied charge beside it, with **Review cancellation outcome**. Schedule resolution and reinstatement leave those ledger facts intact. Apply this rule to charged and zero-charge cancellations.

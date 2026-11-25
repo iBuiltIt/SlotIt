@@ -52,8 +52,9 @@ struct CalendarView: View {
             } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
                 DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
                             appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
-                            proposals: standingVisits,
-                            edit: edit, move: move, book: bookStanding, setConfirmation: setConfirmation)
+                            attendance: practice.visitAttendance, proposals: standingVisits,
+                            edit: edit, move: move, book: bookStanding, setConfirmation: setConfirmation,
+                            recordAttendance: recordAttendance)
                 .id(interval.start)
             }
         }
@@ -132,6 +133,14 @@ struct CalendarView: View {
         }
     }
 
+    private func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) {
+        do {
+            try practice.recordAttendance(kind, for: appointment)
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+
     private func move(_ appointment: Appointment, to time: AppointmentTime) {
         do {
             let preview = try practice.store.previewBookingMove(appointmentID: appointment.id, to: time)
@@ -172,11 +181,13 @@ private struct DayTimeline: View {
     let hours: PracticeHours
     let appointments: [Appointment]
     let confirmedIDs: Set<UUID>
+    let attendance: [UUID: VisitAttendance]
     let proposals: [StandingVisit]
     let edit: (Appointment) -> Void
     let move: (Appointment, AppointmentTime) -> Void
     let book: (StandingVisit) -> Void
     let setConfirmation: (Bool, Appointment) -> Void
+    let recordAttendance: (AttendanceKind, Appointment) -> Void
 
     @State private var drag: DragPreview?
     private let hourHeight: CGFloat = 76
@@ -333,15 +344,20 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval) -> some View {
+        let outcome = attendance[card.id]
         if let appointment = card.appointment, confirmedIDs.contains(card.id) {
-            bookedFace(client: card.client, time: card.time, compact: compact, confirmed: true)
+            bookedFace(client: card.client, time: card.time, compact: compact, confirmed: true, outcome: outcome)
                 .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(card.client.name), Confirmed, \(timeRange(card.time))")
+                .accessibilityLabel("\(card.client.name), \(bookingStatus(confirmed: true, outcome: outcome)), \(timeRange(card.time))")
                 .accessibilityAction(named: Text("Unconfirm visit")) { setConfirmation(false, appointment) }
-                .contextMenu { confirmationAction(for: appointment, confirm: false) }
+                .accessibilityActions { attendanceActions(for: appointment) }
+                .contextMenu {
+                    confirmationAction(for: appointment, confirm: false)
+                    attendanceActions(for: appointment)
+                }
         } else if let appointment = card.appointment {
-            bookedFace(client: card.client, time: card.time, compact: compact)
+            bookedFace(client: card.client, time: card.time, compact: compact, outcome: outcome)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
                 .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
                 .gesture(dragGesture(for: appointment, bounds: bounds).exclusively(before:
@@ -351,12 +367,16 @@ private struct DayTimeline: View {
                 .onKeyPress(.return) { edit(appointment); return .handled }
                 .onKeyPress(.space) { edit(appointment); return .handled }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(card.client.name), Booked, \(timeRange(card.time))")
+                .accessibilityLabel("\(card.client.name), \(bookingStatus(confirmed: false, outcome: outcome)), \(timeRange(card.time))")
                 .accessibilityHint("Activate to enter an exact date and time")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { edit(appointment) }
                 .accessibilityAction(named: Text("Confirm visit")) { setConfirmation(true, appointment) }
-                .contextMenu { confirmationAction(for: appointment, confirm: true) }
+                .accessibilityActions { attendanceActions(for: appointment) }
+                .contextMenu {
+                    confirmationAction(for: appointment, confirm: true)
+                    attendanceActions(for: appointment)
+                }
                 .help("Drag to move, or click to enter a date and time")
         } else if let proposal = card.proposal {
             HStack(spacing: 10) {
@@ -394,8 +414,22 @@ private struct DayTimeline: View {
         }
     }
 
-    private func bookedFace(client: Client, time: AppointmentTime, compact: Bool, confirmed: Bool = false) -> some View {
-        cardDetails(client: client, status: confirmed ? "Confirmed" : "Booked", time: time,
+    @ViewBuilder
+    private func attendanceActions(for appointment: Appointment) -> some View {
+        if attendance[appointment.id] == nil && appointment.time.end <= .now {
+            Button(VisitAttendance.attended.rawValue) { recordAttendance(.attended, appointment) }
+            Button(VisitAttendance.noShow.rawValue) { recordAttendance(.noShow, appointment) }
+        }
+    }
+
+    private func bookingStatus(confirmed: Bool, outcome: VisitAttendance?) -> String {
+        let scheduling = confirmed ? "Confirmed" : "Booked"
+        return outcome.map { "\(scheduling) · \($0.rawValue)" } ?? scheduling
+    }
+
+    private func bookedFace(client: Client, time: AppointmentTime, compact: Bool, confirmed: Bool = false,
+                            outcome: VisitAttendance? = nil) -> some View {
+        cardDetails(client: client, status: bookingStatus(confirmed: confirmed, outcome: outcome), time: time,
                     compact: compact, locked: confirmed)
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

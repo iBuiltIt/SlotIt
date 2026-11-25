@@ -45,13 +45,30 @@ extension PracticeStore {
     public func attendanceReview(appointmentID: UUID) throws -> AttendanceReview {
         try db.read { db in
             let booking = try ledgerBooking(appointmentID, in: db)
-            let snapshot = try ledgerSnapshot(db)
-            let outcome = snapshot.outcomes[appointmentID]
-            return AttendanceReview(decision: outcome?.decision, headIDs: outcome?.headIDs ?? [],
-                                    hasLedgerConflict: outcome?.needsResolution ?? false,
-                                    hasPendingOutcome: snapshot.hasPendingOutcome(appointmentID),
-                                    hasActiveCancellation: activeCancellation(booking, outcome: outcome))
+            return attendanceReview(for: booking, snapshot: try ledgerSnapshot(db))
         }
+    }
+
+    public func attendanceReviews() throws -> [UUID: AttendanceReview] {
+        try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            var reviews: [UUID: AttendanceReview] = [:]
+            for booking in try bookingStates(in: db) where booking.canEdit {
+                let review = attendanceReview(for: booking, snapshot: snapshot)
+                if review.decision != nil || review.hasLedgerConflict || review.hasPendingOutcome {
+                    reviews[booking.id] = review
+                }
+            }
+            return reviews
+        }
+    }
+
+    private func attendanceReview(for booking: BookingState, snapshot: LedgerSnapshot) -> AttendanceReview {
+        let outcome = snapshot.outcomes[booking.id]
+        return AttendanceReview(decision: outcome?.decision, headIDs: outcome?.headIDs ?? [],
+                                hasLedgerConflict: outcome?.needsResolution ?? false,
+                                hasPendingOutcome: snapshot.hasPendingOutcome(booking.id),
+                                hasActiveCancellation: activeCancellation(booking, outcome: outcome))
     }
 
     public func eligibleForReconciliation(on date: String) throws -> [UUID] {
