@@ -34,7 +34,14 @@ opened the first slice's database and retained its existing dated booking.
 Through the app model it booked a Wednesday standing visit at 3 p.m., moved
 it to noon, and found the following Wednesday still unbooked at 3 p.m.
 Both results survived relaunch. The run exercised the model behind the
-controls. The standing appointment forms still need a direct UI walkthrough.
+controls.
+
+A separate November 24 walkthrough used the Mac controls in an isolated
+Debug build with a fake client. After quitting and relaunching, Wednesday,
+November 25 showed only the moved noon booking. Wednesday, December 2 still
+offered **Book this visit** at 3 p.m. The forms displayed the intended start
+times, but their macOS accessibility values reported times eight hours
+earlier in this run. VoiceOver speech remains unverified.
 
 ## Next slice
 

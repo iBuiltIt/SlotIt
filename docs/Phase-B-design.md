@@ -35,6 +35,9 @@ occurrence. A dated move retains the original occurrence identity, including
 across days. An overlapping dated booking takes precedence and blocks
 booking the standing visit at that time. The longer-term behavior below
 covers effective-dated changes, exceptions, and additional selection actions.
+The Mac UI walkthrough verified the noon move and the following week's
+unbooked 3 p.m. visit after relaunch. The start-time fields' macOS
+accessibility values differed from their visible times during the run.
 [Verification](status.md#standing-weekly-appointments)
 
 - A standing slot has a client, weekday, exact local start, duration, and effective dates. Give each slot its own stable identity. Record hard availability windows separately from preferred windows. Fixed slots are ineligible for suggestions. Preferred and flexible slots are eligible within known availability. If availability is unknown, use a manual dated move. Start with explicit time ranges for preferences and availability. Named periods can follow when their meanings are agreed.
