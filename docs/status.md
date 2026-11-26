@@ -27,6 +27,29 @@ open work on session pricing and purchase quotes, fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
 
+## Mac calendar selection and deletion
+
+Click a calendar card to select it. Double-click, Return, or **Edit Date &
+Time…** in the right-click menu opens the editor for an editable booking.
+Drag still moves editable bookings. Press Delete on a selected card or
+choose **Delete Appointment…** to open a confirmation with the client, date,
+and time. Return chooses **Keep Appointment** and Escape dismisses the
+dialog. A deletion removes one dated booking or standing proposal and
+keeps its cancellation in booking history. Clear recorded attendance
+before deleting. Deletion itself leaves the session balance alone.
+
+On November 25, the isolated Mac walkthrough verified the selection
+outline, all three editor entry points, drag, the menu, both Delete keys,
+and both dismissal keys. A recorded visit stayed on the calendar until
+its attendance was cleared. A confirmed booking and a standing proposal
+stayed gone on relaunch while the following week's proposal remained. After
+deleting a moved standing booking, its original proposal stayed hidden.
+The Mac Debug builds and all 62 product and 42 prototype tests passed.
+The store tests checked a booking confirmed after the dialog opened,
+concurrent attendance, a proposal booked elsewhere, an interrupted
+outbox write and retry, and preservation of the ledger. VoiceOver speech
+remains unverified.
+
 ## Mac keyboard driving
 
 Use **⌘1** for Calendar and **⌘2** for Clients. Opening Clients focuses

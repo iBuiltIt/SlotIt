@@ -522,6 +522,20 @@ final class CalendarPractice {
         update(try store.bookStandingVisit(slotID: visit.slot.id, on: day))
     }
 
+    func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {
+        try store.cancelUnrecordedBooking(appointment, expectedRevisionIDs: expectedRevisionIDs,
+                                          reason: "Removed from calendar")
+        appointments.removeAll { $0.id == appointment.id }
+        confirmedBookingIDs.remove(appointment.id)
+        visitAttendance.removeValue(forKey: appointment.id)
+    }
+
+    func deleteStandingVisit(_ visit: StandingVisit, on day: Date) throws {
+        try store.cancelStandingVisit(slotID: visit.slot.id, on: day, reason: "Removed from calendar",
+                                      expectedProposal: visit)
+        materializedBookingIDs.insert(visit.id)
+    }
+
     func setConfirmation(_ confirmed: Bool, for appointment: Appointment) throws {
         try store.setBookingConfirmation(confirmed, for: appointment)
         if confirmed {

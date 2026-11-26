@@ -99,6 +99,13 @@ confirmation after a move, cancellation and reinstatement, and how to clear
 a hold from competing edits. Include an example of a confirmed visit being
 omitted from automatic move suggestions.
 
+2026-11-25 · [Mac calendar selection and deletion](status.md#mac-calendar-selection-and-deletion)
+
+Show the selection outline, double-click and Return for editing, and
+**Edit Date & Time…** in the visit menu. Show the menu and Delete key opening
+the same confirmation. Explain **Keep Appointment**, Escape, deleting one
+date of a standing appointment, and clearing recorded attendance first.
+
 ### MAN-005 — Attendance, sessions, and money on the calendar
 
 2026-11-25 · [Mac Clients and Session Log](status.md#mac-clients-and-session-log)

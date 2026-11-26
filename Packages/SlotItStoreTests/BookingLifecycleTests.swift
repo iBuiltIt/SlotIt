@@ -122,6 +122,31 @@ import Testing
     #expect(try store.projectedStandingVisits(on: original.start).isEmpty)
 }
 
+@Test func calendarDeletionRevalidatesTheSelectedProposal() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let slots = try practice.seed(in: store)
+    let day = try practice.time(practice.dates[0], at: 720).start
+    let nextWeek = try practice.time(practice.dates[1], at: 720).start
+    let bookedElsewhere = try #require(slots.moving.visit(on: day))
+    let booking = try peer.bookStandingVisit(slotID: slots.moving.id, on: day)
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.cancelStandingVisit(slotID: slots.moving.id, on: day, reason: "Removed from calendar",
+                                      expectedProposal: bookedElsewhere)
+    }
+    #expect(try store.appointments() == [booking])
+
+    let proposal = try #require(slots.vacant.visit(on: day))
+    try store.cancelStandingVisit(slotID: slots.vacant.id, on: day, reason: "Removed from calendar",
+                                  expectedProposal: proposal)
+    let reopened = try practice.open()
+    #expect(try reopened.projectedStandingVisits(on: day).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: nextWeek).contains { $0.slot.id == slots.vacant.id })
+    #expect(try reopened.bookingHistory(appointmentID: proposal.id).map(\.kind) == [.cancel])
+    #expect(try practice.operationCounts() == [2, 2])
+}
+
 @Test func savedConfirmationInvalidatesVacancySuggestionWhileScheduledVisitCanMove() throws {
     let practice = VacancyPractice()
     let store = try practice.open()

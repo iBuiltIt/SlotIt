@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SlotItDomain
 import SlotItStore
@@ -60,7 +61,8 @@ struct CalendarView: View {
                             },
                             edit: edit, move: move, book: bookStanding, setConfirmation: setConfirmation,
                             recordAttendance: recordAttendance, attendanceCorrections: practice.attendanceCorrections,
-                            correctAttendance: correctAttendance)
+                            correctAttendance: correctAttendance,
+                            deleteBooking: requestDeletion, deleteProposal: requestDeletion)
                 .id(interval.start)
             }
         }
@@ -132,6 +134,69 @@ struct CalendarView: View {
         } catch {
             self.error = saveMessage(error)
         }
+    }
+
+    private func requestDeletion(_ appointment: Appointment) {
+        do {
+            guard practice.visitAttendance[appointment.id] == nil else {
+                throw BookingError.visitHasRecordedOutcome
+            }
+            guard let booking = try practice.store.bookingStates().first(where: { $0.id == appointment.id }),
+                  booking.canEdit, booking.time == appointment.time, booking.clientID == appointment.client.id else {
+                throw BookingError.appointmentChanged
+            }
+            confirmDeletion(for: appointment.client, at: appointment.time) {
+                try practice.deleteBooking(appointment, expectedRevisionIDs: booking.headIDs.union(booking.confirmationIDs))
+            }
+        } catch {
+            self.error = deletionError(error)
+        }
+    }
+
+    private func requestDeletion(_ proposal: StandingVisit) {
+        guard let time = proposal.time else { return }
+        let selectedDay = day
+        confirmDeletion(for: proposal.slot.client, at: time) {
+            try practice.deleteStandingVisit(proposal, on: selectedDay)
+        }
+    }
+
+    private func confirmDeletion(for client: Client, at time: AppointmentTime, save: @escaping () throws -> Void) {
+        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
+        let date = time.start.formatted(dateFormat.year())
+        let clock = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+            .hour().minute())
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete appointment?"
+        alert.informativeText = "Remove \(client.name)’s appointment on \(date) at \(clock)?"
+        alert.addButton(withTitle: "Keep Appointment")
+        let deleteButton = alert.addButton(withTitle: "Delete Appointment")
+        deleteButton.hasDestructiveAction = true
+        deleteButton.keyEquivalent = ""
+
+        let escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak sheet = alert.window] event in
+            guard let sheet, event.window === sheet, event.charactersIgnoringModifiers == "\u{1B}",
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
+            sheet.sheetParent?.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            return nil
+        }
+        alert.beginSheetModal(for: window) { response in
+            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+            guard response == .alertSecondButtonReturn else { return }
+            do {
+                try save()
+            } catch {
+                self.error = deletionError(error)
+            }
+        }
+    }
+
+    private func deletionError(_ error: Error) -> String {
+        if error as? BookingError == .visitHasRecordedOutcome {
+            return "Clear this visit’s attendance or resolve its attendance review before deleting the appointment."
+        }
+        return saveMessage(error)
     }
 
     private func setConfirmation(_ confirmed: Bool, for appointment: Appointment) {
@@ -210,8 +275,11 @@ private struct DayTimeline: View {
     let recordAttendance: (AttendanceKind, Appointment) -> Void
     let attendanceCorrections: (Appointment) -> [AttendanceCorrectionPreview]
     let correctAttendance: (AttendanceCorrectionPreview, UUID) -> Void
+    let deleteBooking: (Appointment) -> Void
+    let deleteProposal: (StandingVisit) -> Void
 
     @State private var drag: DragPreview?
+    @FocusState private var selectedID: UUID?
     private let hourHeight: CGFloat = 76
     private let labelWidth: CGFloat = 77
     private let minimumCardHeight: CGFloat = 27
@@ -250,15 +318,27 @@ private struct DayTimeline: View {
                     let lanes = (cards.map(\.lane).max() ?? 0) + 1
                     let laneWidth = width / CGFloat(lanes)
                     ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { selectedID = nil }
+                            .accessibilityHidden(true)
                         ForEach(hourTicks(in: bounds), id: \.self) { tick in
                             hourLine(tick)
                                 .offset(y: position(of: tick, from: bounds.start) - 8)
+                                .allowsHitTesting(false)
                         }
                         ForEach(cards) { placement in
                             let card = placement.card
                             let height = cardHeight(card.time, in: bounds)
                             timelineCard(card, compact: height < 49, height: height, bounds: bounds)
                                 .frame(width: max(0, laneWidth - 5), height: height)
+                                .overlay {
+                                    if selectedID == card.id {
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
                                 .offset(x: labelWidth + CGFloat(placement.lane) * laneWidth,
                                         y: position(of: max(card.time.start, bounds.start), from: bounds.start) + 2)
                                 .opacity(drag?.appointment.id == card.id ? 0.3 : 1)
@@ -376,21 +456,34 @@ private struct DayTimeline: View {
                 }
             }
         } else if let proposal = card.proposal {
-            HStack(spacing: 10) {
-                cardDetails(client: card.client, status: "Standing proposal", time: card.time, compact: compact)
-                Spacer(minLength: 0)
-                if let name = card.blockingClient {
-                    Text("Overlaps \(name)’s booking")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else {
+            HStack(spacing: 0) {
+                selectableFace(card, deletion: { deleteProposal(proposal) }) {
+                    HStack(spacing: 10) {
+                        cardDetails(client: card.client, status: "Standing proposal", time: card.time, compact: compact)
+                        Spacer(minLength: 0)
+                        if let name = card.blockingClient {
+                            Text("Overlaps \(name)’s booking")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { selectedID = card.id }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
+                    .accessibilityAction { selectedID = card.id }
+                    .accessibilityAction(named: Text("Delete Appointment")) { deleteProposal(proposal) }
+                }
+                if card.blockingClient == nil {
                     Button("Book this visit") { book(proposal) }
                         .controlSize(.small)
+                        .padding(.trailing, 10)
                         .accessibilityLabel("Book this visit with \(card.client.name), \(timeRange(card.time))")
                 }
             }
-            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
             .overlay {
@@ -399,47 +492,89 @@ private struct DayTimeline: View {
                     .allowsHitTesting(false)
             }
             .accessibilityElement(children: .contain)
+            .contextMenu {
+                if card.blockingClient == nil {
+                    Button("Book this visit") { book(proposal) }
+                }
+                Button("Delete Appointment…", role: .destructive) {
+                    selectedID = card.id
+                    deleteProposal(proposal)
+                }
+            }
         }
+    }
+
+    private func selectableFace<Content: View>(_ card: Card, deletion: @escaping () -> Void,
+                                               @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .focusable()
+            .focusEffectDisabled()
+            .focused($selectedID, equals: card.id)
+            .onDeleteCommand(perform: deletion)
+            .onKeyPress(keys: [.delete, .deleteForward], phases: .down) { _ in
+                deletion()
+                return .handled
+            }
     }
 
     @ViewBuilder
     private func bookedCardContent(_ card: Card, appointment: Appointment, compact: Bool, height: CGFloat,
                                    bounds: DateInterval) -> some View {
         let outcome = attendance[card.id]
-        if confirmedIDs.contains(card.id) {
-            bookedFace(client: card.client, time: card.time, compact: compact, confirmed: true, outcome: outcome)
-                .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: true, outcome: outcome))
-                .accessibilityAction(named: Text("Unconfirm visit")) { setConfirmation(false, appointment) }
-                .accessibilityActions { attendanceActions(for: appointment) }
-                .contextMenu {
-                    confirmationAction(for: appointment, confirm: false)
-                    attendanceActions(for: appointment)
-                }
-        } else {
-            bookedFace(client: card.client, time: card.time, compact: compact, outcome: outcome)
+        let confirmed = confirmedIDs.contains(card.id)
+        let canEdit = !confirmed && outcome == nil
+        selectableFace(card, deletion: { deleteBooking(appointment) }) {
+            let face = bookedFace(client: card.client, time: card.time, compact: compact,
+                                  confirmed: confirmed, outcome: outcome)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
                 .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
-                .gesture(dragGesture(for: appointment, bounds: bounds).exclusively(before:
-                    TapGesture().onEnded { edit(appointment) }
+            if canEdit {
+                face.gesture(dragGesture(for: appointment, bounds: bounds).exclusively(before:
+                    TapGesture(count: 2).onEnded {
+                        selectedID = card.id
+                        edit(appointment)
+                    }.exclusively(before: TapGesture().onEnded { selectedID = card.id })
                 ))
-                .focusable(interactions: .activate)
-                .onKeyPress(.return) { edit(appointment); return .handled }
-                .onKeyPress(.space) { edit(appointment); return .handled }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: false, outcome: outcome))
-                .accessibilityHint("Activate to enter an exact date and time")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { edit(appointment) }
-                .accessibilityAction(named: Text("Confirm visit")) { setConfirmation(true, appointment) }
-                .accessibilityActions { attendanceActions(for: appointment) }
-                .contextMenu {
-                    confirmationAction(for: appointment, confirm: true)
-                    attendanceActions(for: appointment)
-                }
-                .help("Drag to move, or click to enter a date and time")
+            } else {
+                face.onTapGesture { selectedID = card.id }
+            }
         }
+        .onKeyPress(.return) {
+            guard canEdit else { return .ignored }
+            edit(appointment)
+            return .handled
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: confirmed, outcome: outcome))
+        .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
+        .accessibilityAction { selectedID = card.id }
+        .accessibilityActions {
+            if canEdit {
+                Button("Edit Date & Time") { edit(appointment) }
+            }
+            confirmationAction(for: appointment, confirm: !confirmed)
+            attendanceActions(for: appointment)
+            if outcome == nil {
+                Button("Delete Appointment") { deleteBooking(appointment) }
+            }
+        }
+        .contextMenu {
+            if canEdit {
+                Button("Edit Date & Time…") {
+                    selectedID = card.id
+                    edit(appointment)
+                }
+            }
+            confirmationAction(for: appointment, confirm: !confirmed)
+            attendanceActions(for: appointment)
+            Divider()
+            Button("Delete Appointment…", role: .destructive) {
+                selectedID = card.id
+                deleteBooking(appointment)
+            }
+            .disabled(outcome != nil)
+        }
+        .help(canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select.")
     }
 
     @ViewBuilder

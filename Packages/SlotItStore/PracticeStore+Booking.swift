@@ -165,11 +165,34 @@ extension PracticeStore {
         }
     }
 
-    public func cancelStandingVisit(slotID: UUID, on day: Date, reason: String) throws {
+    public func cancelUnrecordedBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>,
+                                        reason: String) throws {
+        let reason = try cancellationReason(reason)
+        try db.write { db in
+            let current = try state(appointment.id, in: db)
+            guard current.canEdit, current.time == appointment.time, current.clientID == appointment.client.id,
+                  current.headIDs.union(current.confirmationIDs) == expectedRevisionIDs else {
+                throw BookingError.appointmentChanged
+            }
+            try requireUnrecordedOutcome(appointment.id, ledger: ledgerSnapshot(db))
+            try cancel(current, reason: reason, in: db)
+        }
+    }
+
+    public func cancelStandingVisit(slotID: UUID, on day: Date, reason: String,
+                                    expectedProposal: StandingVisit? = nil) throws {
         let reason = try cancellationReason(reason)
         try db.write { db in
             let visit = try standingVisit(slotID: slotID, on: day, in: db)
-            if let current = try bookingStates(in: db).first(where: { $0.id == visit.id }) {
+            let current = try bookingStates(in: db).first { $0.id == visit.id }
+            if let expectedProposal {
+                guard current == nil, visit.id == expectedProposal.id, visit.time == expectedProposal.time,
+                      visit.slot.client.id == expectedProposal.slot.client.id,
+                      visit.slot.client.isActive(on: visit.civilDate) else {
+                    throw BookingError.appointmentChanged
+                }
+            }
+            if let current {
                 guard current.phase == .cancelled || current.time == visit.time else { throw BookingError.appointmentChanged }
                 try cancel(current, reason: reason, in: db)
             } else {
@@ -395,10 +418,7 @@ extension PracticeStore {
         var placed: [Appointment] = []
         for change in changes {
             let appointment = change.appointment
-            if ledger.outcomes[appointment.id]?.decision != nil ||
-                ledger.outcomes[appointment.id]?.needsResolution == true || ledger.hasPendingOutcome(appointment.id) {
-                throw BookingError.visitHasRecordedOutcome
-            }
+            try requireUnrecordedOutcome(appointment.id, ledger: ledger)
             try validateDestination(appointment, using: validation, added: placed, replacing: movedIDs, in: db)
             placed.append(appointment)
         }
@@ -522,6 +542,12 @@ extension PracticeStore {
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw BookingError.cancellationReasonRequired }
         return trimmed
+    }
+
+    private func requireUnrecordedOutcome(_ appointmentID: UUID, ledger: LedgerSnapshot) throws {
+        let outcome = ledger.outcomes[appointmentID]
+        guard outcome?.decision == nil, outcome?.needsResolution != true, !ledger.hasPendingOutcome(appointmentID)
+        else { throw BookingError.visitHasRecordedOutcome }
     }
 
     func cancel(_ current: BookingState, reason: String, in db: Database) throws {

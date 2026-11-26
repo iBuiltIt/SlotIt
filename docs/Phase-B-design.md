@@ -405,6 +405,28 @@ checks with the owner.
    the store and verify the last successful change and its outbox entry.
    [Verification status](status.md#mac-saved-profile-undo-and-redo)
 
+### Mac calendar selection and deletion
+
+A click selects one calendar card and outlines it. Double-click or Return
+opens the date and time editor for an editable booking. Right-click offers
+**Edit Date & Time…** where available and keeps the existing visit actions.
+Dragging an editable booking still moves it through the existing review.
+
+Press Delete on a selected card or choose **Delete Appointment…** from
+its menu. The confirmation shows the client, date, and time. Return chooses
+**Keep Appointment**, and Escape closes the dialog. Confirming deletes that
+date from the calendar and frees its time. For a standing appointment,
+later occurrences stay on the calendar. The dated cancellation and its
+reason stay in booking history. Visits with recorded attendance or a
+pending attendance review must be cleared or resolved first. The delete
+confirmation leaves the session balance alone.
+
+Check the selection outline and all three editing gestures, both ways to
+open the confirmation, both ways to keep the visit, and disappearance
+after deletion and relaunch. Check a confirmed booking, a standing
+proposal, the following week's occurrence, and a visit with attendance.
+[Verification status](status.md#mac-calendar-selection-and-deletion)
+
 ### Mac profile draft safeguards
 
 A pencil shows beside a client with an open profile editor,

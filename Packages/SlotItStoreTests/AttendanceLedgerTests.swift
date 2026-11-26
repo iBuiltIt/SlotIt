@@ -4,6 +4,53 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test func calendarDeletionChecksBookingAndAttendanceAndCommitsWithOutbox() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    let scheduled = try #require(try store.bookingStates().first)
+    try peer.confirm(appointmentID: visit.id)
+    let reason = "Removed from calendar"
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.cancelUnrecordedBooking(visit, expectedRevisionIDs: scheduled.headIDs, reason: reason)
+    }
+    let confirmed = try #require(try store.bookingStates().first)
+    let revisions = confirmed.headIDs.union(confirmed.confirmationIDs)
+    try peer.recordAttendance(AttendanceInput(.attended), appointmentID: visit.id)
+    #expect(throws: BookingError.visitHasRecordedOutcome) {
+        try store.cancelUnrecordedBooking(visit, expectedRevisionIDs: revisions, reason: reason)
+    }
+    #expect(try store.appointments() == [visit])
+    #expect(try store.sessionBalance(for: client.id).usedQuarterUnits == 4)
+
+    let review = try store.attendanceReview(appointmentID: visit.id)
+    try store.correctAttendance(appointmentID: visit.id, expectedHeads: review.headIDs,
+                                replacement: nil, note: "Cleared attendance")
+    let ledger = try store.ledgerHistory()
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_delete_outbox BEFORE INSERT ON appointment_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.cancelUnrecordedBooking(visit, expectedRevisionIDs: revisions, reason: reason)
+    }
+    #expect(try practice.open().appointments() == [visit])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_delete_outbox") }
+    try store.cancelUnrecordedBooking(visit, expectedRevisionIDs: revisions, reason: reason)
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.cancelUnrecordedBooking(visit, expectedRevisionIDs: revisions, reason: reason)
+    }
+    let reopened = try practice.open()
+    #expect(try reopened.appointments().isEmpty)
+    #expect(try reopened.bookingHistory(appointmentID: visit.id).filter { $0.kind == .cancel }.count == 1)
+    #expect(try reopened.ledgerHistory() == ledger)
+    #expect(try reopened.sessionBalance(for: client.id).usedQuarterUnits == 0)
+    #expect(try reopened.book(clientID: client.id, at: visit.time).id != visit.id)
+}
+
 @Test func clientBalancesReflectPurchasesAttendanceAndCorrectionsAfterReopening() throws {
     let practice = LedgerPractice()
     let store = try practice.open()
