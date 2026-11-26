@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ClientGroupError: Error, Equatable {
-    case selectMembers, memberUnavailable, memberAlreadyGrouped, memberHasStandingAppointments
+    case selectMembers, keepGroupMember, memberUnavailable, memberAlreadyGrouped, memberHasStandingAppointments
     case capacityExceeded, selectPlan, selectDuration, groupChanged
 }
 
@@ -15,7 +15,7 @@ public struct GroupDefaults: Equatable, Codable, Sendable {
     }
 
     public func validate(pricing: SessionPricing, memberCount: Int) throws {
-        guard memberCount > 1 else { throw ClientGroupError.selectMembers }
+        guard memberCount > 0 else { throw ClientGroupError.keepGroupMember }
         guard memberCount <= pricing.maximumPeople else { throw ClientGroupError.capacityExceeded }
         guard pricing.plans.contains(where: { $0.id == planID }) else { throw ClientGroupError.selectPlan }
         guard pricing.durations.contains(duration) else { throw ClientGroupError.selectDuration }

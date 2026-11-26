@@ -5,6 +5,26 @@ import SlotItDomain
 enum GroupRecords {
     static let migration = "client-groups"
     static let membershipMigration = "client-group-membership-history"
+    static let rosterMigration = "client-group-revision-rosters"
+
+    static func migrateRosters(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE client_group_revision_member (
+                revision_id TEXT NOT NULL REFERENCES client_group_revision(id),
+                client_id TEXT NOT NULL REFERENCES client_revision(client_id),
+                position INTEGER NOT NULL,
+                PRIMARY KEY (revision_id, position),
+                UNIQUE (revision_id, client_id)
+            );
+            WITH RECURSIVE roster(revision_id, client_id, position) AS (
+                SELECT added_revision_id, client_id, position FROM client_group_member
+                UNION ALL
+                SELECT child.id, roster.client_id, roster.position FROM roster
+                JOIN client_group_revision child ON child.predecessor_id = roster.revision_id
+            )
+            INSERT INTO client_group_revision_member SELECT * FROM roster;
+            """)
+    }
 
     static func migrateMembership(_ db: Database) throws {
         try db.execute(sql: """
@@ -62,36 +82,50 @@ enum GroupRecords {
     }
 
     static func appendRevision(_ defaults: GroupDefaults, groupID: UUID, predecessor: UUID?,
-                               adding memberIDs: [UUID], at firstPosition: Int, in db: Database) throws {
+                               adding memberIDs: [UUID], removing memberID: UUID? = nil, in db: Database) throws {
         let id = UUID()
         try db.execute(sql: "INSERT INTO client_group_revision VALUES (?, ?, ?, ?)",
                        arguments: [id, groupID, predecessor, try JSONEncoder().encode(defaults)])
+        if let memberID {
+            try db.execute(sql: "DELETE FROM client_group_member WHERE group_id = ? AND client_id = ?",
+                           arguments: [groupID, memberID])
+        }
+        let firstPosition = try Int.fetchOne(db, sql: """
+            SELECT COALESCE(MAX(position), -1) + 1 FROM client_group_member WHERE group_id = ?
+            """, arguments: [groupID]) ?? 0
         for (offset, clientID) in memberIDs.enumerated() {
             try db.execute(sql: """
                 INSERT INTO client_group_member (client_id, group_id, position, added_revision_id) VALUES (?, ?, ?, ?)
                 """, arguments: [clientID, groupID, firstPosition + offset, id])
         }
+        try db.execute(sql: """
+            INSERT INTO client_group_revision_member
+            SELECT ?, client_id, position FROM client_group_member WHERE group_id = ?
+            """, arguments: [id, groupID])
         try db.execute(sql: "INSERT INTO client_group_outbox (revision_id) VALUES (?)", arguments: [id])
     }
 
-    static func isRepeatAddition(_ memberIDs: [UUID], current: UUID, after predecessor: UUID,
-                                 in db: Database) throws -> Bool {
+    static func isRepeatChange(adding memberIDs: [UUID], removing memberID: UUID?, current: ClientGroup,
+                               after predecessor: UUID, in db: Database) throws -> Bool {
         guard try UUID.fetchOne(db, sql: "SELECT predecessor_id FROM client_group_revision WHERE id = ?",
-                                arguments: [current]) == predecessor else { return false }
-        return try UUID.fetchAll(db, sql: """
-            SELECT client_id FROM client_group_member WHERE added_revision_id = ? ORDER BY position
-            """, arguments: [current]) == memberIDs
+                                arguments: [current.revisionID]) == predecessor else { return false }
+        let prior = try UUID.fetchAll(db, sql: """
+            SELECT client_id FROM client_group_revision_member WHERE revision_id = ? ORDER BY position
+            """, arguments: [predecessor])
+        guard memberID.map(prior.contains) ?? true else { return false }
+        return prior.filter { $0 != memberID } + memberIDs == current.members.map(\.id)
     }
 
     static func hasRecordedRoster(_ roster: GroupRoster, in db: Database) throws -> Bool {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT client_id, added_revision_id FROM client_group_member WHERE group_id = ? ORDER BY position
+            SELECT member.revision_id, member.client_id FROM client_group_revision_member member
+            JOIN client_group_revision revision ON revision.id = member.revision_id
+            WHERE revision.group_id = ? ORDER BY member.position
             """, arguments: [roster.id])
-        let count = roster.members.count
-        guard count >= 2, count <= rows.count,
-              rows.prefix(count).map({ $0["client_id"] as UUID }) == roster.members.map(\.id) else { return false }
-        // A roster must include everyone added by the same revision.
-        return count == rows.count || (rows[count - 1]["added_revision_id"] as UUID?) != (rows[count]["added_revision_id"] as UUID?)
+        let expected = roster.members.map(\.id)
+        return Dictionary(grouping: rows, by: { $0["revision_id"] as UUID }).values.contains { revision in
+            revision.map { $0["client_id"] as UUID } == expected
+        }
     }
 }
 
@@ -103,34 +137,40 @@ extension PracticeStore {
     @discardableResult
     public func createClientGroup(memberIDs: [UUID], defaults: GroupDefaults) throws -> ClientGroup {
         try db.write { db in
-            guard Set(memberIDs).count == memberIDs.count else { throw ClientGroupError.selectMembers }
+            guard memberIDs.count >= 2, Set(memberIDs).count == memberIDs.count
+            else { throw ClientGroupError.selectMembers }
             try defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: memberIDs.count)
             try validateNewMembers(memberIDs, in: db)
             let id = UUID()
             try db.execute(sql: "INSERT INTO client_group VALUES (?)", arguments: [id])
             try GroupRecords.appendRevision(defaults, groupID: id, predecessor: nil,
-                                            adding: memberIDs, at: 0, in: db)
+                                            adding: memberIDs, in: db)
             return try clientGroup(id, in: db)
         }
     }
 
     @discardableResult
     public func updateGroupDefaults(groupID: UUID, expectedRevisionID: UUID, defaults: GroupDefaults,
-                                    adding memberIDs: [UUID] = []) throws -> ClientGroup {
+                                    adding memberIDs: [UUID] = [], removing memberID: UUID? = nil) throws -> ClientGroup {
         try db.write { db in
             let current = try clientGroup(groupID, in: db)
             if current.defaults == defaults {
-                if memberIDs.isEmpty { return current }
-                if try GroupRecords.isRepeatAddition(memberIDs, current: current.revisionID,
-                                                     after: expectedRevisionID, in: db) { return current }
+                if memberIDs.isEmpty, memberID == nil { return current }
+                if try GroupRecords.isRepeatChange(adding: memberIDs, removing: memberID, current: current,
+                                                   after: expectedRevisionID, in: db) { return current }
             }
             guard current.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
             guard Set(memberIDs).count == memberIDs.count else { throw ClientGroupError.selectMembers }
+            if let memberID {
+                guard current.members.contains(where: { $0.id == memberID }) else { throw ClientGroupError.groupChanged }
+                guard current.members.count > 1 else { throw ClientGroupError.keepGroupMember }
+            }
+            let memberCount = current.members.filter { $0.id != memberID }.count + memberIDs.count
             try defaults.validate(pricing: sessionPricing(in: db).settings,
-                                  memberCount: current.members.count + memberIDs.count)
+                                  memberCount: memberCount)
             try validateNewMembers(memberIDs, in: db)
             try GroupRecords.appendRevision(defaults, groupID: groupID, predecessor: current.revisionID,
-                                            adding: memberIDs, at: current.members.count, in: db)
+                                            adding: memberIDs, removing: memberID, in: db)
             return try clientGroup(groupID, in: db)
         }
     }

@@ -14,6 +14,7 @@ public struct GroupAttendancePreview: Equatable, Sendable {
     public let operation: GroupAttendanceOperation
     public let previousPackage: GroupPackage?
     public let selectedPackage: GroupPackage?
+    fileprivate let appliesPrepaidSession: Bool
 }
 
 public enum GroupAttendanceSaveResult: Equatable, Sendable {
@@ -37,11 +38,22 @@ extension PracticeStore {
 
     public func previewGroupAttendance(_ attendeeIDs: Set<UUID>?, in session: GroupAttendanceSession) throws
         -> GroupAttendancePreview {
+        try previewGroupAttendance(in: session, attendeeIDs: attendeeIDs, appliesPrepaidSession: false)
+    }
+
+    public func previewGroupPrepaidSession(in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
+        try previewGroupAttendance(in: session, attendeeIDs: session.review?.decision?.attendeeIDs,
+                                   appliesPrepaidSession: true)
+    }
+
+    private func previewGroupAttendance(in session: GroupAttendanceSession, attendeeIDs: Set<UUID>?,
+                                        appliesPrepaidSession: Bool) throws -> GroupAttendancePreview {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
             let live = try groupAttendanceSession(for: session.appointment, snapshot: snapshot, in: db)
             guard live == session else { throw AttendanceError.outcomeChanged }
-            return try groupAttendancePreview(attendeeIDs, in: live, snapshot: snapshot)
+            return try groupAttendancePreview(attendeeIDs, in: live, snapshot: snapshot,
+                                              appliesPrepaidSession: appliesPrepaidSession)
         }
     }
 
@@ -58,8 +70,10 @@ extension PracticeStore {
             }
             let live = try groupAttendanceSession(for: session.appointment, snapshot: snapshot, in: db)
             guard live == session else { throw AttendanceError.outcomeChanged }
-            let current = try groupAttendancePreview(operation.decision?.attendeeIDs, in: live, snapshot: snapshot)
-            guard current == preview else { return .review(current) }
+            let current = try groupAttendancePreview(operation.decision?.attendeeIDs, in: live, snapshot: snapshot,
+                                                     appliesPrepaidSession: preview.appliesPrepaidSession)
+            guard current == preview, !preview.appliesPrepaidSession || current.selectedPackage != nil
+            else { return .review(current) }
             if let review = live.review, !review.needsReview, review.decision == operation.decision {
                 return .recorded(review)
             }
@@ -88,17 +102,23 @@ extension PracticeStore {
     }
 
     private func groupAttendancePreview(_ attendees: Set<UUID>?, in session: GroupAttendanceSession,
-                                        snapshot: LedgerSnapshot) throws -> GroupAttendancePreview {
+                                        snapshot: LedgerSnapshot, appliesPrepaidSession: Bool) throws
+        -> GroupAttendancePreview {
         guard let roster = session.appointment.group else { throw AttendanceError.invalidEntry }
         guard session.review?.hasPendingOperations != true else { throw AttendanceError.outcomeNeedsReview }
         let previous = session.review?.decision
+        if appliesPrepaidSession {
+            guard let previous, previous.needsPayment, previous.attendeeIDs == attendees,
+                  session.review?.needsReview == false else { throw AttendanceError.outcomeChanged }
+        }
         if let attendees {
             guard attendees.isSubset(of: Set(roster.members.map(\.id))) else { throw AttendanceError.invalidEntry }
         } else {
             guard previous != nil || session.review?.hasAttendanceConflict == true else { throw AttendanceError.invalidEntry }
         }
         let proposed = attendees.map { attendees in
-            if let previous, attendees == previous.attendeeIDs, session.review?.needsReview != true { return previous }
+            if !appliesPrepaidSession, let previous, attendees == previous.attendeeIDs,
+               session.review?.needsReview != true { return previous }
             let record = snapshot.groupAttendance.eligiblePurchase(
                 in: snapshot.groupPurchases, groupID: roster.id, duration: session.appointment.time.duration,
                 headcount: attendees.count, excluding: session.id
@@ -110,7 +130,8 @@ extension PracticeStore {
                                                 decision: proposed)
         return GroupAttendancePreview(operation: operation,
                                       previousPackage: package(for: previous, snapshot: snapshot),
-                                      selectedPackage: package(for: proposed, snapshot: snapshot))
+                                      selectedPackage: package(for: proposed, snapshot: snapshot),
+                                      appliesPrepaidSession: appliesPrepaidSession)
     }
 
     private func package(for decision: GroupAttendanceDecision?, snapshot: LedgerSnapshot) -> GroupPackage? {

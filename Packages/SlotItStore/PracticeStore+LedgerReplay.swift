@@ -72,7 +72,7 @@ extension PracticeStore {
             let attendees = operation.decision?.attendeeIDs ?? []
             guard entry.clientID == nil, operation.scheduled.zone == timeZone,
                   operation.scheduled.end <= entry.recordedAt, !operation.bookingHeads.isEmpty,
-                  Set(members).count == members.count, members.count >= 2, attendees.isSubset(of: Set(members)),
+                  !members.isEmpty, attendees.isSubset(of: Set(members)),
                   !attendees.isEmpty || operation.decision?.purchaseID == nil,
                   operation.decision != nil || !operation.predecessors.isEmpty,
                   try GroupRecords.hasRecordedRoster(operation.roster, in: db)

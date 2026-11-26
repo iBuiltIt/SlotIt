@@ -519,9 +519,9 @@ See [revised group and package direction](#revised-group-and-package-direction).
   attendance entry only to each attendee's personal log.
 - Settle which packages to use after a plan change or when several purchases
   qualify, what happens when no package covers the visit, and how one-off
-  attendees pay and count toward the host group's debit. Settle what changes
-  to group membership mean for existing bookings and unused sessions. The
-  group editing workflow and labels are open.
+  attendees pay and count toward the host group's debit. See the Mac slices
+  below for decisions on package selection, uncovered visits, and membership
+  changes.
 
 #### First Mac group slice
 
@@ -543,8 +543,16 @@ changed group drafts in the shared Quit warning. New members share the
 group’s weekly schedule and packages. Enter start time and duration
 on each new weekly appointment. The group’s default session length applies
 to purchase quotes. Booked dates keep their saved time, duration, and roster.
-A handover from existing solo standing slots and removing members remain
-open. [Mac verification](status.md#mac-client-groups-and-standing-visits)
+A handover from existing solo standing slots remains open.
+[Mac verification](status.md#mac-client-groups-and-standing-visits)
+
+The owner approved staging one member's removal in **Edit Group…**.
+Keep at least one existing member. A saved removal preserves booked
+rosters, attendance history, and confirmation. The same group retains
+the weekly schedule and unused prepaid sessions at their purchased
+duration and headcount, including when one member remains. Unbooked
+visits use the current roster and packages follow the existing eligibility
+rules. [Mac verification](status.md#remove-a-group-member)
 
 #### First Mac package purchase slice
 
@@ -580,7 +588,16 @@ Corrections and clearing update the history and balance together. With
 everyone unchecked, save **No Show** without a debit. On November 26, the
 owner approved saving attendance as **Needs Payment** when no eligible
 package exists and leaving prepaid balances alone.
-[Mac verification](status.md#mac-group-attendance)
+The native Mac walkthrough passed the covered visit, **Needs Payment**, and
+attendance correction cases. [Mac verification](status.md#mac-group-attendance)
+
+The owner approved **Apply Prepaid Session…** for an unpaid group visit
+after a qualifying purchase. Preview the package using the recorded
+attendee count and the existing selection order. Confirming applies one
+session, clears **Needs Payment**, and preserves the attendees and their
+Session Log entries. If availability changes, review the new preview
+before applying. A retry uses the same request and debits once.
+[Mac verification](status.md#apply-prepaid-session)
 
 ### First-pass scheduling and manual changes
 

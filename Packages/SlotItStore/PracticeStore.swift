@@ -84,6 +84,7 @@ public final class PracticeStore {
         }
         migrator.registerMigration(GroupRecords.migration, migrate: GroupRecords.migrate)
         migrator.registerMigration(GroupRecords.membershipMigration, migrate: GroupRecords.migrateMembership)
+        migrator.registerMigration(GroupRecords.rosterMigration, migrate: GroupRecords.migrateRosters)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -92,7 +93,8 @@ public final class PracticeStore {
             if !applied.contains(LedgerRecords.migration) { return LedgerRecords.migration }
             if !applied.contains(bookmarkMigration) { return bookmarkMigration }
             if !applied.contains(GroupRecords.migration) { return GroupRecords.migration }
-            return applied.contains(GroupRecords.membershipMigration) ? nil : GroupRecords.membershipMigration
+            if !applied.contains(GroupRecords.membershipMigration) { return GroupRecords.membershipMigration }
+            return applied.contains(GroupRecords.rosterMigration) ? nil : GroupRecords.rosterMigration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)

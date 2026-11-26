@@ -520,17 +520,17 @@ final class CalendarPractice {
         groups.append(try store.createClientGroup(memberIDs: memberIDs, defaults: defaults))
     }
 
-    func saveGroup(_ group: ClientGroup, defaults: GroupDefaults, adding memberIDs: [UUID]) throws {
+    func saveGroup(_ group: ClientGroup, defaults: GroupDefaults, adding memberIDs: [UUID], removing memberID: UUID?) throws {
         let saved = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
-                                                  defaults: defaults, adding: memberIDs)
+                                                  defaults: defaults, adding: memberIDs, removing: memberID)
         groups = groups.map { $0.id == saved.id ? saved : $0 }
         updateStandingGroup(saved)
     }
 
     private func updateStandingGroup(_ group: ClientGroup) {
         standingSlots = standingSlots.map {
-            guard $0.group?.id == group.id, let first = group.members.first else { return $0 }
-            return StandingSlot(id: $0.id, client: first, firstTime: $0.firstTime, group: group)
+            guard $0.group?.id == group.id else { return $0 }
+            return StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime, group: group)
         }
     }
 
@@ -636,10 +636,9 @@ final class CalendarPractice {
                                       defaults: group.defaults)
             groups = groups.map { $0.id == updated.id ? updated : $0 }
             updateStandingGroup(updated)
-        } else {
-            standingSlots = standingSlots.map {
-                $0.client.id == client.id ? StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime) : $0
-            }
+        }
+        standingSlots = standingSlots.map {
+            $0.client.id == client.id ? StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime, group: $0.group) : $0
         }
     }
 
@@ -863,6 +862,7 @@ func saveMessage(_ error: Error) -> String {
     if let groupError = error as? ClientGroupError {
         return switch groupError {
         case .selectMembers: "Choose at least one other client for the group."
+        case .keepGroupMember: "Keep at least one existing member in the group."
         case .memberUnavailable: "Choose clients who are active on that date."
         case .memberAlreadyGrouped: "This client already belongs to a group. Add a standing appointment from the group on their client card."
         case .memberHasStandingAppointments: "Choose clients who don’t have solo standing appointments."

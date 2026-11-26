@@ -3,8 +3,14 @@ import SlotItDomain
 import SlotItStore
 
 struct GroupAttendanceEditor: View {
+    enum Mode {
+        case attendance
+        case applyPrepaidSession
+    }
+
     let practice: CalendarPractice
     let session: GroupAttendanceSession
+    let mode: Mode
 
     @Environment(\.dismiss) private var dismiss
     @State private var attendees: Set<UUID>
@@ -14,23 +20,26 @@ struct GroupAttendanceEditor: View {
     @State private var error: String?
     @State private var requestID = UUID()
 
-    init(practice: CalendarPractice, session: GroupAttendanceSession) {
+    init(practice: CalendarPractice, session: GroupAttendanceSession, mode: Mode) {
         self.practice = practice
         self.session = session
+        self.mode = mode
         _attendees = State(initialValue: session.review?.decision?.attendeeIDs ??
                            Set(session.appointment.group?.members.map(\.id) ?? []))
     }
 
     private var isCorrection: Bool { session.review?.blocksBookingEdit == true }
+    private var applyingPrepaidSession: Bool { mode == .applyPrepaidSession }
     private var selection: Set<UUID>? { clearing ? nil : attendees }
     private var canSave: Bool {
         guard let preview else { return false }
+        if applyingPrepaidSession { return preview.selectedPackage != nil }
         return preview.operation.decision?.attendeeIDs == selection
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(isCorrection ? "Edit Attendance" : "Record Attendance")
+            Text(applyingPrepaidSession ? "Apply Prepaid Session" : (isCorrection ? "Edit Attendance" : "Record Attendance"))
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Text(session.appointment.displayName).foregroundStyle(.secondary)
@@ -38,28 +47,18 @@ struct GroupAttendanceEditor: View {
             let format = Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone)
             Text("\(time.start.formatted(format.month(.abbreviated).day().hour().minute())) · \(time.duration) minutes")
                 .foregroundStyle(.secondary)
-            if session.review?.needsReview == true {
-                Text("Attendance needs review. Check who attended before saving.")
-                    .foregroundStyle(.secondary)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(session.appointment.group?.members ?? []) { member in
-                        let name = practice.clients.first { $0.id == member.id }?.name ?? member.name
-                        VStack(alignment: .leading, spacing: 2) {
-                            Toggle(name, isOn: selection(for: member.id)).toggleStyle(.checkbox)
-                            if let detail = practice.clientSidebarDetails[member.id] {
-                                Text(detail).font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
-                            }
-                        }
-                    }
+            if applyingPrepaidSession {
+                let names = session.appointment.group?.members.filter { attendees.contains($0.id) }.map(\.name) ?? []
+                LabeledContent("Attended", value: names.joined(separator: ", "))
+            } else {
+                if session.review?.needsReview == true {
+                    Text("Attendance needs review. Check who attended before saving.")
+                        .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: min(175, CGFloat(session.appointment.group?.members.count ?? 0) * 42))
-            .disabled(clearing)
-            if isCorrection {
-                Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
+                attendeeControls
+                if isCorrection {
+                    Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
+                }
             }
             Divider()
             if let preview {
@@ -72,7 +71,7 @@ struct GroupAttendanceEditor: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Attendance", action: save)
+                Button(applyingPrepaidSession ? "Apply Prepaid Session" : "Save Attendance", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }
@@ -85,6 +84,25 @@ struct GroupAttendanceEditor: View {
         .saveError($error)
     }
 
+    private var attendeeControls: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(session.appointment.group?.members ?? []) { member in
+                    let name = practice.clients.first { $0.id == member.id }?.name ?? member.name
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle(name, isOn: selection(for: member.id)).toggleStyle(.checkbox)
+                        if let detail = practice.clientSidebarDetails[member.id] {
+                            Text(detail).font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: min(175, CGFloat(session.appointment.group?.members.count ?? 0) * 42))
+        .disabled(clearing)
+    }
+
     private func selection(for memberID: UUID) -> Binding<Bool> {
         Binding(get: { attendees.contains(memberID) }, set: { present in
             if present { attendees.insert(memberID) } else { attendees.remove(memberID) }
@@ -92,6 +110,9 @@ struct GroupAttendanceEditor: View {
     }
 
     private func effectText(_ preview: GroupAttendancePreview) -> String {
+        if applyingPrepaidSession && preview.selectedPackage == nil {
+            return "No eligible prepaid sessions are available. Record a qualifying purchase in Packages first."
+        }
         let returning = preview.previousPackage.map { package in
             session.review?.hasPackageConflict == true
                 ? "Release this visit’s claim on \(package.label)"
@@ -121,7 +142,9 @@ struct GroupAttendanceEditor: View {
 
     private func reload() {
         do {
-            preview = try practice.store.previewGroupAttendance(selection, in: session)
+            preview = try applyingPrepaidSession
+                ? practice.store.previewGroupPrepaidSession(in: session)
+                : practice.store.previewGroupAttendance(selection, in: session)
             notice = nil
         } catch {
             preview = nil
@@ -137,7 +160,8 @@ struct GroupAttendanceEditor: View {
                 dismiss()
             case .review(let updated):
                 self.preview = updated
-                notice = "The available sessions changed. Review the updated charge before saving."
+                notice = applyingPrepaidSession && updated.selectedPackage == nil
+                    ? nil : "The available sessions changed. Review the updated charge before saving."
             }
         } catch AttendanceError.outcomeChanged {
             self.preview = nil

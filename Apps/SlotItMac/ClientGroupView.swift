@@ -112,6 +112,7 @@ struct InlineGroupDraft {
     var planID: UUID?
     var duration: Int?
     var additions: [UUID] = []
+    var removedMemberID: UUID?
     var message: String?
 
     init(client: Client, group: ClientGroup?, pricing: SessionPricing) {
@@ -128,10 +129,12 @@ struct InlineGroupDraft {
 
     var title: String { group?.roster.name ?? "a new group for \(client.name)" }
     var members: [Client] { group?.members ?? [client] }
-    var hasChanges: Bool { !additions.isEmpty || planID != originalPlanID || duration != originalDuration }
+    var memberCount: Int { members.filter { $0.id != removedMemberID }.count + additions.count }
+    var hasChanges: Bool {
+        removedMemberID != nil || !additions.isEmpty || planID != originalPlanID || duration != originalDuration
+    }
     var canSave: Bool {
-        let count = members.count + additions.count
-        return hasChanges && count >= 2 && count <= pricing.maximumPeople &&
+        hasChanges && memberCount >= (group == nil ? 2 : 1) && memberCount <= pricing.maximumPeople &&
             planID != nil && duration != nil
     }
 }
@@ -172,7 +175,7 @@ final class InlineGroupEdits {
             message = "\(client.name) must be active to join a group."
         } else if practice.standingSlots.contains(where: { $0.group == nil && $0.client.id == clientID }) {
             message = "\(client.name) has solo standing appointments."
-        } else if draft.members.count + draft.additions.count >= draft.pricing.maximumPeople {
+        } else if draft.memberCount >= draft.pricing.maximumPeople {
             message = "This group has reached the maximum people per session in Settings."
         } else {
             draft.additions.append(clientID)
@@ -191,7 +194,7 @@ final class InlineGroupEdits {
         let defaults = GroupDefaults(planID: planID, duration: duration)
         do {
             if let group = draft.group {
-                try practice.saveGroup(group, defaults: defaults, adding: draft.additions)
+                try practice.saveGroup(group, defaults: defaults, adding: draft.additions, removing: draft.removedMemberID)
             } else {
                 try practice.createGroup(memberIDs: [draft.client.id] + draft.additions, defaults: defaults)
             }
@@ -231,7 +234,25 @@ struct InlineGroupEditor: View {
                 let details = practice.clientSidebarDetails
                 Text("Members").font(.subheadline.weight(.semibold))
                 ForEach(draft.members) { member in
-                    memberLabel(member, detail: details[member.id])
+                    let pendingRemoval = member.id == draft.removedMemberID
+                    HStack {
+                        memberLabel(member, detail: details[member.id])
+                        Spacer()
+                        if draft.members.count > 1 {
+                            Button(pendingRemoval ? "Keep" : "Remove") {
+                                draft.removedMemberID = pendingRemoval ? nil : member.id
+                                draft.message = nil
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("\(pendingRemoval ? "Keep" : "Remove") \(member.name)")
+                            .disabled(draft.removedMemberID != nil && !pendingRemoval)
+                        }
+                    }
+                    if pendingRemoval {
+                        Text("Leaves the group when you save.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(draft.additions, id: \.self) { id in
                     if let member = practice.clients.first(where: { $0.id == id }) {
@@ -259,6 +280,12 @@ struct InlineGroupEditor: View {
                         in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.35), style: StrokeStyle(dash: [4, 3])) }
             .groupMemberDropTarget()
+
+            if draft.removedMemberID != nil {
+                Text("Booked visits keep their rosters. The weekly schedule and unused prepaid sessions stay with the group.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
 
             Picker("Pricing plan", selection: $draft.planID) {
                 if draft.planID == nil { Text("Choose a plan").tag(nil as UUID?) }

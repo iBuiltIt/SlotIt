@@ -15,6 +15,14 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-015 — Mac group member removal
+
+2026-11-26 · [Remove a group member](status.md#remove-a-group-member)
+
+Show **Remove**, **Keep**, and **Save Group** in the inline group editor.
+Use a fake pair to show the booked roster, the remaining member's weekly
+proposal, the shared package balance, and the departing member's Session Log.
+
 ### MAN-014 — Mac group attendance
 
 2026-11-26 · [Mac group attendance](status.md#mac-group-attendance)
@@ -24,6 +32,10 @@ fake member. Use 90-minute singles and doubles to illustrate the package
 preview and the fallback when singles run out. Show **Needs Payment** for
 an uncovered visit and the personal Session Log for an attendee. Explain
 how editing or clearing attendance updates the shared package balance.
+Show how to record a qualifying purchase and choose **Apply Prepaid
+Session…** from the unpaid visit. Capture the package preview and the
+calendar card after the payment flag clears. The attendee logs keep the
+same visit. [Mac verification](status.md#apply-prepaid-session)
 
 ### MAN-013 — Inline Create Client
 

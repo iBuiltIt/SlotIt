@@ -591,7 +591,14 @@ extension PracticeStore {
     private func checkCrossDateMove(from sourceDate: String, appointment: Appointment, accepted: Bool,
                                     in db: Database) throws {
         guard !accepted, sourceDate != appointment.time.civilDate else { return }
-        let schedule = try standingSchedule(slots: standingSlots(in: db, for: appointment.client.id), in: db)
+        let slots: [StandingSlot]
+        if appointment.group != nil {
+            let participants = Set(appointment.participantIDs)
+            slots = try standingSlots(in: db).filter { !participants.isDisjoint(with: $0.participantIDs) }
+        } else {
+            slots = try standingSlots(in: db, for: appointment.client.id)
+        }
+        let schedule = try standingSchedule(slots: slots, in: db)
         let absences = try ClientScheduleRecords(in: db, zone: timeZone).absences.values.map(\.absence)
         if schedule.visits(on: appointment.time.start, during: absences).contains(where: { $0.id != appointment.id }) {
             throw BookingError.sameDayVisitNeedsReview

@@ -17,6 +17,12 @@ struct BookingDraft: Identifiable {
 }
 
 struct CalendarView: View {
+    private struct GroupAttendanceSheet: Identifiable {
+        let session: GroupAttendanceSession
+        let mode: GroupAttendanceEditor.Mode
+        var id: UUID { session.id }
+    }
+
     let practice: CalendarPractice
     @Binding var day: Date
     let createClient: () -> Void
@@ -24,7 +30,7 @@ struct CalendarView: View {
     @State private var error: String?
     @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
-    @State private var groupAttendance: GroupAttendanceSession?
+    @State private var groupAttendance: GroupAttendanceSheet?
 
     // A fixed UTC day keeps the time control independent of the day picker’s DST transitions.
     static let clock: Calendar = {
@@ -88,8 +94,8 @@ struct CalendarView: View {
             bookAppointment: practice.activeClients.isEmpty ? nil : { book() },
             addClient: createClient
         ))
-        .sheet(item: $groupAttendance) { session in
-            GroupAttendanceEditor(practice: practice, session: session)
+        .sheet(item: $groupAttendance) { sheet in
+            GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
         }
         .sheet(item: $draft) { initial in
             BookingEditor(practice: practice, draft: initial) { savedDate in
@@ -213,9 +219,10 @@ struct CalendarView: View {
         }
     }
 
-    private func openGroupAttendance(_ appointment: Appointment) {
+    private func openGroupAttendance(_ appointment: Appointment, mode: GroupAttendanceEditor.Mode) {
         do {
-            groupAttendance = try practice.store.groupAttendanceSession(for: appointment)
+            let session = try practice.store.groupAttendanceSession(for: appointment)
+            groupAttendance = GroupAttendanceSheet(session: session, mode: mode)
         } catch {
             self.error = saveMessage(error)
         }
@@ -288,7 +295,7 @@ private struct DayTimeline: View {
     let book: (StandingVisit) -> Void
     let setConfirmation: (Bool, Appointment) -> Void
     let recordAttendance: (AttendanceKind, Appointment) -> Void
-    let openGroupAttendance: (Appointment) -> Void
+    let openGroupAttendance: (Appointment, GroupAttendanceEditor.Mode) -> Void
     let attendanceCorrections: (Appointment) -> [AttendanceCorrectionPreview]
     let correctAttendance: (AttendanceCorrectionPreview, UUID) -> Void
     let deleteBooking: (Appointment) -> Void
@@ -636,8 +643,11 @@ private struct DayTimeline: View {
     private func attendanceActions(for appointment: Appointment) -> some View {
         if appointment.group != nil {
             if appointment.time.end <= .now {
+                if attendance[appointment.id] == .needsPayment {
+                    Button("Apply Prepaid Session…") { openGroupAttendance(appointment, .applyPrepaidSession) }
+                }
                 Button(attendance[appointment.id] == nil ? "Record Attendance…" : "Edit Attendance…") {
-                    openGroupAttendance(appointment)
+                    openGroupAttendance(appointment, .attendance)
                 }
             }
         } else if attendance[appointment.id] == nil && appointment.time.end <= .now {

@@ -69,8 +69,8 @@ Save the draft to apply its members, pricing plan, and purchase length. New
 members share the schedule and packages. Booked visits keep their rosters.
 Under **Weekly Appointments**, choose **Add Weekly Appointment…**
 and enter the first date, time, and duration. **Book this visit** saves one
-date from the calendar with the group’s roster. Member removal and handover
-of existing solo standing appointments remain open.
+date from the calendar with the group’s roster. Handover of existing solo
+standing appointments remains open.
 
 On November 26, the isolated Mac walkthrough created a two-person group,
 added a Thursday 9 a.m. series, booked and confirmed one date, and changed
@@ -94,6 +94,32 @@ plain Return opened the other Pam while the named destination stayed
 visible. Dragging into **Members** staged the second Pam, and saving showed
 both in the group. Quit detected a group draft from Calendar and offered to
 review it. The Swift suite passed 70 product and 42 prototype tests.
+
+### Remove a group member
+
+In **Edit Group…**, choose **Remove** beside one member. Review the effect
+and choose **Save Group**. **Keep** undoes the staged removal and **Cancel**
+closes the draft. At least one existing member stays in the group.
+
+Booked visits retain their rosters, even for members who leave. The remaining
+members keep the weekly schedule and unused prepaid sessions at their
+purchased duration and headcount. Unbooked visits use the remaining roster.
+
+On November 26, the native walkthrough in `dev.slotit.KeyboardVerification`
+used three fake group members. **Cancel** preserved all three. Two separate
+saves brought the group to one member. After relaunch, the confirmed
+two-person visit and a separate three-person booking kept their original
+rosters and times. The three weekly proposals on December 3 kept their
+times and showed only the remaining member. That member's card still showed
+the three weekly appointments and the same four package balances, including
+30 unused 90-minute doubles. The departing members kept their Session Log
+entries.
+
+The Mac verification build succeeded. The Swift suite passed 75 product
+and 42 prototype tests. The removal test checked an existing database
+upgrade, outbox rollback and retry, stale edits, historical attendance
+after removal, and package use by the group of one. VoiceOver speech and
+signed sync remain unverified.
 
 ## Mac group package purchases
 
@@ -134,8 +160,46 @@ together.
 Both Mac Debug builds succeeded. The Swift suite passed 73 product and
 42 prototype tests. The group tests covered package selection, uncovered
 visits, corrections, reload, stale previews, interrupted saves, retries,
-and competing claims on the last session. The native walkthrough,
-VoiceOver speech, and signed sync remain unverified.
+and competing claims on the last session.
+
+On November 26, the native Mac walkthrough used fake clients in
+`dev.slotit.KeyboardVerification`. From the calendar menu, recording both
+attendees on a confirmed 60-minute visit used one doubles session, bringing
+that balance from one to zero. Both attendees' Session Logs showed the
+visit. A separate 90-minute visit with three attendees saved as **Needs
+Payment** and kept the package balances at 10 singles and zero doubles for
+60 minutes and 30 doubles for 90 minutes. The Session Log showed the visit
+as **Attended** for the clients checked.
+
+**Edit Attendance…** changed the covered visit to one attendee. The preview
+showed the return of one doubles session and the use of one singles session.
+After saving, both profiles showed nine singles and one doubles session for
+60 minutes and 30 doubles for 90 minutes. The corrected visit stayed in the
+remaining attendee's Session Log and disappeared from the other client's log.
+The separate unpaid visit stayed in both logs. VoiceOver speech and signed
+sync remain unverified.
+
+### Apply Prepaid Session
+
+After recording a qualifying purchase, right-click a visit marked **Needs
+Payment** and choose **Apply Prepaid Session…**. Review the recorded
+attendees and the package, then choose **Apply Prepaid Session**. The
+calendar shows **Attended** after applying one session. If there is no
+eligible session, the sheet directs you to **Packages**.
+
+On November 26, the Mac verification build succeeded and the native
+walkthrough reopened the three-person unpaid visit from the earlier check.
+The action was disabled before purchase. After buying two 90-minute
+triples, cancelling the preview kept **Needs Payment** on the card.
+Applying the preview changed the card to **Attended** and removed the
+action from its menu. Each profile showed one triples session left and
+each attendee's Session Log kept the same visit.
+
+The Swift suite passed 74 product and 42 prototype tests. The new store
+test checked that a changed purchase requires a fresh review and a retry
+after reopening keeps a single debit and a single outbox operation. It
+also checked that a second request against the stale unpaid outcome is
+rejected and that each attendee keeps the same log row and visit date.
 
 ## Mac calendar selection and deletion
 
