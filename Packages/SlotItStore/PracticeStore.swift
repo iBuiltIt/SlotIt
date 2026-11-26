@@ -86,6 +86,21 @@ public final class PracticeStore {
         migrator.registerMigration(GroupRecords.membershipMigration, migrate: GroupRecords.migrateMembership)
         migrator.registerMigration(GroupRecords.rosterMigration, migrate: GroupRecords.migrateRosters)
         migrator.registerMigration(GroupRecords.handoverMigration, migrate: GroupRecords.migrateScheduleHandover)
+        let standingEndMigration = "standing-slot-end"
+        migrator.registerMigration(standingEndMigration) { db in
+            try db.execute(sql: """
+                CREATE TABLE standing_slot_end (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    standing_id TEXT NOT NULL REFERENCES standing_slot(id),
+                    effective_date TEXT NOT NULL,
+                    UNIQUE (standing_id, effective_date)
+                );
+                CREATE TABLE standing_slot_end_outbox (
+                    op_id TEXT PRIMARY KEY NOT NULL REFERENCES standing_slot_end(id)
+                );
+                """)
+        }
+        migrator.registerMigration(StandingRevisions.migration, migrate: StandingRevisions.migrate)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -96,7 +111,9 @@ public final class PracticeStore {
             if !applied.contains(GroupRecords.migration) { return GroupRecords.migration }
             if !applied.contains(GroupRecords.membershipMigration) { return GroupRecords.membershipMigration }
             if !applied.contains(GroupRecords.rosterMigration) { return GroupRecords.rosterMigration }
-            return applied.contains(GroupRecords.handoverMigration) ? nil : GroupRecords.handoverMigration
+            if !applied.contains(GroupRecords.handoverMigration) { return GroupRecords.handoverMigration }
+            if !applied.contains(standingEndMigration) { return standingEndMigration }
+            return applied.contains(StandingRevisions.migration) ? nil : StandingRevisions.migration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
@@ -591,11 +608,15 @@ public final class PracticeStore {
         let groups = Dictionary(uniqueKeysWithValues: try GroupRecords.groups(in: db).map { ($0.id, $0) })
         return try Row.fetchAll(db, sql: """
             SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details,
-                   COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date
+                   COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date,
+                   edit.series_id, root.first_date AS series_first_date,
+                   (SELECT MIN(ending.effective_date) FROM standing_slot_end ending WHERE ending.standing_id = slot.id) AS ends_before
             FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
             LEFT JOIN client_group_schedule_handover handover ON handover.standing_id = slot.id
             LEFT JOIN client_group_revision revision ON revision.id = handover.revision_id
+            LEFT JOIN standing_slot_revision edit ON edit.replacement_id = slot.id
+            LEFT JOIN standing_slot root ON root.id = edit.series_id
             WHERE ? IS NULL OR (slot.group_id IS NULL AND handover.standing_id IS NULL AND slot.client_id = ?) OR EXISTS (
                 SELECT 1 FROM client_group_member member
                 WHERE member.group_id = COALESCE(slot.group_id, revision.group_id) AND member.client_id = ?
@@ -605,8 +626,18 @@ public final class PracticeStore {
                 let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: row["minute_of_day"],
                                                zone: timeZone, duration: row["duration"])
                 let groupID: UUID? = row["owner_group_id"]
+                let seriesID: UUID? = row["series_id"]
+                let rootDate: String? = row["series_first_date"]
+                let series = try seriesID.flatMap { id in
+                    try rootDate.map { date in
+                        let day = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: timeZone, duration: 1)
+                        return StandingSlot.Series(id: id, weekday: StandingSlot.weekCalendar(in: timeZone)
+                            .component(.weekday, from: day.start))
+                    }
+                }
                 return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time,
-                                        group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"])
+                                        group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"],
+                                        endsBefore: row["ends_before"], series: series)
             }
     }
 

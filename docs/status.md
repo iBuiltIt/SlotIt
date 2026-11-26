@@ -325,6 +325,22 @@ dialog. A deletion removes one dated booking or standing proposal and
 keeps its cancellation in booking history. Clear recorded attendance
 before deleting. Deletion itself leaves the session balance alone.
 
+For a gray solo or group card, **Skip This Visit** removes just that date.
+**End Weekly Appointments From This Date** removes that proposal and
+subsequent unbooked visits. Earlier dates and any saved bookings are kept.
+The group’s **Weekly Appointments** shows the cutoff date.
+
+On November 26, both Mac Debug builds succeeded. The native walkthrough
+skipped the November 26 proposals for a fake solo client and a fake group.
+Both returned on December 3. Ending each series on December 3 removed
+both that day’s and December 17’s proposals. After relaunch, both December 10
+visits remained confirmed at their original times and the group card showed
+the December 3 cutoff. The Swift suite passed 83 product and 42 prototype
+tests. Store checks covered rollback on an interrupted outbox write, retries,
+stale proposals, **Book a Week** exclusion, and preservation of concurrently
+booked visits and replayed bookings. VoiceOver speech and signed sync
+remain unverified.
+
 On November 25, the isolated Mac walkthrough verified the selection
 outline, all three editor entry points, drag, the menu, both Delete keys,
 and both dismissal keys. A recorded visit stayed on the calendar until
@@ -336,6 +352,151 @@ The store tests checked a booking confirmed after the dialog opened,
 concurrent attendance, a proposal booked elsewhere, an interrupted
 outbox write and retry, and preservation of the ledger. VoiceOver speech
 remains unverified.
+
+## Mac edit weekly visits
+
+Right-click a gray solo or group proposal and choose **Edit This and
+Future Weekly Visits…**. Choose the new first date and start time, select
+**Review Changes**, then **Save Weekly Schedule**. A weekday change can
+start earlier in the selected Monday–Sunday week. Earlier weeks and dated
+bookings keep their original schedules. A week with a booking or skip
+on this series has no extra proposal.
+
+On November 26, the native walkthrough used fake clients. It changed a solo
+Thursday slot from 4 p.m. to 3 p.m. and moved a group slot from Thursday
+at 8 p.m. to Friday at 10 a.m. The November 26 proposals kept the old
+times. After relaunch, both December 10 bookings were still confirmed at
+4 p.m. and 8 p.m., and December 11 showed no duplicate group proposal.
+December 17 and 18 showed the new weekly times.
+
+Both Mac Debug builds succeeded. The Swift suite passed 84 product and
+42 prototype tests. The store checks covered saved-visit review and
+revalidation, interrupted saves and retries, the previous week's proposal,
+**Book a Week**, skipped weeks, repeated edits, ending an edited schedule,
+and a booking conflict replayed across schedule revisions. The saved-visit
+list in the review was checked at the store level. VoiceOver speech and
+signed sync remain unverified.
+
+## Mac weekly schedules on client cards
+
+Open a solo client’s card or either member’s group card and find **Weekly
+Appointments**. **Add Weekly Appointment…** opens the form for that client
+or group. Open the menu beside a weekly time to book, skip or restore a
+week, move, cancel or restore a booking, edit the schedule, or end it.
+Choose any date in the week and the picker shows the scheduled day.
+For a move, cancellation, or booking restore, choose the original week
+and review the booked date and time.
+Use that same original week to confirm or unconfirm a booking or open
+its attendance. The card offers the same attendance actions as Calendar
+for a finished visit.
+Editing and ending accept a booked week.
+Skipping is available for an unbooked visit. Restoring a skip brings
+back the gray proposal.
+
+On November 26, the native walkthrough edited a fake solo schedule and
+a fake group schedule from the week of the booked December 5 visits. Each
+review showed its confirmed booking. It ended both revised schedules from
+the week of the booked December 12 visits, using the other member’s card
+to end the group schedule. After relaunch, all four visits remained
+confirmed on their original Saturdays at 8 a.m. and 9 a.m. The November 28
+proposals kept their original times, and neither schedule proposed later
+visits on December 19 or 20.
+
+Both Mac Debug builds succeeded. The Swift suite passed 85 product and
+42 prototype tests. The store regression checks cover selecting a booked
+week from a client’s standing schedule, saved-visit review, changing
+weekday, ending from a booked week, and persistence. VoiceOver speech and
+signed sync remain unverified.
+
+In the solo add walkthrough, the form opened with the fake client from the
+card, 9 a.m., and 60 minutes. Saving Wednesday at 8:15 a.m. from December 2
+updated the card and showed proposals on December 2 and 9. The card and
+December 9 proposal survived relaunch. The group form still opened for the
+group. Both Mac Debug builds and the 85 product and 42 prototype tests
+passed.
+
+In the skip walkthrough, a fake solo client and group each skipped the
+Sunday, December 6 proposal by choosing Wednesday of that week. Both
+pickers disabled skipping for the confirmed December 13 visits. The other
+member’s card showed the group visit was already skipped. On relaunch,
+both December 6 proposals stayed gone, December 13 stayed confirmed at the
+original times, and the November 29 and December 20 proposals remained.
+Both Mac Debug builds passed, along with 86 product and 42 prototype
+tests. The store checks covered one-date skips and a booking saved by
+another connection before skip confirmation.
+
+In the restore walkthrough, the fake solo and group December 6 skips
+returned as gray proposals with **Book this visit** at 8 and 9 a.m.
+The picker disabled restoration for an unskipped week and a confirmed
+booking. Both proposals survived relaunch. The December 13 bookings
+stayed confirmed and the December 20 proposals kept their times. Both
+Mac Debug builds and all 87 product and 42 prototype tests passed. Store
+checks covered cancelled bookings, an occupied slot, retry and rollback,
+a second skip of the same week, and replay arriving before the skip.
+
+In the single-week booking walkthrough, the solo card showed a skipped
+week and the group card showed a trainer block. Both pickers showed their
+confirmed December 13 visits as already booked. From the cards, reviewing
+the date and time and booking December 6 saved one solo visit at 10 a.m.
+and one group visit at 11 a.m. The other member’s card showed the group
+visit as booked. After relaunch, the December 6 visits were booked,
+December 13 stayed confirmed, and December 20 still had gray proposals.
+Both Mac Debug builds and 88 product and 42 prototype tests passed.
+Store checks covered read-only review, booked and skipped dates,
+rejection when a block was added during review, and preservation of
+other weeks.
+
+In the booked-visit cancellation walkthrough, the fake December 6 solo
+and group bookings had moved to December 7 at 8 and 9 a.m. Choosing their
+original week from the cards showed those actual dates and times. A
+separate attended visit displayed the attendance safeguard and disabled
+cancellation. After cancelling the two moved visits and relaunching,
+both were gone from December 7 and their December 6 proposals stayed
+hidden. December 13 remained confirmed and December 20 remained gray.
+Both Mac Debug builds and all 89 product and 42 prototype tests passed.
+Store checks covered attendance saved during review, a competing move
+and confirmation, preservation of the ledger, and a retained booking
+after a weekly schedule ended.
+
+In the cancelled-booking restore walkthrough, both fake December 6
+occurrences showed their last booked times on December 7. The solo card
+named the appointment occupying 8 a.m. and disabled restoration until
+the time was freed. The group booking restored at 9 a.m. from the
+other member’s card. After relaunch, both showed **Booked** on December 7,
+December 6 stayed hidden, December 13 stayed confirmed, and December 20
+kept its gray proposals. The Mac Debug builds and 90 product and 42
+prototype tests passed. Store checks covered a competing booking saved
+after review, interrupted outbox writes and retry, preservation of ledger
+history, and the distinction between a skip and a cancelled booking.
+
+In the booked-visit move walkthrough, the cards found two fake bookings
+from the original December 6 week at their December 7 times. A confirmed
+December 13 visit offered no move, and an occupied destination named its
+booking. After choosing free times, the solo and group bookings moved to
+December 8 at 9 and 10 a.m. The blocking booking kept its 8 a.m. slot.
+After relaunch, December 6 and 7 showed neither moved visit, December 13
+stayed confirmed, and December 20 kept its proposals. Both Mac Debug
+builds and 91 product and 42 prototype tests passed. Store checks
+covered a confirmation or attendance saved during review, a destination
+with another standing visit, retries, and preservation of ledger history.
+
+The owner approved finishing the remaining weekly visit actions together.
+The Mac walkthrough confirmed and unconfirmed moved solo and group
+bookings from their cards. After relaunch, the solo visit remained
+**Booked** at 9 a.m. on December 8 and the group visit remained
+**Confirmed** at 10 a.m. Both December 13 bookings kept their
+confirmation and December 20 kept its proposals.
+
+From the cards, the walkthrough cleared, marked No Show, and corrected
+solo attendance, then applied an eligible prepaid session. It also
+applied a prepaid session to a finished group booking, recorded
+attendance for another week, and cleared it from the other member’s
+card. Clearing returned the session. After relaunch, the prepaid
+solo and group visits showed **Attended** and the cleared visit
+offered **Record Attendance…**. A future moved visit offered no
+attendance action. Both Mac Debug builds and 92 product and 42 prototype
+tests passed. The store regression checked stale confirmation revisions
+and preservation of other dates.
 
 ## Mac keyboard driving
 

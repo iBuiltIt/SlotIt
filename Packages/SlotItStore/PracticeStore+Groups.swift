@@ -185,12 +185,12 @@ extension PracticeStore {
     }
 
     private func groupScheduleHandover(for clientID: UUID, in db: Database) throws -> GroupScheduleHandover? {
-        let slots = try standingSlots(in: db, for: clientID).filter { $0.group == nil }
-        guard !slots.isEmpty else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         guard let effectiveDay = calendar.dateInterval(of: .day, for: now())?.end
         else { throw ScheduleError.invalidTime }
+        let slots = try soloSlotsForFutureSchedule(clientID: clientID, from: effectiveDay, in: db)
+        guard !slots.isEmpty else { return nil }
         return GroupScheduleHandover(clientID: clientID, slots: slots, effectiveDay: effectiveDay,
                                      effectiveDate: AppointmentTime.dayKey(effectiveDay, in: calendar))
     }
@@ -225,21 +225,22 @@ extension PracticeStore {
                                     in db: Database) throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        let today = AppointmentTime.dayKey(now(), in: calendar)
+        let current = now()
+        let today = AppointmentTime.dayKey(current, in: calendar)
+        guard let tomorrow = calendar.dateInterval(of: .day, for: current)?.end else { throw ScheduleError.invalidTime }
         for id in memberIDs {
             let client = try Self.client(withID: id, in: db)
             guard client.isActive(on: today) else { throw ClientGroupError.memberUnavailable }
             guard try !Self.hasClientGroup(id, in: db) else { throw ClientGroupError.memberAlreadyGrouped }
             if id != soloClientID {
-                let hasSoloStandingSlot = try Bool.fetchOne(db, sql: """
-                    SELECT EXISTS (
-                        SELECT 1 FROM standing_slot slot WHERE client_id = ? AND group_id IS NULL
-                        AND NOT EXISTS (SELECT 1 FROM client_group_schedule_handover WHERE standing_id = slot.id)
-                    )
-                    """, arguments: [id]) == true
-                guard !hasSoloStandingSlot else { throw ClientGroupError.memberHasStandingAppointments }
+                guard try soloSlotsForFutureSchedule(clientID: id, from: tomorrow, in: db).isEmpty
+                else { throw ClientGroupError.memberHasStandingAppointments }
             }
         }
+    }
+
+    private func soloSlotsForFutureSchedule(clientID: UUID, from day: Date, in db: Database) throws -> [StandingSlot] {
+        try standingSlots(in: db, for: clientID).filter { $0.group == nil && $0.hasVisits(onOrAfter: day) }
     }
 
     @discardableResult
@@ -251,7 +252,7 @@ extension PracticeStore {
             guard let first = group.members.first, group.members.allSatisfy({ $0.isActive(on: time.civilDate) })
             else { throw ClientGroupError.memberUnavailable }
             if let existing = try standingSlots(in: db, for: first.id).first(where: {
-                $0.group?.id == group.id && $0.firstTime == time
+                $0.group?.id == group.id && $0.firstTime == time && $0.hasVisits(onOrAfter: time.start)
             }) {
                 return existing
             }

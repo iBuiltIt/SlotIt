@@ -161,13 +161,26 @@ public struct TrainerBlock: Identifiable, Equatable, Sendable {
 }
 
 public struct StandingSlot: Identifiable, Equatable, Sendable {
+    public struct Series: Equatable, Sendable {
+        public let id: UUID
+        public let weekday: Int
+
+        public init(id: UUID, weekday: Int) {
+            self.id = id
+            self.weekday = weekday
+        }
+    }
+
     public let id: UUID
     public let client: Client
     public let firstTime: AppointmentTime
 
     public let group: ClientGroup?
     public let groupStartsOn: String?
+    public let endsBefore: String?
+    public let series: Series?
 
+    public var seriesID: UUID { series?.id ?? id }
     public var displayName: String { group?.roster.name ?? client.name }
     public var participantIDs: [UUID] { group?.members.map(\.id) ?? [client.id] }
 
@@ -176,27 +189,64 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     }
 
     public init(id: UUID, client: Client, firstTime: AppointmentTime, group: ClientGroup? = nil,
-                groupStartsOn: String? = nil) {
+                groupStartsOn: String? = nil, endsBefore: String? = nil, series: Series? = nil) {
         self.id = id
         self.client = client
         self.firstTime = firstTime
         self.group = group
         self.groupStartsOn = groupStartsOn
+        self.endsBefore = endsBefore
+        self.series = series
     }
 
     public func visit(on day: Date) -> StandingVisit? {
+        visit(on: day, includingEnded: false)
+    }
+
+    public func occurrenceDay(inWeekOf day: Date) -> Date {
+        let calendar = Self.weekCalendar(in: firstTime.zone)
+        let weekday = calendar.component(.weekday, from: firstTime.start)
+        return Self.date(for: weekday, inWeekOf: calendar.startOfDay(for: day), calendar: calendar)
+    }
+
+    package func visit(on day: Date, includingEnded: Bool) -> StandingVisit? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = firstTime.zone
         let civilDate = AppointmentTime.dayKey(day, in: calendar)
         guard civilDate >= firstTime.civilDate,
+              includingEnded || endsBefore.map({ civilDate < $0 }) != false,
               calendar.component(.weekday, from: day) == calendar.component(.weekday, from: firstTime.start)
         else { return nil }
         let time = try? AppointmentTime(day: day, minuteOfDay: firstTime.minuteOfDay,
                                         zone: firstTime.zone, duration: firstTime.duration)
         let slot = groupStartsOn.map { civilDate < $0 } == true
-            ? StandingSlot(id: id, client: client, firstTime: firstTime)
+            ? StandingSlot(id: id, client: client, firstTime: firstTime, endsBefore: endsBefore, series: series)
             : self
         return StandingVisit(slot: slot, civilDate: civilDate, time: time)
+    }
+
+    package static func weekCalendar(in zone: TimeZone) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        calendar.firstWeekday = 2
+        return calendar
+    }
+
+    package static func date(for weekday: Int, inWeekOf day: Date, calendar: Calendar) -> Date {
+        let offset = (weekday + 5) % 7 - (calendar.component(.weekday, from: day) + 5) % 7
+        return calendar.date(byAdding: .day, value: offset, to: day) ?? day
+    }
+
+    public func hasVisits(onOrAfter day: Date) -> Bool {
+        guard let endsBefore else { return true }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = firstTime.zone
+        // The cutoff is itself an occurrence date, so the final possible visit is a week earlier.
+        guard let cutoff = try? AppointmentTime(civilDate: endsBefore, minuteOfDay: 720,
+                                                zone: firstTime.zone, duration: 1),
+              let last = calendar.date(byAdding: .day, value: -7, to: cutoff.start) else { return false }
+        let lastDate = AppointmentTime.dayKey(last, in: calendar)
+        return lastDate >= firstTime.civilDate && lastDate >= AppointmentTime.dayKey(day, in: calendar)
     }
 }
 
@@ -207,7 +257,16 @@ public struct StandingVisit: Identifiable, Equatable, Sendable {
     public let time: AppointmentTime?
 
     public var id: UUID {
-        let key = "pattern:\(slot.id.uuidString):date:\(civilDate)"
+        // A revised weekday still represents the same weekly occurrence for bookings and skips.
+        var identityDate = civilDate
+        if let series = slot.series,
+           let day = try? AppointmentTime(civilDate: civilDate, minuteOfDay: 720,
+                                          zone: slot.firstTime.zone, duration: 1) {
+            let calendar = StandingSlot.weekCalendar(in: slot.firstTime.zone)
+            let rootDay = StandingSlot.date(for: series.weekday, inWeekOf: day.start, calendar: calendar)
+            identityDate = AppointmentTime.dayKey(rootDay, in: calendar)
+        }
+        let key = "pattern:\(slot.seriesID.uuidString):date:\(identityDate)"
         let namespace = UUID(uuidString: "6F1C2A40-9C3E-5B17-8D44-0E5A7C91B2D6")!
         return ScheduleIdentity.version5(namespace: namespace, name: key)
     }

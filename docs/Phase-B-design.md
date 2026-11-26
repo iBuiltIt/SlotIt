@@ -55,6 +55,73 @@ selections checked and requires checking changed visits again. A selected
 visit that disappeared is shown as unavailable in the refreshed review.
 [Verification](status.md#mac-book-a-week)
 
+On the Mac, right-click a gray solo or group card and choose **Edit This
+and Future Weekly Visits…**. Choose a first date in the selected
+Monday–Sunday week or later, and set the new start time. The review shows
+the last earlier weekly slot when available, the selected slot, the new
+weekly time, and relevant booked visits in the new first week. Saving
+replaces the schedule from the selected week and keeps any scheduled end.
+Each week retains its occurrence identity as the weekday or time changes.
+Earlier weeks keep their original times. Booked visits keep their saved
+dates, times, rosters, and confirmations. A booked, moved, or skipped
+occurrence uses up its place in that week, leaving no extra proposal.
+The change applies to Calendar and **Book a Week**.
+[Verification](status.md#mac-edit-weekly-visits)
+
+On a solo client’s card or either member’s group card, **Weekly
+Appointments** shows each weekly time, its duration, start date, and any
+cutoff. **Add Weekly Appointment…** opens the form with the solo client
+or group from that card. Enter the first date, start time, and duration.
+Open the schedule actions menu beside a weekly time and choose
+**Edit Weekly Schedule…** or **End Weekly Schedule…**. The picker accepts
+any date in the first affected Monday–Sunday week and resolves it to the
+series’ scheduled day. A booked occurrence is a valid starting point.
+Editing uses the same review as Calendar. Ending stops unbooked visits
+from that week onward. Both actions preserve booked dates, times, rosters,
+and confirmation. **Skip One Week…** uses the same week picker and skips
+only that week’s unbooked visit. The picker shows its scheduled date and
+disables **Skip This Visit** for booked, conflicted, or already skipped or
+cancelled visits. Other weeks keep their schedule.
+**Restore Skipped Week…** uses the schedule’s week picker to bring back
+one skipped proposal. It works for a skipped occurrence still within
+the schedule’s dates, including an earlier week of an ended schedule.
+It keeps the original occurrence identity and creates no booking or charge.
+A previously booked and cancelled visit stays cancelled. If a dated booking
+now occupies the restored time, it keeps that time and the proposal
+remains unavailable to book.
+**Book One Week…** shows the selected visit’s date and time and uses the
+same availability checks as **Book a Week**. Booked, skipped, or blocked
+visits show a reason. **Book This Visit** rechecks the selection and
+saves that date with its roster. Other weeks keep their schedule.
+**Cancel Booked Visit…** finds the booked occurrence by its original
+week, including a visit that moved to another week or was retained after
+the series ended. The review shows the booking’s actual date, time, and
+group roster. **Cancel This Visit** uses Calendar’s attendance safeguards
+and rechecks the booking before freeing its actual time. The cancellation
+stays in history, the original proposal stays hidden, and the rest of the
+schedule keeps its times.
+**Restore Cancelled Booking…** finds that cancellation by the original
+week. It shows the last booked date, time, and roster, then restores the
+same booking as **Booked**. Review and save both check availability at
+that time, and an unavailable time shows its blocker. Other weeks keep
+their schedule.
+**Move Booked Visit…** finds the occurrence by its original week and
+shows its current booked date, time, and roster. **Choose New Time…**
+opens the date and time editor for that booking. **Move This Visit**
+rechecks the current booking and destination. It preserves the duration,
+roster, occurrence identity, and all other bookings. A blocked destination
+shows the reason. Unconfirm a confirmed booking and clear or resolve
+attendance before moving a visit where those safeguards apply.
+**Confirm or Unconfirm Visit…** shows the current booked date, time, and
+confirmation for the original week. It changes confirmation for that
+booking only and checks that the reviewed booking and confirmation are
+still current. **Visit Attendance…** uses the same controls as Calendar
+for a finished booked visit. It supports recording and correcting
+attendance, clearing an outcome, and applying an eligible prepaid
+session. Group attendance uses the booked roster and the same session
+review as Calendar.
+[Verification](status.md#mac-weekly-schedules-on-client-cards)
+
 - A standing slot has a client, weekday, exact local start, duration, and effective dates. Give each slot its own stable identity. Record hard availability windows separately from preferred windows. Fixed slots are ineligible for suggestions. Preferred and flexible slots are eligible within known availability. If availability is unknown, use a manual dated move. Start with explicit time ranges for preferences and availability. Named periods can follow when their meanings are agreed.
 - Working hours default to 08:00–22:00 on all seven days. Expand proposals only for the requested date range. A candidate must fit inside working hours and the client's constraints for its whole duration. Treat existing bookings, holds, blocks, and valid standing proposals as occupied when offering space to another client. A collision between standing candidates is shown as unplaced until the owner fixes it. Keep tentative capacity visibly distinct from committed capacity.
 - A client absence removes intersecting uncommitted future proposals for that client. A professional block makes intersecting proposals unavailable and lists them as needing a new time. A new exception or working-hours change flags affected upcoming dated bookings for review while keeping their slots occupied. On the Mac, present the impacts before save and offer explicit dated cancellation or move actions. Withdrawing an exception restores eligible proposals and clears flags that depended on it. A committed cancellation or move persists. Sparse exceptions cover date ranges and individual intervals initially. Repeating professional blocks are an owner scope decision.
@@ -427,18 +494,26 @@ opens the date and time editor for an editable booking. Right-click offers
 Dragging an editable booking still moves it through the existing review.
 
 Press Delete on a selected card or choose **Delete Appointment…** from
-its menu. The confirmation shows the client, date, and time. Return chooses
-**Keep Appointment**, and Escape closes the dialog. Confirming deletes that
-date from the calendar and frees its time. For a standing appointment,
-later occurrences stay on the calendar. The dated cancellation and its
-reason stay in booking history. Visits with recorded attendance or a
-pending attendance review must be cleared or resolved first. The delete
-confirmation leaves the session balance alone.
+its menu. The confirmation shows the client or group, date, and time.
+Return chooses **Keep Appointment**, and Escape closes the dialog. For a
+booked visit, **Delete Appointment** removes that date from the calendar
+and frees its time. Visits with recorded attendance or a pending attendance
+review must be cleared or resolved first.
+
+For a gray solo or group proposal, **Skip This Visit** removes only that
+date. A dated cancellation and its reason stay in booking history.
+**End Weekly Appointments From This Date** stops unbooked proposals
+from the selected practice-local date onward, including in **Book a Week**.
+Earlier dates and all saved bookings keep their history. The group’s
+**Weekly Appointments** displays the cutoff. Ending a series and skipping
+a visit leave session balances alone.
 
 Check the selection outline and all three editing gestures, both ways to
 open the confirmation, both ways to keep the visit, and disappearance
-after deletion and relaunch. Check a confirmed booking, a standing
-proposal, the following week's occurrence, and a visit with attendance.
+after deletion and relaunch. For solo and group proposals, check that a
+skipped date leaves the following week available, then end the series and
+check that later proposals disappear while saved visits remain confirmed.
+Check a booked visit with recorded attendance.
 [Verification status](status.md#mac-calendar-selection-and-deletion)
 
 ### Mac profile draft safeguards

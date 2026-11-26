@@ -539,7 +539,7 @@ final class CalendarPractice {
             standingSlots.removeAll { ids.contains($0.id) }
             standingSlots.append(contentsOf: handover.slots.map {
                 StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime,
-                             group: group, groupStartsOn: handover.effectiveDate)
+                             group: group, groupStartsOn: handover.effectiveDate, endsBefore: $0.endsBefore, series: $0.series)
             })
         }
     }
@@ -555,7 +555,7 @@ final class CalendarPractice {
         standingSlots = standingSlots.map {
             guard $0.group?.id == group.id else { return $0 }
             return StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime, group: group,
-                                groupStartsOn: $0.groupStartsOn)
+                                groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore, series: $0.series)
         }
     }
 
@@ -665,7 +665,7 @@ final class CalendarPractice {
         standingSlots = standingSlots.map {
             guard $0.client.id == client.id else { return $0 }
             return StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime, group: $0.group,
-                                groupStartsOn: $0.groupStartsOn)
+                                groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore, series: $0.series)
         }
     }
 
@@ -749,9 +749,14 @@ final class CalendarPractice {
     func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {
         try store.cancelUnrecordedBooking(appointment, expectedRevisionIDs: expectedRevisionIDs,
                                           reason: "Removed from calendar")
+        materializedBookingIDs.insert(appointment.id)
         appointments.removeAll { $0.id == appointment.id }
         confirmedBookingIDs.remove(appointment.id)
         visitAttendance.removeValue(forKey: appointment.id)
+    }
+
+    func restoreCancelledBooking(_ appointment: Appointment, expectedHeads: Set<UUID>) throws {
+        update(try store.restoreCancelledStandingBooking(appointment, expectedHeads: expectedHeads))
     }
 
     func deleteStandingVisit(_ visit: StandingVisit, on day: Date) throws {
@@ -760,8 +765,21 @@ final class CalendarPractice {
         materializedBookingIDs.insert(visit.id)
     }
 
-    func setConfirmation(_ confirmed: Bool, for appointment: Appointment) throws {
-        try store.setBookingConfirmation(confirmed, for: appointment)
+    func restoreSkippedStandingVisit(_ visit: StandingVisit, expectedHeads: Set<UUID>) throws {
+        try store.restoreSkippedStandingVisit(visit, expectedHeads: expectedHeads)
+        materializedBookingIDs.remove(visit.id)
+    }
+
+    func endStandingSlot(from visit: StandingVisit) throws {
+        standingSlots = try store.endStandingSchedule(from: visit)
+    }
+
+    func saveStandingRevision(_ preview: StandingRevisionPreview, id: UUID) throws {
+        standingSlots = try store.saveStandingRevision(preview, id: id)
+    }
+
+    func setConfirmation(_ confirmed: Bool, for appointment: Appointment, expectedRevisionIDs: Set<UUID>? = nil) throws {
+        try store.setBookingConfirmation(confirmed, for: appointment, expectedRevisionIDs: expectedRevisionIDs)
         if confirmed {
             confirmedBookingIDs.insert(appointment.id)
         } else {
@@ -854,6 +872,12 @@ final class CalendarPractice {
         return try store.previewBookingMove(appointmentID: id, to: appointmentTime(for: draft))
     }
 
+    func saveStandingMove(_ selection: StandingMoveSelection, draft: BookingDraft) throws -> Date {
+        let saved = try store.moveBookedStandingVisit(selection, to: appointmentTime(for: draft))
+        update(saved)
+        return saved.time.start
+    }
+
     func saveMove(_ preview: BookingMovePreview) throws -> Date {
         let changed = try store.saveBookingMove(preview)
         guard let first = changed.first else { throw ScheduleError.appointmentUnavailable }
@@ -940,6 +964,10 @@ func saveMessage(_ error: Error) -> String {
         switch bookingError {
         case .sameDayVisitNeedsReview:
             return "This client has a standing visit that day. Choose a different date."
+        case .standingRevisionDate:
+            return "Choose a first date in the selected week or later, before the weekly schedule ends."
+        case .standingRevisionUnchanged:
+            return "Choose a different first date or start time."
         case .appointmentChanged, .unresolvedConflict:
             return "This appointment has changed. Open it again from the calendar."
         case .cancellationReasonRequired:

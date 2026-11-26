@@ -4,6 +4,717 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test(arguments: [false, true])
+func confirmingFromAClientCardKeepsTheMovedBookingAndOtherWeeks(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try practice.time("2026-12-03")
+    let selectedWeek = try practice.time("2026-12-08").start
+    let original = try practice.time("2026-12-10")
+    let movedTime = try practice.time("2026-12-14", minute: 600)
+    let confirmedWeek = try practice.time("2026-12-17")
+    let later = try practice.time("2026-12-24")
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let partner = try store.addClient(name: "Robin Example")
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+    let selected = try store.bookStandingVisit(slotID: slot.id, on: original.start)
+    let moved = try store.move(appointmentID: selected.id, to: movedTime)
+    let existing = try store.bookStandingVisit(slotID: slot.id, on: confirmedWeek.start)
+    try store.confirm(appointmentID: existing.id)
+    let review = try store.reviewStandingBookedVisit(slotID: slot.id, inWeekOf: selectedWeek)
+    guard case .booked(let booking, false, let revisions) = review else {
+        Issue.record("Expected the moved booking in its original week")
+        return
+    }
+    #expect(booking == moved)
+    try store.setBookingConfirmation(true, for: booking, expectedRevisionIDs: revisions)
+    let confirmed = try peer.reviewStandingBookedVisit(slotID: slot.id, inWeekOf: selectedWeek)
+    guard case .booked(_, true, let confirmedRevisions) = confirmed else {
+        Issue.record("Expected the selected booking to be confirmed")
+        return
+    }
+    #expect(throws: BookingError.appointmentChanged) {
+        try peer.setBookingConfirmation(false, for: booking, expectedRevisionIDs: revisions)
+    }
+    try peer.setBookingConfirmation(false, for: booking, expectedRevisionIDs: confirmedRevisions)
+
+    let reopened = try practice.open()
+    #expect(try reopened.appointments() == [moved, existing])
+    #expect(try reopened.bookingStates().first { $0.id == moved.id }?.phase == .scheduled)
+    #expect(try reopened.bookingStates().first { $0.id == existing.id }?.phase == .confirmed)
+    #expect(try reopened.projectedStandingVisits(on: original.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: later.start).first?.time == later)
+}
+
+@Test(arguments: [false, true])
+func movingFromAClientCardMovesOnlyTheReviewedBookedVisit(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open(asOf: "2027-01-05")
+    let client = try store.addClient(name: "Jamie Example")
+    let other = try store.addClient(name: "Avery Example")
+    let first = try practice.time("2026-12-03")
+    let original = try practice.time("2026-12-10")
+    let selectedWeek = try practice.time("2026-12-08").start
+    let currentTime = try practice.time("2026-12-14", minute: 600)
+    let occupiedTime = try practice.time("2026-12-14", minute: 660)
+    let newTime = try practice.time("2026-12-15", minute: 690)
+    let confirmedDay = try practice.time("2026-12-17")
+    let later = try practice.time("2026-12-24")
+    let extraTime = try practice.time("2026-12-24", minute: 600)
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let partner = try store.addClient(name: "Robin Example")
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+
+    let selected = try store.bookStandingVisit(slotID: slot.id, on: original.start)
+    let moved = try store.move(appointmentID: selected.id, to: currentTime)
+    let existing = try store.bookStandingVisit(slotID: slot.id, on: confirmedDay.start)
+    try store.confirm(appointmentID: existing.id)
+    let confirmed = try store.reviewStandingMove(slotID: slot.id, inWeekOf: confirmedDay.start)
+    if case .blocked(let booking, .confirmedVisitLocked) = confirmed {
+        #expect(booking == existing)
+    } else {
+        Issue.record("Expected a confirmed visit to block movement")
+    }
+
+    let protected = try store.bookStandingVisit(slotID: slot.id, on: first.start)
+    let beforeAttendance = try store.reviewStandingMove(slotID: slot.id, inWeekOf: first.start)
+    guard case .ready(let protectedSelection) = beforeAttendance else {
+        Issue.record("Expected the visit to be movable before attendance")
+        return
+    }
+    if isGroup {
+        let session = try peer.groupAttendanceSession(for: protected)
+        let review = try peer.previewGroupAttendance([], in: session)
+        _ = try peer.saveGroupAttendance(review, in: session)
+    } else {
+        try peer.recordAttendance(AttendanceInput(.attended), appointmentID: protected.id)
+    }
+    #expect(throws: BookingError.visitHasRecordedOutcome) {
+        try store.moveBookedStandingVisit(protectedSelection, to: newTime)
+    }
+
+    let review = try store.reviewStandingMove(slotID: slot.id, inWeekOf: selectedWeek)
+    guard case .ready(let selection) = review else {
+        Issue.record("Expected the original week to find the moved booking")
+        return
+    }
+    #expect(selection.appointment == moved)
+    let blocker = try peer.book(clientID: other.id, at: occupiedTime)
+    #expect(throws: ScheduleError.overlap(client: other.name)) {
+        try store.moveBookedStandingVisit(selection, to: occupiedTime)
+    }
+    #expect(throws: BookingError.sameDayVisitNeedsReview) {
+        try store.moveBookedStandingVisit(selection, to: extraTime)
+    }
+    try peer.confirm(appointmentID: moved.id)
+    #expect(throws: BookingError.confirmedVisitLocked) {
+        try store.moveBookedStandingVisit(selection, to: newTime)
+    }
+    try peer.setBookingConfirmation(false, for: moved)
+    let ledger = try store.ledgerHistory()
+    let saved = try store.moveBookedStandingVisit(selection, to: newTime)
+    #expect(saved.id == moved.id && saved.time == newTime && saved.group == moved.group)
+    #expect(try peer.moveBookedStandingVisit(selection, to: newTime) == saved)
+
+    let reopened = try practice.open()
+    #expect(try reopened.appointments() == [protected, blocker, saved, existing])
+    #expect(try reopened.bookingStates().first { $0.id == existing.id }?.phase == .confirmed)
+    #expect(try reopened.projectedStandingVisits(on: original.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: later.start).first?.time == later)
+    #expect(try reopened.bookingHistory(appointmentID: saved.id).filter { $0.kind == .move }.count == 2)
+    #expect(try reopened.ledgerHistory() == ledger)
+}
+
+@Test(arguments: [false, true])
+func restoringACancelledBookingUsesItsLastBookedTimeAndRechecksConflicts(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let other = try store.addClient(name: "Avery Example")
+    let first = try practice.time("2026-12-03")
+    let original = try practice.time("2026-12-10")
+    let originalWeek = try practice.time("2026-12-08").start
+    let movedTime = try practice.time("2026-12-14", minute: 600)
+    let otherWeek = try practice.time("2026-12-17")
+    let later = try practice.time("2026-12-24")
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let partner = try store.addClient(name: "Robin Example")
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+
+    try store.cancelStandingVisit(slotID: slot.id, on: first.start, reason: "Skipped for testing")
+    let skipped = try store.previewStandingReinstatement(slotID: slot.id, inWeekOf: first.start)
+    if case .skipped = skipped {} else { Issue.record("A skipped proposal cannot be restored as booked") }
+    let existing = try store.bookStandingVisit(slotID: slot.id, on: otherWeek.start)
+    try store.confirm(appointmentID: existing.id)
+    let initial = try store.bookStandingVisit(slotID: slot.id, on: original.start)
+    let moved = try store.move(appointmentID: initial.id, to: movedTime)
+    try store.confirm(appointmentID: moved.id)
+    try store.cancel(appointmentID: moved.id, reason: "Removed from calendar")
+    let ledger = try store.ledgerHistory()
+
+    let review = try store.previewStandingReinstatement(slotID: slot.id, inWeekOf: originalWeek)
+    guard case .ready(let reviewed, let heads) = review else {
+        Issue.record("Expected the cancelled booking in the original week")
+        return
+    }
+    #expect(reviewed == moved)
+    #expect(try store.appointments() == [existing])
+    let otherDate = try store.previewStandingReinstatement(slotID: slot.id, inWeekOf: movedTime.start)
+    if case .noCancellation = otherDate {} else { Issue.record("The moved visit belongs to its original week") }
+
+    let occupying = try peer.book(clientID: other.id, at: movedTime)
+    let blocked = try store.previewStandingReinstatement(slotID: slot.id, inWeekOf: originalWeek)
+    guard case .blocked(let stillCancelled, let issue) = blocked else {
+        Issue.record("Expected the booking that now occupies the time to block restoration")
+        return
+    }
+    #expect(stillCancelled == moved)
+    #expect(issue == .overlap(client: other.name))
+    #expect(throws: ScheduleError.overlap(client: other.name)) {
+        try store.restoreCancelledStandingBooking(reviewed, expectedHeads: heads)
+    }
+    #expect(try store.appointments() == [occupying, existing])
+    try peer.cancel(appointmentID: occupying.id, reason: "Freed the time")
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER fail_reinstate_week_outbox BEFORE INSERT ON appointment_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try store.restoreCancelledStandingBooking(reviewed, expectedHeads: heads) }
+    #expect(try store.appointments() == [existing])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_reinstate_week_outbox") }
+    #expect(try store.restoreCancelledStandingBooking(reviewed, expectedHeads: heads) == moved)
+    #expect(try peer.restoreCancelledStandingBooking(reviewed, expectedHeads: heads) == moved)
+
+    let reopened = try practice.open()
+    #expect(try reopened.appointments() == [moved, existing])
+    #expect(try reopened.bookingHistory(appointmentID: moved.id).filter { $0.kind == .reinstate }.count == 1)
+    #expect(try reopened.bookingStates().first { $0.id == moved.id }?.phase == .scheduled)
+    #expect(try reopened.bookingStates().first { $0.id == existing.id }?.phase == .confirmed)
+    #expect(try reopened.projectedStandingVisits(on: original.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: first.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: later.start).first?.time == later)
+    #expect(try reopened.ledgerHistory() == ledger)
+}
+
+@Test(arguments: [false, true])
+func cancellingOneBookedWeekUsesTheMovedBookingAndProtectsAttendance(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open(asOf: "2027-01-05")
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try practice.time("2026-12-03")
+    let original = try practice.time("2026-12-10")
+    let originalWeek = try practice.time("2026-12-08").start
+    let destination = try practice.time("2026-12-14", minute: 600)
+    let changedTime = try practice.time("2026-12-15", minute: 690)
+    let next = try practice.time("2026-12-17")
+    let futureBooking = try practice.time("2026-12-24")
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let partner = try store.addClient(name: "Robin Example")
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+
+    let protected = try store.bookStandingVisit(slotID: slot.id, on: first.start)
+    let beforeAttendance = try store.previewStandingCancellation(slotID: slot.id, inWeekOf: first.start)
+    guard case .ready(_, let protectedRevisions) = beforeAttendance else {
+        Issue.record("Expected a booking without attendance")
+        return
+    }
+    if isGroup {
+        let session = try peer.groupAttendanceSession(for: protected)
+        let review = try peer.previewGroupAttendance([], in: session)
+        _ = try peer.saveGroupAttendance(review, in: session)
+    } else {
+        try peer.recordAttendance(AttendanceInput(.attended), appointmentID: protected.id)
+    }
+    let locked = try store.previewStandingCancellation(slotID: slot.id, inWeekOf: first.start)
+    guard case .hasAttendance(let lockedVisit) = locked else {
+        Issue.record("Expected recorded attendance to protect the booking")
+        return
+    }
+    #expect(lockedVisit == protected)
+    #expect(throws: BookingError.visitHasRecordedOutcome) {
+        try store.cancelUnrecordedBooking(protected, expectedRevisionIDs: protectedRevisions, reason: "Removed from calendar")
+    }
+
+    let selected = try store.bookStandingVisit(slotID: slot.id, on: original.start)
+    let moved = try store.move(appointmentID: selected.id, to: destination)
+    let preview = try store.previewStandingCancellation(slotID: slot.id, inWeekOf: originalWeek)
+    guard case .ready(let reviewed, let revisions) = preview else {
+        Issue.record("Expected to find the moved visit in its original week")
+        return
+    }
+    #expect(reviewed == moved)
+    let empty = try store.previewStandingCancellation(slotID: slot.id, inWeekOf: destination.start)
+    if case .noBooking = empty {} else { Issue.record("A moved booking still belongs to its original week") }
+    let changed = try peer.move(appointmentID: selected.id, to: changedTime)
+    try peer.confirm(appointmentID: selected.id)
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.cancelUnrecordedBooking(reviewed, expectedRevisionIDs: revisions, reason: "Removed from calendar")
+    }
+    let refreshed = try store.previewStandingCancellation(slotID: slot.id, inWeekOf: originalWeek)
+    guard case .ready(let actual, let freshRevisions) = refreshed else {
+        Issue.record("Expected a refreshed cancellation review")
+        return
+    }
+    #expect(actual == changed)
+    let ledger = try store.ledgerHistory()
+    try store.cancelUnrecordedBooking(actual, expectedRevisionIDs: freshRevisions, reason: "Removed from calendar")
+
+    let reopened = try practice.open()
+    #expect(try reopened.appointments() == [protected])
+    #expect(try reopened.projectedStandingVisits(on: original.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: next.start).first?.time == next)
+    #expect(try reopened.ledgerHistory() == ledger)
+    let cancelled = try reopened.previewStandingCancellation(slotID: slot.id, inWeekOf: originalWeek)
+    if case .cancelled = cancelled {} else { Issue.record("Expected the cancellation to survive relaunch") }
+
+    let retained = try reopened.bookStandingVisit(slotID: slot.id, on: futureBooking.start)
+    let cutoff = try #require(slot.visit(on: next.start))
+    _ = try reopened.endStandingSchedule(from: cutoff)
+    let afterCutoff = try reopened.previewStandingCancellation(slotID: slot.id, inWeekOf: futureBooking.start)
+    #expect(afterCutoff.appointment == retained)
+}
+
+@Test(arguments: [false, true])
+func reviewingOneCardWeekBooksOnlyTheSelectedOccurrence(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try practice.time("2026-12-03")
+    let weekSelection = try practice.time("2026-12-08")
+    let bookedTime = try practice.time("2026-12-17")
+    let skippedTime = try practice.time("2026-12-24")
+    let later = try practice.time("2026-12-31")
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let partner = try store.addClient(name: "Robin Example")
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+    let existing = try store.bookStandingVisit(slotID: slot.id, on: bookedTime.start)
+    try store.confirm(appointmentID: existing.id)
+    let alreadyBooked = try #require(slot.visit(on: bookedTime.start))
+    #expect(try store.previewStandingBooking(alreadyBooked).booking?.phase == .confirmed)
+    let skipped = try #require(slot.visit(on: skippedTime.start))
+    try store.cancelStandingVisit(slotID: slot.id, on: skippedTime.start, reason: "Removed from calendar",
+                                  expectedProposal: skipped)
+    #expect(try store.previewStandingBooking(skipped).booking?.canRestoreStandingProposal == true)
+
+    let selected = try #require(slot.visit(on: slot.occurrenceDay(inWeekOf: weekSelection.start)))
+    let time = try practice.time("2026-12-10")
+    let preview = try store.previewStandingBooking(selected)
+    #expect(preview.visit.time == time)
+    #expect(preview.visit.slot.group?.roster == slot.group?.roster)
+    #expect(preview.issue == nil && preview.booking == nil)
+    #expect(try store.bookingHistory(appointmentID: selected.id).isEmpty)
+
+    let peer = try practice.open()
+    let block = try peer.saveTrainerBlock(civilDate: time.civilDate, localMinutes: 900..<960)
+    #expect(try store.previewStandingBooking(selected).issue == .trainerBlocked)
+    #expect(throws: ScheduleError.trainerBlocked) { try store.bookStandingVisits([preview.visit]) }
+    #expect(try store.bookingHistory(appointmentID: selected.id).isEmpty)
+    try peer.withdrawTrainerBlock(id: block.id)
+    let refreshed = try store.previewStandingBooking(selected)
+    let saved = try store.bookStandingVisits([refreshed.visit])
+    #expect(saved.map(\.id) == [selected.id])
+
+    let reopened = try practice.open()
+    #expect(try reopened.bookingHistory(appointmentID: selected.id).map(\.kind) == [.create])
+    #expect(try reopened.appointments() == saved + [existing])
+    #expect(try reopened.bookingStates().first { $0.id == existing.id }?.phase == .confirmed)
+    #expect(try reopened.projectedStandingVisits(on: first.start).first?.time == first)
+    #expect(try reopened.projectedStandingVisits(on: skippedTime.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: later.start).first?.time == later)
+}
+
+@Test(arguments: [false, true])
+func restoringASkippedWeekReturnsAProposalWithoutMakingABooking(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let partner = try store.addClient(name: "Robin Example")
+    let other = try store.addClient(name: "Avery Example")
+    let first = try practice.time("2026-12-03")
+    let bookedDay = try practice.time("2026-12-10").start
+    let cancelledDay = try practice.time("2026-12-17").start
+    let skippedDay = try practice.time("2026-12-24").start
+    let later = try practice.time("2026-12-31")
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+
+    let confirmed = try store.bookStandingVisit(slotID: slot.id, on: bookedDay)
+    try store.confirm(appointmentID: confirmed.id)
+    let cancelled = try store.bookStandingVisit(slotID: slot.id, on: cancelledDay)
+    try store.cancel(appointmentID: cancelled.id, reason: "Client cancelled their booking")
+    let cancelledVisit = try #require(slot.visit(on: cancelledDay))
+    let cancellation = try #require(try store.bookingStates().first { $0.id == cancelled.id })
+    #expect(!cancellation.canRestoreStandingProposal)
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.restoreSkippedStandingVisit(cancelledVisit, expectedHeads: cancellation.headIDs)
+    }
+
+    let skip = try #require(slot.visit(on: skippedDay))
+    let time = try #require(skip.time)
+    try store.cancelStandingVisit(slotID: slot.id, on: skippedDay, reason: "Removed from calendar", expectedProposal: skip)
+    let skipped = try #require(try store.bookingStates().first { $0.id == skip.id })
+    #expect(skipped.canRestoreStandingProposal)
+    let overlapping = try store.book(clientID: other.id, at: time)
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER fail_restore_week_outbox BEFORE INSERT ON appointment_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try store.restoreSkippedStandingVisit(skip, expectedHeads: skipped.headIDs) }
+    #expect(try store.projectedStandingVisits(on: skippedDay).isEmpty)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_restore_week_outbox") }
+    try store.restoreSkippedStandingVisit(skip, expectedHeads: skipped.headIDs)
+    try store.restoreSkippedStandingVisit(skip, expectedHeads: skipped.headIDs)
+
+    let reopened = try practice.open()
+    #expect(try reopened.projectedStandingVisits(on: skippedDay) == [skip])
+    #expect(try reopened.projectedStandingVisits(on: cancelledDay).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: later.start).first?.time == later)
+    let history = try reopened.bookingHistory(appointmentID: skip.id)
+    #expect(history.count == 2)
+    #expect(Set(history.map(\.kind)) == [.cancel, .restoreProposal])
+    #expect(try reopened.appointments() == [confirmed, overlapping])
+    #expect(try reopened.bookingStates().first { $0.id == confirmed.id }?.phase == .confirmed)
+    #expect(throws: ScheduleError.overlap(client: other.name)) { try reopened.bookStandingVisits([skip]) }
+
+    try reopened.cancelStandingVisit(slotID: slot.id, on: skippedDay, reason: "Removed from calendar", expectedProposal: skip)
+    let skippedAgain = try #require(try reopened.bookingStates().first { $0.id == skip.id })
+    #expect(throws: BookingError.appointmentChanged) {
+        try reopened.restoreSkippedStandingVisit(skip, expectedHeads: skipped.headIDs)
+    }
+    try reopened.restoreSkippedStandingVisit(skip, expectedHeads: skippedAgain.headIDs)
+    try reopened.cancel(appointmentID: overlapping.id, reason: "Freed the time")
+    #expect(try reopened.bookStandingVisits([skip]).map(\.id) == [skip.id])
+
+    let future = try #require(slot.visit(on: later.start))
+    let offlineSkip = BookingOperation(appointmentID: future.id, clientID: client.id, kind: .cancel, time: later,
+                                       standingSlotID: slot.id, occurrenceDate: later.civilDate,
+                                       reason: "Removed from calendar", recordedAt: later.start, group: slot.group?.roster)
+    let offlineRestore = BookingOperation(appointmentID: future.id, clientID: client.id, kind: .restoreProposal,
+                                          time: later, predecessors: [offlineSkip.id], standingSlotID: slot.id,
+                                          occurrenceDate: later.civilDate, recordedAt: later.start, group: slot.group?.roster)
+    try reopened.replayBookingOperations([offlineRestore])
+    try reopened.replayBookingOperations([offlineSkip])
+    #expect(try reopened.projectedStandingVisits(on: later.start) == [future])
+}
+
+@Test(arguments: [false, true])
+func skippingCardWeekKeepsBookingsAndLaterProposals(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try practice.time("2026-12-03")
+    let bookedWeek = try practice.time("2026-12-08")
+    let skippedWeek = try practice.time("2026-12-19")
+    let later = try practice.time("2026-12-24")
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let partner = try store.addClient(name: "Robin Example")
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+
+    let bookedDay = slot.occurrenceDay(inWeekOf: bookedWeek.start)
+    let bookedSelection = try #require(slot.visit(on: bookedDay))
+    let peer = try practice.open()
+    let booked = try peer.bookStandingVisit(slotID: slot.id, on: bookedDay)
+    try peer.confirm(appointmentID: booked.id)
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.cancelStandingVisit(slotID: slot.id, on: bookedDay, reason: "Removed from calendar",
+                                      expectedProposal: bookedSelection)
+    }
+
+    let skipDay = slot.occurrenceDay(inWeekOf: skippedWeek.start)
+    let skip = try #require(slot.visit(on: skipDay))
+    try store.cancelStandingVisit(slotID: slot.id, on: skipDay, reason: "Removed from calendar",
+                                  expectedProposal: skip)
+    let reopened = try practice.open()
+    #expect(try reopened.projectedStandingVisits(on: skipDay).isEmpty)
+    #expect(try reopened.bookingHistory(appointmentID: skip.id).map(\.kind) == [.cancel])
+    #expect(try reopened.projectedStandingVisits(on: first.start).first?.time == first)
+    #expect(try reopened.previewStandingBookings(firstDate: later.start, lastDate: later.start).first?.visit.time == later)
+    #expect(try reopened.appointments() == [booked])
+    #expect(try reopened.bookingStates().first { $0.id == booked.id }?.phase == .confirmed)
+}
+
+@Test(arguments: [false, true])
+func weeklyScheduleCanStartAnEditAndEndOnBookedWeeks(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let partner = try store.addClient(name: "Robin Example")
+    let first = try practice.time("2026-12-03")
+    let editWeek = try practice.time("2026-12-07")
+    let endWeek = try practice.time("2026-12-20")
+    let bookedDays = try ["2026-12-10", "2026-12-17"].map { try practice.time($0).start }
+    let newFirst = try practice.time("2026-12-11", minute: 600)
+    let nextWeek = try practice.time("2026-12-25", minute: 600)
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+        #expect(try store.standingSlots(for: partner.id) == [slot])
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    }
+    let bookings = try bookedDays.map { day in
+        let booking = try store.bookStandingVisit(slotID: slot.id, on: day)
+        try store.confirm(appointmentID: booking.id)
+        return booking
+    }
+
+    let fromCard = try #require(try store.standingSlots(for: client.id).first)
+    let editDay = fromCard.occurrenceDay(inWeekOf: editWeek.start)
+    #expect(try store.projectedStandingVisits(on: editDay).isEmpty)
+    let edit = try #require(fromCard.visit(on: editDay))
+    #expect(edit.id == bookings[0].id)
+    let review = try store.previewStandingRevision(from: edit, startingAt: newFirst)
+    #expect(review.firstWeekAlreadyHandled)
+    #expect(review.savedVisits.map(\.id) == [bookings[0].id])
+    let revisionID = UUID()
+    _ = try store.saveStandingRevision(review, id: revisionID)
+
+    let reopened = try practice.open()
+    let cardID = isGroup ? partner.id : client.id
+    let revised = try #require(try reopened.standingSlots(for: cardID).first { $0.id == revisionID })
+    let endDay = revised.occurrenceDay(inWeekOf: endWeek.start)
+    #expect(try reopened.projectedStandingVisits(on: endDay).isEmpty)
+    let end = try #require(revised.visit(on: endDay))
+    #expect(end.id == bookings[1].id)
+    #expect(try reopened.projectedStandingVisits(on: nextWeek.start).first?.time == nextWeek)
+    _ = try reopened.endStandingSchedule(from: end)
+
+    let final = try practice.open()
+    #expect(try final.projectedStandingVisits(on: first.start).first?.time == first)
+    #expect(try final.projectedStandingVisits(on: nextWeek.start).isEmpty)
+    #expect(try final.appointments() == bookings)
+    #expect(try final.bookingStates().allSatisfy { $0.phase == .confirmed })
+}
+
+@Test(arguments: [false, true])
+func editingWeeklyVisitsKeepsSavedVisitsAndOccurrenceHistory(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let partner = try store.addClient(name: "Robin Example")
+    let original = try practice.time("2026-12-03")
+    let cutoff = try practice.time("2026-12-10")
+    let bookedTime = try practice.time("2026-12-17")
+    let skippedTime = try practice.time("2026-12-24")
+    let first = try practice.time("2026-12-09", minute: 1020)
+    let replacementBookedDay = try practice.time("2026-12-16", minute: 1020)
+    let replacementSkippedDay = try practice.time("2026-12-23", minute: 1020)
+    let last = try practice.time("2026-12-30", minute: 1020)
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: original)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: original)
+    }
+
+    let selected = try #require(slot.visit(on: cutoff.start))
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: bookedTime.start)
+    try store.confirm(appointmentID: booked.id)
+    try store.cancelStandingVisit(slotID: slot.id, on: skippedTime.start, reason: "Skipped for testing")
+    let preview = try store.previewStandingRevision(from: selected, startingAt: first)
+    #expect(preview.previousTime == original)
+    #expect(preview.savedVisits.isEmpty)
+
+    let sameWeekBooking = try peer.book(clientID: client.id, at: practice.time("2026-12-08", minute: 660))
+    #expect(throws: BookingError.appointmentChanged) { try store.saveStandingRevision(preview, id: UUID()) }
+    let reviewed = try store.previewStandingRevision(from: selected, startingAt: first)
+    #expect(reviewed.savedVisits.map(\.id) == [sameWeekBooking.id])
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER fail_standing_revision_outbox BEFORE INSERT ON standing_slot_revision_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    let request = UUID()
+    #expect(throws: DatabaseError.self) { try store.saveStandingRevision(reviewed, id: request) }
+    #expect(try peer.standingSlots() == [slot])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_standing_revision_outbox") }
+
+    let saved = try store.saveStandingRevision(reviewed, id: request)
+    #expect(try peer.saveStandingRevision(reviewed, id: request) == saved)
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM standing_slot_revision_outbox") } == 1)
+    #expect(throws: BookingError.appointmentChanged) { try peer.endStandingSlot(from: selected) }
+    #expect(throws: ScheduleError.standingVisitUnavailable) { try peer.bookStandingVisits([selected]) }
+
+    let reopened = try practice.open()
+    #expect(try reopened.projectedStandingVisits(on: original.start).first?.time == original)
+    #expect(try reopened.projectedStandingVisits(on: cutoff.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: replacementBookedDay.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: replacementSkippedDay.start).isEmpty)
+    #expect(try reopened.previewStandingBookings(firstDate: first.start, lastDate: cutoff.start).map(\.visit.time) == [first])
+    let changed = try #require(try reopened.projectedStandingVisits(on: first.start).first)
+    #expect(changed.id == selected.id)
+    #expect(changed.time == first)
+    #expect(changed.slot.group?.roster == slot.group?.roster)
+    #expect(try reopened.appointments() == [sameWeekBooking, booked])
+    #expect(try reopened.bookingStates().first { $0.id == booked.id }?.phase == .confirmed)
+
+    let later = try #require(try reopened.projectedStandingVisits(on: last.start).first)
+    let timeOnly = try practice.time(last.civilDate, minute: 1080)
+    let secondEdit = try reopened.previewStandingRevision(from: later, startingAt: timeOnly)
+    _ = try reopened.saveStandingRevision(secondEdit, id: UUID())
+    let updated = try #require(try reopened.projectedStandingVisits(on: last.start).first)
+    #expect(updated.id == later.id)
+    #expect(updated.time == timeOnly)
+
+    // A peer may have booked the original occurrence before learning about the edit.
+    let onOldWeekday = try practice.time("2026-12-31")
+    let incoming = BookingOperation(appointmentID: updated.id, clientID: client.id, kind: .create, time: onOldWeekday,
+                                    standingSlotID: slot.id, occurrenceDate: onOldWeekday.civilDate,
+                                    recordedAt: original.start, group: slot.group?.roster)
+    try reopened.replayBookingOperations([incoming])
+    #expect(try reopened.projectedStandingVisits(on: last.start).isEmpty)
+    #expect(try reopened.appointments().last?.time == onOldWeekday)
+
+    let next = try practice.time("2027-01-06", minute: 1080)
+    let originalNext = try practice.time("2027-01-07")
+    let nextVisit = try #require(try reopened.projectedStandingVisits(on: next.start).first)
+    _ = try reopened.bookStandingVisits([nextVisit])
+    let concurrentOriginal = BookingOperation(appointmentID: nextVisit.id, clientID: client.id, kind: .create,
+                                               time: originalNext, standingSlotID: slot.id,
+                                               occurrenceDate: originalNext.civilDate, recordedAt: original.start,
+                                               group: slot.group?.roster)
+    try reopened.replayBookingOperations([concurrentOriginal])
+    let conflict = try #require(try reopened.bookingStates().first { $0.id == nextVisit.id })
+    #expect(conflict.phase == .conflict)
+    #expect(conflict.heldTimes.contains(next) && conflict.heldTimes.contains(originalNext))
+
+    _ = try reopened.endStandingSlot(from: changed)
+    let laterWeek = try practice.time("2027-01-13", minute: 1080)
+    #expect(try reopened.projectedStandingVisits(on: laterWeek.start).isEmpty)
+    #expect(try reopened.appointments().last?.time == onOldWeekday)
+}
+
+@Test(arguments: [false, true])
+func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let other = try store.addClient(name: "Robin Example")
+    let before = try practice.time("2026-11-30")
+    let skipped = try practice.time("2026-12-07")
+    let cutoff = try practice.time("2026-12-14")
+    let later = try practice.time("2026-12-21")
+    let last = try practice.time("2026-12-28")
+    let slot: StandingSlot
+    if isGroup {
+        try practice.setPricing(in: store)
+        let group = try store.createClientGroup(memberIDs: [client.id, other.id], defaults: practice.defaults)
+        slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: before)
+    } else {
+        slot = try store.addStandingSlot(clientID: client.id, startingAt: before)
+    }
+
+    let skip = try #require(slot.visit(on: skipped.start))
+    try store.cancelStandingVisit(slotID: slot.id, on: skipped.start, reason: "Skipped for testing", expectedProposal: skip)
+    #expect(try store.projectedStandingVisits(on: skipped.start).isEmpty)
+    let selected = try #require(try store.projectedStandingVisits(on: cutoff.start).first)
+    let stale = try #require(slot.visit(on: last.start))
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: later.start)
+    try store.confirm(appointmentID: booked.id)
+    let bookedHistory = try store.bookingHistory(appointmentID: booked.id)
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER fail_standing_end_outbox BEFORE INSERT ON standing_slot_end_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try store.endStandingSlot(from: selected) }
+    #expect(try peer.projectedStandingVisits(on: cutoff.start) == [selected])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_standing_end_outbox") }
+
+    let concurrentBooking = try peer.bookStandingVisit(slotID: slot.id, on: cutoff.start)
+    let ended = try store.endStandingSlot(from: selected)
+    #expect(ended.endsBefore == cutoff.civilDate)
+    #expect(try peer.endStandingSlot(from: selected) == ended)
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM standing_slot_end_outbox") } == 1)
+    #expect(try peer.bookStandingVisits([selected]) == [concurrentBooking])
+    #expect(try peer.bookStandingVisit(slotID: slot.id, on: later.start) == booked)
+    #expect(throws: ScheduleError.standingVisitUnavailable) { try peer.bookStandingVisits([stale]) }
+    #expect(throws: BookingError.appointmentChanged) { try peer.endStandingSlot(from: stale) }
+
+    let reopened = try practice.open()
+    #expect(try reopened.projectedStandingVisits(on: before.start).map(\.slot.id) == [slot.id])
+    #expect(try reopened.projectedStandingVisits(on: skipped.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: last.start).isEmpty)
+    #expect(try reopened.previewStandingBookings(firstDate: last.start, lastDate: last.start).isEmpty)
+    #expect(try reopened.appointments() == [concurrentBooking, booked])
+    #expect(try reopened.bookingHistory(appointmentID: booked.id) == bookedHistory)
+    #expect(try reopened.bookingStates().first { $0.id == booked.id }?.phase == .confirmed)
+
+    // A booking committed offline before the end can still arrive afterward.
+    let incoming = BookingOperation(appointmentID: stale.id, clientID: client.id, kind: .create, time: last,
+                                    standingSlotID: slot.id, occurrenceDate: last.civilDate,
+                                    recordedAt: before.start, group: slot.group?.roster)
+    try reopened.replayBookingOperations([incoming])
+    #expect(try reopened.appointments().map(\.id) == [concurrentBooking.id, booked.id, stale.id])
+}
+
 @Test func groupSharesDefaultsAndBooksOnlyTheSelectedStandingVisit() throws {
     let practice = GroupPractice()
     let store = try practice.open()

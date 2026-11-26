@@ -219,6 +219,42 @@ Show the selection outline, double-click and Return for editing, and
 the same confirmation. Explain **Keep Appointment**, Escape, deleting one
 date of a standing appointment, and clearing recorded attendance first.
 
+2026-11-26 · [Skip a visit or end weekly appointments](status.md#mac-calendar-selection-and-deletion)
+
+Update the standing proposal confirmation example for solo and group visits.
+Show **Skip This Visit** and **End Weekly Appointments From This Date**.
+Explain that the cutoff includes the date selected and that previously
+booked visits stay on the calendar. Show the cutoff on the group’s card.
+
+2026-11-26 · [Edit weekly visits](status.md#mac-edit-weekly-visits)
+
+Show the gray card’s **Edit This and Future Weekly Visits…** action, the
+first date and time fields, and **Review Changes**. Use a weekday change
+to show an existing booking staying on its original date and an unbooked
+week following the edited schedule.
+
+2026-11-26 · [Weekly schedules on client cards](status.md#mac-weekly-schedules-on-client-cards)
+
+Show **Weekly Appointments** on a solo card and a group member’s card.
+Show **Add Weekly Appointment…** opening the form for the client on the
+solo card. Capture the schedule menu and first affected week picker.
+Use a booked week to show that editing or ending keeps saved visits at
+their original dates and times. Show **Skip One Week…**, the scheduled day
+it resolves to, and the message when the visit is already booked.
+Show **Restore Skipped Week…** and the returned gray proposal with
+**Book this visit** available.
+Show **Book One Week…** with the scheduled date and time, an unavailable
+week with its reason, and the resulting booking for the selected date.
+Show **Cancel Booked Visit…** on a moved visit. Choose its original week,
+review the actual booking date and time, and show the attendance safeguard.
+Show **Restore Cancelled Booking…** with the last booked date and time,
+the appointment that can block it, and the restored **Booked** visit.
+Show **Move Booked Visit…** finding a moved booking by its original week,
+then show **Choose New Time…** and the message for an occupied time.
+Show **Confirm or Unconfirm Visit…** with the booking’s status and
+**Visit Attendance…** with the solo and group controls. Use a finished
+visit to show an attendance correction and applying a prepaid session.
+
 ### MAN-005 — Attendance, sessions, and money on the calendar
 
 2026-11-25 · [Mac Clients and Session Log](status.md#mac-clients-and-session-log)

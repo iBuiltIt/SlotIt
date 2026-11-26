@@ -14,6 +14,9 @@ struct BookingDraft: Identifiable {
     var originalTime: AppointmentTime?
     var standingGroup: ClientGroup?
     var groupName: String?
+    var standingRevision: StandingVisit?
+    var fixedStandingClient = false
+    var standingMove: StandingMoveSelection?
 }
 
 struct CalendarView: View {
@@ -69,7 +72,7 @@ struct CalendarView: View {
                             openReference: { reference, clientID in
                                 referenceError = practice.openReference(reference, clientID: clientID)
                             },
-                            edit: edit, move: move, book: bookStanding, setConfirmation: setConfirmation,
+                            edit: edit, editStanding: editStanding, move: move, book: bookStanding, setConfirmation: setConfirmation,
                             recordAttendance: recordAttendance, openGroupAttendance: openGroupAttendance,
                             attendanceCorrections: practice.attendanceCorrections,
                             correctAttendance: correctAttendance,
@@ -178,24 +181,38 @@ struct CalendarView: View {
     private func requestDeletion(_ proposal: StandingVisit) {
         guard let time = proposal.time else { return }
         let selectedDay = day
-        confirmDeletion(for: proposal.slot.displayName, at: time) {
+        confirmDeletion(for: proposal.slot.displayName, at: time, endWeeklyAppointments: {
+            try practice.endStandingSlot(from: proposal)
+        }) {
             try practice.deleteStandingVisit(proposal, on: selectedDay)
         }
     }
 
-    private func confirmDeletion(for name: String, at time: AppointmentTime, save: @escaping () throws -> Void) {
+    private func confirmDeletion(for name: String, at time: AppointmentTime,
+                                 endWeeklyAppointments: (() throws -> Void)? = nil,
+                                 save: @escaping () throws -> Void) {
         guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         let date = time.start.formatted(dateFormat.year())
         let clock = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
             .hour().minute())
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Delete appointment?"
-        alert.informativeText = "Remove \(name)’s appointment on \(date) at \(clock)?"
+        if endWeeklyAppointments != nil {
+            alert.messageText = "Skip this visit or end weekly appointments?"
+            alert.informativeText = "\(name) · \(date) at \(clock)\n\nEnding weekly appointments removes unbooked visits from this date onward. Visits you’ve already booked stay on the calendar."
+        } else {
+            alert.messageText = "Delete appointment?"
+            alert.informativeText = "Remove \(name)’s appointment on \(date) at \(clock)?"
+        }
         alert.addButton(withTitle: "Keep Appointment")
-        let deleteButton = alert.addButton(withTitle: "Delete Appointment")
+        let deleteButton = alert.addButton(withTitle: endWeeklyAppointments == nil ? "Delete Appointment" : "Skip This Visit")
         deleteButton.hasDestructiveAction = true
         deleteButton.keyEquivalent = ""
+        if endWeeklyAppointments != nil {
+            let endButton = alert.addButton(withTitle: "End Weekly Appointments From This Date")
+            endButton.hasDestructiveAction = true
+            endButton.keyEquivalent = ""
+        }
 
         let escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak sheet = alert.window] event in
             guard let sheet, event.window === sheet, event.charactersIgnoringModifiers == "\u{1B}",
@@ -205,9 +222,14 @@ struct CalendarView: View {
         }
         alert.beginSheetModal(for: window) { response in
             if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
-            guard response == .alertSecondButtonReturn else { return }
+            let action: (() throws -> Void)?
+            switch response {
+            case .alertSecondButtonReturn: action = save
+            case .alertThirdButtonReturn: action = endWeeklyAppointments
+            default: return
+            }
             do {
-                try save()
+                try action?()
             } catch {
                 self.error = deletionError(error)
             }
@@ -284,6 +306,12 @@ struct CalendarView: View {
                              duration: String(appointment.time.duration), originalTime: appointment.time, groupName: appointment.group?.name)
     }
 
+    private func editStanding(_ visit: StandingVisit) {
+        guard let time = visit.time else { return }
+        draft = BookingDraft(day: time.start, clockTime: clockTime(time.minuteOfDay),
+                             duration: String(time.duration), isStanding: true, standingRevision: visit)
+    }
+
     private func clockTime(_ minute: Int) -> Date {
         Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
     }
@@ -301,6 +329,7 @@ private struct DayTimeline: View {
     let clientReferences: [UUID: [ClientReference]]
     let openReference: (ClientReference, UUID) -> Void
     let edit: (Appointment) -> Void
+    let editStanding: (StandingVisit) -> Void
     let move: (Appointment, AppointmentTime) -> Void
     let book: (StandingVisit) -> Void
     let setConfirmation: (Bool, Appointment) -> Void
@@ -549,6 +578,7 @@ private struct DayTimeline: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
                     .accessibilityAction { selectedID = card.id }
+                    .accessibilityAction(named: Text("Edit This and Future Weekly Visits")) { editStanding(proposal) }
                     .accessibilityAction(named: Text("Delete Appointment")) { deleteProposal(proposal) }
                 }
                 if card.blockingClient == nil {
@@ -569,6 +599,10 @@ private struct DayTimeline: View {
             .contextMenu {
                 if card.blockingClient == nil {
                     Button("Book this visit") { book(proposal) }
+                }
+                Button("Edit This and Future Weekly Visits…") {
+                    selectedID = card.id
+                    editStanding(proposal)
                 }
                 Button("Delete Appointment…", role: .destructive) {
                     selectedID = card.id
@@ -686,38 +720,11 @@ private struct DayTimeline: View {
         }
     }
 
-    @ViewBuilder
     private func attendanceActions(for appointment: Appointment) -> some View {
-        if appointment.group != nil {
-            if appointment.time.end <= .now {
-                if attendance[appointment.id] == .needsPayment {
-                    Button("Apply Prepaid Session…") { openGroupAttendance(appointment, .applyPrepaidSession) }
-                }
-                Button(attendance[appointment.id] == nil ? "Record Attendance…" : "Edit Attendance…") {
-                    openGroupAttendance(appointment, .attendance)
-                }
-            }
-        } else if attendance[appointment.id] == nil && appointment.time.end <= .now {
-            Button(VisitAttendance.attended.rawValue) { recordAttendance(.attended, appointment) }
-            Button(VisitAttendance.noShow.rawValue) { recordAttendance(.noShow, appointment) }
-        } else {
-            ForEach(attendanceCorrections(appointment), id: \.replacement?.kind) { preview in
-                let id = UUID()
-                Button(correctionLabel(preview)) { correctAttendance(preview, id) }
-            }
-        }
-    }
-
-    private func correctionLabel(_ preview: AttendanceCorrectionPreview) -> String {
-        if preview.impact.previous?.packagePayment == .needsPayment, preview.replacement != nil {
-            return "Apply Prepaid Session"
-        }
-        let action = preview.replacement == nil ? "Clear attendance" : "Change to Attended"
-        let change = preview.impact.balanceChangeInQuarterUnits
-        guard change != 0 else { return "\(action) (no session change)" }
-        let quantity = sessionCountText(abs(change))
-        let sessions = change.magnitude == 4 ? "\(quantity) session" : "\(quantity) sessions"
-        return change > 0 ? "\(action) (return \(sessions))" : "\(action) (uses \(sessions))"
+        bookedVisitAttendanceActions(for: appointment, outcome: attendance[appointment.id],
+                                     corrections: { attendanceCorrections(appointment) },
+                                     record: { recordAttendance($0, appointment) },
+                                     openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance)
     }
 
     private func bookingStatus(confirmed: Bool, outcome: VisitAttendance?) -> String {
@@ -911,6 +918,42 @@ private final class TimelineScroll {
     }
 }
 
+@MainActor @ViewBuilder
+func bookedVisitAttendanceActions(for appointment: Appointment, outcome: VisitAttendance?,
+                                  corrections: () -> [AttendanceCorrectionPreview],
+                                  record: @escaping (AttendanceKind) -> Void,
+                                  openGroup: @escaping (GroupAttendanceEditor.Mode) -> Void,
+                                  correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void) -> some View {
+    if appointment.group != nil {
+        if appointment.time.end <= .now {
+            if outcome == .needsPayment {
+                Button("Apply Prepaid Session…") { openGroup(.applyPrepaidSession) }
+            }
+            Button(outcome == nil ? "Record Attendance…" : "Edit Attendance…") { openGroup(.attendance) }
+        }
+    } else if outcome == nil && appointment.time.end <= .now {
+        Button(VisitAttendance.attended.rawValue) { record(.attended) }
+        Button(VisitAttendance.noShow.rawValue) { record(.noShow) }
+    } else {
+        ForEach(corrections(), id: \.replacement?.kind) { preview in
+            let id = UUID()
+            Button(attendanceCorrectionLabel(preview)) { correct(preview, id) }
+        }
+    }
+}
+
+private func attendanceCorrectionLabel(_ preview: AttendanceCorrectionPreview) -> String {
+    if preview.impact.previous?.packagePayment == .needsPayment, preview.replacement != nil {
+        return "Apply Prepaid Session"
+    }
+    let action = preview.replacement == nil ? "Clear attendance" : "Change to Attended"
+    let change = preview.impact.balanceChangeInQuarterUnits
+    guard change != 0 else { return "\(action) (no session change)" }
+    let quantity = sessionCountText(abs(change))
+    let sessions = change.magnitude == 4 ? "\(quantity) session" : "\(quantity) sessions"
+    return change > 0 ? "\(action) (return \(sessions))" : "\(action) (uses \(sessions))"
+}
+
 private struct TimelineScrollProbe: NSViewRepresentable {
     let scroll: TimelineScroll
 
@@ -929,18 +972,29 @@ struct BookingEditor: View {
     @State private var error: String?
     @State private var exactStartTime = ""
     @State private var movePreview: BookingMovePreview?
+    @State private var standingPreview: StandingRevisionPreview?
     @FocusState private var focusExactTime: Bool
 
-    private var usesExactTime: Bool { draft.appointmentID != nil || draft.standingGroup != nil }
+    private var usesExactTime: Bool {
+        draft.appointmentID != nil || draft.standingGroup != nil || draft.standingRevision != nil || draft.fixedStandingClient
+    }
 
     private var title: String {
-        if draft.standingGroup != nil { return "Add Weekly Appointment" }
+        if draft.standingRevision != nil { return "Edit This and Future Weekly Visits" }
+        if draft.standingMove != nil { return "Move Booked Visit" }
+        if draft.standingGroup != nil || draft.fixedStandingClient { return "Add Weekly Appointment" }
         if draft.isStanding { return "Add standing appointment" }
         return draft.appointmentID == nil ? "Book appointment" : "Move appointment"
     }
 
     var body: some View {
-        if let movePreview {
+        if let standingPreview {
+            StandingRevisionReview(preview: standingPreview, back: { self.standingPreview = nil }) {
+                try practice.saveStandingRevision(standingPreview, id: draft.id)
+                didSave(standingPreview.firstTime.start)
+                dismiss()
+            }
+        } else if let movePreview {
             MoveReview(preview: movePreview, cancel: { self.movePreview = nil }) {
                 didSave(try practice.saveMove(movePreview))
                 dismiss()
@@ -954,9 +1008,11 @@ struct BookingEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.headline)
             Form {
-                if let name = draft.standingGroup?.roster.name ?? draft.groupName {
+                if let visit = draft.standingRevision {
+                    LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
+                } else if let name = draft.standingGroup?.roster.name ?? draft.groupName {
                     LabeledContent("Group", value: name)
-                } else if draft.appointmentID == nil {
+                } else if draft.appointmentID == nil, !draft.fixedStandingClient {
                     Picker("Client", selection: $draft.clientID) {
                         ForEach(draft.isStanding ? practice.soloClients : practice.activeClients) { client in
                             Text(client.name).tag(Optional(client.id))
@@ -965,11 +1021,17 @@ struct BookingEditor: View {
                 } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
                     LabeledContent("Client", value: client.name)
                 }
-                if draft.groupName == nil, draft.standingGroup == nil, let id = draft.clientID,
+                if draft.standingRevision == nil, draft.groupName == nil, draft.standingGroup == nil, let id = draft.clientID,
                    let remaining = practice.soloSessionsRemaining(for: id, duration: Int(draft.duration)) {
                     LabeledContent("Sessions remaining", value: sessionCountText(remaining))
                 }
-                DatePicker(draft.isStanding ? "First date" : "Date", selection: $draft.day, displayedComponents: .date)
+                if let current = draft.standingMove?.appointment.time {
+                    let format = Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+                    LabeledContent("Currently booked for",
+                                   value: current.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute()))
+                }
+                DatePicker(draft.standingMove != nil ? "New date" : (draft.isStanding ? "First date" : "Date"),
+                           selection: $draft.day, displayedComponents: .date)
                 if usesExactTime {
                     TextField("Start time (24-hour)", text: $exactStartTime, prompt: Text("HH:MM"))
                         .monospacedDigit()
@@ -980,9 +1042,13 @@ struct BookingEditor: View {
                         .environment(\.timeZone, .gmt)
                 }
                 LabeledContent("Duration in minutes") {
-                    TextField("Duration in minutes", text: $draft.duration, prompt: Text("Minutes"))
-                        .labelsHidden()
-                        .frame(width: 70)
+                    if draft.standingRevision != nil || draft.standingMove != nil {
+                        Text(draft.duration)
+                    } else {
+                        TextField("Duration in minutes", text: $draft.duration, prompt: Text("Minutes"))
+                            .labelsHidden()
+                            .frame(width: 70)
+                    }
                 }
             }
             if draft.isStanding {
@@ -993,7 +1059,7 @@ struct BookingEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(title) {
+                Button(draft.standingMove != nil ? "Move This Visit" : (draft.standingRevision == nil ? title : "Review Changes")) {
                     if usesExactTime {
                         guard let minute = localClockMinute(exactStartTime) else {
                             error = "Enter a 24-hour time such as 09:00 or 15:30."
@@ -1004,7 +1070,11 @@ struct BookingEditor: View {
                     do {
                         try save()
                     } catch {
-                        self.error = saveMessage(error)
+                        if draft.standingMove != nil {
+                            self.error = bookedVisitMoveMessage(error)
+                        } else {
+                            self.error = draft.standingRevision == nil ? saveMessage(error) : weeklyScheduleSaveMessage(error)
+                        }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1013,19 +1083,27 @@ struct BookingEditor: View {
         .padding(22)
         .frame(width: 410)
         .onAppear {
-            guard draft.appointmentID != nil else { return }
+            guard draft.appointmentID != nil || draft.standingRevision != nil || draft.fixedStandingClient else { return }
             if exactStartTime.isEmpty {
                 let clock = CalendarView.clock.dateComponents([.hour, .minute], from: draft.clockTime)
                 exactStartTime = String(format: "%02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
             }
-            focusExactTime = draft.appointmentID != nil
+            focusExactTime = true
         }
         .saveError($error)
     }
 
     private func save() throws {
         let savedDate: Date
-        if draft.appointmentID != nil {
+        if let selection = draft.standingMove {
+            savedDate = try practice.saveStandingMove(selection, draft: draft)
+        } else if let visit = draft.standingRevision, let duration = Int(draft.duration) {
+            let clock = CalendarView.clock.dateComponents([.hour, .minute], from: draft.clockTime)
+            let time = try AppointmentTime(day: draft.day, minuteOfDay: (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
+                                           zone: practice.store.timeZone, duration: duration)
+            standingPreview = try practice.store.previewStandingRevision(from: visit, startingAt: time)
+            return
+        } else if draft.appointmentID != nil {
             let preview = try practice.previewMove(draft)
             guard preview.changes.first?.originalTime == draft.originalTime else { throw BookingError.appointmentChanged }
             if preview.changes.count > 1 {
@@ -1040,6 +1118,78 @@ struct BookingEditor: View {
         }
         didSave(savedDate)
         dismiss()
+    }
+}
+
+private struct StandingRevisionReview: View {
+    let preview: StandingRevisionPreview
+    let back: () -> Void
+    let save: () throws -> Void
+
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Review Weekly Schedule").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(preview.name)
+            if let previous = preview.previousTime {
+                LabeledContent("Last earlier weekly slot", value: formatted(previous))
+            }
+            if let time = preview.selected.time {
+                LabeledContent("Changing from", value: formatted(time))
+            }
+            LabeledContent("New weekly time starts", value: formatted(preview.firstTime))
+            Text("Booked visits keep their dates and times.")
+            if preview.firstWeekAlreadyHandled {
+                Text("The first week already has a saved or skipped visit on this schedule.")
+                    .foregroundStyle(.secondary)
+            }
+            if !preview.savedVisits.isEmpty {
+                Text("Saved Visits to Review").font(.subheadline.weight(.semibold))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(preview.savedVisits) { visit in
+                            LabeledContent(visit.name, value: visit.times.map(formatted).joined(separator: "\n"))
+                        }
+                    }
+                }
+                .frame(maxHeight: 160)
+            }
+            HStack {
+                Spacer()
+                Button("Back", action: back).keyboardShortcut(.cancelAction)
+                Button("Save Weekly Schedule") {
+                    do { try save() }
+                    catch { self.error = weeklyScheduleSaveMessage(error) }
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .saveError($error)
+    }
+
+    private func formatted(_ time: AppointmentTime) -> String {
+        time.start.formatted(Date.FormatStyle(timeZone: time.zone).weekday(.abbreviated)
+            .month(.abbreviated).day().year().hour().minute())
+    }
+}
+
+func weeklyScheduleSaveMessage(_ error: Error) -> String {
+    if error as? BookingError == .appointmentChanged {
+        return "The weekly schedule or its bookings changed. Open the schedule again to review the latest visits."
+    }
+    return saveMessage(error)
+}
+
+func bookedVisitMoveMessage(_ error: Error) -> String {
+    switch error as? BookingError {
+    case .confirmedVisitLocked: return "Unconfirm this visit in Calendar before moving it."
+    case .visitHasRecordedOutcome: return "Clear this visit’s attendance or resolve its attendance review before moving it."
+    case .unresolvedConflict: return "Resolve this visit’s booking conflict before moving it."
+    case .sameDayVisitNeedsReview: return "A participant already has another weekly visit that day. Choose a different date."
+    default: return weeklyScheduleSaveMessage(error)
     }
 }
 
@@ -1159,7 +1309,7 @@ private struct WeekBookingReview: View {
                 let changed = old.map {
                     $0.visit.time != item.visit.time || $0.visit.slot.group?.roster != item.visit.slot.group?.roster
                 } ?? false
-                return Row(visit: item.visit, unavailableReason: item.issue.map(unavailableReason),
+                return Row(visit: item.visit, unavailableReason: item.issue.map(standingBookingUnavailableReason),
                            changed: changed || (old?.changed == true && !selected.contains(item.visit.id)))
             }
             let currentIDs = Set(updated.map(\.id))
@@ -1192,18 +1342,18 @@ private struct WeekBookingReview: View {
             loadPreview(afterSaveFailure: true)
         }
     }
+}
 
-    private func unavailableReason(_ issue: ScheduleError) -> String {
-        switch issue {
-        case .overlap(let client): "Overlaps an appointment with \(client)."
-        case .standingOverlap(let client): "Overlaps a standing visit with \(client)."
-        case .trainerBlocked: "Overlaps time you’ve blocked."
-        case .outsidePracticeHours: "Outside practice hours."
-        case .outsideClientAvailability: "Outside a participant’s availability."
-        case .clientInactive: "A participant is inactive on this date."
-        case .invalidTime: "This time doesn’t occur on this date."
-        default: "This visit is unavailable on this date."
-        }
+func standingBookingUnavailableReason(_ issue: ScheduleError) -> String {
+    switch issue {
+    case .overlap(let client): "Overlaps an appointment with \(client)."
+    case .standingOverlap(let client): "Overlaps a standing visit with \(client)."
+    case .trainerBlocked: "Overlaps time you’ve blocked."
+    case .outsidePracticeHours: "Outside practice hours."
+    case .outsideClientAvailability: "Outside a participant’s availability."
+    case .clientInactive: "A participant is inactive on this date."
+    case .invalidTime: "This time doesn’t occur on this date."
+    default: "This visit is unavailable on this date."
     }
 }
 

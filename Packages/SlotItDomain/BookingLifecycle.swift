@@ -6,6 +6,8 @@ public enum BookingError: Error, Equatable {
     case unresolvedConflict
     case invalidOperation
     case sameDayVisitNeedsReview
+    case standingRevisionDate
+    case standingRevisionUnchanged
     case cancellationReasonRequired
     case confirmedVisitLocked
     case visitHasRecordedOutcome
@@ -13,7 +15,7 @@ public enum BookingError: Error, Equatable {
 
 public struct BookingOperation: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
-        case create, move, confirm, unconfirm, cancel, reinstate, resolve, resolveCancellation
+        case create, move, confirm, unconfirm, cancel, restoreProposal, reinstate, resolve, resolveCancellation
 
         public var isConfirmationChange: Bool { self == .confirm || self == .unconfirm }
     }
@@ -49,6 +51,10 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
     }
 
     public var isCancelled: Bool { kind == .cancel || kind == .resolveCancellation }
+
+    public var isStandingSkip: Bool {
+        kind == .cancel && standingSlotID != nil && predecessors.isEmpty
+    }
 }
 
 public struct BookingState: Identifiable, Equatable, Sendable {
@@ -74,6 +80,10 @@ public struct BookingState: Identifiable, Equatable, Sendable {
 
     public var canEdit: Bool {
         phase == .scheduled || phase == .confirmed
+    }
+
+    public var canRestoreStandingProposal: Bool {
+        phase == .cancelled && heads.allSatisfy(\.isStandingSkip)
     }
 }
 
@@ -151,7 +161,9 @@ public enum BookingSchedule {
 
         let changes = applied.filter { !$0.kind.isConfirmationChange }
         let superseded = Set(changes.flatMap(\.predecessors))
-        let heads = changes.filter { !superseded.contains($0.id) }.sorted { $0.id.uuidString < $1.id.uuidString }
+        // A restoration supersedes its skips without becoming a booking or reserving time.
+        let heads = changes.filter { $0.kind != .restoreProposal && !superseded.contains($0.id) }
+            .sorted { $0.id.uuidString < $1.id.uuidString }
         guard let first = heads.first else { return nil }
 
         let phase: BookingState.Phase

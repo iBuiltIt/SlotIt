@@ -32,7 +32,7 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
 
     public func matchesBooking(_ revision: BookingOperation) -> Bool {
         revision.appointmentID == appointmentID && revision.group == roster && revision.time == scheduled &&
-            !revision.isCancelled && !revision.kind.isConfirmationChange
+            !revision.isCancelled && !revision.kind.isConfirmationChange && revision.kind != .restoreProposal
     }
 
     public func matchesPurchase(_ purchase: GroupPackagePurchase) -> Bool {
