@@ -101,6 +101,10 @@ public final class PracticeStore {
                 """)
         }
         migrator.registerMigration(StandingRevisions.migration, migrate: StandingRevisions.migrate)
+        migrator.registerMigration(StandingDeletions.migration, migrate: StandingDeletions.migrate)
+        migrator.registerMigration(ScheduledDropIns.migration, migrate: ScheduledDropIns.migrate)
+        migrator.registerMigration(ScheduledDropIns.skipMigration, migrate: ScheduledDropIns.migrateSkips)
+        migrator.registerMigration(PlannedAttendeeRecords.migration, migrate: PlannedAttendeeRecords.migrate)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -113,7 +117,11 @@ public final class PracticeStore {
             if !applied.contains(GroupRecords.rosterMigration) { return GroupRecords.rosterMigration }
             if !applied.contains(GroupRecords.handoverMigration) { return GroupRecords.handoverMigration }
             if !applied.contains(standingEndMigration) { return standingEndMigration }
-            return applied.contains(StandingRevisions.migration) ? nil : StandingRevisions.migration
+            if !applied.contains(StandingRevisions.migration) { return StandingRevisions.migration }
+            if !applied.contains(StandingDeletions.migration) { return StandingDeletions.migration }
+            if !applied.contains(ScheduledDropIns.migration) { return ScheduledDropIns.migration }
+            if !applied.contains(ScheduledDropIns.skipMigration) { return ScheduledDropIns.skipMigration }
+            return applied.contains(PlannedAttendeeRecords.migration) ? nil : PlannedAttendeeRecords.migration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
@@ -609,7 +617,7 @@ public final class PracticeStore {
         return try Row.fetchAll(db, sql: """
             SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details,
                    COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date,
-                   edit.series_id, root.first_date AS series_first_date,
+                   edit.series_id, root.first_date AS series_first_date, deletion.effective_date AS deleted_on,
                    (SELECT MIN(ending.effective_date) FROM standing_slot_end ending WHERE ending.standing_id = slot.id) AS ends_before
             FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
@@ -617,6 +625,7 @@ public final class PracticeStore {
             LEFT JOIN client_group_revision revision ON revision.id = handover.revision_id
             LEFT JOIN standing_slot_revision edit ON edit.replacement_id = slot.id
             LEFT JOIN standing_slot root ON root.id = edit.series_id
+            LEFT JOIN standing_series_deletion deletion ON deletion.series_id = COALESCE(edit.series_id, slot.id)
             WHERE ? IS NULL OR (slot.group_id IS NULL AND handover.standing_id IS NULL AND slot.client_id = ?) OR EXISTS (
                 SELECT 1 FROM client_group_member member
                 WHERE member.group_id = COALESCE(slot.group_id, revision.group_id) AND member.client_id = ?
@@ -637,7 +646,7 @@ public final class PracticeStore {
                 }
                 return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time,
                                         group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"],
-                                        endsBefore: row["ends_before"], series: series)
+                                        endsBefore: row["ends_before"], series: series, deletedOn: row["deleted_on"])
             }
     }
 

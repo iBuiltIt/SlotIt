@@ -179,6 +179,7 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     public let groupStartsOn: String?
     public let endsBefore: String?
     public let series: Series?
+    public let deletedOn: String?
 
     public var seriesID: UUID { series?.id ?? id }
     public var displayName: String { group?.roster.name ?? client.name }
@@ -189,7 +190,7 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     }
 
     public init(id: UUID, client: Client, firstTime: AppointmentTime, group: ClientGroup? = nil,
-                groupStartsOn: String? = nil, endsBefore: String? = nil, series: Series? = nil) {
+                groupStartsOn: String? = nil, endsBefore: String? = nil, series: Series? = nil, deletedOn: String? = nil) {
         self.id = id
         self.client = client
         self.firstTime = firstTime
@@ -197,6 +198,7 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
         self.groupStartsOn = groupStartsOn
         self.endsBefore = endsBefore
         self.series = series
+        self.deletedOn = deletedOn
     }
 
     public func visit(on day: Date) -> StandingVisit? {
@@ -215,12 +217,13 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
         let civilDate = AppointmentTime.dayKey(day, in: calendar)
         guard civilDate >= firstTime.civilDate,
               includingEnded || endsBefore.map({ civilDate < $0 }) != false,
+              includingEnded || deletedOn.map({ civilDate < $0 }) != false,
               calendar.component(.weekday, from: day) == calendar.component(.weekday, from: firstTime.start)
         else { return nil }
         let time = try? AppointmentTime(day: day, minuteOfDay: firstTime.minuteOfDay,
                                         zone: firstTime.zone, duration: firstTime.duration)
         let slot = groupStartsOn.map { civilDate < $0 } == true
-            ? StandingSlot(id: id, client: client, firstTime: firstTime, endsBefore: endsBefore, series: series)
+            ? StandingSlot(id: id, client: client, firstTime: firstTime, endsBefore: endsBefore, series: series, deletedOn: deletedOn)
             : self
         return StandingVisit(slot: slot, civilDate: civilDate, time: time)
     }
@@ -238,15 +241,15 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     }
 
     public func hasVisits(onOrAfter day: Date) -> Bool {
-        guard let endsBefore else { return true }
+        if deletedOn == nil, endsBefore == nil { return true }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = firstTime.zone
-        // The cutoff is itself an occurrence date, so the final possible visit is a week earlier.
-        guard let cutoff = try? AppointmentTime(civilDate: endsBefore, minuteOfDay: 720,
-                                                zone: firstTime.zone, duration: 1),
-              let last = calendar.date(byAdding: .day, value: -7, to: cutoff.start) else { return false }
-        let lastDate = AppointmentTime.dayKey(last, in: calendar)
-        return lastDate >= firstTime.civilDate && lastDate >= AppointmentTime.dayKey(day, in: calendar)
+        let firstDay = max(calendar.startOfDay(for: day), calendar.startOfDay(for: firstTime.start))
+        let occurrence = occurrenceDay(inWeekOf: firstDay)
+        guard let next = occurrence < firstDay ? calendar.date(byAdding: .day, value: 7, to: occurrence) : occurrence
+        else { return false }
+        let date = AppointmentTime.dayKey(next, in: calendar)
+        return endsBefore.map { date < $0 } != false && deletedOn.map { date < $0 } != false
     }
 }
 

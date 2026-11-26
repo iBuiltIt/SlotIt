@@ -1197,6 +1197,7 @@ struct ClientLogView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { load() }
+        .onChange(of: practice.packageBalanceRevision) { load() }
     }
 
     private func load() {
@@ -1250,7 +1251,17 @@ struct ClientLogView: View {
         case .groupVisit(let visit):
             let time = visit.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
-            return ("Attended", "\(start) · \(time.duration) min · \(visit.roster.name)")
+            let detail = "\(start) · \(time.duration) min · \(visit.roster.name)"
+            guard let decision = visit.decision else { return ("Attended", detail) }
+            let guests = decision.guestCount ?? 0
+            let guestDetail = guests == 0 ? "" : (guests == 1 ? " · 1 guest" : " · \(guests) guests")
+            if case .open(let covered) = decision.overage {
+                return ("Attended · Overage", "\(detail) · \(decision.headcount) attended · \(covered) covered · \(decision.headcount - covered) extra\(guestDetail)")
+            }
+            let payment = decision.needsPayment ? " · Needs Payment" : (decision.overage == nil ? "" : " · Overage waived")
+            return ("Attended", detail + guestDetail + payment)
+        case .groupOverageAdjustment(let adjustment):
+            return (adjustment.replacement == nil ? "Overage Waived" : "Overage Settled", adjustment.summary)
         case .visit(let decision):
             let time = decision.actual ?? decision.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())

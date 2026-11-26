@@ -19,6 +19,7 @@
 		DD0000000000000000000020 /* ClientGroupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000010 /* ClientGroupView.swift */; };
 		DD0000000000000000000021 /* GroupPackagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000011 /* GroupPackagesView.swift */; };
 		DD0000000000000000000022 /* GroupAttendanceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* GroupAttendanceEditor.swift */; };
+		DD0000000000000000000023 /* ScheduledDropInEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000013 /* ScheduledDropInEditor.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +35,7 @@
 		AA0000000000000000000010 /* ClientGroupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientGroupView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000011 /* GroupPackagesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupPackagesView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000012 /* GroupAttendanceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupAttendanceEditor.swift; sourceTree = "<group>"; };
+		AA0000000000000000000013 /* ScheduledDropInEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledDropInEditor.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,6 +63,7 @@
 				AA0000000000000000000010 /* ClientGroupView.swift */,
 				AA0000000000000000000011 /* GroupPackagesView.swift */,
 				AA0000000000000000000012 /* GroupAttendanceEditor.swift */,
+				AA0000000000000000000013 /* ScheduledDropInEditor.swift */,
 			);
 			path = Apps/SlotItMac;
 			sourceTree = "<group>";
@@ -180,6 +183,7 @@
 				DD0000000000000000000020 /* ClientGroupView.swift in Sources */,
 				DD0000000000000000000021 /* GroupPackagesView.swift in Sources */,
 				DD0000000000000000000022 /* GroupAttendanceEditor.swift in Sources */,
+				DD0000000000000000000023 /* ScheduledDropInEditor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

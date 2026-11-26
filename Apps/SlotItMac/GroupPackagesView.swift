@@ -1,5 +1,6 @@
 import SwiftUI
 import SlotItDomain
+import SlotItStore
 
 struct GroupPackagesView: View {
     let practice: CalendarPractice
@@ -12,6 +13,9 @@ struct GroupPackagesView: View {
     @State private var balances: [GroupPackage: Int]?
     @State private var request: GroupPurchaseRequest?
     @State private var showsHistory = false
+    @State private var overageCount = 0
+    @State private var overageHistory: [GroupOverageAdjustment] = []
+    @State private var showsOverages = false
     @State private var error: String?
 
     var body: some View {
@@ -41,6 +45,15 @@ struct GroupPackagesView: View {
                     } else if balances != nil {
                         Text("No packages purchased").foregroundStyle(.secondary)
                     }
+                    if overageCount > 0 || !overageHistory.isEmpty {
+                        HStack {
+                            if overageCount > 0 {
+                                Text(overageCount == 1 ? "1 visit with overage" : "\(overageCount) visits with overage")
+                                Spacer()
+                            }
+                            Button(overageCount > 0 ? "Review Overage…" : "Overage History…") { showsOverages = true }
+                        }
+                    }
                 }
             }
         }
@@ -52,6 +65,11 @@ struct GroupPackagesView: View {
         .sheet(isPresented: $showsHistory) {
             if let group {
                 GroupPurchaseHistoryView(groupName: group.roster.name, history: history ?? [], timeZone: practice.store.timeZone)
+            }
+        }
+        .sheet(isPresented: $showsOverages) {
+            if let group {
+                GroupOverageReviewView(practice: practice, group: group, history: overageHistory)
             }
         }
         .saveError($error)
@@ -71,9 +89,158 @@ struct GroupPackagesView: View {
                 ?? practice.store.soloPackages(clientID: memberID)
             history = current.history
             balances = current.balances
+            let overages = try group.map { try practice.store.groupOverageSummary(groupID: $0.id) }
+            overageCount = overages?.openCount ?? 0
+            overageHistory = overages?.history ?? []
         } catch {
             self.error = "SlotIt couldn’t load the package balances. Try again."
         }
+    }
+}
+
+private struct GroupOverageReviewView: View {
+    let practice: CalendarPractice
+    let group: ClientGroup
+    let history: [GroupOverageAdjustment]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var resolution = GroupOverageResolution.applyPrepaidSession
+    @State private var selection: Set<UUID>?
+    @State private var preview: GroupOveragePreview?
+    @State private var notice: String?
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(preview?.visits.isEmpty == true ? "Overage History" : "Review Overage")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            Text(group.roster.name).foregroundStyle(.secondary)
+            if preview?.visits.isEmpty == false {
+                Picker("Action", selection: $resolution) {
+                    Text("Apply Prepaid Sessions").tag(GroupOverageResolution.applyPrepaidSession)
+                    Text("Waive Overage").tag(GroupOverageResolution.waive)
+                }
+                .pickerStyle(.segmented)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(preview?.visits ?? []) { visit in
+                        visitRow(visit)
+                        Divider()
+                    }
+                    if !history.isEmpty {
+                        Text("Past Adjustments").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                        ForEach(history) { adjustment in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(adjustment.summary)
+                                Text("Recorded \(adjustment.recordedAt.formatted(dateFormat))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+                .padding(5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let preview, !preview.resolvedIDs.isEmpty {
+                if resolution == .waive {
+                    Text("Close the selected overages and keep the sessions already used.").foregroundStyle(.secondary)
+                } else {
+                    ForEach(preview.balancesAfter.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
+                        let count = preview.balancesAfter[package, default: 0]
+                        PackageDetailRow(label: package.label,
+                                         value: count == 1 ? "1 session left after save" : "\(count) sessions left after save")
+                    }
+                }
+            }
+            if let notice { Text(notice).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button(preview?.visits.isEmpty == true ? "Done" : "Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                if let count = preview?.resolvedIDs.count, count > 0 {
+                    Button(resolution == .waive
+                           ? (count == 1 ? "Waive 1 Overage" : "Waive \(count) Overages")
+                           : (count == 1 ? "Settle 1 Visit" : "Settle \(count) Visits"), action: save)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 530, height: 475)
+        .task { reload() }
+        .onChange(of: resolution) { reload() }
+        .saveError($error)
+    }
+
+    private var dateFormat: Date.FormatStyle {
+        Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+            .month(.abbreviated).day().year()
+    }
+
+    private func visitRow(_ visit: GroupOverageVisit) -> some View {
+        let format = dateFormat.hour().minute()
+        let covered = visit.chargedPackage.people
+        return VStack(alignment: .leading, spacing: 4) {
+            Toggle(visit.time.start.formatted(format), isOn: Binding(
+                get: { preview?.selectedIDs.contains(visit.id) == true },
+                set: { checked in
+                    var ids = preview?.selectedIDs ?? []
+                    if checked { ids.insert(visit.id) } else { ids.remove(visit.id) }
+                    selection = ids
+                    reload()
+                }
+            ))
+            .toggleStyle(.checkbox)
+            .disabled(visit.needsReview)
+            Text("\(visit.time.duration) min · \(visit.headcount) attended · \(covered) covered · \(visit.headcount - covered) extra")
+                .foregroundStyle(.secondary)
+            if visit.needsReview {
+                Text("Review attendance on the calendar before settling this visit.").foregroundStyle(.secondary)
+            } else if let replacement = visit.replacement {
+                Text("Return 1 session from \(visit.chargedPackage.label) and use 1 from \(replacement.label).")
+            } else if resolution == .applyPrepaidSession, preview?.selectedIDs.contains(visit.id) == true {
+                Text("No eligible session available for this visit.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func reload() {
+        do {
+            preview = try practice.store.previewGroupOverages(groupID: group.id, resolution: resolution, selecting: selection)
+            notice = nil
+        } catch {
+            preview = nil
+            notice = "SlotIt couldn’t load the overages. Reopen Packages to try again."
+        }
+    }
+
+    private func save() {
+        guard let preview else { return }
+        do {
+            try practice.saveGroupOverages(preview)
+            dismiss()
+        } catch AttendanceError.outcomeChanged {
+            selection = preview.selectedIDs
+            reload()
+            if self.preview != nil {
+                notice = "Attendance or available sessions changed. Review the updated adjustments before saving."
+            }
+        } catch {
+            self.error = "SlotIt couldn’t save the adjustments. Try again."
+        }
+    }
+}
+
+extension GroupOverageAdjustment {
+    var summary: String {
+        let format = Date.FormatStyle(timeZone: visitTime.zone).month(.abbreviated).day().year().hour().minute()
+        let date = visitTime.start.formatted(format)
+        if let replacement {
+            return "\(date) · Returned 1 session from \(chargedPackage.label) and used 1 from \(replacement.label)."
+        }
+        return "\(date) · Overage waived. Kept the session from \(chargedPackage.label)."
     }
 }
 

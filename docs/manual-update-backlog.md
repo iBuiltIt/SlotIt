@@ -15,6 +15,46 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-024 — Mac planned attendees
+
+2026-11-26 · [Planned attendees](status.md#mac-planned-attendees)
+
+Show **Planned Attendees…** for a confirmed group booking. Capture a
+regular member marked away on the Calendar card and restored from the
+same list. Show **Record Attendance** when someone who was planned away
+arrives and the charge uses the actual headcount.
+
+### MAN-023 — Mac scheduled drop-ins
+
+2026-11-26 · [Scheduled drop-ins](status.md#mac-scheduled-drop-ins)
+
+Show **Schedule Drop-in…** on the group weekly menu. Capture a client
+with a visit count, a guest with an end date, and the preview when a week
+is skipped or a booking moved. Show how to check off a planned drop-in
+in attendance and how to end a plan from **Manage Scheduled Drop-ins…**.
+Show an absent drop-in left unchecked, with the charge based on who
+attended and the planned dates intact.
+
+### MAN-022 — Mac delete a weekly appointment
+
+2026-11-26 · [Delete a weekly appointment](status.md#mac-delete-weekly-appointment)
+
+Show **Delete Weekly Appointment…** in a client card’s weekly menu,
+including for a schedule that already ended. Capture the review with a
+confirmed booking to cancel and today’s attended visit to keep. Update
+the weekly scheduling topic to explain when to end a schedule or delete it.
+
+### MAN-021 — Mac drop-ins and overage
+
+2026-11-26 · [Mac drop-ins and overage](status.md#mac-drop-ins-and-overage)
+
+Show **Add Drop-in…** on a finished group visit. Cover choosing a named
+client or guest, reading the actual headcount, and choosing a smaller
+package or **Needs Payment**. In Packages, show **Review Overage…** with
+several visits and the new balances before saving. Show a waiver and a
+settlement in the Session Log and **Overage History**. Update the Calendar,
+attendance, and Packages pictures with fake clients.
+
 ### MAN-020 — Mac client cards, currency, and keyboard fixes
 
 2026-11-26 · [Mac workflow follow-up](status.md#mac-clients-and-settings-follow-up)

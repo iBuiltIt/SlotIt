@@ -386,6 +386,13 @@ extension PracticeStore {
         guard booking.phase == .cancelled, let first = booking.heads.first, first.standingSlotID != nil else {
             return .noCancellation
         }
+        if try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (SELECT 1 FROM standing_series_deletion deletion
+            LEFT JOIN standing_slot_revision edit ON edit.replacement_id = ?
+            WHERE deletion.series_id = COALESCE(edit.series_id, ?) AND deletion.effective_date <= ?)
+            """, arguments: [first.standingSlotID, first.standingSlotID, first.time.civilDate]) == true {
+            return .noCancellation
+        }
         let byID = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
         let cancellations = booking.heads.map { head in
             var original = head
@@ -868,16 +875,16 @@ extension PracticeStore {
         return trimmed
     }
 
-    private func requireUnrecordedOutcome(_ appointmentID: UUID, ledger: LedgerSnapshot) throws {
+    func requireUnrecordedOutcome(_ appointmentID: UUID, ledger: LedgerSnapshot) throws {
         let outcome = ledger.outcomes[appointmentID]
         guard outcome?.decision == nil, outcome?.needsResolution != true, !ledger.hasPendingOutcome(appointmentID),
               ledger.groupAttendance.reviews[appointmentID]?.blocksBookingEdit != true
         else { throw BookingError.visitHasRecordedOutcome }
     }
 
-    func cancel(_ current: BookingState, reason: String, in db: Database) throws {
+    func cancel(_ current: BookingState, reason: String, checkedLedger: LedgerSnapshot? = nil, in db: Database) throws {
         if current.phase == .cancelled { return }
-        if current.group != nil { try requireUnrecordedOutcome(current.id, ledger: ledgerSnapshot(db)) }
+        if current.group != nil { try requireUnrecordedOutcome(current.id, ledger: checkedLedger ?? ledgerSnapshot(db)) }
         guard let time = current.time else { throw BookingError.unresolvedConflict }
         let client = try Self.client(withID: current.clientID, in: db)
         try appendBooking(Appointment(id: current.id, client: client, time: time, group: current.group), kind: .cancel,

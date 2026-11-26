@@ -417,6 +417,7 @@ enum VisitAttendance: String {
     case noShow = "No Show"
     case needsReview = "Attendance needs review"
     case needsPayment = "Needs Payment"
+    case overage = "Overage"
 
     init?(review: AttendanceReview) {
         if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
@@ -435,7 +436,9 @@ enum VisitAttendance: String {
         if groupReview.needsReview {
             self = .needsReview
         } else if let decision = groupReview.decision {
-            self = decision.attendeeIDs.isEmpty ? .noShow : (decision.needsPayment ? .needsPayment : .attended)
+            if case .open = decision.overage { self = .overage }
+            else if decision.headcount == 0 { self = .noShow }
+            else { self = decision.needsPayment ? .needsPayment : .attended }
         } else {
             return nil
         }
@@ -458,6 +461,7 @@ final class CalendarPractice {
     private(set) var sessionBalances: [UUID: SessionBalance]
     private(set) var soloPackageBalances: [UUID: [GroupPackage: Int]]
     private(set) var packageBalanceRevision = 0
+    private(set) var visitPlanningRevision = 0
     private(set) var clientProfileRevisions: [UUID: UUID] = [:]
     private var undoProfileEdits: [SavedProfileEdit] = []
     private var redoProfileEdits: [SavedProfileEdit] = []
@@ -539,7 +543,8 @@ final class CalendarPractice {
             standingSlots.removeAll { ids.contains($0.id) }
             standingSlots.append(contentsOf: handover.slots.map {
                 StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime,
-                             group: group, groupStartsOn: handover.effectiveDate, endsBefore: $0.endsBefore, series: $0.series)
+                             group: group, groupStartsOn: handover.effectiveDate, endsBefore: $0.endsBefore,
+                             series: $0.series, deletedOn: $0.deletedOn)
             })
         }
     }
@@ -555,8 +560,10 @@ final class CalendarPractice {
         standingSlots = standingSlots.map {
             guard $0.group?.id == group.id else { return $0 }
             return StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime, group: group,
-                                groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore, series: $0.series)
+                                groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore,
+                                series: $0.series, deletedOn: $0.deletedOn)
         }
+        visitPlanningChanged()
     }
 
     func isArchived(_ client: Client) -> Bool {
@@ -665,7 +672,8 @@ final class CalendarPractice {
         standingSlots = standingSlots.map {
             guard $0.client.id == client.id else { return $0 }
             return StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime, group: $0.group,
-                                groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore, series: $0.series)
+                                groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore,
+                                series: $0.series, deletedOn: $0.deletedOn)
         }
     }
 
@@ -753,6 +761,7 @@ final class CalendarPractice {
         appointments.removeAll { $0.id == appointment.id }
         confirmedBookingIDs.remove(appointment.id)
         visitAttendance.removeValue(forKey: appointment.id)
+        visitPlanningChanged()
     }
 
     func restoreCancelledBooking(_ appointment: Appointment, expectedHeads: Set<UUID>) throws {
@@ -763,19 +772,44 @@ final class CalendarPractice {
         try store.cancelStandingVisit(slotID: visit.slot.id, on: day, reason: "Removed from calendar",
                                       expectedProposal: visit)
         materializedBookingIDs.insert(visit.id)
+        visitPlanningChanged()
     }
 
     func restoreSkippedStandingVisit(_ visit: StandingVisit, expectedHeads: Set<UUID>) throws {
         try store.restoreSkippedStandingVisit(visit, expectedHeads: expectedHeads)
         materializedBookingIDs.remove(visit.id)
+        visitPlanningChanged()
     }
 
     func endStandingSlot(from visit: StandingVisit) throws {
         standingSlots = try store.endStandingSchedule(from: visit)
+        visitPlanningChanged()
+    }
+
+    func deleteStandingSchedule(_ preview: StandingDeletionPreview, id: UUID) throws {
+        standingSlots = try store.saveStandingDeletion(preview, id: id)
+        let cancelled = preview.cancelledIDs
+        appointments.removeAll { cancelled.contains($0.id) }
+        materializedBookingIDs.formUnion(cancelled)
+        confirmedBookingIDs.subtract(cancelled)
+        for id in cancelled { visitAttendance.removeValue(forKey: id) }
+        visitPlanningChanged()
     }
 
     func saveStandingRevision(_ preview: StandingRevisionPreview, id: UUID) throws {
         standingSlots = try store.saveStandingRevision(preview, id: id)
+        visitPlanningChanged()
+    }
+
+    func visitPlanningChanged() {
+        visitPlanningRevision += 1
+    }
+
+    func dropInName(_ person: DropInPerson) -> String {
+        switch person {
+        case .client(let id): clients.first(where: { $0.id == id })?.name ?? "Client"
+        case .guest: "Guest"
+        }
     }
 
     func setConfirmation(_ confirmed: Bool, for appointment: Appointment, expectedRevisionIDs: Set<UUID>? = nil) throws {
@@ -791,13 +825,22 @@ final class CalendarPractice {
                              id: UUID) throws -> GroupAttendanceSaveResult {
         let result = try store.saveGroupAttendance(preview, in: session, id: id)
         if case .recorded(let review) = result {
-            packageBalanceRevision += 1
             visitAttendance[session.id] = VisitAttendance(groupReview: review)
-            if let reviews = try? store.groupAttendanceReviews() {
-                for (id, review) in reviews { visitAttendance[id] = VisitAttendance(groupReview: review) }
-            }
+            refreshGroupAttendance()
         }
         return result
+    }
+
+    func saveGroupOverages(_ preview: GroupOveragePreview) throws {
+        try store.saveGroupOverages(preview)
+        refreshGroupAttendance()
+    }
+
+    private func refreshGroupAttendance() {
+        packageBalanceRevision += 1
+        if let reviews = try? store.groupAttendanceReviews() {
+            for (id, review) in reviews { visitAttendance[id] = VisitAttendance(groupReview: review) }
+        }
     }
 
     func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) throws {
@@ -898,6 +941,7 @@ final class CalendarPractice {
         appointments.removeAll { $0.id == appointment.id }
         appointments.append(appointment)
         appointments.sort { $0.time.start < $1.time.start }
+        if appointment.group != nil { visitPlanningChanged() }
     }
 
 }

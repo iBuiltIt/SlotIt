@@ -175,7 +175,7 @@ extension PracticeStore {
 
     func revalidateStandingSelection(_ selected: StandingVisit, on day: Date, in slots: [StandingSlot])
         throws -> StandingSlot {
-        guard let slot = slots.first(where: { $0.id == selected.slot.id }),
+        guard let slot = slots.first(where: { $0.id == selected.slot.id }), slot.deletedOn == nil,
               let visit = slot.visit(on: day), visit.id == selected.id, visit.time == selected.time,
               visit.slot.group?.roster == selected.slot.group?.roster,
               visit.slot.isActive(on: visit.civilDate) else { throw BookingError.appointmentChanged }

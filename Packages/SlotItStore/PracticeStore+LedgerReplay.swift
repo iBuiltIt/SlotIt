@@ -70,14 +70,28 @@ extension PracticeStore {
             else { throw AttendanceError.invalidEntry }
         case .groupAttendance(let operation):
             let members = operation.roster.members.map(\.id)
-            let attendees = operation.decision?.attendeeIDs ?? []
+            let decision = operation.decision
+            let guests = decision?.guestCount ?? 0
             guard entry.clientID == nil, operation.scheduled.zone == timeZone,
                   operation.scheduled.end <= entry.recordedAt, !operation.bookingHeads.isEmpty,
-                  !members.isEmpty, attendees.isSubset(of: Set(members)),
-                  !attendees.isEmpty || operation.decision?.purchaseID == nil,
-                  operation.decision != nil || !operation.predecessors.isEmpty,
+                  !members.isEmpty, (0...1_000_000).contains(guests),
+                  decision?.purchaseID == nil || (decision?.headcount ?? 0) > 0,
+                  decision != nil || !operation.predecessors.isEmpty,
+                  operation.overageResolution == nil || !operation.predecessors.isEmpty,
                   try GroupRecords.hasRecordedRoster(operation.roster, in: db)
             else { throw AttendanceError.invalidEntry }
+            if let decision {
+                if let overage = decision.overage {
+                    guard decision.purchaseID != nil, overage.coveredPeople > 0, overage.coveredPeople < decision.headcount
+                    else { throw AttendanceError.invalidEntry }
+                    if case .waived = overage, operation.overageResolution != .waive {
+                        throw AttendanceError.invalidEntry
+                    }
+                }
+                for id in decision.attendeeIDs.subtracting(members) {
+                    _ = try Self.client(withID: id, in: db)
+                }
+            }
             let bookingOps = try BookingRecords.operations(in: db, appointmentID: operation.appointmentID)
             guard bookingOps.filter({ operation.bookingHeads.contains($0.id) }).allSatisfy(operation.matchesBooking)
             else { throw AttendanceError.invalidEntry }
@@ -134,6 +148,13 @@ extension PracticeStore {
             if let id = operation.decision?.purchaseID, let entry = entries[id] {
                 guard entry.clientID == nil, case .groupPurchase(let purchase) = entry.fact, operation.matchesPurchase(purchase)
                 else { throw AttendanceError.invalidEntry }
+            }
+            if operation.overageResolution != nil {
+                for id in predecessors {
+                    guard let prior = entries[id] else { continue }
+                    guard case .groupAttendance(let original) = prior.fact, operation.resolvesOverage(from: original)
+                    else { throw AttendanceError.invalidEntry }
+                }
             }
         case .refund(let refund):
             if let purchase = entries[refund.purchaseID] {

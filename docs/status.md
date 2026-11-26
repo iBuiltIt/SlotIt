@@ -20,6 +20,11 @@ look good. [Group package purchases](#mac-group-package-purchases),
 [solo purchases and sales tax](#mac-solo-package-purchases-and-sales-tax),
 and the [inline new-client card](#mac-create-client) are ready for the owner to try.
 [Group attendance](#mac-group-attendance) is ready for the owner to try.
+[One-off drop-ins and overage review](#mac-drop-ins-and-overage) and
+[scheduled drop-ins](#mac-scheduled-drop-ins) are ready for the owner to try.
+[Planned attendees](#mac-planned-attendees) are ready for the owner to try.
+[Delete Weekly Appointment](#mac-delete-weekly-appointment) is ready for
+the owner to try.
 The owner accepted [Book a Week](#mac-book-a-week) on November 26.
 
 The owner approved [keyboard driving and Undo / Redo](Phase-B-design.md#mac-keyboard-driving-and-undo--redo)
@@ -314,6 +319,118 @@ after reopening keeps a single debit and a single outbox operation. It
 also checked that a second request against the stale unpaid outcome is
 rejected and that each attendee keeps the same log row and visit date.
 
+## Mac drop-ins and overage
+
+Right-click a finished group visit and choose **Add Drop-in…**. Search for
+a client or choose **Add Guest**, check who attended, and save. If only a
+smaller package is available at the booked length, choose whether to use a
+session from it and record the overage. The calendar and Session Log show
+the overage, and either group member's **Packages** section shows the
+number of open visits.
+
+After buying a qualifying package, open **Review Overage…** in Packages.
+Choose which visits to settle and review the credits returned and used.
+The trainer can also **Waive Overage** and keep the original charges.
+The Session Log and **Overage History** record the adjustments and visit
+dates. [Behavior contract](Phase-B-design.md#one-off-drop-ins-and-group-overage)
+
+On November 26, the Mac walkthrough in `dev.slotit.KeyboardVerification`
+searched for a fake named drop-in, checked that two attendees used the
+two-person rate in the preview, then saved three attendees with one
+overage. A guest counted as the third attendee on another visit. Waiving
+that visit closed its overage and kept the two-person charge. Recording
+a ten-pack for three people and settling the other three overages brought
+the group's two-person balance from one to four and the three-person
+balance from ten to seven. The Session Log showed the three adjustments
+and the separate waiver. After relaunch, the group still showed four
+two-person sessions and seven three-person sessions. The named drop-in's
+Session Log kept all four attended visits and the three adjustments.
+
+The Mac verification build succeeded. The Swift suite passed 93 product
+and 42 prototype tests. The drop-in scenario also checked an exact package,
+insufficient and changed credit, a rollback during the second outbox write,
+retry after reopening, and replay without duplicate adjustments. VoiceOver
+speech and signed sync remain unverified.
+
+## Mac scheduled drop-ins
+
+In a group’s **Weekly Appointments**, open the menu beside a weekly time
+and choose **Schedule Drop-in…**. Pick a client or **Guest**, set the start
+date, and choose **Number of visits** or **End date**. Review the affected
+dates before saving. A skipped or cancelled week leaves the visit count
+available. A moved booking carries the drop-in to its new date.
+
+Calendar shows the planned drop-ins. In **Record Attendance**, check each
+drop-in who came. **Manage Scheduled Drop-ins…** can end an upcoming plan.
+[Behavior contract](Phase-B-design.md#scheduled-drop-ins)
+
+### Record a drop-in absence
+
+On November 26, the owner approved removing **Skip This Drop-in** from
+Calendar. Leave an absent drop-in unchecked in **Record Attendance**.
+SlotIt charges for the people who attended. The original planned dates
+and ending stay as scheduled. Any drop-in exceptions saved before the
+change keep their effect on existing plans.
+
+The November 26 walkthrough left the named drop-in unchecked in
+`dev.slotit.KeyboardVerification` and used one two-person session.
+After relaunch, both planned dates and the three-person credit were
+still present. A visual check of the next booking’s context menu
+confirmed the action was gone.
+
+The Mac verification build succeeded. The Swift suite passed 100 product
+and 42 prototype tests. Store checks verified that both visit-count and
+end-date plans keep their dates after an absent drop-in, that only the
+two-person credit is used in the example, and that earlier exceptions
+survive reopening.
+
+### Scheduled drop-in walkthrough
+
+On November 26, the native walkthrough in `dev.slotit.KeyboardVerification`
+scheduled a fake client for two visits. The preview showed November 26
+and the December 10 booking moved to November 27. The skipped December 3
+week did not count. A Guest plan ending November 26 showed one visit.
+Calendar showed the named drop-in on the moved booking. Both drop-ins
+started unchecked at the first visit. Checking only the named drop-in
+used one three-person session and preserved one two-person session.
+The trainer ended a separate upcoming guest plan from the group card.
+Reopening kept the named plan, the early stop, and the attendee’s
+Session Log entry.
+
+The Mac verification build succeeded. The Swift suite passed 98 product
+and 42 prototype tests. Store checks covered both ending modes, stale
+date previews, an interrupted outbox write, retry, skipped and cancelled
+weeks, a booking moved beyond the plan’s end date, and attendance and
+earlier visits after ending a plan. VoiceOver speech and signed sync
+remain unverified.
+
+## Mac planned attendees
+
+Right-click a group booking or weekly proposal in Calendar and choose
+**Planned Attendees…**. Uncheck a regular member, named drop-in, or guest
+who is away for that visit. Check the same entry to restore them.
+Calendar shows the away names before attendance is recorded. The
+booking and confirmation stay in place. In **Record Attendance**, a
+regular member planned away starts unchecked and can be checked if
+they arrive. The charge uses the actual attendees.
+[Behavior contract](Phase-B-design.md#planned-attendees)
+
+On November 26 in `dev.slotit.KeyboardVerification`, a confirmed
+fake group booking showed the regular members, named drop-in, and guest
+in the same list. Calendar showed Karen away, removed the note after
+checking her again, and then visibly showed Karen and the guest away.
+On another confirmed date, Karen started unchecked and the preview
+showed a one-person charge. Checking her switched the preview to two
+people. Saving recorded her attendance and used the two-person credit.
+After relaunch, the planned absences, both drop-in dates, the saved
+attendance, and the remaining one-person credit were still present.
+
+The Mac verification build succeeded. The Swift suite passed 102 product
+and 42 prototype tests. The store checks covered stale planning and
+attendance, retry, outbox rollback, and preserving an away choice when
+a proposal is booked and moved. Other drop-in dates stayed scheduled.
+VoiceOver speech and signed sync remain unverified.
+
 ## Mac calendar selection and deletion
 
 Click a calendar card to select it. Double-click, Return, or **Edit Date &
@@ -376,6 +493,32 @@ revalidation, interrupted saves and retries, the previous week's proposal,
 and a booking conflict replayed across schedule revisions. The saved-visit
 list in the review was checked at the store level. VoiceOver speech and
 signed sync remain unverified.
+
+## Mac delete weekly appointment
+
+On a solo or group client’s card, open the menu next to a time in
+**Weekly Appointments** and choose **Delete Weekly Appointment…**.
+Review the bookings before deleting. The series disappears from the
+client card, and today’s and future bookings are cancelled, including
+confirmed bookings. Past visits and today’s recorded attendance are
+kept. The action is also available for already-ended rows.
+[Behavior contract](Phase-B-design.md#standing-schedule-and-exceptions)
+
+On November 26, the native walkthrough in `dev.slotit.KeyboardVerification`
+deleted an already-ended Friday row and an active Thursday row for a
+fake client. Escape kept the Thursday row on the first review. The review
+identified the attended November 26 visit to keep, the other November 26
+booking to cancel, and the confirmed December 3 booking to cancel.
+Calendar kept the attended visit and removed the two cancelled bookings.
+After relaunch, the client card had no weekly rows and Calendar still
+showed the November 19 visit. The reopened store kept the November 26
+Session Log entry and both booking cancellations.
+
+The Mac verification build succeeded. The Swift suite passed 96 product
+and 42 prototype tests. The store checks covered solo and group series,
+revised schedules, visits moved across the cutoff, stale reviews,
+retries, rollback on an interrupted outbox write, and booking conflicts.
+VoiceOver speech and signed sync remain unverified.
 
 ## Mac weekly schedules on client cards
 

@@ -5,6 +5,7 @@ import SlotItStore
 struct GroupAttendanceEditor: View {
     enum Mode {
         case attendance
+        case addDropIn
         case applyPrepaidSession
     }
 
@@ -14,6 +15,12 @@ struct GroupAttendanceEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var attendees: Set<UUID>
+    @State private var guestCount: Int
+    @State private var checkedScheduledGuests: Set<UUID>
+    @State private var showsDropIns: Bool
+    @State private var clientSearch = ""
+    @State private var useSmallerPackage: Bool?
+    @FocusState private var searchFocused: Bool
     @State private var clearing = false
     @State private var preview: GroupAttendancePreview?
     @State private var notice: String?
@@ -24,22 +31,40 @@ struct GroupAttendanceEditor: View {
         self.practice = practice
         self.session = session
         self.mode = mode
-        _attendees = State(initialValue: session.review?.decision?.attendeeIDs ??
-                           Set(session.appointment.group?.members.map(\.id) ?? []))
+        let expectedRegulars = session.appointment.group?.members.filter { !session.plannedAway.contains(.client($0.id)) }
+        _attendees = State(initialValue: session.review?.decision?.attendeeIDs ?? Set(expectedRegulars?.map(\.id) ?? []))
+        let savedGuests = session.review?.decision?.guestCount ?? 0
+        let scheduledGuests = session.scheduledDropIns.filter { $0.person == .guest }.prefix(savedGuests)
+        _checkedScheduledGuests = State(initialValue: Set(scheduledGuests.map(\.id)))
+        _guestCount = State(initialValue: savedGuests - scheduledGuests.count)
+        _showsDropIns = State(initialValue: mode == .addDropIn)
     }
 
     private var isCorrection: Bool { session.review?.blocksBookingEdit == true }
     private var applyingPrepaidSession: Bool { mode == .applyPrepaidSession }
     private var selection: Set<UUID>? { clearing ? nil : attendees }
+    private var memberIDs: Set<UUID> { Set(session.appointment.group?.members.map(\.id) ?? []) }
+    private var scheduledClientIDs: Set<UUID> {
+        Set(session.scheduledDropIns.compactMap { dropIn in
+            if case .client(let id) = dropIn.person { return id }
+            return nil
+        })
+    }
+    private var dropInIDs: Set<UUID> { attendees.subtracting(memberIDs.union(scheduledClientIDs)) }
+    private var attendingGuestCount: Int { guestCount + checkedScheduledGuests.count }
+    private var sameAttendees: Bool {
+        session.review?.decision?.attendeeIDs == attendees && (session.review?.decision?.guestCount ?? 0) == attendingGuestCount
+    }
     private var canSave: Bool {
         guard let preview else { return false }
         if applyingPrepaidSession { return preview.selectedPackage != nil }
-        return preview.operation.decision?.attendeeIDs == selection
+        return preview.operation.decision?.attendeeIDs == selection &&
+            (preview.operation.decision?.guestCount ?? 0) == (clearing ? 0 : attendingGuestCount)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(applyingPrepaidSession ? "Apply Prepaid Session" : (isCorrection ? "Edit Attendance" : "Record Attendance"))
+            Text(title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Text(session.appointment.displayName).foregroundStyle(.secondary)
@@ -48,19 +73,27 @@ struct GroupAttendanceEditor: View {
             Text("\(time.start.formatted(format.month(.abbreviated).day().hour().minute())) · \(time.duration) minutes")
                 .foregroundStyle(.secondary)
             if applyingPrepaidSession {
-                let names = session.appointment.group?.members.filter { attendees.contains($0.id) }.map(\.name) ?? []
-                LabeledContent("Attended", value: names.joined(separator: ", "))
+                let names = attendees.map(name(for:)).sorted()
+                let guests = attendingGuestCount > 0 ? [guestLabel(attendingGuestCount)] : []
+                LabeledContent("Attended", value: (names + guests).joined(separator: ", "))
             } else {
                 if session.review?.needsReview == true {
                     Text("Attendance needs review. Check who attended before saving.")
                         .foregroundStyle(.secondary)
                 }
                 attendeeControls
+                if !clearing {
+                    dropInControls
+                }
                 if isCorrection {
                     Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
                 }
             }
             Divider()
+            if let smaller = preview?.smallerPackage, !clearing {
+                Toggle("Use 1 session from \(smaller.label) and record overage", isOn: smallerPackageSelection)
+                    .toggleStyle(.checkbox)
+            }
             if let preview {
                 Text(effectText(preview))
                     .font(.callout.weight(.medium))
@@ -77,11 +110,39 @@ struct GroupAttendanceEditor: View {
             }
         }
         .padding(22)
-        .frame(width: 430)
-        .task { reload() }
-        .onChange(of: attendees) { reload() }
+        .frame(width: 460)
+        .task {
+            reload()
+            if mode == .addDropIn { searchFocused = true }
+        }
+        .onChange(of: attendees) { refreshSelection() }
+        .onChange(of: attendingGuestCount) { refreshSelection() }
+        .onChange(of: useSmallerPackage) { reload() }
         .onChange(of: clearing) { reload() }
         .saveError($error)
+    }
+
+    private var title: String {
+        if applyingPrepaidSession { return "Apply Prepaid Session" }
+        if mode == .addDropIn { return "Add Drop-in" }
+        return isCorrection ? "Edit Attendance" : "Record Attendance"
+    }
+
+    private func guestLabel(_ count: Int) -> String { count == 1 ? "Guest" : "\(count) guests" }
+
+    private func name(for id: UUID) -> String {
+        practice.clients.first { $0.id == id }?.name ??
+            session.appointment.group?.members.first { $0.id == id }?.name ?? "Client"
+    }
+
+    private var smallerPackageSelection: Binding<Bool> {
+        Binding {
+            if let useSmallerPackage { return useSmallerPackage }
+            if sameAttendees, case .open = session.review?.decision?.overage { return true }
+            return false
+        } set: {
+            useSmallerPackage = $0
+        }
     }
 
     private var attendeeControls: some View {
@@ -90,17 +151,109 @@ struct GroupAttendanceEditor: View {
                 ForEach(session.appointment.group?.members ?? []) { member in
                     let name = practice.clients.first { $0.id == member.id }?.name ?? member.name
                     VStack(alignment: .leading, spacing: 2) {
-                        Toggle(name, isOn: selection(for: member.id)).toggleStyle(.checkbox)
+                        Toggle(attendanceLabel(name, for: .client(member.id)), isOn: selection(for: member.id))
+                            .toggleStyle(.checkbox)
                         if let detail = practice.clientSidebarDetails[member.id] {
                             Text(detail).font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
                         }
                     }
                 }
+                ForEach(session.scheduledDropIns) { dropIn in
+                    switch dropIn.person {
+                    case .client(let id):
+                        Toggle(attendanceLabel("\(name(for: id)) (drop-in)", for: dropIn.attendeeID),
+                               isOn: selection(for: id)).toggleStyle(.checkbox)
+                    case .guest:
+                        Toggle(attendanceLabel("Guest (drop-in)", for: dropIn.attendeeID), isOn: Binding(
+                            get: { checkedScheduledGuests.contains(dropIn.id) },
+                            set: { present in
+                                if present { checkedScheduledGuests.insert(dropIn.id) }
+                                else { checkedScheduledGuests.remove(dropIn.id) }
+                            }
+                        )).toggleStyle(.checkbox)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(height: min(175, CGFloat(session.appointment.group?.members.count ?? 0) * 42))
+        .frame(height: min(175, CGFloat((session.appointment.group?.members.count ?? 0) +
+                                        session.scheduledDropIns.count) * 42))
         .disabled(clearing)
+    }
+
+    private func attendanceLabel(_ name: String, for id: PlannedAttendeeID) -> String {
+        session.plannedAway.contains(id) ? "\(name) · Planned away" : name
+    }
+
+    private var dropInControls: some View {
+        let details = practice.clientSidebarDetails
+        let query = clientSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let available = practice.clients.filter {
+            !memberIDs.contains($0.id) && !dropInIDs.contains($0.id) && !scheduledClientIDs.contains($0.id) &&
+                (query.isEmpty || $0.name.localizedStandardContains(query) ||
+                    details[$0.id]?.localizedStandardContains(query) == true)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(practice.clients.filter { dropInIDs.contains($0.id) }) { client in
+                HStack {
+                    Text(client.name).fontWeight(.medium)
+                    if let detail = details[client.id] {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Remove") { attendees.remove(client.id) }
+                        .accessibilityLabel("Remove drop-in \(client.name)")
+                }
+            }
+            if guestCount > 0 {
+                HStack {
+                    Text(guestLabel(guestCount))
+                    Spacer()
+                    Button("Remove Guest") { guestCount -= 1 }
+                }
+            }
+            if showsDropIns {
+                HStack {
+                    TextField("Search clients", text: $clientSearch)
+                        .focused($searchFocused)
+                    Button("Add Guest") { guestCount += 1 }.disabled(attendingGuestCount >= 1_000_000)
+                }
+                if available.isEmpty {
+                    Text(query.isEmpty ? "No clients to add" : "No matching clients").foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(available) { client in
+                                Button {
+                                    attendees.insert(client.id)
+                                    clientSearch = ""
+                                } label: {
+                                    HStack {
+                                        Text(client.name)
+                                        if let detail = details[client.id] {
+                                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "plus").accessibilityHidden(true)
+                                    }
+                                    .padding(.vertical, 3)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Add drop-in \(client.name)\(details[client.id].map { ", \($0)" } ?? "")")
+                            }
+                        }
+                        .padding(5)
+                    }
+                    .frame(height: min(112, CGFloat(available.count) * 28))
+                }
+            } else {
+                Button("Add Drop-in…") {
+                    showsDropIns = true
+                    searchFocused = true
+                }
+            }
+        }
     }
 
     private func selection(for memberID: UUID) -> Binding<Bool> {
@@ -123,13 +276,18 @@ struct GroupAttendanceEditor: View {
         }
         let previousID = session.review?.decision?.purchaseID
         if let next = preview.selectedPackage {
+            let overage = switch decision.overage {
+            case .open(let covered): " \(decision.headcount) attended · \(covered) covered · \(decision.headcount - covered) extra."
+            case .waived: " Overage waived."
+            case nil: ""
+            }
             if decision.purchaseID == previousID && session.review?.hasPackageConflict != true {
-                return "Keep the session already used from \(next.label)."
+                return "Keep the session already used from \(next.label).\(overage)"
             }
             if let returning, decision.purchaseID != previousID {
-                return "\(returning) and use 1 session from \(next.label)."
+                return "\(returning) and use 1 session from \(next.label).\(overage)"
             }
-            return "Use 1 session from \(next.label)."
+            return "Use 1 session from \(next.label).\(overage)"
         }
         if let returning {
             let suffix = decision.needsPayment ? " Mark the visit Needs Payment." : ""
@@ -140,11 +298,17 @@ struct GroupAttendanceEditor: View {
             : "No one attended. No sessions will be used."
     }
 
+    private func refreshSelection() {
+        useSmallerPackage = nil
+        reload()
+    }
+
     private func reload() {
         do {
             preview = try applyingPrepaidSession
                 ? practice.store.previewGroupPrepaidSession(in: session)
-                : practice.store.previewGroupAttendance(selection, in: session)
+                : practice.store.previewGroupAttendance(selection, guestCount: clearing ? 0 : attendingGuestCount,
+                                                        useSmallerPackage: clearing ? nil : useSmallerPackage, in: session)
             notice = nil
         } catch {
             preview = nil

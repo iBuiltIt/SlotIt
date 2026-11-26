@@ -101,18 +101,29 @@ struct ClientGroupSection: View {
 }
 
 private struct ClientWeeklyAppointments: View {
+    private struct DropInSheet: Identifiable {
+        let slot: StandingSlot
+        let start: Date
+        let managing: Bool
+        var id: UUID { slot.id }
+    }
+
     let practice: CalendarPractice
     let archived: Bool
     let slots: [StandingSlot]
     var add: (() -> Void)? = nil
 
     @State private var change: WeeklyScheduleChange?
+    @State private var deletion: StandingDeletionPreview?
+    @State private var dropInSheet: DropInSheet?
+    @State private var deletionError: String?
 
     private var format: Date.FormatStyle {
         Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
     }
 
     var body: some View {
+        let visibleSlots = slots.filter { $0.deletedOn == nil }
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Weekly Appointments").font(.subheadline.weight(.semibold))
@@ -122,10 +133,10 @@ private struct ClientWeeklyAppointments: View {
                     Button("Add Weekly Appointment…", action: add)
                 }
             }
-            if slots.isEmpty {
+            if visibleSlots.isEmpty {
                 Text("No weekly appointments").foregroundStyle(.secondary)
             }
-            ForEach(slots) { slot in
+            ForEach(visibleSlots) { slot in
                 let first = firstOccurrence(of: slot, onOrAfter: slot.firstTime.start)
                 let next = firstOccurrence(of: slot, onOrAfter: .now)
                 let label = slot.firstTime.start.formatted(format.weekday(.wide).hour().minute())
@@ -184,6 +195,23 @@ private struct ClientWeeklyAppointments: View {
                                     change = WeeklyScheduleChange(slot: slot, day: next, action: .end)
                                 }
                             }
+                            if slot.group != nil {
+                                if hasUpcomingVisit {
+                                    Button("Schedule Drop-in…") {
+                                        dropInSheet = DropInSheet(slot: slot, start: next, managing: false)
+                                    }
+                                }
+                                Button("Manage Scheduled Drop-ins…") {
+                                    dropInSheet = DropInSheet(slot: slot, start: next, managing: true)
+                                }
+                            }
+                            Button("Delete Weekly Appointment…", role: .destructive) {
+                                do {
+                                    deletion = try practice.store.previewStandingDeletion(slotID: slot.id)
+                                } catch {
+                                    deletionError = weeklyScheduleSaveMessage(error)
+                                }
+                            }
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
@@ -199,6 +227,17 @@ private struct ClientWeeklyAppointments: View {
                 .environment(\.calendar, practice.calendar)
                 .environment(\.timeZone, practice.store.timeZone)
         }
+        .sheet(item: $deletion) { preview in
+            WeeklyAppointmentDeletionReview(practice: practice, preview: preview)
+        }
+        .sheet(item: $dropInSheet) { sheet in
+            if sheet.managing {
+                ScheduledDropInManagement(practice: practice, slot: sheet.slot)
+            } else {
+                ScheduledDropInEditor(practice: practice, slot: sheet.slot, start: sheet.start)
+            }
+        }
+        .saveError($deletionError)
     }
 
     private func date(_ civilDate: String) -> Date? {
@@ -213,6 +252,88 @@ private struct ClientWeeklyAppointments: View {
         if occurrence < first { return calendar.date(byAdding: .day, value: 7, to: occurrence) ?? first }
         return occurrence
     }
+}
+
+private struct WeeklyAppointmentDeletionReview: View {
+    let practice: CalendarPractice
+    let preview: StandingDeletionPreview
+    @Environment(\.dismiss) private var dismiss
+    @State private var error: String?
+    @State private var changed = false
+    @State private var requestID = UUID()
+
+    private var format: Date.FormatStyle {
+        Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Delete Weekly Appointment?").font(.headline).accessibilityAddTraits(.isHeader)
+            let label = preview.slot.firstTime.start.formatted(format.weekday(.wide).hour().minute())
+            Text("\(preview.slot.displayName) · \(label)")
+            Text("This removes the weekly appointment and cancels its visits from today onward. Past visits and today’s recorded attendance stay in your history.")
+                .foregroundStyle(.secondary)
+            if !preview.visits.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(preview.visits) { visit in
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(visit.times.indices, id: \.self) { index in
+                                    let time = visit.times[index]
+                                    let date = time.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year())
+                                    Text("\(date) · \(bookingTimeRange(time, format: format))")
+                                }
+                                Text(disposition(visit)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: min(200, CGFloat(preview.visits.count) * 48))
+            }
+            if !preview.canDelete {
+                Text("Review the flagged visits in Calendar before deleting this weekly appointment.")
+                    .foregroundStyle(.secondary)
+            }
+            if changed {
+                Text("The schedule or its bookings changed. Open Delete Weekly Appointment again to review the latest visits.")
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Delete Weekly Appointment", role: .destructive, action: delete)
+                    .disabled(!preview.canDelete || changed)
+            }
+        }
+        .padding(22)
+        .frame(width: 470)
+        .saveError($error)
+    }
+
+    private func disposition(_ visit: StandingDeletionPreview.Visit) -> String {
+        switch visit.disposition {
+        case .cancel: visit.isConfirmed ? "Cancel confirmed booking" : "Cancel booking"
+        case .keepAttendance: "Keep recorded attendance"
+        case .needsReview: "Needs review"
+        }
+    }
+
+    private func delete() {
+        do {
+            try practice.deleteStandingSchedule(preview, id: requestID)
+            dismiss()
+        } catch BookingError.appointmentChanged {
+            changed = true
+        } catch {
+            self.error = weeklyScheduleSaveMessage(error)
+        }
+    }
+}
+
+private func bookingTimeRange(_ time: AppointmentTime, format: Date.FormatStyle) -> String {
+    "\(time.start.formatted(format.hour().minute())) – \(time.end.formatted(format.hour().minute()))"
 }
 
 private struct WeeklyScheduleChange: Identifiable {
@@ -533,10 +654,6 @@ private struct WeeklyScheduleChangeEditor: View {
         case .conflict: return "Resolve this visit’s booking conflict before making changes."
         case nil: return "Choose any date in the visit’s original week."
         }
-    }
-
-    private func bookingTimeRange(_ time: AppointmentTime, format: Date.FormatStyle) -> String {
-        "\(time.start.formatted(format.hour().minute())) – \(time.end.formatted(format.hour().minute()))"
     }
 
     private func checkMove(on day: Date) {

@@ -78,7 +78,20 @@ any date in the first affected Monday–Sunday week and resolves it to the
 series’ scheduled day. A booked occurrence is a valid starting point.
 Editing uses the same review as Calendar. Ending stops unbooked visits
 from that week onward. Both actions preserve booked dates, times, rosters,
-and confirmation. **Skip One Week…** uses the same week picker and skips
+and confirmation.
+
+**Delete Weekly Appointment…** removes the selected series, including
+its earlier revisions, from **Weekly Appointments**. It is available for
+an already-ended schedule. Review the saved bookings that will be
+cancelled, including confirmed bookings. Use each booking’s current
+calendar date in the practice’s time zone. Stop unbooked proposals and
+cancel saved bookings from today onward while keeping earlier visits
+and today’s visits with recorded attendance. Resolve flagged booking
+conflicts before deleting. The deletion and cancellations commit together
+with their local outbox entries. Reopen the review if the series, date,
+or bookings changed. [Verification](status.md#mac-delete-weekly-appointment)
+
+**Skip One Week…** uses the same week picker and skips
 only that week’s unbooked visit. The picker shows its scheduled date and
 disables **Skip This Visit** for booked, conflicted, or already skipped or
 cancelled visits. Other weeks keep their schedule.
@@ -735,6 +748,73 @@ session, clears **Needs Payment**, and preserves the attendees and their
 Session Log entries. If availability changes, review the new preview
 before applying. A retry uses the same request and debits once.
 [Mac verification](status.md#apply-prepaid-session)
+
+#### One-off drop-ins and group overage
+
+The owner approved one-off drop-ins and clearing overages from Packages on
+November 26. From a finished group booking, **Add Drop-in…** opens attendance
+with a searchable client list and **Add Guest**. The trainer can also add
+drop-ins from **Record Attendance…** or **Edit Attendance…**. A named
+drop-in gets a Session Log entry. Guests count toward attendance and appear
+on the visit. The attendance and debit belong to that date, and the group
+owns the debit.
+
+Use the exact booked length and actual headcount, then the closest larger
+package as before. When neither can cover the visit, **Needs Payment** is
+the default. The trainer can explicitly use the largest available smaller
+package of the same length, taking the oldest credit at that size. Show
+the actual, covered, and extra headcounts. Calendar marks the visit
+**Overage**, and Packages shows the number of visits still open.
+
+**Review Overage…** starts with the available visits selected and applies
+eligible credit in chronological order. Preview the return and replacement
+for each visit and show the resulting balances. Visits without matching
+credit stay open. **Waive Overage** closes selected visits and keeps their
+existing charges. The save appends the adjustments and pending sync
+operations in one local transaction. Review a fresh preview when attendance
+or available credit changes. The Session Log and the group's **Overage
+History** show the visit and adjustment dates. Attendance and booking
+identity are preserved when settling or waiving.
+
+[Mac verification](status.md#mac-drop-ins-and-overage)
+
+#### Scheduled drop-ins
+
+The owner approved **Schedule Drop-in…** from a group’s weekly appointment
+menu. Choose a named client or **Guest**, then a start date and either a
+number of visits or an inclusive end date. Review the dates before saving.
+The schedule follows the weekly series. Skips and cancelled bookings
+do not count. A moved booking keeps its drop-in, even when its current
+calendar date falls outside the original range. A changed set of dates
+requires a fresh review before saving.
+
+Calendar shows planned drop-ins on proposals and bookings. In **Record
+Attendance**, planned drop-ins start unchecked. Check who attended to
+calculate the group’s charge using the actual headcount. Leave an absent
+drop-in unchecked. The occurrence still counts toward a visit-count plan
+and the planned dates stay as scheduled. Previously saved drop-in
+exceptions retain their effect on existing plans. Saving the plan does
+not create bookings, record attendance, or change package balances.
+**Manage Scheduled Drop-ins…** can end a plan from today onward. Earlier
+planned dates and recorded attendance keep their history. Create and stop
+operations each commit with their local outbox entry.
+[Mac verification](status.md#mac-scheduled-drop-ins)
+
+#### Planned attendees
+
+The owner approved **Planned Attendees…** on Calendar proposals and
+bookings for groups. Uncheck an expected regular member, named drop-in,
+or guest to mark them away for this visit. Recheck the same entry to
+restore them. Calendar names who is away. The plan follows the dated
+occurrence through booking, confirmation, and moves. Other occurrences,
+including the drop-in plan’s dates, keep their existing plans.
+
+The change saves the planned attendees and pending sync operation
+together. A stale review must be reopened. Calendar shows the planning
+action until attendance is recorded. **Record Attendance** starts
+regular members marked away unchecked. The trainer can still check
+anyone who came. Package charges use the saved attendance.
+[Mac verification](status.md#mac-planned-attendees)
 
 ### First-pass scheduling and manual changes
 

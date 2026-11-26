@@ -30,6 +30,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
         case refund(SessionRefund)
         case visit(AttendanceDecision)
         case groupVisit(GroupAttendanceOperation)
+        case groupOverageAdjustment(GroupOverageAdjustment)
     }
 
     public let id: ID
@@ -87,6 +88,16 @@ extension PracticeStore {
                 else { continue }
                 log.append((SessionLogEntry(id: .visit(id), date: operation.scheduled.civilDate, activity: .groupVisit(operation)),
                             operation.scheduled.start, id.uuidString))
+            }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            for id in snapshot.groupAttendance.settledOverageResolutions.values.joined() {
+                guard case .groupAttendance(let visit) = snapshot.byID[id]?.fact,
+                      visit.decision?.attendeeIDs.contains(clientID) == true,
+                      let adjustment = snapshot.overageAdjustment(id) else { continue }
+                let date = AppointmentTime.dayKey(adjustment.recordedAt, in: calendar)
+                log.append((SessionLogEntry(id: .transaction(id), date: date, activity: .groupOverageAdjustment(adjustment)),
+                            adjustment.recordedAt, id.uuidString))
             }
 
             return log.sorted { ($0.entry.date, $0.time, $0.tieBreak) > ($1.entry.date, $1.time, $1.tieBreak) }.map(\.entry)

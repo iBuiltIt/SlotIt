@@ -139,13 +139,28 @@ public struct GroupPurchaseRecord: Identifiable, Equatable, Sendable {
 
     public static func eligiblePurchase(in purchases: [Self], ownerID: UUID, duration: Int, headcount: Int,
                                         remaining: (Self) -> Int) -> Self? {
+        availablePurchase(in: purchases, ownerID: ownerID, duration: duration, headcount: headcount,
+                          smaller: false, remaining: remaining)
+    }
+
+    public static func smallerPurchase(in purchases: [Self], ownerID: UUID, duration: Int, headcount: Int,
+                                       remaining: (Self) -> Int) -> Self? {
+        availablePurchase(in: purchases, ownerID: ownerID, duration: duration, headcount: headcount,
+                          smaller: true, remaining: remaining)
+    }
+
+    private static func availablePurchase(in purchases: [Self], ownerID: UUID, duration: Int, headcount: Int,
+                                          smaller: Bool, remaining: (Self) -> Int) -> Self? {
         guard headcount > 0 else { return nil }
         return purchases.filter {
-            $0.purchase.groupID == ownerID && $0.purchase.package.duration == duration &&
-                $0.purchase.package.people >= headcount && remaining($0) > 0
+            let people = $0.purchase.package.people
+            return $0.purchase.groupID == ownerID && $0.purchase.package.duration == duration &&
+                (smaller ? people < headcount : people >= headcount) && remaining($0) > 0
         }.min {
-            ($0.purchase.package.people, $0.purchase.date, $0.recordedAt, $0.id.uuidString) <
-                ($1.purchase.package.people, $1.purchase.date, $1.recordedAt, $1.id.uuidString)
+            let firstSize = $0.purchase.package.people
+            let secondSize = $1.purchase.package.people
+            if firstSize != secondSize { return smaller ? firstSize > secondSize : firstSize < secondSize }
+            return ($0.purchase.date, $0.recordedAt, $0.id.uuidString) < ($1.purchase.date, $1.recordedAt, $1.id.uuidString)
         }
     }
 }
