@@ -31,6 +31,7 @@ struct CalendarView: View {
     @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
     @State private var groupAttendance: GroupAttendanceSheet?
+    @State private var weekToBook: Date?
 
     // A fixed UTC day keeps the time control independent of the day picker’s DST transitions.
     static let clock: Calendar = {
@@ -88,6 +89,10 @@ struct CalendarView: View {
                 Button { book() } label: { Label("Book appointment", systemImage: "plus") }
                     .help("Book appointment (⌘N)")
                     .disabled(practice.activeClients.isEmpty)
+                Button { weekToBook = day } label: {
+                    Label("Book a Week…", systemImage: "calendar.badge.checkmark")
+                }
+                .help("Review standing visits for seven days starting on the selected date")
             }
         }
         .focusedSceneValue(\.calendarActions, CalendarActions(
@@ -108,6 +113,11 @@ struct CalendarView: View {
                     day = try practice.saveMove(pendingMove)
                     self.pendingMove = nil
                 }
+            }
+        }
+        .sheet(isPresented: Binding(get: { weekToBook != nil }, set: { if !$0 { weekToBook = nil } })) {
+            if let weekToBook {
+                WeekBookingReview(practice: practice, firstDate: weekToBook)
             }
         }
         .referenceOpenAlert($referenceError)
@@ -919,6 +929,160 @@ func localClockMinute(_ value: String) -> Int? {
 
 private extension SessionBalance {
     var prepaidRemainingQuarterUnits: Int? { purchased > 0 ? remainingQuarterUnits : nil }
+}
+
+private struct WeekBookingReview: View {
+    private struct Row: Identifiable {
+        let visit: StandingVisit
+        let unavailableReason: String?
+        let changed: Bool
+
+        var id: UUID { visit.id }
+    }
+
+    let practice: CalendarPractice
+    let firstDate: Date
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [Row] = []
+    @State private var selected: Set<UUID> = []
+    @State private var hasPreview = false
+    @State private var refreshFailed = false
+    @State private var message: String?
+
+    private var calendar: Calendar { practice.calendar }
+    private var dates: [Date] { (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: firstDate) } }
+    private var lastDate: Date { dates.last ?? firstDate }
+    private var dateFormat: Date.FormatStyle {
+        Date.FormatStyle(calendar: calendar, timeZone: practice.store.timeZone)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Book a Week").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("\(firstDate.formatted(dateFormat.month(.abbreviated).day())) – \(lastDate.formatted(dateFormat.month(.abbreviated).day().year()))")
+                .foregroundStyle(.secondary)
+            if let message {
+                Label(message, systemImage: "exclamationmark.circle")
+            }
+            if rows.isEmpty {
+                if hasPreview { Text("There are no standing visits to book in these seven days.") }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(dates, id: \.self) { date in
+                            let visits = rows.filter { $0.visit.civilDate == AppointmentTime.dayKey(date, in: calendar) }
+                            if !visits.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(date.formatted(dateFormat.weekday(.wide).month(.abbreviated).day()))
+                                        .font(.subheadline.weight(.semibold))
+                                        .accessibilityAddTraits(.isHeader)
+                                    ForEach(visits) { row in visitToggle(row, on: date) }
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: min(360, CGFloat(rows.count) * 78))
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                if refreshFailed {
+                    Button("Try Again") { loadPreview() }
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button(selected.count == 1 ? "Book 1 Visit" : "Book \(selected.count) Visits", action: save)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(selected.isEmpty)
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .task { loadPreview() }
+    }
+
+    private func visitToggle(_ row: Row, on date: Date) -> some View {
+        let visit = row.visit
+        let usualTime = CalendarView.clock.date(from: DateComponents(minute: visit.slot.firstTime.minuteOfDay))
+        let time = visit.time.map {
+            "\($0.start.formatted(dateFormat.hour().minute())) – \($0.end.formatted(dateFormat.hour().minute()))"
+        } ?? usualTime?.formatted(Date.FormatStyle(calendar: CalendarView.clock, timeZone: .gmt).hour().minute()) ?? ""
+        let details = "\(time) · \(visit.slot.firstTime.duration) min"
+        let status = row.unavailableReason ?? (row.changed && !selected.contains(row.id) ? "Visit changed. Check to include it." : nil)
+        return Toggle(isOn: Binding(get: { selected.contains(row.id) }, set: { checked in
+            if checked { selected.insert(row.id) } else { selected.remove(row.id) }
+        })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(visit.slot.displayName).fontWeight(.medium)
+                Text(details).foregroundStyle(.secondary)
+                if let status { Text(status).foregroundStyle(.secondary) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .toggleStyle(.checkbox)
+        .disabled(row.unavailableReason != nil || refreshFailed)
+        .accessibilityLabel("\(visit.slot.displayName), \(date.formatted(dateFormat.weekday(.wide).month(.abbreviated).day())), \(details)")
+        .accessibilityHint(status ?? "")
+    }
+
+    private func loadPreview(afterSaveFailure: Bool = false) {
+        do {
+            let preview = try practice.store.previewStandingBookings(firstDate: firstDate, lastDate: lastDate)
+            let previous = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            var updated = preview.map { item in
+                let old = previous[item.visit.id]
+                let changed = old.map {
+                    $0.visit.time != item.visit.time || $0.visit.slot.group?.roster != item.visit.slot.group?.roster
+                } ?? false
+                return Row(visit: item.visit, unavailableReason: item.issue.map(unavailableReason),
+                           changed: changed || (old?.changed == true && !selected.contains(item.visit.id)))
+            }
+            let currentIDs = Set(updated.map(\.id))
+            updated += rows.filter { selected.contains($0.id) && !currentIDs.contains($0.id) }.map {
+                Row(visit: $0.visit, unavailableReason: "This visit is no longer a standing proposal.", changed: false)
+            }
+            let available = Set(updated.filter { $0.unavailableReason == nil && !$0.changed }.map(\.id))
+            selected = hasPreview ? selected.intersection(available) : available
+            rows = updated.sorted {
+                ($0.visit.civilDate, $0.visit.slot.firstTime.minuteOfDay, $0.visit.slot.displayName, $0.id.uuidString) <
+                ($1.visit.civilDate, $1.visit.slot.firstTime.minuteOfDay, $1.visit.slot.displayName, $1.id.uuidString)
+            }
+            message = afterSaveFailure || (refreshFailed && hasPreview)
+                ? "No visits were saved. Review the list before booking again." : nil
+            hasPreview = true
+            refreshFailed = false
+        } catch {
+            message = afterSaveFailure || hasPreview
+                ? "No visits were saved. Try loading the week again."
+                : "The week couldn’t be loaded. Try again."
+            refreshFailed = true
+        }
+    }
+
+    private func save() {
+        do {
+            try practice.bookStandingVisits(rows.filter { selected.contains($0.id) }.map(\.visit))
+            dismiss()
+        } catch {
+            loadPreview(afterSaveFailure: true)
+        }
+    }
+
+    private func unavailableReason(_ issue: ScheduleError) -> String {
+        switch issue {
+        case .overlap(let client): "Overlaps an appointment with \(client)."
+        case .standingOverlap(let client): "Overlaps a standing visit with \(client)."
+        case .trainerBlocked: "Overlaps time you’ve blocked."
+        case .outsidePracticeHours: "Outside practice hours."
+        case .outsideClientAvailability: "Outside a participant’s availability."
+        case .clientInactive: "A participant is inactive on this date."
+        case .invalidTime: "This time doesn’t occur on this date."
+        default: "This visit is unavailable on this date."
+        }
+    }
 }
 
 private struct MoveReview: View {

@@ -715,7 +715,11 @@ final class CalendarPractice {
     }
 
     func bookStandingVisit(_ visit: StandingVisit) throws {
-        if let appointment = try store.bookStandingVisits([visit]).first { update(appointment) }
+        try bookStandingVisits([visit])
+    }
+
+    func bookStandingVisits(_ visits: [StandingVisit]) throws {
+        for appointment in try store.bookStandingVisits(visits) { update(appointment) }
     }
 
     func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {

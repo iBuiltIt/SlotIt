@@ -19,6 +19,7 @@ settings on November 26 and reported that [group setup and standing bookings](#m
 look good. [Group package purchases](#mac-group-package-purchases) and the
 [inline new-client card](#mac-create-client) are ready for the owner to try.
 [Group attendance](#mac-group-attendance) is ready for the owner to try.
+The owner accepted [Book a Week](#mac-book-a-week) on November 26.
 
 The owner approved [keyboard driving and Undo / Redo](Phase-B-design.md#mac-keyboard-driving-and-undo--redo)
 in that order. Both are available in the Mac Debug build and passed
@@ -143,6 +144,29 @@ The Mac verification build succeeded. The Swift suite passed 76 product
 and 42 prototype tests. The handover test checked stale previews, rollback
 and retry, original occurrence IDs, and resolution of a replayed solo
 booking competing with a group booking. VoiceOver speech and signed sync
+remain unverified.
+
+## Mac Book a Week
+
+In Calendar, choose the first date and click **Book a Week…** in the toolbar.
+Review seven consecutive dates in the practice’s time zone. Available
+standing visits start checked. Uncheck any visit to leave it as a proposal.
+Unavailable visits show a reason. **Book N Visits** saves the checked
+visits together. If a checked visit changes before save, the list refreshes
+and keeps the unchanged selections checked. Check an updated visit again
+to include it.
+
+On November 26, a native walkthrough in `dev.slotit.KeyboardVerification`
+checked the date range, a disabled trainer-blocked visit, keyboard selection,
+and cancel and reopen. A handover from a second connection during review
+rejected the whole save. The solo visit stayed checked and the updated group
+visit required a new check. After saving and relaunching, both visits were
+booked with the reviewed rosters and an unchecked visit was still a proposal.
+
+The Mac verification build succeeded. The Swift suite passed 77 product
+and 42 prototype tests. Store checks covered read-only previews, the
+seven-date limit, stale blocks and rosters, rollback on an interrupted
+outbox write, and duplicate-free retries. VoiceOver speech and signed sync
 remain unverified.
 
 ## Mac group package purchases
@@ -807,9 +831,8 @@ earlier in this run. VoiceOver speech remains unverified.
 
 ## What comes up as the app grows
 
-- The Mac calendar currently commits one standing visit at a time. Carry
-  backend batch selection and exceptions into Mac design alongside
-  attendance and ledger workflows. Use working Mac slices to settle the
+- Carry scheduling exceptions into Mac design alongside attendance and
+  ledger workflows. Use working Mac slices to settle the
   daily-use scope with the owner. [Open choices and suggested defaults](Phase-B-design.md#7-owner-decisions)
 - After the owner accepts the Mac app, settle the detailed iPhone workflows
   and run signed Mac–iPhone checks in the dedicated development environment.

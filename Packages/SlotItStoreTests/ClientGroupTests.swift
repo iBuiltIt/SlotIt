@@ -507,6 +507,47 @@ import Testing
     #expect(try reopened.appointments().last?.group == nil)
 }
 
+@Test func weekBookingRechecksHandedOverAndAlreadyBookedRostersAtomically() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    try practice.setPricing(in: store)
+    let solo = try store.addClient(name: "Jamie Example")
+    let partner = try store.addClient(name: "Robin Example")
+    let first = try practice.time("2026-11-26")
+    let next = try practice.time("2026-11-27")
+    let last = try practice.time("2026-12-02")
+    let firstSlot = try store.addStandingSlot(clientID: solo.id, startingAt: first)
+    let nextSlot = try store.addStandingSlot(clientID: solo.id, startingAt: next)
+    let original = try store.previewStandingBookings(firstDate: first.start, lastDate: last.start)
+    #expect(original.map(\.visit.slot.id) == [firstSlot.id, nextSlot.id])
+    #expect(original.allSatisfy { $0.issue == nil && $0.visit.slot.group == nil })
+
+    let handover = try #require(try peer.groupScheduleHandover(for: solo.id))
+    let group = try peer.createClientGroup(memberIDs: [solo.id, partner.id], defaults: practice.defaults,
+                                          handingOver: handover)
+    #expect(throws: BookingError.appointmentChanged) { try store.bookStandingVisits(original.map(\.visit)) }
+    #expect(try store.bookingStates().isEmpty)
+
+    let reviewed = try store.previewStandingBookings(firstDate: first.start, lastDate: last.start)
+    #expect(reviewed.map(\.visit.id) == original.map(\.visit.id))
+    #expect(reviewed.map { $0.visit.slot.group?.roster } == [nil, group.roster])
+    let sharedVisit = try #require(reviewed.last?.visit)
+    // A peer saved the original solo visit before learning about the handover.
+    let historical = BookingOperation(appointmentID: sharedVisit.id, clientID: solo.id, kind: .create,
+                                      time: next, standingSlotID: nextSlot.id, occurrenceDate: next.civilDate,
+                                      recordedAt: first.start)
+    try peer.replayBookingOperations([historical])
+    #expect(throws: BookingError.appointmentChanged) { try store.bookStandingVisits(reviewed.map(\.visit)) }
+    #expect(try store.bookingStates().map(\.id) == [historical.appointmentID])
+    let refreshed = try store.previewStandingBookings(firstDate: first.start, lastDate: last.start)
+    #expect(refreshed.map(\.visit.id) == [reviewed[0].visit.id])
+    let booked = try store.bookStandingVisits(refreshed.map(\.visit))
+    #expect(booked.count == 1)
+    #expect(try store.bookStandingVisits(refreshed.map(\.visit)) == booked)
+    #expect(try practice.open().appointments().map(\.group) == [nil, nil])
+}
+
 @Test func groupAttendanceChoosesExactLengthAndHeadcountAndCorrectsBothLogsAndLedger() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-15")

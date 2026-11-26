@@ -44,6 +44,17 @@ unbooked 3 p.m. visit after relaunch. The start-time fields' macOS
 accessibility values differed from their visible times during the run.
 [Verification](status.md#standing-weekly-appointments)
 
+In the Mac Calendar, **Book a Week…** reviews the selected date and the
+next six dates in the practice’s time zone. Available standing visits start
+checked. Unavailable proposals show a reason and cannot be selected.
+Each row uses the roster for that occurrence date. Already booked, moved,
+or cancelled occurrences are omitted. Saving revalidates the selection in
+one local transaction. An identical booking already saved by a peer counts
+once. If the save is rejected, the refreshed review keeps unchanged
+selections checked and requires checking changed visits again. A selected
+visit that disappeared is shown as unavailable in the refreshed review.
+[Verification](status.md#mac-book-a-week)
+
 - A standing slot has a client, weekday, exact local start, duration, and effective dates. Give each slot its own stable identity. Record hard availability windows separately from preferred windows. Fixed slots are ineligible for suggestions. Preferred and flexible slots are eligible within known availability. If availability is unknown, use a manual dated move. Start with explicit time ranges for preferences and availability. Named periods can follow when their meanings are agreed.
 - Working hours default to 08:00–22:00 on all seven days. Expand proposals only for the requested date range. A candidate must fit inside working hours and the client's constraints for its whole duration. Treat existing bookings, holds, blocks, and valid standing proposals as occupied when offering space to another client. A collision between standing candidates is shown as unplaced until the owner fixes it. Keep tentative capacity visibly distinct from committed capacity.
 - A client absence removes intersecting uncommitted future proposals for that client. A professional block makes intersecting proposals unavailable and lists them as needing a new time. A new exception or working-hours change flags affected upcoming dated bookings for review while keeping their slots occupied. On the Mac, present the impacts before save and offer explicit dated cancellation or move actions. Withdrawing an exception restores eligible proposals and clears flags that depended on it. A committed cancellation or move persists. Sparse exceptions cover date ranges and individual intervals initially. Repeating professional blocks are an owner scope decision.

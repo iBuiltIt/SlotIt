@@ -15,6 +15,15 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-017 — Mac Book a Week
+
+2026-11-26 · [Mac Book a Week](status.md#mac-book-a-week)
+
+Show **Book a Week…** from the Calendar toolbar, the selected date range,
+and checked solo and group visits alongside a blocked visit. Explain how
+to leave a visit unchecked and how to review a changed visit after a
+rejected save. Use fake clients for the calendar and review sheet pictures.
+
 ### MAN-016 — Mac solo weekly schedule handover
 
 2026-11-26 · [Hand over a solo weekly schedule](status.md#hand-over-a-solo-weekly-schedule)

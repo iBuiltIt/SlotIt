@@ -64,6 +64,9 @@ extension PracticeStore {
                 }
                 guard visit.id == selected.id, visit.time == selected.time,
                       visit.slot.group?.roster == selected.slot.group?.roster else { throw BookingError.appointmentChanged }
+                if let current = validation.states[visit.id], current.group != visit.slot.group?.roster {
+                    throw BookingError.appointmentChanged
+                }
                 let appointment = try commit(visit, requireSelectedTime: true, using: validation, added: added, in: db)
                 if validation.states[visit.id] == nil { added.append(appointment) }
                 return appointment
