@@ -82,13 +82,17 @@ public final class PracticeStore {
         migrator.registerMigration(bookmarkMigration) { db in
             try db.execute(sql: "ALTER TABLE client_file_location ADD COLUMN bookmark BLOB")
         }
+        migrator.registerMigration(GroupRecords.migration, migrate: GroupRecords.migrate)
+        migrator.registerMigration(GroupRecords.membershipMigration, migrate: GroupRecords.migrateMembership)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
             if !applied.contains(PracticeDataRecords.migration) { return "client-profiles-and-hours" }
             if !applied.contains(BookingRecords.migration) { return BookingRecords.migration }
             if !applied.contains(LedgerRecords.migration) { return LedgerRecords.migration }
-            return applied.contains(bookmarkMigration) ? nil : bookmarkMigration
+            if !applied.contains(bookmarkMigration) { return bookmarkMigration }
+            if !applied.contains(GroupRecords.migration) { return GroupRecords.migration }
+            return applied.contains(GroupRecords.membershipMigration) ? nil : GroupRecords.membershipMigration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
@@ -314,9 +318,10 @@ public final class PracticeStore {
         guard time.zone == timeZone else { throw ScheduleError.invalidTime }
         return try db.write { db in
             let client = try Self.client(withID: clientID, in: db)
+            guard try !Self.hasClientGroup(clientID, in: db) else { throw ClientGroupError.memberAlreadyGrouped }
             let slot = StandingSlot(id: UUID(), client: client, firstTime: time)
             try db.execute(
-                sql: "INSERT INTO standing_slot VALUES (?, ?, ?, ?, ?)",
+                sql: "INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration) VALUES (?, ?, ?, ?, ?)",
                 arguments: [slot.id, clientID, time.civilDate, time.minuteOfDay, time.duration]
             )
             return slot
@@ -398,8 +403,8 @@ public final class PracticeStore {
         return try db.read { db in
             let records = try ClientScheduleRecords(in: db, zone: timeZone)
             return try Self.currentBookings(db).filter { appointment in
-                appointment.time.end > asOf && records.absences.values.contains {
-                    $0.absence.overlaps(clientID: appointment.client.id, time: appointment.time)
+                appointment.time.end > asOf && records.absences.values.contains { absence in
+                    appointment.participantIDs.contains { id in absence.absence.overlaps(clientID: id, time: appointment.time) }
                 }
             }
         }
@@ -443,8 +448,13 @@ public final class PracticeStore {
     public func appointmentsNeedingClientActivityReview() throws -> [Appointment] {
         let asOf = now()
         return try db.read { db in
-            try Self.currentBookings(db).filter {
-                $0.time.end > asOf && !$0.client.isActive(on: $0.time.civilDate)
+            try Self.currentBookings(db).filter { appointment in
+                guard appointment.time.end > asOf else { return false }
+                for id in appointment.participantIDs {
+                    let participant = id == appointment.client.id ? appointment.client : try Self.client(withID: id, in: db)
+                    if !participant.isActive(on: appointment.time.civilDate) { return true }
+                }
+                return false
             }
         }
     }
@@ -574,18 +584,21 @@ public final class PracticeStore {
     }
 
     func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {
-        try Row.fetchAll(db, sql: """
+        let groups = Dictionary(uniqueKeysWithValues: try GroupRecords.groups(in: db).map { ($0.id, $0) })
+        return try Row.fetchAll(db, sql: """
             SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
-            WHERE (? IS NULL OR slot.client_id = ?)
+            WHERE ? IS NULL OR (slot.group_id IS NULL AND slot.client_id = ?) OR EXISTS (
+                SELECT 1 FROM client_group_member member WHERE member.group_id = slot.group_id AND member.client_id = ?
+            )
             ORDER BY slot.first_date, slot.minute_of_day, slot.id
-            """, arguments: [clientID, clientID]).map(standingSlot)
-    }
-
-    private func standingSlot(_ row: Row) throws -> StandingSlot {
-        let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: row["minute_of_day"],
-                                       zone: timeZone, duration: row["duration"])
-        return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time)
+            """, arguments: [clientID, clientID, clientID]).map { row in
+                let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: row["minute_of_day"],
+                                               zone: timeZone, duration: row["duration"])
+                let groupID: UUID? = row["group_id"]
+                return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time,
+                                        group: groupID.flatMap { groups[$0] })
+            }
     }
 
     static func client(withID id: UUID, in db: Database) throws -> Client {
@@ -601,9 +614,9 @@ public final class PracticeStore {
             """, arguments: [clientID, clientID]).map(PracticeDataRecords.client)
         let byID = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
         return try BookingSchedule.project(BookingRecords.operations(in: db)).compactMap { state in
-            guard let time = state.time, clientID == nil || state.clientID == clientID else { return nil }
-            guard let client = byID[state.clientID] else { throw ScheduleError.clientUnavailable }
-            return Appointment(id: state.id, client: client, time: time)
+            guard let time = state.time, clientID == nil || (state.group?.members.contains { $0.id == clientID } ?? (state.clientID == clientID)) else { return nil }
+            let client = try byID[state.clientID] ?? Self.client(withID: state.clientID, in: db)
+            return Appointment(id: state.id, client: client, time: time, group: state.group)
         }.sorted { ($0.time.start, $0.id.uuidString) < ($1.time.start, $1.id.uuidString) }
     }
 

@@ -15,6 +15,60 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-014 — Mac group attendance
+
+2026-11-26 · [Mac group attendance](status.md#mac-group-attendance)
+
+Show **Record Attendance…** on a finished group booking and uncheck a
+fake member. Use 90-minute singles and doubles to illustrate the package
+preview and the fallback when singles run out. Show **Needs Payment** for
+an uncovered visit and the personal Session Log for an attendee. Explain
+how editing or clearing attendance updates the shared package balance.
+
+### MAN-013 — Inline Create Client
+
+2026-11-26 · [Mac Create Client](status.md#mac-create-client)
+
+Replace the Add Client dialog example with a blank card in the right pane.
+Show sidebar search while typing a new profile, returning through **New
+Client Drafts**, and using **Save Client**. Update the Quit warning example
+to include a changed new-client draft.
+Show that Tab and Shift-Tab scroll the focused Files and URLs controls
+into view above the footer.
+
+### MAN-012 — Mac group package purchases
+
+2026-11-26 · [Group package purchases](status.md#mac-group-package-purchases)
+
+Show **Buy Sessions…** from a member's card, the prefilled group values,
+and the separate balances for singles and doubles on both members' cards.
+Capture the included rate in Settings and the discount, charge, and tax
+breakdown on a fake purchase. Show the saved terms in **Group Purchase
+History** and explain that **Cancel** leaves the balances as they were.
+
+### MAN-011 — Mac client groups and standing visits
+
+2026-11-26 · [Group setup and standing bookings](status.md#mac-client-groups-and-standing-visits)
+
+Show **Create Group…** on an eligible client card, the shared defaults and
+weekly appointments on both cards, and **Book this visit** on the group
+calendar proposal. Use fake clients to show inline **Edit Group…**, dropping
+into **Members**, **⌘F** and **⌘Return**, and the destination while checking
+a same-name client’s card. Show the purchase length default and how to enter
+the start time and duration
+in **Add Weekly Appointment…**. Show the original roster on an earlier
+confirmed booking and the expanded roster on an unbooked proposal.
+
+### MAN-010 — Mac pricing settings
+
+2026-11-25 · [Mac pricing settings](status.md#mac-pricing-settings)
+
+Show how to open **SlotIt > Settings…**, add durations and plans, set the
+maximum people per session, and enter total prices. Explain when to leave
+a price blank and when to enter zero. Capture the price grid and four
+discount bands, including the open-ended band at 30. Show **Save Pricing**
+and **Revert Changes**.
+
 ### MAN-009 — Mac profile draft safeguards
 
 2026-11-25 · [Mac profile draft safeguards](status.md#mac-profile-draft-safeguards)
@@ -25,6 +79,7 @@ reviewing a hidden draft, saving with **⌘S**, and cancelling with Escape
 or **Cancel**. Capture the warning choices for discarding a changed draft
 and show how Escape or Return returns to the draft. Show that Escape
 dismisses the Quit and Close warnings while keeping all drafts.
+Capture the combined warning with a changed profile and a changed group.
 
 ### MAN-008 — Mac saved profile Undo and Redo
 

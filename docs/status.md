@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-25.
+Updated 2026-11-26.
 
 SlotIt is Apple-only. The existing Mac calendar supports dated and standing
 weekly appointments. The iPhone sync proof of concept remains separate.
@@ -10,6 +10,15 @@ weekly appointments. The iPhone sync proof of concept remains separate.
 The Mac day calendar, per-visit attendance and corrections, and the Clients
 view with archive, search, and both logs are ready for the owner to try.
 Continue with Mac workflows.
+
+The owner has clarified that groups own bookings and prepaid sessions, and
+attendance is recorded per person. A solo client is a group of one for
+scheduling and billing. The [revised group and package direction](Phase-B-design.md#revised-group-and-package-direction)
+captures the new model and open choices. The owner accepted Mac pricing
+settings on November 26 and reported that [group setup and standing bookings](#mac-client-groups-and-standing-visits)
+look good. [Group package purchases](#mac-group-package-purchases) and the
+[inline new-client card](#mac-create-client) are ready for the owner to try.
+[Group attendance](#mac-group-attendance) is ready for the owner to try.
 
 The owner approved [keyboard driving and Undo / Redo](Phase-B-design.md#mac-keyboard-driving-and-undo--redo)
 in that order. Both are available in the Mac Debug build and passed
@@ -23,9 +32,110 @@ verification, is deferred until the owner has tried the Mac app and says it
 meets the practice's needs.
 
 The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
-open work on session pricing and purchase quotes, fitting flexible visits
+open work on fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
+
+## Mac pricing settings
+
+Open **SlotIt > Settings…** or press **⌘,** to add session durations and
+pricing plans, set the maximum number of people in a session, and enter
+total prices in CAD by plan, duration, and headcount. An empty price leaves
+the combination unavailable for future purchases. Enter zero for a free
+session. Under **Package Discounts**, each finite band supplies its last
+quantity. The next band starts one higher and the final band has no limit.
+Choose **Save Pricing** to keep the changes.
+
+Both Mac Debug builds succeeded. The November 25 isolated Mac walkthrough
+opened Settings by keyboard, saved 60- and 90-minute rates with capacity
+four, and checked blank and zero prices after relaunch. Switching between
+two fake plans showed their separate prices. The four discount bands
+survived relaunch. Overlapping limits were refused and Revert Changes
+recovered the saved bands. The Swift suite passed 64 product and 42 prototype tests,
+including discount lookups at 29 and 30, rollback after an interrupted
+outbox write, retry, stale-editor protection, and local replay. VoiceOver
+speech and signed sync remain unverified. The group purchase form uses
+these prices and discounts.
+
+## Mac client groups and standing visits
+
+From an eligible active client card, choose **Create Group…** or **Edit
+Group…** to open the editor in place. Drag a client into **Members**, or use
+**⌘F**, highlight a search result with the arrows, and press **⌘Return**.
+Search keeps the right-hand card open. Opening another client’s card shows
+the named destination above it, with an action to add the viewed client.
+Same-name clients show distinguishing details in search and on the card.
+Save the draft to apply its members, pricing plan, and purchase length. New
+members share the schedule and packages. Booked visits keep their rosters.
+Under **Weekly Appointments**, choose **Add Weekly Appointment…**
+and enter the first date, time, and duration. **Book this visit** saves one
+date from the calendar with the group’s roster. Member removal and handover
+of existing solo standing appointments remain open.
+
+On November 26, the isolated Mac walkthrough created a two-person group,
+added a Thursday 9 a.m. series, booked and confirmed one date, and changed
+the default duration from the other member's card. After relaunch, the
+confirmed booking was still 9–10 a.m. and the next Thursday remained a
+proposal. Both cards showed the saved 90-minute default and shared series.
+
+In the follow-up walkthrough, a third fake member gained the shared schedule
+and package balances. The purchase form defaulted to 90 minutes and three
+people. A new weekly appointment saved at 1:30 p.m. for 45 minutes. After
+relaunch, the existing confirmed booking still showed two people and the
+unbooked proposals showed three. Both Mac Debug builds succeeded. The Swift
+suite passed 70 product and 42 prototype tests, including capacity, stale
+edits, interrupted membership saves, retry, and replay of an earlier roster.
+VoiceOver speech and signed sync remain unverified.
+
+The inline-editor walkthrough used a practice with 300 added fake clients,
+including two Pam Chows with different nicknames and phone endings. Search
+hid the destination client. **⌘Return** staged the highlighted Pam, and
+plain Return opened the other Pam while the named destination stayed
+visible. Dragging into **Members** staged the second Pam, and saving showed
+both in the group. Quit detected a group draft from Calendar and offered to
+review it. The Swift suite passed 70 product and 42 prototype tests.
+
+## Mac group package purchases
+
+Choose **Buy Sessions…** in **Packages** on either member's card. The form
+uses the group's pricing plan, default duration, and headcount. Change the
+date, duration, people per session, or quantity for this purchase. The quote
+shows the quantity discount and **Charge**, **Included Tax**, and **Before
+Tax**. Set the practice-wide included rate under **SlotIt > Settings… >
+Sales Tax**. It starts at zero for existing practices. **Record Purchase**
+adds sessions to the shared balance for that duration and headcount and
+keeps the quoted amounts in **Group Purchase History**.
+
+On November 26, a Mac walkthrough configured 12% included tax and recorded
+30 doubles from one fake member's card and 10 singles from the other. The
+30-session quote showed a $2,422.50 charge, $259.55 included tax, and
+$2,162.95 before tax. An unpriced combination blocked recording. Cancel
+left the balances at 30 and 10. Both member cards showed the same balances
+after relaunch, and history kept the original amounts. Both Mac Debug builds
+succeeded. The Swift suite passed 69 product and 42 prototype tests, including
+changed-price review, rollback and retry, and historical terms after pricing
+changes. VoiceOver speech and signed sync remain unverified.
+
+## Mac group attendance
+
+Right-click a finished group booking and choose **Record Attendance…**.
+The booked roster starts checked. Uncheck anyone who missed the visit and
+review the package before saving. The app uses the oldest available
+purchase for the exact booked length and actual headcount. If that
+headcount is out of sessions, it uses the smallest higher headcount with
+credit for the same length. If there is no eligible package, the app saves
+attendance, shows **Needs Payment**, and leaves all prepaid balances alone.
+
+Only attendees get a personal Session Log entry. With everyone unchecked,
+the visit is recorded as **No Show**. **Edit Attendance…** can correct or
+clear the saved outcome and updates the shared balance and personal logs
+together.
+
+Both Mac Debug builds succeeded. The Swift suite passed 73 product and
+42 prototype tests. The group tests covered package selection, uncovered
+visits, corrections, reload, stale previews, interrupted saves, retries,
+and competing claims on the last session. The native walkthrough,
+VoiceOver speech, and signed sync remain unverified.
 
 ## Mac calendar selection and deletion
 
@@ -74,15 +184,45 @@ URL field, and scrolled back up on Shift-Tab. In Add Client, tabbing to
 Notes also kept the caret visible. The same run selected Terry Walkthrough Example,
 the second **Ter** match, with two Down presses and Return.
 
+## Mac Create Client
+
+Choose **Create Client** in Clients with **⌘N**, or from Calendar with
+**⇧⌘N**. The blank card opens on the right, with the cursor in First name.
+The sidebar stays available. **⌘F** moves to search, and typing or using
+the arrows leaves the new card open. Return opens the highlighted client.
+Use **New Client Drafts** in the sidebar to return to a draft. **Save
+Client** or **⌘S** saves it and opens the saved profile. Cancel asks before
+discarding a changed card.
+
+On November 26, the isolated Mac walkthrough opened the blank card from
+Calendar and opened a second from Clients. Search and opening another card
+preserved the first draft. Quit from Calendar counted one changed group
+and two new clients in one warning. Review kept both drafts and returned
+to the first new card when only those drafts were changed. **⌘S** saved
+the first draft and kept the second available. After leaving without saving
+and relaunching, only the saved client appeared in search. The sidebar plus
+opened with the existing query, Escape kept a changed draft at the discard
+prompt, and Discard Draft returned to the same search. Both Mac Debug builds
+and all 112 Swift tests passed. VoiceOver speech remains unverified.
+
+In a follow-up fake-data walkthrough, Tab scrolled from Notes to **Add File**
+and **Add URL** above the fixed footer. A new URL's name, address, and remove
+control came into view when focused. Shift-Tab also revealed the remove
+control when returning from the URL address.
+
 ## Mac profile draft safeguards
 
 A pencil marks each client with an open profile editor. Saving or
 cancelling removes that client's pencil. Quit and Close warn about
-changed profile drafts, including drafts on other clients and those
-hidden by search. **Review Changes** opens the first changed draft and
-keeps the other drafts. **Leave Without Saving** allows departure.
+changed profiles, groups, and new-client drafts, including drafts on other
+clients and those hidden by search. **Review Changes** opens the first
+changed draft and keeps the others. **Leave Without Saving** allows departure.
 Escape dismisses either warning and leaves the workspace and drafts
 as they were.
+
+The inline group walkthrough triggered one Quit warning for a changed
+profile and a changed group. Review kept the typed nickname and the staged
+member. A group-only Quit from Calendar offered to return to the group draft.
 
 On November 25, the isolated Mac walkthrough used two fake clients and
 the existing `dev.slotit.KeyboardVerification` bundle ID. Both pencils
@@ -560,6 +700,10 @@ earlier in this run. VoiceOver speech remains unverified.
 
 ## What is settled
 
+- The owner confirmed on November 25 that current development records are
+  disposable. Until the owner declares SlotIt released, schema changes can
+  reset development data instead of migrating it. Release and real-client
+  checks remain in effect.
 - ADR-001 was approved on 2026-11-08. The approach is native Apple apps, a
   shared Swift domain, device-local GRDB storage, and immutable operation
   sync through `CKSyncEngine`. The first release supports one practice per

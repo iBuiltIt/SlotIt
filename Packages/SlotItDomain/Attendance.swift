@@ -217,6 +217,7 @@ public struct RefundResolution: Equatable, Codable, Sendable {
 
 public enum BillingChange: Equatable, Codable, Sendable {
     case practice(PracticeBilling)
+    case sessionPricing(SessionPricing)
     case client(ClientBilling)
     case visit(appointmentID: UUID, VisitGuest)
 }
@@ -236,6 +237,8 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
         case billing(BillingRevision)
         case outcome(OutcomeOperation)
         case purchase(SessionPurchase)
+        case groupPurchase(GroupPackagePurchase)
+        case groupAttendance(GroupAttendanceOperation)
         case refund(SessionRefund)
         case resolveRefunds(RefundResolution)
     }

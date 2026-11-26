@@ -36,6 +36,8 @@ extension PracticeStore {
             switch revision.change {
             case .practice(let terms):
                 try validateAmounts(terms.visitRate, terms.guest.price)
+            case .sessionPricing(let pricing):
+                try pricing.validate()
             case .client(let terms):
                 try validateAmounts(terms.visitRate, terms.guest.price)
             case .visit(let appointmentID, let guest):
@@ -64,6 +66,25 @@ extension PracticeStore {
             try validateLedgerDate(purchase.date)
             try validateAmounts(purchase.amount, purchase.listedRate)
             guard entry.clientID != nil, (1...1_000_000).contains(purchase.sessions)
+            else { throw AttendanceError.invalidEntry }
+        case .groupAttendance(let operation):
+            let members = operation.roster.members.map(\.id)
+            let attendees = operation.decision?.attendeeIDs ?? []
+            guard entry.clientID == nil, operation.scheduled.zone == timeZone,
+                  operation.scheduled.end <= entry.recordedAt, !operation.bookingHeads.isEmpty,
+                  Set(members).count == members.count, members.count >= 2, attendees.isSubset(of: Set(members)),
+                  !attendees.isEmpty || operation.decision?.purchaseID == nil,
+                  operation.decision != nil || !operation.predecessors.isEmpty,
+                  try GroupRecords.hasRecordedRoster(operation.roster, in: db)
+            else { throw AttendanceError.invalidEntry }
+            let bookingOps = try BookingRecords.operations(in: db, appointmentID: operation.appointmentID)
+            guard bookingOps.filter({ operation.bookingHeads.contains($0.id) }).allSatisfy(operation.matchesBooking)
+            else { throw AttendanceError.invalidEntry }
+        case .groupPurchase(let purchase):
+            try validateLedgerDate(purchase.date)
+            guard entry.clientID == nil, purchase.hasValidTerms,
+                  try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM client_group WHERE id = ?)",
+                                    arguments: [purchase.groupID]) == true
             else { throw AttendanceError.invalidEntry }
         case .refund(let refund):
             try validateLedgerDate(refund.date)
@@ -100,6 +121,11 @@ extension PracticeStore {
                 guard case .outcome(let prior) = selected.fact, prior.decision == operation.decision
                 else { throw AttendanceError.invalidEntry }
             }
+        case .groupAttendance(let operation):
+            if let id = operation.decision?.purchaseID, let entry = entries[id] {
+                guard case .groupPurchase(let purchase) = entry.fact, operation.matchesPurchase(purchase)
+                else { throw AttendanceError.invalidEntry }
+            }
         case .refund(let refund):
             if let purchase = entries[refund.purchaseID] {
                 guard purchase.clientID == entry.clientID, case .purchase(let original) = purchase.fact,
@@ -130,16 +156,17 @@ extension PracticeStore {
     private func validateLedgerClient(_ entry: LedgerEntry, appointmentID: UUID, in db: Database) throws {
         guard let clientID = entry.clientID else { throw AttendanceError.invalidEntry }
         let local = try BookingRecords.operations(in: db, appointmentID: appointmentID)
-        guard local.allSatisfy({ $0.clientID == clientID }) else { throw AttendanceError.invalidEntry }
+        guard local.allSatisfy({ $0.clientID == clientID && $0.group == nil }) else { throw AttendanceError.invalidEntry }
     }
 
     private func previousEntries(for entry: LedgerEntry) -> Set<UUID> {
         switch entry.fact {
         case .billing(let revision): revision.predecessors
         case .outcome(let outcome): outcome.predecessors
+        case .groupAttendance(let outcome): outcome.predecessors
         case .refund(let refund): refund.predecessors
         case .resolveRefunds(let resolution): resolution.predecessors
-        case .purchase: []
+        case .purchase, .groupPurchase: []
         }
     }
 
@@ -150,6 +177,8 @@ extension PracticeStore {
             return BillingScope(lhs.change, clientID: entry.clientID) == BillingScope(rhs.change, clientID: prior.clientID)
         case (.outcome(let lhs), .outcome(let rhs)):
             return lhs.appointmentID == rhs.appointmentID
+        case (.groupAttendance(let lhs), .groupAttendance(let rhs)):
+            return lhs.appointmentID == rhs.appointmentID && lhs.roster.id == rhs.roster.id
         case (.refund(let lhs), .refund(let rhs)):
             return lhs.purchaseID == rhs.purchaseID
         case (.refund(let lhs), .resolveRefunds(let rhs)):

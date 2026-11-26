@@ -4,6 +4,75 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test func sessionPricingPreservesBlankAndZeroPricesAndUsesConsecutiveDiscountBands() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    #expect(try store.sessionPricing().settings == SessionPricing())
+
+    let regular = SessionPricing.Plan(name: "Regular", prices: [
+        .init(duration: 60, people: 1, cents: 7_500),
+        .init(duration: 60, people: 2, cents: 0),
+        .init(duration: 90, people: 4, cents: 18_500),
+    ])
+    let discounts: [SessionPricing.DiscountBand] = [
+        .init(maximumSessions: 9, basisPoints: 0),
+        .init(maximumSessions: 19, basisPoints: 1_000),
+        .init(maximumSessions: 29, basisPoints: 1_200),
+        .init(maximumSessions: nil, basisPoints: 1_500),
+    ]
+    let pricing = SessionPricing(durations: [60, 90], maximumPeople: 4, plans: [regular], discounts: discounts)
+    let id = try store.saveSessionPricing(pricing, expectedRevisionID: nil)
+    let reopened = try practice.open().sessionPricing()
+    #expect(reopened.settings == pricing)
+    #expect(reopened.revisionID == id)
+    let plan = try #require(reopened.settings.plans.first)
+    #expect(plan.price(duration: 60, people: 1) == 7_500)
+    #expect(plan.price(duration: 60, people: 2) == 0)
+    #expect(plan.price(duration: 90, people: 2) == nil)
+    #expect(plan.price(duration: 90, people: 4) == 18_500)
+    let quantities = [0, 9, 10, 19, 20, 29, 30, 1_000]
+    #expect(quantities.map(reopened.settings.discountBasisPoints) == [0, 0, 1_000, 1_000, 1_200, 1_200, 1_500, 1_500])
+
+    let overlapping = SessionPricing(discounts: [discounts[0], .init(maximumSessions: 9, basisPoints: 1_000), discounts[3]])
+    #expect(throws: SessionPricingError.invalidDiscountBands) {
+        try store.saveSessionPricing(overlapping, expectedRevisionID: id)
+    }
+    #expect(try practice.ledgerCounts() == [1, 1])
+}
+
+@Test func sessionPricingAndOutboxSaveTogetherAndAStaleEditorCannotOverwrite() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let initial = try store.sessionPricing()
+    let pricing = SessionPricing(durations: [60], maximumPeople: 4)
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_pricing_outbox BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.saveSessionPricing(pricing, expectedRevisionID: initial.revisionID)
+    }
+    #expect(try practice.ledgerCounts() == [0, 0])
+    #expect(try peer.sessionPricing().settings == initial.settings)
+
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_pricing_outbox") }
+    let saved = try store.saveSessionPricing(pricing, expectedRevisionID: initial.revisionID)
+    #expect(try store.saveSessionPricing(pricing, expectedRevisionID: initial.revisionID) == saved)
+    #expect(throws: SessionPricingError.settingsChanged) {
+        try peer.saveSessionPricing(SessionPricing(durations: [90]), expectedRevisionID: initial.revisionID)
+    }
+    #expect(try peer.sessionPricing().settings == pricing)
+    #expect(try practice.ledgerCounts() == [1, 1])
+
+    let replica = LedgerPractice()
+    let receiving = try replica.open()
+    try receiving.replayLedgerEntries(store.ledgerHistory())
+    #expect(try receiving.sessionPricing().settings == pricing)
+    #expect(try replica.ledgerCounts() == [1, 0])
+}
+
 @Test func calendarDeletionChecksBookingAndAttendanceAndCommitsWithOutbox() throws {
     let practice = LedgerPractice()
     let store = try practice.open()

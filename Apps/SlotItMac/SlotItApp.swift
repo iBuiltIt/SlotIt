@@ -24,6 +24,10 @@ struct SlotItApp: App {
                 .frame(minWidth: 420, minHeight: 350)
         }
         .defaultSize(width: 560, height: 500)
+
+        Settings {
+            PricingSettingsView()
+        }
     }
 }
 
@@ -44,6 +48,8 @@ struct ClientListActions {
     let changeList: () -> Void
     let otherList: ClientListKind
     let addClient: (() -> Void)?
+    let addToGroup: (() -> Void)?
+    let groupActionTitle: String
 }
 
 struct ClientProfileActions {
@@ -70,10 +76,10 @@ private struct WorkspaceCommands: Commands {
                 Button("Book Appointment…") { calendar.bookAppointment?() }
                     .keyboardShortcut("n")
                     .disabled(calendar.bookAppointment == nil)
-                Button("Add Client…", action: calendar.addClient)
+                Button("Create Client", action: calendar.addClient)
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             } else {
-                Button("Add Client…") { clients?.addClient?() }
+                Button("Create Client") { clients?.addClient?() }
                     .keyboardShortcut("n")
                     .disabled(clients?.addClient == nil)
             }
@@ -102,6 +108,9 @@ private struct WorkspaceCommands: Commands {
             Button("Search Clients") { clients?.search() }
                 .keyboardShortcut("f")
                 .disabled(clients == nil)
+            Button(clients?.groupActionTitle ?? "Add to Group") { clients?.addToGroup?() }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(clients?.addToGroup == nil)
             Button("Edit Profile") { profile?.edit?() }
                 .keyboardShortcut("e")
                 .disabled(profile?.edit == nil)
@@ -147,9 +156,7 @@ struct CalendarWindow: View {
 
     private func open() {
         do {
-            let directory = URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory)
-            let store = try PracticeStore(url: directory.appending(path: "Practice.sqlite"))
-            practice = try CalendarPractice(store: store)
+            practice = try CalendarPractice(store: openMacPracticeStore())
             couldNotOpen = false
         } catch {
             couldNotOpen = true
@@ -157,9 +164,15 @@ struct CalendarWindow: View {
     }
 }
 
+func openMacPracticeStore() throws -> PracticeStore {
+    let directory = URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory)
+    return try PracticeStore(url: directory.appending(path: "Practice.sqlite"))
+}
+
 private enum WorkspaceRoute: Equatable {
     case calendar
     case clients(UUID?)
+    case newClient(UUID)
     case clientLog(UUID, ClientLogKind)
 }
 
@@ -172,6 +185,8 @@ struct WorkspaceView: View {
     @State private var forward: [WorkspaceRoute] = []
     @State private var lastClientID: UUID?
     @State private var profileDrafts: [UUID: ClientProfileDraft] = [:]
+    @State private var newClientDrafts: [NewClientDraft] = []
+    @State private var groupEdits = InlineGroupEdits()
     @State private var clientList = ClientListKind.active
     @State private var clientSearch = ""
     @State private var clientSearchRequest = 0
@@ -182,26 +197,81 @@ struct WorkspaceView: View {
             Divider()
             switch route {
             case .calendar:
-                CalendarView(practice: practice, day: $day)
-            case .clients(let clientID):
-                ClientsView(practice: practice, clientID: clientID, list: $clientList, search: $clientSearch,
-                            searchRequest: clientSearchRequest,
-                            selectClient: { open(.clients($0)) },
-                            profileDraft: draft(for:),
-                            openLog: { open(.clientLog($0, $1)) })
+                CalendarView(practice: practice, day: $day, createClient: createClient)
+            case .clients, .newClient:
+                clientsWorkspace
             case .clientLog(let clientID, let kind):
                 ClientLogView(practice: practice, clientID: clientID, kind: kind)
                     .id(ClientLogIdentity(clientID: clientID, kind: kind))
             }
         }
         .background {
-            ProfileDraftWindowObserver(draftGuard: profileDraftGuard, changedClients: changedProfiles,
-                                       review: reviewProfileDraft, discard: { profileDrafts.removeAll() })
+            ProfileDraftWindowObserver(draftGuard: profileDraftGuard, changedDrafts: changedDrafts,
+                                       review: reviewDraft, discard: {
+                    profileDrafts.removeAll()
+                    newClientDrafts.removeAll()
+                    groupEdits.discardAll()
+                })
         }
         .focusedSceneValue(\.profileUndoContext, ProfileUndoContext(practice: practice, editingProfile: isEditingProfile))
         .focusedSceneValue(\.workspaceNavigation, workspaceNavigation)
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
+    }
+
+    private var clientsWorkspace: some View {
+        let clientID: UUID?
+        let newClientID: UUID?
+        switch route {
+        case .clients(let id): (clientID, newClientID) = (id, nil)
+        case .newClient(let id): (clientID, newClientID) = (nil, id)
+        default: (clientID, newClientID) = (nil, nil)
+        }
+        return ClientsView(practice: practice, clientID: clientID, newClientID: newClientID,
+                           newClientDrafts: newClientDrafts, newClientProfile: newClientID.flatMap(newClientProfile(for:)),
+                           createClient: createClient, selectNewClient: { open(.newClient($0)) },
+                           saveNewClient: saveNewClient, cancelNewClient: cancelNewClient,
+                           list: $clientList, search: $clientSearch,
+                           searchRequest: clientSearchRequest, groupEdits: groupEdits,
+                           selectClient: { open(.clients($0)) }, profileDraft: draft(for:),
+                           openLog: { open(.clientLog($0, $1)) })
+    }
+
+    private func newClientProfile(for id: UUID) -> Binding<ClientProfileDraft>? {
+        guard let draft = newClientDrafts.first(where: { $0.id == id }) else { return nil }
+        return Binding(get: {
+            newClientDrafts.first { $0.id == id }?.profile ?? draft.profile
+        }, set: { profile in
+            if let index = newClientDrafts.firstIndex(where: { $0.id == id }) {
+                newClientDrafts[index].profile = profile
+            }
+        })
+    }
+
+    private func createClient() {
+        let draft = NewClientDraft()
+        newClientDrafts.append(draft)
+        clientList = .active
+        open(.newClient(draft.id))
+    }
+
+    private func saveNewClient(_ id: UUID) throws {
+        guard let draft = newClientDrafts.first(where: { $0.id == id }) else { return }
+        let client = try practice.addClient(draft.profile)
+        let draftRoute = WorkspaceRoute.newClient(id)
+        let savedRoute = WorkspaceRoute.clients(client.id)
+        newClientDrafts.removeAll { $0.id == id }
+        back = back.map { $0 == draftRoute ? savedRoute : $0 }
+        forward = forward.map { $0 == draftRoute ? savedRoute : $0 }
+        if route == draftRoute { show(savedRoute) }
+    }
+
+    private func cancelNewClient(_ id: UUID) {
+        let discarded = WorkspaceRoute.newClient(id)
+        newClientDrafts.removeAll { $0.id == id }
+        back.removeAll { $0 == discarded }
+        forward.removeAll { $0 == discarded }
+        if route == discarded { show(back.popLast() ?? .clients(lastClientID)) }
     }
 
     private var workspaceNavigation: WorkspaceNavigation {
@@ -236,11 +306,14 @@ struct WorkspaceView: View {
     }
 
     private var isClients: Bool {
-        if case .clients = route { return true }
-        return false
+        switch route {
+        case .clients, .newClient: true
+        default: false
+        }
     }
 
     private var isEditingProfile: Bool {
+        if case .newClient = route { return true }
         guard clientList == .active, case .clients(let id?) = route,
               let client = practice.clients.first(where: { $0.id == id }),
               !practice.isArchived(client) else { return false }
@@ -258,11 +331,33 @@ struct WorkspaceView: View {
         Binding(get: { profileDrafts[clientID] }, set: { profileDrafts[clientID] = $0 })
     }
 
-    private func changedProfiles() -> [Client] {
-        practice.clients.filter { profileDrafts[$0.id]?.hasChanges == true }
+    private func changedDrafts() -> [ChangedWorkspaceDraft] {
+        let profiles: [ChangedWorkspaceDraft] = practice.clients.compactMap { client in
+            profileDrafts[client.id]?.hasChanges == true ? .profile(client.id, client.name) : nil
+        }
+        let groups: [ChangedWorkspaceDraft] = groupEdits.drafts
+            .filter { $0.value.hasChanges }
+            .sorted { ($0.value.title, $0.key.uuidString) < ($1.value.title, $1.key.uuidString) }
+            .map { .group($0.key, $0.value.title) }
+        let newClients: [ChangedWorkspaceDraft] = newClientDrafts
+            .filter { $0.profile.hasChanges }
+            .map { .newClient($0.id, $0.profile.name) }
+        return profiles + groups + newClients
     }
 
-    private func reviewProfileDraft(_ clientID: UUID) {
+    private func reviewDraft(_ draft: ChangedWorkspaceDraft) {
+        let clientID: UUID
+        switch draft {
+        case .profile(let id, _):
+            clientID = id
+        case .newClient(let id, _):
+            open(.newClient(id))
+            return
+        case .group(let id, _):
+            guard let group = groupEdits.drafts[id] else { return }
+            groupEdits.activate(id)
+            clientID = group.client.id
+        }
         clientSearch = ""
         if route == .clients(clientID) {
             show(.clients(clientID))
@@ -298,7 +393,7 @@ struct WorkspaceView: View {
                 clientList = practice.isArchived(client) ? .archived : .active
             }
         case .clientLog(let id, _): lastClientID = id
-        case .calendar: break
+        case .calendar, .newClient: break
         }
         route = destination
     }
@@ -308,6 +403,7 @@ enum VisitAttendance: String {
     case attended = "Attended"
     case noShow = "No Show"
     case needsReview = "Attendance needs review"
+    case needsPayment = "Needs Payment"
 
     init?(review: AttendanceReview) {
         if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
@@ -321,6 +417,16 @@ enum VisitAttendance: String {
         default: self = .needsReview
         }
     }
+
+    init?(groupReview: GroupAttendanceReview) {
+        if groupReview.needsReview {
+            self = .needsReview
+        } else if let decision = groupReview.decision {
+            self = decision.attendeeIDs.isEmpty ? .noShow : (decision.needsPayment ? .needsPayment : .attended)
+        } else {
+            return nil
+        }
+    }
 }
 
 @Observable
@@ -329,9 +435,11 @@ final class CalendarPractice {
     let store: PracticeStore
     let hours: PracticeHours
     private(set) var clients: [Client]
+    private var clientIdentityDetails: [UUID: String]
     private(set) var clientReferences: [UUID: [ClientReference]]
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
+    private(set) var groups: [ClientGroup]
     private(set) var confirmedBookingIDs: Set<UUID>
     private(set) var visitAttendance: [UUID: VisitAttendance]
     private(set) var sessionBalances: [UUID: SessionBalance]
@@ -345,13 +453,19 @@ final class CalendarPractice {
         hours = try store.practiceHours()
         let profiles = try store.clientProfiles()
         clients = profiles.map(\.client)
+        clientIdentityDetails = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, Self.identityDetail(for: $0)) })
         clientReferences = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, $0.details.references) })
         appointments = try store.appointments()
         standingSlots = try store.standingSlots()
+        groups = try store.clientGroups()
         let bookings = try store.bookingStates()
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
-        visitAttendance = try store.attendanceReviews().compactMapValues(VisitAttendance.init(review:))
+        var attendance = try store.attendanceReviews().compactMapValues(VisitAttendance.init(review:))
+        for (id, review) in try store.groupAttendanceReviews() {
+            attendance[id] = VisitAttendance(groupReview: review)
+        }
+        visitAttendance = attendance
         sessionBalances = try store.sessionBalances()
     }
 
@@ -361,7 +475,64 @@ final class CalendarPractice {
         return calendar
     }
 
+    var clientSidebarDetails: [UUID: String] {
+        let sameNames = Dictionary(grouping: clients) {
+            $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        }
+        var result: [UUID: String] = [:]
+        for duplicates in sameNames.values where duplicates.count > 1 {
+            let byDetail = Dictionary(grouping: duplicates) { clientIdentityDetails[$0.id, default: ""] }
+            for (detail, clients) in byDetail {
+                for client in clients {
+                    let reference = "ID \(client.id.uuidString.prefix(8))"
+                    result[client.id] = detail.isEmpty ? reference : (clients.count == 1 ? detail : "\(reference) · \(detail)")
+                }
+            }
+        }
+        return result
+    }
+
+    private static func identityDetail(for profile: ClientProfile) -> String {
+        let details = profile.details
+        let phone = details.phone?.filter(\.isNumber) ?? ""
+        let lastDigits = phone.count >= 4 ? "Phone •••• \(phone.suffix(4))" : nil
+        return [details.nickname, lastDigits, details.email, details.postalAddress?.city]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
     var activeClients: [Client] { clients.filter { !isArchived($0) } }
+
+    var soloClients: [Client] { activeClients.filter { group(for: $0.id) == nil } }
+
+    func group(for clientID: UUID) -> ClientGroup? {
+        groups.first { $0.members.contains { $0.id == clientID } }
+    }
+
+    var groupCandidates: [Client] {
+        let today = AppointmentTime.dayKey(.now, in: calendar)
+        let soloStandingIDs = Set(standingSlots.filter { $0.group == nil }.map(\.client.id))
+        return soloClients.filter { $0.isActive(on: today) && !soloStandingIDs.contains($0.id) }
+    }
+
+    func createGroup(memberIDs: [UUID], defaults: GroupDefaults) throws {
+        groups.append(try store.createClientGroup(memberIDs: memberIDs, defaults: defaults))
+    }
+
+    func saveGroup(_ group: ClientGroup, defaults: GroupDefaults, adding memberIDs: [UUID]) throws {
+        let saved = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                  defaults: defaults, adding: memberIDs)
+        groups = groups.map { $0.id == saved.id ? saved : $0 }
+        updateStandingGroup(saved)
+    }
+
+    private func updateStandingGroup(_ group: ClientGroup) {
+        standingSlots = standingSlots.map {
+            guard $0.group?.id == group.id, let first = group.members.first else { return $0 }
+            return StandingSlot(id: $0.id, client: first, firstTime: $0.firstTime, group: group)
+        }
+    }
 
     func isArchived(_ client: Client) -> Bool {
         let today = AppointmentTime.dayKey(.now, in: calendar)
@@ -449,6 +620,7 @@ final class CalendarPractice {
         let client = profile.client
         clientProfileRevisions[client.id] = profile.revisionID
         clientReferences[client.id] = profile.details.references
+        clientIdentityDetails[client.id] = Self.identityDetail(for: profile)
         if let index = clients.firstIndex(where: { $0.id == client.id }) {
             clients[index] = client
         } else {
@@ -456,10 +628,18 @@ final class CalendarPractice {
         }
         clients.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         appointments = appointments.map {
-            $0.client.id == client.id ? Appointment(id: $0.id, client: client, time: $0.time) : $0
+            $0.client.id == client.id ? Appointment(id: $0.id, client: client, time: $0.time, group: $0.group) : $0
         }
-        standingSlots = standingSlots.map {
-            $0.client.id == client.id ? StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime) : $0
+        if let group = group(for: client.id) {
+            let updated = ClientGroup(id: group.id, revisionID: group.revisionID,
+                                      members: group.members.map { $0.id == client.id ? client : $0 },
+                                      defaults: group.defaults)
+            groups = groups.map { $0.id == updated.id ? updated : $0 }
+            updateStandingGroup(updated)
+        } else {
+            standingSlots = standingSlots.map {
+                $0.client.id == client.id ? StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime) : $0
+            }
         }
     }
 
@@ -503,23 +683,33 @@ final class CalendarPractice {
 
     func standingVisits(on day: Date) -> [StandingVisit] {
         return standingSlots.compactMap { $0.visit(on: day) }
-            .filter { $0.slot.client.isActive(on: $0.civilDate) && !materializedBookingIDs.contains($0.id) }
+            .filter { $0.slot.isActive(on: $0.civilDate) && !materializedBookingIDs.contains($0.id) }
             .sorted {
                 let lhs = $0.slot.firstTime.minuteOfDay
                 let rhs = $1.slot.firstTime.minuteOfDay
-                return lhs != rhs ? lhs < rhs : $0.slot.client.name.localizedStandardCompare($1.slot.client.name) == .orderedAscending
+                return lhs != rhs ? lhs < rhs : $0.slot.displayName.localizedStandardCompare($1.slot.displayName) == .orderedAscending
             }
     }
 
     func addStandingSlot(_ draft: BookingDraft) throws -> StandingSlot {
-        guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
-        let slot = try store.addStandingSlot(clientID: id, startingAt: appointmentTime(for: draft))
+        let time = try appointmentTime(for: draft)
+        let slot: StandingSlot
+        if let group = draft.standingGroup {
+            slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: time)
+        } else {
+            guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
+            slot = try store.addStandingSlot(clientID: id, startingAt: time)
+        }
         standingSlots.append(slot)
         return slot
     }
 
     func bookStandingVisit(_ visit: StandingVisit, on day: Date) throws {
-        update(try store.bookStandingVisit(slotID: visit.slot.id, on: day))
+        if visit.slot.group != nil {
+            if let appointment = try store.bookStandingVisits([visit]).first { update(appointment) }
+        } else {
+            update(try store.bookStandingVisit(slotID: visit.slot.id, on: day))
+        }
     }
 
     func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {
@@ -543,6 +733,18 @@ final class CalendarPractice {
         } else {
             confirmedBookingIDs.remove(appointment.id)
         }
+    }
+
+    func saveGroupAttendance(_ preview: GroupAttendancePreview, in session: GroupAttendanceSession,
+                             id: UUID) throws -> GroupAttendanceSaveResult {
+        let result = try store.saveGroupAttendance(preview, in: session, id: id)
+        if case .recorded(let review) = result {
+            visitAttendance[session.id] = VisitAttendance(groupReview: review)
+            if let reviews = try? store.groupAttendanceReviews() {
+                for (id, review) in reviews { visitAttendance[id] = VisitAttendance(groupReview: review) }
+            }
+        }
+        return result
     }
 
     func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) throws {
@@ -658,6 +860,18 @@ extension View {
 }
 
 func saveMessage(_ error: Error) -> String {
+    if let groupError = error as? ClientGroupError {
+        return switch groupError {
+        case .selectMembers: "Choose at least one other client for the group."
+        case .memberUnavailable: "Choose clients who are active on that date."
+        case .memberAlreadyGrouped: "This client already belongs to a group. Add a standing appointment from the group on their client card."
+        case .memberHasStandingAppointments: "Choose clients who don’t have solo standing appointments."
+        case .capacityExceeded: "The group is larger than the maximum people per session in Settings."
+        case .selectPlan: "Choose a pricing plan from Settings."
+        case .selectDuration: "Choose a session duration from Settings."
+        case .groupChanged: "The group has changed. Open it again from the client card."
+        }
+    }
     switch error as? AttendanceError {
     case .appointmentNotEligible:
         return "Attendance can be recorded after the visit ends and any scheduling conflict is cleared."

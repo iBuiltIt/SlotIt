@@ -1,6 +1,28 @@
 import AppKit
 import SwiftUI
-import SlotItDomain
+
+enum ChangedWorkspaceDraft {
+    case profile(UUID, String)
+    case group(UUID, String)
+    case newClient(UUID, String)
+
+    var name: String {
+        switch self {
+        case .profile(_, let name), .group(_, let name): name
+        case .newClient(_, let name): name.isEmpty ? "the new client card" : "the new client card for \(name)"
+        }
+    }
+
+    var isNewClient: Bool {
+        if case .newClient = self { return true }
+        return false
+    }
+
+    var isProfile: Bool {
+        if case .profile = self { return true }
+        return false
+    }
+}
 
 @MainActor
 final class ProfileDraftGuard: NSObject, NSWindowDelegate {
@@ -8,8 +30,8 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
     // AppKit accesses window delegates on the main thread, including these Objective-C forwarding hooks.
     nonisolated(unsafe) private weak var previousDelegate: (any NSWindowDelegate)?
     private var showingWarning = false
-    var changedClients: () -> [Client] = { [] }
-    var review: (UUID) -> Void = { _ in }
+    var changedDrafts: () -> [ChangedWorkspaceDraft] = { [] }
+    var review: (ChangedWorkspaceDraft) -> Void = { _ in }
     var discard: () -> Void = {}
 
     func attach(to window: NSWindow) {
@@ -24,7 +46,7 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
         if window.delegate === self { window.delegate = previousDelegate }
         workspaceWindow = nil
         previousDelegate = nil
-        changedClients = { [] }
+        changedDrafts = { [] }
         review = { _ in }
         discard = {}
     }
@@ -46,17 +68,25 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
 
     func canLeaveWorkspace() -> Bool {
         guard !showingWarning else { return false }
-        let clients = changedClients()
-        guard let first = clients.first else {
+        let drafts = changedDrafts()
+        guard let first = drafts.first else {
             discard()
             return true
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "You have unsaved profile changes."
-        alert.informativeText = clients.count == 1
+        let profiles = drafts.filter(\.isProfile).count
+        let newClients = drafts.filter(\.isNewClient).count
+        let groups = drafts.count - profiles - newClients
+        alert.messageText = profiles == drafts.count ? "You have unsaved profile changes." : "You have unsaved changes."
+        let affected = [
+            profiles == 0 ? nil : (profiles == 1 ? "1 client profile" : "\(profiles) client profiles"),
+            groups == 0 ? nil : (groups == 1 ? "1 group" : "\(groups) groups"),
+            newClients == 0 ? nil : (newClients == 1 ? "1 new client" : "\(newClients) new clients"),
+        ].compactMap { $0 }.formatted(.list(type: .and))
+        alert.informativeText = drafts.count == 1
             ? "Changes to \(first.name) will be discarded if you leave."
-            : "Changes to \(clients.count) client profiles will be discarded if you leave."
+            : "Changes to \(affected) will be discarded if you leave."
         alert.addButton(withTitle: "Review Changes")
         let leave = alert.addButton(withTitle: "Leave Without Saving")
         leave.hasDestructiveAction = true
@@ -78,7 +108,7 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
         }
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            review(first.id)
+            review(first)
             workspaceWindow?.makeKeyAndOrderFront(nil)
             return false
         case .alertSecondButtonReturn:
@@ -92,8 +122,8 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
 
 struct ProfileDraftWindowObserver: NSViewRepresentable {
     let draftGuard: ProfileDraftGuard
-    let changedClients: () -> [Client]
-    let review: (UUID) -> Void
+    let changedDrafts: () -> [ChangedWorkspaceDraft]
+    let review: (ChangedWorkspaceDraft) -> Void
     let discard: () -> Void
 
     func makeNSView(context: Context) -> WorkspaceWindowView {
@@ -101,7 +131,7 @@ struct ProfileDraftWindowObserver: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WorkspaceWindowView, context: Context) {
-        draftGuard.changedClients = changedClients
+        draftGuard.changedDrafts = changedDrafts
         draftGuard.review = review
         draftGuard.discard = discard
         if let window = view.window { draftGuard.attach(to: window) }

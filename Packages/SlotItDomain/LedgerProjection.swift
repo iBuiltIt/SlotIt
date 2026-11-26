@@ -91,7 +91,7 @@ public enum LedgerProjection {
     }
 }
 
-private struct LedgerAncestry {
+struct LedgerAncestry {
     let predecessors: [UUID: Set<UUID>]
     let ready: Set<UUID>
 

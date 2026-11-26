@@ -32,22 +32,26 @@ enum BookingRecords {
             """)
     }
 
-    static func operations(in db: Database, appointmentID: UUID? = nil) throws -> [BookingOperation] {
+    static func operations(in db: Database, appointmentID: UUID? = nil, groupOnly: Bool = false) throws
+        -> [BookingOperation] {
         let links = try Row.fetchAll(db, sql: """
             SELECT child_id, parent_id FROM appointment_parent JOIN appointment_op ON id = child_id
-            WHERE (? IS NULL OR appointment_id = ?)
-            """, arguments: [appointmentID, appointmentID])
+            WHERE (? IS NULL OR appointment_id = ?) AND (NOT ? OR group_roster IS NOT NULL)
+            """, arguments: [appointmentID, appointmentID, groupOnly])
         var predecessors: [UUID: Set<UUID>] = [:]
         for row in links {
             predecessors[row["child_id"], default: []].insert(row["parent_id"])
         }
         return try Row.fetchAll(db, sql: """
-            SELECT * FROM appointment_op WHERE (? IS NULL OR appointment_id = ?) ORDER BY created_at, id
-            """, arguments: [appointmentID, appointmentID]).map { row in
+            SELECT * FROM appointment_op
+            WHERE (? IS NULL OR appointment_id = ?) AND (NOT ? OR group_roster IS NOT NULL)
+            ORDER BY created_at, id
+            """, arguments: [appointmentID, appointmentID, groupOnly]).map { row in
             guard let zone = TimeZone(identifier: row["time_zone"]),
                   let kind = BookingOperation.Kind(rawValue: row["kind"])
             else { throw BookingError.invalidOperation }
             let id: UUID = row["id"]
+            let rosterData: Data? = row["group_roster"]
             return BookingOperation(
                 id: id, appointmentID: row["appointment_id"], clientID: row["client_id"], kind: kind,
                 time: try AppointmentTime(civilDate: row["civil_date"], minuteOfDay: row["minute_of_day"],
@@ -55,22 +59,24 @@ enum BookingRecords {
                 predecessors: predecessors[id, default: []], standingSlotID: row["standing_id"],
                 occurrenceDate: row["occurrence_date"], reason: row["reason"],
                 chosenOperationID: row["chosen_operation_id"],
-                recordedAt: Date(timeIntervalSince1970: row["created_at"])
+                recordedAt: Date(timeIntervalSince1970: row["created_at"]),
+                group: try rosterData.map { try JSONDecoder().decode(GroupRoster.self, from: $0) }
             )
         }
     }
 
     static func append(_ operation: BookingOperation, pendingUpload: Bool, in db: Database) throws {
         let time = operation.time
+        let rosterData = try operation.group.map { try JSONEncoder().encode($0) }
         try db.execute(sql: """
             INSERT INTO appointment_op (id, appointment_id, client_id, civil_date, minute_of_day,
                                         time_zone, duration, created_at, standing_id, occurrence_date, kind, reason,
-                                        chosen_operation_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        chosen_operation_id, group_roster)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [
                 operation.id, operation.appointmentID, operation.clientID, time.civilDate, time.minuteOfDay,
                 time.zone.identifier, time.duration, operation.recordedAt.timeIntervalSince1970,
-                operation.standingSlotID, operation.occurrenceDate, operation.kind.rawValue, operation.reason, operation.chosenOperationID
+                operation.standingSlotID, operation.occurrenceDate, operation.kind.rawValue, operation.reason, operation.chosenOperationID, rosterData
             ])
         for parent in operation.predecessors {
             try db.execute(sql: "INSERT INTO appointment_parent VALUES (?, ?)", arguments: [operation.id, parent])

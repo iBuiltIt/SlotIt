@@ -29,10 +29,11 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
     public let reason: String?
     public let chosenOperationID: UUID?
     public let recordedAt: Date
+    public let group: GroupRoster?
 
     public init(id: UUID = UUID(), appointmentID: UUID, clientID: UUID, kind: Kind, time: AppointmentTime,
                 predecessors: Set<UUID> = [], standingSlotID: UUID? = nil, occurrenceDate: String? = nil,
-                reason: String? = nil, chosenOperationID: UUID? = nil, recordedAt: Date) {
+                reason: String? = nil, chosenOperationID: UUID? = nil, recordedAt: Date, group: GroupRoster? = nil) {
         self.id = id
         self.appointmentID = appointmentID
         self.clientID = clientID
@@ -44,6 +45,7 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
         self.reason = reason
         self.chosenOperationID = chosenOperationID
         self.recordedAt = recordedAt
+        self.group = group
     }
 
     public var isCancelled: Bool { kind == .cancel || kind == .resolveCancellation }
@@ -62,6 +64,8 @@ public struct BookingState: Identifiable, Equatable, Sendable {
     public let confirmationIDs: Set<UUID>
     public let heldTimes: [AppointmentTime]
     public let overlappingBookingIDs: Set<UUID>
+
+    public var group: GroupRoster? { heads.first?.group }
 
     public var headIDs: Set<UUID> { Set(heads.map(\.id)) }
     public var occupiedTimes: [AppointmentTime] {
@@ -157,7 +161,7 @@ public enum BookingSchedule {
         if heads.allSatisfy(\.isCancelled) {
             phase = .cancelled
             time = nil
-        } else if heads.allSatisfy({ !$0.isCancelled && $0.time == first.time }) {
+        } else if heads.allSatisfy({ !$0.isCancelled && $0.time == first.time && $0.group == first.group }) {
             let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
             var confirmationTargets = Set(heads.map(\.id))
             var choices = heads.compactMap(\.chosenOperationID)

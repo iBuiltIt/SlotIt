@@ -9,9 +9,9 @@ public struct ClientAbsence: Equatable, Sendable {
         self.interval = interval
     }
 
-    func includes(_ visit: StandingVisit) -> Bool {
+    public func includes(_ visit: StandingVisit) -> Bool {
         guard let time = visit.time else { return false }
-        return overlaps(clientID: visit.slot.client.id, time: time)
+        return visit.slot.participantIDs.contains { overlaps(clientID: $0, time: time) }
     }
 
     public func overlaps(clientID: UUID, time: AppointmentTime) -> Bool {
@@ -149,7 +149,7 @@ public struct StandingSchedule: Sendable {
     ) -> VacancySuggestion? {
         let visits = uncommittedVisits(on: day)
         guard let original = slots.first(where: { $0.id == movingSlotID })?.visit(on: day),
-              original.slot.client.isActive(on: original.civilDate),
+              original.slot.group == nil, original.slot.isActive(on: original.civilDate),
               let usualTime = original.time, usualTime.start >= now,
               isEligibleForVacancyMove(original, usualTime: usualTime),
               !absences.contains(where: { $0.includes(original) }),
@@ -186,7 +186,7 @@ public struct StandingSchedule: Sendable {
 
     private func uncommittedVisits(on day: Date) -> [StandingVisit] {
         slots.compactMap { $0.visit(on: day) }.filter {
-            $0.slot.client.isActive(on: $0.civilDate) && !bookedIDs.contains($0.id)
+            $0.slot.isActive(on: $0.civilDate) && !bookedIDs.contains($0.id)
         }
     }
 

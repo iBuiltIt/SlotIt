@@ -23,6 +23,10 @@ account to sync and each works from a local copy.
   the owner early, use it, and iterate. Routine work needs a focused check of
   the result. Use a targeted design or review when a concrete risk warrants
   it or the owner asks for one.
+- Keep existing SlotIt bundle identifiers fixed. Always use
+  `dev.slotit.KeyboardVerification` for Mac verification builds. Before
+  replacing or relaunching SlotIt, terminate any running instance with
+  the same bundle identifier without warning or confirmation.
 - Settle product decisions when they affect the slice. Keep open questions and
   unfinished checks in [status](docs/status.md) and the relevant contract.
   Run checks before relying on the behavior they cover. An unresolved release

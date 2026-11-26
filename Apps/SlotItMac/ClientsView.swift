@@ -16,16 +16,7 @@ struct PurchaseDraft {
     }
 
     func amountInCents(locale: Locale) -> Int? {
-        let text = amount.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = text.components(separatedBy: locale.decimalSeparator ?? ".")
-        guard parts.count <= 2,
-              parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
-              parts.contains(where: { !$0.isEmpty })
-        else { return nil }
-        let dollars = parts[0].isEmpty ? "0" : parts[0]
-        let fraction = parts.count == 2 ? parts[1] : ""
-        guard fraction.count <= 2 else { return nil }
-        return Int(dollars + fraction.padding(toLength: 2, withPad: "0", startingAt: 0))
+        fixedPointHundredths(amount, locale: locale)
     }
 
     func purchase(timeZone: TimeZone, locale: Locale) throws -> SessionPurchase {
@@ -33,6 +24,19 @@ struct PurchaseDraft {
         let date = try AppointmentTime(day: date, minuteOfDay: 720, zone: timeZone, duration: 1).civilDate
         return SessionPurchase(date: date, sessions: sessionCount, amount: amount)
     }
+}
+
+func fixedPointHundredths(_ value: String, locale: Locale) -> Int? {
+    let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = text.components(separatedBy: locale.decimalSeparator ?? ".")
+    guard parts.count <= 2,
+          parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+          parts.contains(where: { !$0.isEmpty })
+    else { return nil }
+    let whole = parts[0].isEmpty ? "0" : parts[0]
+    let fraction = parts.count == 2 ? parts[1] : ""
+    guard fraction.count <= 2 else { return nil }
+    return Int(whole + fraction.padding(toLength: 2, withPad: "0", startingAt: 0))
 }
 
 func sessionCountText(_ quarterUnits: Int) -> String {
@@ -152,19 +156,41 @@ enum ClientListKind: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+struct NewClientDraft: Identifiable {
+    let id = UUID()
+    var profile = ClientProfileDraft()
+
+    var label: String { profile.name.isEmpty ? "New Client" : profile.name }
+}
+
 struct ClientsView: View {
     let practice: CalendarPractice
     let clientID: UUID?
+    let newClientID: UUID?
+    let newClientDrafts: [NewClientDraft]
+    let newClientProfile: Binding<ClientProfileDraft>?
+    let createClient: () -> Void
+    let selectNewClient: (UUID) -> Void
+    let saveNewClient: (UUID) throws -> Void
+    let cancelNewClient: (UUID) -> Void
     @Binding var list: ClientListKind
     @Binding var search: String
     let searchRequest: Int
+    let groupEdits: InlineGroupEdits
     let selectClient: (UUID?) -> Void
     let profileDraft: (UUID) -> Binding<ClientProfileDraft?>
     let openLog: (UUID, ClientLogKind) -> Void
-    @State private var addingClient = false
     @State private var highlightedClientID: UUID? = nil
     @State private var searchFocused = false
     @State private var searchFocusRequest = 0
+    @State private var groupDropFrame: CGRect?
+    @State private var workspaceSize = CGSize.zero
+    @GestureState private var memberDrag: MemberDrag?
+
+    private struct MemberDrag {
+        let client: Client
+        let point: CGPoint
+    }
 
     private var otherList: ClientListKind { list == .active ? .archived : .active }
 
@@ -182,41 +208,135 @@ struct ClientsView: View {
         HStack(spacing: 0) {
             clientList
             Divider()
-            Group {
-                if let client = listedClients.first(where: { $0.id == clientID }) {
-                    ClientProfileView(practice: practice, client: client, archived: list == .archived,
-                                      canEditUsingShortcut: matchingClients.contains { $0.id == client.id },
-                                      draft: profileDraft(client.id), openLog: { openLog(client.id, $0) },
-                                      didChangeArchive: { archived in
-                                          if archived {
-                                              selectClient(nil)
-                                          } else {
-                                              list = .active
-                                          }
-                                      })
-                        .id(client.id)
-                } else {
-                    ContentUnavailableView("Select a client", systemImage: "person.crop.circle")
-                }
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            profilePane
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .onAppear { focusSearch() }
+        .coordinateSpace(name: GroupMemberDragSpace.name)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { workspaceSize = $0 }
+        .onPreferenceChange(GroupMemberDropFrame.self) { groupDropFrame = $0 }
+        .environment(\.groupMemberDropHighlighted, targetsGroup(memberDrag?.point))
+        .overlay(alignment: .topLeading) {
+            if let memberDrag {
+                Label(memberDrag.client.name, systemImage: "person")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor.opacity(0.65))
+                    }
+                    .fixedSize()
+                    .offset(x: memberDrag.point.x + 12, y: memberDrag.point.y + 12)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onAppear { if newClientID == nil { focusSearch() } }
         .onChange(of: searchRequest) { focusSearch() }
         .onChange(of: search) { highlightedClientID = nil }
         .onChange(of: list) { highlightedClientID = nil }
-        .focusedSceneValue(\.clientListActions, ClientListActions(
-            search: focusSearch, changeList: toggleList,
-            otherList: otherList, addClient: list == .active ? { addingClient = true } : nil
-        ))
-        .sheet(isPresented: $addingClient) {
-            AddClientView(practice: practice) { client in
-                search = ""
-                list = .active
-                selectClient(client.id)
+        .focusedSceneValue(\.clientListActions, listActions)
+
+    }
+
+    private var listActions: ClientListActions {
+        let addClient: (() -> Void)? = list == .active ? createClient : nil
+        let add: (() -> Void)? = groupEdits.destinationID != nil && keyboardCandidate != nil ? { addHighlightedClient() } : nil
+        let title = groupEdits.destination.map { "Add to \($0.title)" } ?? "Add to Group"
+        return ClientListActions(search: focusSearch, changeList: toggleList, otherList: otherList,
+                                 addClient: addClient, addToGroup: add, groupActionTitle: title)
+    }
+
+    private var profilePane: some View {
+        VStack(spacing: 0) {
+            let viewedClient = listedClients.first { $0.id == clientID }
+            if let destinationID = groupEdits.destinationID, let destination = groupEdits.destination,
+               !showsDestinationInline(for: viewedClient, id: destinationID) {
+                destinationBanner(destination, id: destinationID, viewedClient: viewedClient)
+            }
+            if let id = newClientID, let newClientProfile {
+                NewClientCard(draft: newClientProfile,
+                              saveDraft: { try saveNewClient(id) }, cancel: { cancelNewClient(id) })
+                    .id(id)
+            } else if let client = viewedClient {
+                ClientProfileView(practice: practice, client: client, archived: list == .archived, groupEdits: groupEdits,
+                                  canEditUsingShortcut: matchingClients.contains { $0.id == client.id },
+                                  draft: profileDraft(client.id), openLog: { openLog(client.id, $0) },
+                                  didChangeArchive: { archived in
+                                      if archived {
+                                          selectClient(nil)
+                                      } else {
+                                          list = .active
+                                      }
+                                  })
+                    .id(client.id)
+            } else {
+                ContentUnavailableView("Select a client", systemImage: "person.crop.circle")
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var keyboardCandidate: UUID? {
+        let candidate = highlightedClientID ?? clientID
+        return matchingClients.first { $0.id == candidate }?.id
+    }
+
+    private func addHighlightedClient() {
+        guard let id = groupEdits.destinationID, let candidate = keyboardCandidate else { return }
+        groupEdits.add(candidate, to: id, in: practice)
+    }
+
+    private func showsDestinationInline(for client: Client?, id: UUID) -> Bool {
+        guard let client else { return false }
+        return groupEdits.key(for: client, in: practice) == id
+    }
+
+    private func destinationBanner(_ draft: InlineGroupDraft, id: UUID, viewedClient: Client?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Adding to \(draft.title)", systemImage: "person.2")
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(2)
+                Spacer()
+                Button("Review Group") {
+                    if let client = practice.clients.first(where: { $0.id == draft.client.id }) {
+                        list = practice.isArchived(client) ? .archived : .active
+                    }
+                    selectClient(draft.client.id)
+                }
+            }
+            if let viewedClient, !draft.members.contains(where: { $0.id == viewedClient.id }),
+               !draft.additions.contains(viewedClient.id) {
+                Button("Add \(viewedClient.name) to Group") { groupEdits.add(viewedClient.id, to: id, in: practice) }
+            }
+            if let message = draft.message {
+                Text(message).font(.callout).foregroundStyle(.secondary)
+            } else if !draft.additions.isEmpty {
+                Text("\(draft.additions.count) to add when you save").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(targetsGroup(memberDrag?.point) ? Color.accentColor.opacity(0.16) : Color.accentColor.opacity(0.07))
+        .groupMemberDropTarget()
+    }
+
+    private func targetsGroup(_ point: CGPoint?) -> Bool {
+        guard let point, let groupDropFrame else { return false }
+        return CGRect(origin: .zero, size: workspaceSize).contains(point) && groupDropFrame.contains(point)
+    }
+
+    private func dragMember(_ client: Client) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(GroupMemberDragSpace.name))
+            .updating($memberDrag) { drag, state, _ in
+                guard groupEdits.destinationID != nil else { return }
+                state = MemberDrag(client: client, point: drag.location)
+            }
+            .onEnded { drag in
+                guard let id = groupEdits.destinationID, targetsGroup(drag.location) else { return }
+                groupEdits.add(client.id, to: id, in: practice)
+            }
     }
 
     private func focusSearch() {
@@ -254,17 +374,19 @@ struct ClientsView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    Button { addingClient = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("Add client")
-                        .help("Add client (⌘N)")
+                    Button(action: createClient) { Image(systemName: "plus") }
+                        .accessibilityLabel("Create client")
+                        .help("Create client (⌘N)")
                         .disabled(list == .archived)
                 }
+                let add: (() -> Void)? = groupEdits.destinationID == nil ? nil : { addHighlightedClient() }
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     ClientSearchField(text: $search, focused: $searchFocused, focusRequest: searchFocusRequest,
-                                      highlight: highlightMatch, select: selectMatch)
+                                      highlight: highlightMatch, select: selectMatch,
+                                      addToGroup: add)
                         .fixedSize(horizontal: false, vertical: true)
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -275,13 +397,17 @@ struct ClientsView: View {
                     }
                 }
                 .padding(6)
-                .background(.background, in: RoundedRectangle(cornerRadius: 5))
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
             }
             .padding(8)
             Divider()
             ScrollViewReader { scroll in
+                let details = practice.clientSidebarDetails
                 ScrollView {
                     LazyVStack(spacing: 3) {
+                        if !newClientDrafts.isEmpty {
+                            newClientRows
+                        }
                         ForEach(matchingClients) { client in
                             let hasDraft = profileDraft(client.id).wrappedValue != nil
                             Button {
@@ -289,9 +415,14 @@ struct ClientsView: View {
                                 selectClient(client.id)
                             } label: {
                                 HStack {
-                                    Text(client.name)
-                                        .lineLimit(1)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(client.name).lineLimit(1)
+                                        if let detail = details[client.id] {
+                                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     if hasDraft {
                                         Image(systemName: "pencil")
                                             .foregroundStyle(.secondary)
@@ -304,6 +435,7 @@ struct ClientsView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .simultaneousGesture(dragMember(client), including: groupEdits.destinationID == nil ? .none : .all)
                             .background(client.id == clientID ? Color.accentColor.opacity(0.16) : .clear,
                                         in: RoundedRectangle(cornerRadius: 5))
                             .overlay {
@@ -313,6 +445,13 @@ struct ClientsView: View {
                             }
                             .accessibilityAddTraits(client.id == clientID ? .isSelected : [])
                             .accessibilityValue(hasDraft ? "Profile edit open" : "")
+                            .accessibilityActions {
+                                if let destinationID = groupEdits.destinationID, let destination = groupEdits.destination {
+                                    Button("Add to \(destination.title)") {
+                                        groupEdits.add(client.id, to: destinationID, in: practice)
+                                    }
+                                }
+                            }
                             .id(client.id)
                         }
                         if matchingClients.isEmpty {
@@ -325,6 +464,7 @@ struct ClientsView: View {
                 }
                 .onAppear { if let clientID { scroll.scrollTo(clientID) } }
                 .onChange(of: clientID) { _, id in if let id { scroll.scrollTo(id) } }
+                .onChange(of: newClientID) { _, id in if let id { scroll.scrollTo(id) } }
                 .onChange(of: highlightedClientID) { _, id in if let id { scroll.scrollTo(id) } }
             }
             .accessibilityElement(children: .contain)
@@ -333,6 +473,38 @@ struct ClientsView: View {
         .frame(width: 225)
         .background(.quaternary.opacity(0.35))
     }
+
+    private var newClientRows: some View {
+        Group {
+            Text("New Client Drafts")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+            ForEach(newClientDrafts) { draft in
+                Button {
+                    highlightedClientID = nil
+                    selectNewClient(draft.id)
+                } label: {
+                    Label(draft.label, systemImage: "person.badge.plus")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(newClientID == draft.id ? Color.accentColor.opacity(0.16) : .clear,
+                            in: RoundedRectangle(cornerRadius: 5))
+                .accessibilityAddTraits(newClientID == draft.id ? .isSelected : [])
+                .accessibilityValue("New client draft")
+                .id(draft.id)
+            }
+            Divider().padding(.vertical, 4)
+        }
+    }
+
 }
 
 private struct ClientSearchField: NSViewRepresentable {
@@ -341,6 +513,7 @@ private struct ClientSearchField: NSViewRepresentable {
     let focusRequest: Int
     let highlight: (Int) -> Void
     let select: () -> Void
+    let addToGroup: (() -> Void)?
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
@@ -400,6 +573,12 @@ private struct ClientSearchField: NSViewRepresentable {
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
+            if let action = field.addToGroup, let event = NSApp.currentEvent,
+               event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+               let key = event.charactersIgnoringModifiers, key == "\r" || key == "\u{3}" {
+                action()
+                return true
+            }
             switch commandSelector {
             case #selector(NSResponder.moveUp(_:)): field.highlight(-1)
             case #selector(NSResponder.moveDown(_:)): field.highlight(1)
@@ -415,6 +594,7 @@ private struct ClientProfileView: View {
     let practice: CalendarPractice
     let client: Client
     let archived: Bool
+    let groupEdits: InlineGroupEdits
     let canEditUsingShortcut: Bool
     @Binding var draft: ClientProfileDraft?
     let openLog: (ClientLogKind) -> Void
@@ -477,12 +657,19 @@ private struct ClientProfileView: View {
                     .font(.system(.title2, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
+                if let identity = practice.clientSidebarDetails[client.id] {
+                    Text(identity).font(.callout).foregroundStyle(.secondary)
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack { profileActions }
                     VStack(alignment: .leading) { profileActions }
                 }
                 balance
                 Divider()
+                if draft == nil || groupEdits.destinationID == groupEdits.key(for: client, in: practice) {
+                    ClientGroupSection(practice: practice, client: client, archived: archived, edits: groupEdits)
+                    Divider()
+                }
                 if let profile {
                     HStack {
                         Text("Profile").font(.headline).accessibilityAddTraits(.isHeader)
@@ -537,20 +724,32 @@ private struct ClientProfileView: View {
     @ViewBuilder
     private var profileActions: some View {
         Button("Session Log") { openLog(.sessions) }
-        Button("Purchase Log") { openLog(.purchases) }
-        Button("Add Sessions…") { addingSessions = true }
+        if practice.group(for: client.id) != nil {
+            Button("Personal Purchase Log") { openLog(.purchases) }
+        } else {
+            Button("Purchase Log") { openLog(.purchases) }
+            Button("Add Sessions…") { addingSessions = true }
+        }
     }
 
     @ViewBuilder
     private var balance: some View {
         if let balance = practice.sessionBalances[client.id] {
-            HStack(spacing: 12) {
-                stat("Bought", value: balance.purchased.formatted())
-                stat("Used", value: sessionCountText(balance.usedQuarterUnits))
-                stat("Remaining", value: sessionCountText(balance.remainingQuarterUnits))
+            let grouped = practice.group(for: client.id) != nil
+            if !grouped || balance.purchased != 0 || balance.usedQuarterUnits != 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    if grouped {
+                        Text("Personal Sessions").font(.subheadline.weight(.semibold))
+                    }
+                    HStack(spacing: 12) {
+                        stat("Bought", value: balance.purchased.formatted())
+                        stat("Used", value: sessionCountText(balance.usedQuarterUnits))
+                        stat("Remaining", value: sessionCountText(balance.remainingQuarterUnits))
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(grouped ? "Personal sessions" : "Sessions")
+                }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Sessions")
         } else {
             HStack {
                 Text("Balance unavailable").foregroundStyle(.secondary)
@@ -672,7 +871,7 @@ private struct ClientProfileView: View {
 private struct ClientProfileFields: View {
     private enum Field: Hashable {
         case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, notes
-        case referenceName(UUID), webAddress(UUID)
+        case addFile, addURL, referenceName(UUID), webAddress(UUID), removeReference(UUID)
     }
 
     @Binding var fields: ClientProfileDraft
@@ -725,8 +924,10 @@ private struct ClientProfileFields: View {
         }
     }
 
-    private func focus(_ field: Field, _ editor: some View) -> some View {
-        editor.focused($focusedField, equals: field).id(field)
+    private func focus(_ field: Field, _ editor: some View, scrollPadding: CGFloat = 0) -> some View {
+        editor.focused($focusedField, equals: field)
+            .padding(.vertical, scrollPadding)
+            .id(field)
     }
 
     private var notesEditor: some View {
@@ -771,7 +972,7 @@ private struct ClientProfileFields: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-                Button(action: add) { Image(systemName: "plus") }
+                focus(isFile ? .addFile : .addURL, Button(action: add) { Image(systemName: "plus") }, scrollPadding: 4)
                     .accessibilityLabel("Add \(item)")
                     .help("Add \(item)")
             }
@@ -794,12 +995,12 @@ private struct ClientProfileFields: View {
                                 }
                             }
                         }
-                        Button(role: .destructive) {
+                        focus(.removeReference(reference.id), Button(role: .destructive) {
                             let id = reference.id
                             fields.references.removeAll { $0.id == id }
-                        } label: { Image(systemName: "minus.circle") }
-                            .accessibilityLabel("Remove \(item)")
-                            .help("Remove \(item)")
+                        } label: { Image(systemName: "minus.circle") }, scrollPadding: 4)
+                        .accessibilityLabel("Remove \(item)")
+                        .help("Remove \(item)")
                     }
                 }
             }
@@ -826,41 +1027,76 @@ private struct ClientProfileFields: View {
     }
 }
 
-struct AddClientView: View {
-    let practice: CalendarPractice
-    let didAdd: (Client) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft = ClientProfileDraft()
+private struct NewClientCard: View {
+    @Binding var draft: ClientProfileDraft
+    let saveDraft: () throws -> Void
+    let cancel: () -> Void
     @State private var error: String?
+    @State private var confirmingDiscard = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Add Client").font(.headline).accessibilityAddTraits(.isHeader)
+        VStack(spacing: 0) {
             ScrollViewReader { scroll in
                 ScrollView {
-                    ClientProfileFields(fields: $draft, scroll: scroll)
-                        .padding(.trailing, 4)
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("New Client")
+                            .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        ClientProfileFields(fields: $draft, scroll: scroll)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(22)
                 }
             }
+            Divider()
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Cancel", role: .cancel, action: cancelEditing)
                     .keyboardShortcut(.cancelAction)
-                Button("Save Profile", action: save)
-                    .keyboardShortcut("s", modifiers: .command)
+                Button("Save Client", action: save)
+                    .buttonStyle(.borderedProminent)
                     .disabled(!draft.canSave)
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
         }
-        .padding(22)
-        .frame(width: 475, height: 440)
+        .focusedSceneValue(\.clientProfileActions, ClientProfileActions(
+            edit: nil, save: draft.canSave ? { save() } : nil
+        ))
+        .sheet(isPresented: $confirmingDiscard) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Discard this new client?")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text("The details you entered will be lost.")
+                HStack {
+                    Spacer()
+                    Button("Keep Editing", role: .cancel) { confirmingDiscard = false }
+                        .keyboardShortcut(.defaultAction)
+                    Button("Discard Draft", role: .destructive) {
+                        confirmingDiscard = false
+                        cancel()
+                    }
+                }
+            }
+            .padding(22)
+            .frame(width: 390)
+            .onExitCommand { confirmingDiscard = false }
+        }
         .saveError($error)
+    }
+
+    private func cancelEditing() {
+        if draft.hasChanges {
+            confirmingDiscard = true
+        } else {
+            cancel()
+        }
     }
 
     private func save() {
         do {
-            let client = try practice.addClient(draft)
-            dismiss()
-            didAdd(client)
+            try saveDraft()
         } catch {
             self.error = saveMessage(error)
         }
@@ -1003,6 +1239,10 @@ struct ClientLogView: View {
             return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) \(verb) · \(amountLabel(purchase.amount))")
         case .refund(let refund):
             return ("Refund", "\(sessionLabel(refund.sessions * 4)) returned · \(amountLabel(refund.amount))")
+        case .groupVisit(let visit):
+            let time = visit.scheduled
+            let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
+            return ("Attended", "\(start) · \(time.duration) min · \(visit.roster.name)")
         case .visit(let decision):
             let time = decision.actual ?? decision.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())

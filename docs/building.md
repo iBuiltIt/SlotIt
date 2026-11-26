@@ -21,14 +21,16 @@ and uses an independent app container.
 
 ### Isolated Mac walkthroughs
 
-Reuse `dev.slotit.KeyboardVerification` for Mac walkthroughs with fake
-clients, regardless of the feature under test. Its sandbox keeps test data
-separate from the regular app. Reusing the identifier keeps the app
-identity consistent for Computer Use approvals.
+Keep the regular Mac app at `dev.slotit.SlotIt` and always build the
+verification app with `dev.slotit.KeyboardVerification`. These bundle
+identifiers stay fixed across features and rebuilds. The verification
+sandbox keeps fake client data separate and the fixed identifier preserves
+the app identity for Computer Use approvals.
 
-Quit the verification app before replacing it. Open the rebuilt copy from
-the established test path so Launch Services can resolve the same app on
-each run.
+Before replacing or relaunching SlotIt, terminate any running instance
+with the same bundle identifier without warning or confirmation. Open the
+rebuilt verification copy from the established test path so Launch
+Services can resolve the same app on each run.
 
 ```sh
 mkdir -p /private/tmp/slotit-keyboard-verification &&

@@ -374,10 +374,10 @@ checks with the owner.
    Return with no outline selects the first match.
    Use **⌘E** to edit the selected active client, **⇧⌘A** to switch between
    Active and Archived, and **⌘N** to add a client from Active. Calendar
-   keeps its own **⌘N** booking action and **⇧⌘N** for Add Client.
+   keeps its own **⌘N** booking action and **⇧⌘N** for Create Client.
    The profile editor opens at First name. Use Tab and Shift-Tab to move
    through fields, including Notes, and **⌘S** to save. The profile editor
-   and Add Client scroll focused fields into view. Return adds lines in Notes.
+   and the new-client card scroll focused fields into view. Return adds lines in Notes.
    See the File, Navigate, and Clients menus for the commands.
    In the isolated Mac app, go from the
    Calendar to finding, editing, and saving an existing fake client,
@@ -435,10 +435,16 @@ its pencil. Escape and **Cancel** close the current editor immediately
 when its draft is unchanged. For a changed draft they show **Keep Editing**
 and **Discard Changes**. Escape and Return both keep the draft and
 return focus to the editor.
-Quitting or closing with changed drafts shows **Review Changes**
+Quitting or closing with changed profile, group, or new-client drafts shows **Review Changes**
 and **Leave Without Saving**. Escape dismisses either warning in place
 and keeps every draft. Review clears the search if needed and opens
 the first changed draft. An open editor with no changes needs no warning.
+
+**Create Client** opens a blank card in the right pane. The client list and
+search remain available. Return in search opens a client while the new card
+remains under **New Client Drafts**. Only **Save Client** creates the client
+record. The owner approved this arrangement on November 26.
+[Mac verification](status.md#mac-create-client)
 
 With two fake clients, edit one profile and switch to the other. Verify
 the pencil remains, the warning includes the hidden draft, and reviewing
@@ -447,6 +453,10 @@ clear. Check that neither quit nor close silently discards changed drafts.
 [Verification status](status.md#mac-profile-draft-safeguards)
 
 ### Session pricing, purchases, and client history
+
+The Mac app and earlier pricing proposal below describe the client-based
+model. The owner clarified the direction for future work on November 25.
+See [revised group and package direction](#revised-group-and-package-direction).
 
 - **Clients** opens in the main Mac window with a client list and the
   selected profile and session balance. Edit name, nickname, address,
@@ -482,6 +492,95 @@ clear. Check that neither quit nor close silently discards changed drafts.
   Include actual date, time, and duration, optional visit notes, and a
   one-visit charge adjustment in the attendance history. Keep client file
   and web references available from the relevant work views.
+
+### Revised group and package direction
+
+- Keep separate client profiles and individual attendance logs. Each client
+  belongs to at most one regular group at a time. Solo clients use the same
+  scheduling and billing model with one person. A group owns its schedule,
+  shared preferences, pricing plan, default duration, and purchases. Open
+  the group's purchase form from any member's profile.
+- Configure offered durations, named pricing plans, the maximum people per
+  session, and a total session price for each plan, duration, and headcount.
+  A blank price leaves that combination unavailable for purchase. An explicit
+  zero sets a free session price. Quantity discounts use consecutive bands
+  with an open-ended final band. The owner confirmed the example of 0–9 at
+  0%, 10–19 at 10%, 20–29 at 12%, and 30 or more at 15%. The trainer enters
+  their own prices and discounts in [Mac pricing settings](status.md#mac-pricing-settings),
+  which the owner tried and accepted on November 26.
+- A purchase adds sessions for a specific duration and headcount and keeps
+  the plan and quoted price, discount, charge, and tax breakdown. The form
+  defaults to the group's plan, duration, and current headcount. The trainer
+  can choose another offered duration or headcount for the purchase.
+- Schedule the group and let the trainer change the duration of an individual
+  visit. Record everyone together or select the people who attended. Debit
+  one session at the visit's duration, using the actual headcount when
+  covered or the next higher headcount with available sessions. Add an
+  attendance entry only to each attendee's personal log.
+- Settle which packages to use after a plan change or when several purchases
+  qualify, what happens when no package covers the visit, and how one-off
+  attendees pay and count toward the host group's debit. Settle what changes
+  to group membership mean for existing bookings and unused sessions. The
+  group editing workflow and labels are open.
+
+#### First Mac group slice
+
+From an active client's card, create a group by selecting other ungrouped
+clients within the practice's capacity. Show the group members, pricing
+plan, default session length for purchases, and weekly schedule from each card.
+Edit the defaults and add members from any member's card. Add the group's weekly
+appointments and book one occurrence from the day calendar under the
+members' names. Keep each booked date and its roster stable.
+
+The owner approved creation from clients without solo standing slots on
+November 26. The existing individual dated bookings stay on the calendar.
+The owner approved inline **Create Group…** and **Edit Group…** with the
+searchable sidebar as the member source. Add from the highlighted result
+with **⌘Return**, or drag a client into **Members**. Plain Return opens a
+profile and keeps the named destination visible. Show distinguishing details
+for same-name clients. Keep staged changes until Save or Cancel and include
+changed group drafts in the shared Quit warning. New members share the
+group’s weekly schedule and packages. Enter start time and duration
+on each new weekly appointment. The group’s default session length applies
+to purchase quotes. Booked dates keep their saved time, duration, and roster.
+A handover from existing solo standing slots and removing members remain
+open. [Mac verification](status.md#mac-client-groups-and-standing-visits)
+
+#### First Mac package purchase slice
+
+Open **Buy Sessions…** from either member's card. Show the shared group and
+its plan. Prefill today, the group's default duration, the current member
+count, and one session. Let the trainer change the date, quantity, duration,
+and people covered by each session for this purchase. Calculate the quote
+from the plan's total price for that combination and the quantity discount.
+An empty price blocks recording that combination. An explicit zero is valid.
+
+**Record Purchase** saves the group, date, plan and quoted terms, and adds
+whole sessions to the balance for that duration and headcount. Show the same
+package balances and purchase history from both cards. Recheck the quote on
+save and show any changed price before recording. Verify that cancelling
+writes nothing, retry adds the purchase once, and later pricing changes keep
+the original purchase amounts. On November 26 the owner approved including
+the practice-wide tax rate. The rate starts at zero. **Charge** includes tax,
+and the quote and saved purchase show **Included Tax** and **Before Tax**.
+[Mac verification](status.md#mac-group-package-purchases)
+
+#### First Mac group attendance slice
+
+From a finished group booking, open **Record Attendance…** using the booked
+roster with everyone checked. Uncheck anyone who missed the visit. Preview
+the debit from the exact booked duration and actual headcount. If the exact
+headcount has no sessions left, use the smallest higher headcount with a
+session left at that duration. Within that combination, use the oldest
+eligible purchase. Show which package will be used before saving.
+
+Record the attendee list and one group debit together when a package
+covers the visit. Only attendees get individual history entries.
+Corrections and clearing update the history and balance together. With
+everyone unchecked, save **No Show** without a debit. On November 26, the
+owner approved saving attendance as **Needs Payment** when no eligible
+package exists and leaving prepaid balances alone.
+[Mac verification](status.md#mac-group-attendance)
 
 ### First-pass scheduling and manual changes
 

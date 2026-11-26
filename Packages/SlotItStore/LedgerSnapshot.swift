@@ -6,12 +6,14 @@ struct LedgerSnapshot {
     let byID: [UUID: LedgerEntry]
     let outcomes: [UUID: OutcomeState]
     let purchases: [(entry: LedgerEntry, purchase: SessionPurchase)]
+    let groupPurchases: [GroupPurchaseRecord]
+    let groupAttendance: GroupAttendanceProjection
     let outcomeClients: [UUID: UUID]
     private let billingRevisions: [BillingScope: [LedgerEntry]]
     private let refundEntries: [UUID: [LedgerEntry]]
     private let outcomesWaitingForPolicy: Set<UUID>
 
-    init(_ entries: [LedgerEntry], bookingClients: [UUID: UUID]) {
+    init(_ entries: [LedgerEntry], bookingClients: [UUID: UUID], groupBookingRevisions: [UUID: BookingOperation]) {
         self.entries = entries
         byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
         let entryIDs = Set(entries.map(\.id))
@@ -32,6 +34,13 @@ struct LedgerSnapshot {
             guard case .purchase(let purchase) = entry.fact else { return nil }
             return (entry, purchase)
         }
+        let groupPurchases = entries.compactMap { entry -> GroupPurchaseRecord? in
+            guard case .groupPurchase(let purchase) = entry.fact else { return nil }
+            return GroupPurchaseRecord(id: entry.id, purchase: purchase, recordedAt: entry.recordedAt)
+        }
+        self.groupPurchases = groupPurchases
+        groupAttendance = GroupAttendanceProjection(entries: entries, purchases: groupPurchases,
+                                                    bookingRevisions: groupBookingRevisions)
         var clients: [UUID: UUID] = [:]
         for entry in knownOutcomes {
             if case .outcome(let operation) = entry.fact { clients[operation.appointmentID] = entry.clientID }
@@ -75,7 +84,10 @@ struct LedgerSnapshot {
     }
 
     func payments(on date: String) -> Int {
-        purchases.reduce(0) { total, item in
+        let groupPayments = groupPurchases.reduce(0) { total, record in
+            total + (record.purchase.date == date ? record.purchase.charge : 0)
+        }
+        return purchases.reduce(groupPayments) { total, item in
             let paid = item.purchase.date == date ? item.purchase.amount : 0
             let refunded = refundState(purchaseID: item.entry.id, purchase: item.purchase).applied.values
                 .filter { $0.date == date }.reduce(0) { $0 + $1.amount }
@@ -115,7 +127,7 @@ struct LedgerSnapshot {
         return (practice, revision, client.visitRate ?? practice.visitRate, guest)
     }
 
-    private func settledBilling(for scope: BillingScope) throws -> LedgerEntry? {
+    func settledBilling(for scope: BillingScope) throws -> LedgerEntry? {
         let heads = billingHeads(for: scope)
         guard let first = heads.first, case .billing(let revision) = first.fact else { return nil }
         guard heads.allSatisfy({
@@ -127,11 +139,12 @@ struct LedgerSnapshot {
 }
 
 enum BillingScope: Hashable {
-    case practice, client(UUID), visit(UUID)
+    case practice, sessionPricing, client(UUID), visit(UUID)
 
     init?(_ change: BillingChange, clientID: UUID?) {
         switch change {
         case .practice where clientID == nil: self = .practice
+        case .sessionPricing where clientID == nil: self = .sessionPricing
         case .client:
             guard let clientID else { return nil }
             self = .client(clientID)

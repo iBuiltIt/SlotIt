@@ -15,6 +15,10 @@
 		DD0000000000000000000016 /* ClientsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000006 /* ClientsView.swift */; };
 		DD0000000000000000000017 /* ProfileUndoMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000007 /* ProfileUndoMenu.swift */; };
 		DD0000000000000000000018 /* ProfileDraftGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* ProfileDraftGuard.swift */; };
+		DD0000000000000000000019 /* PricingSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000009 /* PricingSettingsView.swift */; };
+		DD0000000000000000000020 /* ClientGroupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000010 /* ClientGroupView.swift */; };
+		DD0000000000000000000021 /* GroupPackagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000011 /* GroupPackagesView.swift */; };
+		DD0000000000000000000022 /* GroupAttendanceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* GroupAttendanceEditor.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +30,10 @@
 		AA0000000000000000000006 /* ClientsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientsView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000007 /* ProfileUndoMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileUndoMenu.swift; sourceTree = "<group>"; };
 		AA0000000000000000000008 /* ProfileDraftGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileDraftGuard.swift; sourceTree = "<group>"; };
+		AA0000000000000000000009 /* PricingSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PricingSettingsView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000010 /* ClientGroupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientGroupView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000011 /* GroupPackagesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupPackagesView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000012 /* GroupAttendanceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupAttendanceEditor.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -49,6 +57,10 @@
 				AA0000000000000000000006 /* ClientsView.swift */,
 				AA0000000000000000000007 /* ProfileUndoMenu.swift */,
 				AA0000000000000000000008 /* ProfileDraftGuard.swift */,
+				AA0000000000000000000009 /* PricingSettingsView.swift */,
+				AA0000000000000000000010 /* ClientGroupView.swift */,
+				AA0000000000000000000011 /* GroupPackagesView.swift */,
+				AA0000000000000000000012 /* GroupAttendanceEditor.swift */,
 			);
 			path = Apps/SlotItMac;
 			sourceTree = "<group>";
@@ -164,6 +176,10 @@
 				DD0000000000000000000016 /* ClientsView.swift in Sources */,
 				DD0000000000000000000017 /* ProfileUndoMenu.swift in Sources */,
 				DD0000000000000000000018 /* ProfileDraftGuard.swift in Sources */,
+				DD0000000000000000000019 /* PricingSettingsView.swift in Sources */,
+				DD0000000000000000000020 /* ClientGroupView.swift in Sources */,
+				DD0000000000000000000021 /* GroupPackagesView.swift in Sources */,
+				DD0000000000000000000022 /* GroupAttendanceEditor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
