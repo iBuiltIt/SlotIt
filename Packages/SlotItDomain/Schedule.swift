@@ -166,6 +166,7 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     public let firstTime: AppointmentTime
 
     public let group: ClientGroup?
+    public let groupStartsOn: String?
 
     public var displayName: String { group?.roster.name ?? client.name }
     public var participantIDs: [UUID] { group?.members.map(\.id) ?? [client.id] }
@@ -174,11 +175,13 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
         (group?.members ?? [client]).allSatisfy { $0.isActive(on: date) }
     }
 
-    public init(id: UUID, client: Client, firstTime: AppointmentTime, group: ClientGroup? = nil) {
+    public init(id: UUID, client: Client, firstTime: AppointmentTime, group: ClientGroup? = nil,
+                groupStartsOn: String? = nil) {
         self.id = id
         self.client = client
         self.firstTime = firstTime
         self.group = group
+        self.groupStartsOn = groupStartsOn
     }
 
     public func visit(on day: Date) -> StandingVisit? {
@@ -190,7 +193,10 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
         else { return nil }
         let time = try? AppointmentTime(day: day, minuteOfDay: firstTime.minuteOfDay,
                                         zone: firstTime.zone, duration: firstTime.duration)
-        return StandingVisit(slot: self, civilDate: civilDate, time: time)
+        let slot = groupStartsOn.map { civilDate < $0 } == true
+            ? StandingSlot(id: id, client: client, firstTime: firstTime)
+            : self
+        return StandingVisit(slot: slot, civilDate: civilDate, time: time)
     }
 }
 

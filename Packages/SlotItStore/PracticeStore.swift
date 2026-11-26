@@ -85,6 +85,7 @@ public final class PracticeStore {
         migrator.registerMigration(GroupRecords.migration, migrate: GroupRecords.migrate)
         migrator.registerMigration(GroupRecords.membershipMigration, migrate: GroupRecords.migrateMembership)
         migrator.registerMigration(GroupRecords.rosterMigration, migrate: GroupRecords.migrateRosters)
+        migrator.registerMigration(GroupRecords.handoverMigration, migrate: GroupRecords.migrateScheduleHandover)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -94,7 +95,8 @@ public final class PracticeStore {
             if !applied.contains(bookmarkMigration) { return bookmarkMigration }
             if !applied.contains(GroupRecords.migration) { return GroupRecords.migration }
             if !applied.contains(GroupRecords.membershipMigration) { return GroupRecords.membershipMigration }
-            return applied.contains(GroupRecords.rosterMigration) ? nil : GroupRecords.rosterMigration
+            if !applied.contains(GroupRecords.rosterMigration) { return GroupRecords.rosterMigration }
+            return applied.contains(GroupRecords.handoverMigration) ? nil : GroupRecords.handoverMigration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
@@ -588,18 +590,23 @@ public final class PracticeStore {
     func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {
         let groups = Dictionary(uniqueKeysWithValues: try GroupRecords.groups(in: db).map { ($0.id, $0) })
         return try Row.fetchAll(db, sql: """
-            SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details FROM standing_slot slot
+            SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details,
+                   COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date
+            FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
-            WHERE ? IS NULL OR (slot.group_id IS NULL AND slot.client_id = ?) OR EXISTS (
-                SELECT 1 FROM client_group_member member WHERE member.group_id = slot.group_id AND member.client_id = ?
+            LEFT JOIN client_group_schedule_handover handover ON handover.standing_id = slot.id
+            LEFT JOIN client_group_revision revision ON revision.id = handover.revision_id
+            WHERE ? IS NULL OR (slot.group_id IS NULL AND handover.standing_id IS NULL AND slot.client_id = ?) OR EXISTS (
+                SELECT 1 FROM client_group_member member
+                WHERE member.group_id = COALESCE(slot.group_id, revision.group_id) AND member.client_id = ?
             )
             ORDER BY slot.first_date, slot.minute_of_day, slot.id
             """, arguments: [clientID, clientID, clientID]).map { row in
                 let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: row["minute_of_day"],
                                                zone: timeZone, duration: row["duration"])
-                let groupID: UUID? = row["group_id"]
+                let groupID: UUID? = row["owner_group_id"]
                 return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time,
-                                        group: groupID.flatMap { groups[$0] })
+                                        group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"])
             }
     }
 

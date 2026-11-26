@@ -2,10 +2,28 @@ import Foundation
 import GRDB
 import SlotItDomain
 
+public struct GroupScheduleHandover: Equatable, Sendable {
+    public let clientID: UUID
+    public let slots: [StandingSlot]
+    public let effectiveDay: Date
+    public let effectiveDate: String
+}
+
 enum GroupRecords {
     static let migration = "client-groups"
     static let membershipMigration = "client-group-membership-history"
     static let rosterMigration = "client-group-revision-rosters"
+    static let handoverMigration = "client-group-schedule-handover"
+
+    static func migrateScheduleHandover(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE client_group_schedule_handover (
+                standing_id TEXT PRIMARY KEY NOT NULL REFERENCES standing_slot(id),
+                revision_id TEXT NOT NULL REFERENCES client_group_revision(id),
+                effective_date TEXT NOT NULL
+            );
+            """)
+    }
 
     static func migrateRosters(_ db: Database) throws {
         try db.execute(sql: """
@@ -135,18 +153,46 @@ extension PracticeStore {
     }
 
     @discardableResult
-    public func createClientGroup(memberIDs: [UUID], defaults: GroupDefaults) throws -> ClientGroup {
+    public func createClientGroup(memberIDs: [UUID], defaults: GroupDefaults,
+                                  handingOver handover: GroupScheduleHandover? = nil) throws -> ClientGroup {
         try db.write { db in
             guard memberIDs.count >= 2, Set(memberIDs).count == memberIDs.count
             else { throw ClientGroupError.selectMembers }
             try defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: memberIDs.count)
-            try validateNewMembers(memberIDs, in: db)
+            if let handover {
+                guard handover.clientID == memberIDs.first,
+                      handover == (try groupScheduleHandover(for: handover.clientID, in: db))
+                else { throw ClientGroupError.scheduleHandoverChanged }
+            }
+            try validateNewMembers(memberIDs, handingOverFor: handover?.clientID, in: db)
             let id = UUID()
             try db.execute(sql: "INSERT INTO client_group VALUES (?)", arguments: [id])
             try GroupRecords.appendRevision(defaults, groupID: id, predecessor: nil,
                                             adding: memberIDs, in: db)
-            return try clientGroup(id, in: db)
+            let group = try clientGroup(id, in: db)
+            if let handover {
+                for slot in handover.slots {
+                    try db.execute(sql: "INSERT INTO client_group_schedule_handover VALUES (?, ?, ?)",
+                                   arguments: [slot.id, group.revisionID, handover.effectiveDate])
+                }
+            }
+            return group
         }
+    }
+
+    public func groupScheduleHandover(for clientID: UUID) throws -> GroupScheduleHandover? {
+        try db.read { try groupScheduleHandover(for: clientID, in: $0) }
+    }
+
+    private func groupScheduleHandover(for clientID: UUID, in db: Database) throws -> GroupScheduleHandover? {
+        let slots = try standingSlots(in: db, for: clientID).filter { $0.group == nil }
+        guard !slots.isEmpty else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let effectiveDay = calendar.dateInterval(of: .day, for: now())?.end
+        else { throw ScheduleError.invalidTime }
+        return GroupScheduleHandover(clientID: clientID, slots: slots, effectiveDay: effectiveDay,
+                                     effectiveDate: AppointmentTime.dayKey(effectiveDay, in: calendar))
     }
 
     @discardableResult
@@ -175,7 +221,8 @@ extension PracticeStore {
         }
     }
 
-    private func validateNewMembers(_ memberIDs: [UUID], in db: Database) throws {
+    private func validateNewMembers(_ memberIDs: [UUID], handingOverFor soloClientID: UUID? = nil,
+                                    in db: Database) throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let today = AppointmentTime.dayKey(now(), in: calendar)
@@ -183,10 +230,15 @@ extension PracticeStore {
             let client = try Self.client(withID: id, in: db)
             guard client.isActive(on: today) else { throw ClientGroupError.memberUnavailable }
             guard try !Self.hasClientGroup(id, in: db) else { throw ClientGroupError.memberAlreadyGrouped }
-            let hasSoloStandingSlot = try Bool.fetchOne(db, sql: """
-                SELECT EXISTS (SELECT 1 FROM standing_slot WHERE client_id = ? AND group_id IS NULL)
-                """, arguments: [id]) == true
-            guard !hasSoloStandingSlot else { throw ClientGroupError.memberHasStandingAppointments }
+            if id != soloClientID {
+                let hasSoloStandingSlot = try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS (
+                        SELECT 1 FROM standing_slot slot WHERE client_id = ? AND group_id IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM client_group_schedule_handover WHERE standing_id = slot.id)
+                    )
+                    """, arguments: [id]) == true
+                guard !hasSoloStandingSlot else { throw ClientGroupError.memberHasStandingAppointments }
+            }
         }
     }
 

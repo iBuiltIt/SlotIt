@@ -3,6 +3,7 @@ import Foundation
 public enum ClientGroupError: Error, Equatable {
     case selectMembers, keepGroupMember, memberUnavailable, memberAlreadyGrouped, memberHasStandingAppointments
     case capacityExceeded, selectPlan, selectDuration, groupChanged
+    case scheduleHandoverChanged
 }
 
 public struct GroupDefaults: Equatable, Codable, Sendable {

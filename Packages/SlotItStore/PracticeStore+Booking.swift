@@ -335,7 +335,7 @@ extension PracticeStore {
         else { throw BookingError.invalidOperation }
         if operation.isCancelled { _ = try cancellationReason(operation.reason ?? "") }
         if let existing {
-            guard operation.clientID == existing.clientID, operation.group?.id == existing.group?.id,
+            guard operation.clientID == existing.clientID,
                   operation.standingSlotID == existing.standingSlotID, operation.occurrenceDate == existing.occurrenceDate
             else { throw BookingError.invalidOperation }
         }
@@ -343,8 +343,13 @@ extension PracticeStore {
         if let slotID = operation.standingSlotID, let date = operation.occurrenceDate {
             let day = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: timeZone, duration: 1).start
             let visit = try standingVisit(slotID: slotID, on: day, in: db)
+            // A transferred occurrence can still have solo booking history.
+            let isHandedOver = visit.slot.groupStartsOn != nil
+            let matchesExistingGroup = existing.map { $0.group?.id == operation.group?.id } ?? true
+            let matchesScheduledGroup = operation.group?.id == visit.slot.group?.id
             guard operation.appointmentID == visit.id, operation.clientID == visit.slot.client.id,
-                  operation.group?.id == visit.slot.group?.id,
+                  isHandedOver || matchesExistingGroup,
+                  matchesScheduledGroup || (isHandedOver && operation.group == nil),
                   try operation.group.map({ try GroupRecords.hasRecordedRoster($0, in: db) }) ?? true else {
                 throw BookingError.invalidOperation
             }
@@ -591,16 +596,12 @@ extension PracticeStore {
     private func checkCrossDateMove(from sourceDate: String, appointment: Appointment, accepted: Bool,
                                     in db: Database) throws {
         guard !accepted, sourceDate != appointment.time.civilDate else { return }
-        let slots: [StandingSlot]
-        if appointment.group != nil {
-            let participants = Set(appointment.participantIDs)
-            slots = try standingSlots(in: db).filter { !participants.isDisjoint(with: $0.participantIDs) }
-        } else {
-            slots = try standingSlots(in: db, for: appointment.client.id)
-        }
-        let schedule = try standingSchedule(slots: slots, in: db)
+        let schedule = try standingSchedule(slots: standingSlots(in: db), in: db)
         let absences = try ClientScheduleRecords(in: db, zone: timeZone).absences.values.map(\.absence)
-        if schedule.visits(on: appointment.time.start, during: absences).contains(where: { $0.id != appointment.id }) {
+        let participants = Set(appointment.participantIDs)
+        if schedule.visits(on: appointment.time.start, during: absences).contains(where: {
+            $0.id != appointment.id && !participants.isDisjoint(with: $0.slot.participantIDs)
+        }) {
             throw BookingError.sameDayVisitNeedsReview
         }
     }

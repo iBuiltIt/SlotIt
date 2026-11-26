@@ -418,6 +418,95 @@ import Testing
     #expect(try reopened.sessionLog(for: remaining.id).map(\.activity) == [.groupVisit(one.operation), .groupVisit(both.operation)])
 }
 
+@Test func soloScheduleHandoverKeepsBookedMovedAndSkippedOccurrences() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    try practice.setPricing(in: store)
+    let solo = try store.addClient(name: "Jamie Example")
+    let partner = try store.addClient(name: "Robin Example")
+    let members = [solo.id, partner.id]
+    let today = try practice.time("2026-11-26")
+    let confirmedDay = try practice.time("2026-12-03")
+    let movedDay = try practice.time("2026-12-10")
+    let movedTime = try practice.time("2026-12-10", minute: 1_020)
+    let skippedDay = try practice.time("2026-12-17")
+    let later = try practice.time("2026-12-24")
+    let slot = try store.addStandingSlot(clientID: solo.id, startingAt: today)
+    let confirmed = try store.bookStandingVisit(slotID: slot.id, on: confirmedDay.start)
+    try store.setBookingConfirmation(true, for: confirmed)
+    let moved = try store.moveStandingVisit(slotID: slot.id, on: movedDay.start, to: movedTime)
+    let skipped = try #require(slot.visit(on: skippedDay.start))
+    try store.cancelStandingVisit(slotID: slot.id, on: skippedDay.start, reason: "Skipped for testing")
+    let previousProposal = try #require(slot.visit(on: later.start))
+
+    #expect(throws: ClientGroupError.memberHasStandingAppointments) {
+        try store.createClientGroup(memberIDs: members, defaults: practice.defaults)
+    }
+    let stale = try #require(try store.groupScheduleHandover(for: solo.id))
+    let nextDay = try practice.time("2026-11-27", minute: 600)
+    let secondSlot = try peer.addStandingSlot(clientID: solo.id, startingAt: nextDay)
+    #expect(throws: ClientGroupError.scheduleHandoverChanged) {
+        try store.createClientGroup(memberIDs: members, defaults: practice.defaults, handingOver: stale)
+    }
+    let handover = try #require(try store.groupScheduleHandover(for: solo.id))
+    #expect(handover.effectiveDate == nextDay.civilDate)
+    #expect(handover.slots == [slot, secondSlot])
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_schedule_handover BEFORE INSERT ON client_group_schedule_handover
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    func createGroup() throws -> ClientGroup {
+        try store.createClientGroup(memberIDs: members, defaults: practice.defaults, handingOver: handover)
+    }
+    #expect(throws: DatabaseError.self) { try createGroup() }
+    #expect(try peer.clientGroups().isEmpty)
+    #expect(try peer.standingSlots(for: solo.id) == [slot, secondSlot])
+    #expect(try practice.groupOutboxCount() == 0)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_schedule_handover") }
+    let group = try createGroup()
+    #expect(throws: ClientGroupError.scheduleHandoverChanged) { try createGroup() }
+    #expect(try practice.groupOutboxCount() == 1)
+    #expect(try db.read {
+        try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM client_group_schedule_handover WHERE revision_id = ?",
+                         arguments: [group.revisionID])
+    } == 2)
+
+    let reopened = try practice.open()
+    #expect(try reopened.standingSlots(for: partner.id).map(\.id) == [slot.id, secondSlot.id])
+    #expect(try reopened.standingSlots(for: solo.id).map(\.groupStartsOn) == [handover.effectiveDate, handover.effectiveDate])
+    let todayProposal = try #require(slot.visit(on: today.start))
+    #expect(try reopened.projectedStandingVisits(on: today.start) == [todayProposal])
+    #expect(try reopened.projectedStandingVisits(on: nextDay.start).map { $0.slot.group?.id } == [group.id])
+    #expect(try reopened.appointments(for: solo.id) == [confirmed, moved])
+    #expect(try reopened.appointments(for: partner.id).isEmpty)
+    #expect(try reopened.bookingStates().first { $0.id == confirmed.id }?.phase == .confirmed)
+    #expect(try reopened.bookingStates().first { $0.id == skipped.id }?.phase == .cancelled)
+    for day in [confirmedDay, movedDay, skippedDay] {
+        #expect(try reopened.projectedStandingVisits(on: day.start).isEmpty)
+    }
+    #expect(throws: BookingError.appointmentChanged) { try reopened.bookStandingVisits([previousProposal]) }
+    let proposals = try reopened.projectedStandingVisits(on: later.start)
+    #expect(proposals.map(\.id) == [previousProposal.id])
+    let next = try #require(proposals.first)
+    #expect(next.time == later)
+    #expect(next.slot.group?.roster == group.roster)
+    let newBooking = try #require(reopened.bookStandingVisits([next]).first)
+    #expect(newBooking.group == group.roster)
+
+    let historical = BookingOperation(appointmentID: newBooking.id, clientID: solo.id, kind: .create, time: later,
+                                      standingSlotID: slot.id, occurrenceDate: later.civilDate, recordedAt: today.start)
+    try reopened.replayBookingOperations([historical])
+    let conflict = try #require(reopened.bookingStates().first { $0.id == next.id })
+    #expect(conflict.phase == .conflict)
+    #expect(conflict.heldTimes == [later])
+    try reopened.resolveBookingConflict(appointmentID: conflict.id, expectedHeads: conflict.headIDs,
+                                        choosing: historical.id)
+    #expect(try reopened.appointments().last?.id == historical.appointmentID)
+    #expect(try reopened.appointments().last?.group == nil)
+}
+
 @Test func groupAttendanceChoosesExactLengthAndHeadcountAndCorrectsBothLogsAndLedger() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-15")

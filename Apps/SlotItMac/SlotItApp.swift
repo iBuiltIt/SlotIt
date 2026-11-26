@@ -512,12 +512,20 @@ final class CalendarPractice {
 
     var groupCandidates: [Client] {
         let today = AppointmentTime.dayKey(.now, in: calendar)
-        let soloStandingIDs = Set(standingSlots.filter { $0.group == nil }.map(\.client.id))
-        return soloClients.filter { $0.isActive(on: today) && !soloStandingIDs.contains($0.id) }
+        return soloClients.filter { $0.isActive(on: today) }
     }
 
-    func createGroup(memberIDs: [UUID], defaults: GroupDefaults) throws {
-        groups.append(try store.createClientGroup(memberIDs: memberIDs, defaults: defaults))
+    func createGroup(memberIDs: [UUID], defaults: GroupDefaults, handingOver handover: GroupScheduleHandover?) throws {
+        let group = try store.createClientGroup(memberIDs: memberIDs, defaults: defaults, handingOver: handover)
+        groups.append(group)
+        if let handover {
+            let ids = Set(handover.slots.map(\.id))
+            standingSlots.removeAll { ids.contains($0.id) }
+            standingSlots.append(contentsOf: handover.slots.map {
+                StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime,
+                             group: group, groupStartsOn: handover.effectiveDate)
+            })
+        }
     }
 
     func saveGroup(_ group: ClientGroup, defaults: GroupDefaults, adding memberIDs: [UUID], removing memberID: UUID?) throws {
@@ -530,7 +538,8 @@ final class CalendarPractice {
     private func updateStandingGroup(_ group: ClientGroup) {
         standingSlots = standingSlots.map {
             guard $0.group?.id == group.id else { return $0 }
-            return StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime, group: group)
+            return StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime, group: group,
+                                groupStartsOn: $0.groupStartsOn)
         }
     }
 
@@ -638,7 +647,9 @@ final class CalendarPractice {
             updateStandingGroup(updated)
         }
         standingSlots = standingSlots.map {
-            $0.client.id == client.id ? StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime, group: $0.group) : $0
+            guard $0.client.id == client.id else { return $0 }
+            return StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime, group: $0.group,
+                                groupStartsOn: $0.groupStartsOn)
         }
     }
 
@@ -703,12 +714,8 @@ final class CalendarPractice {
         return slot
     }
 
-    func bookStandingVisit(_ visit: StandingVisit, on day: Date) throws {
-        if visit.slot.group != nil {
-            if let appointment = try store.bookStandingVisits([visit]).first { update(appointment) }
-        } else {
-            update(try store.bookStandingVisit(slotID: visit.slot.id, on: day))
-        }
+    func bookStandingVisit(_ visit: StandingVisit) throws {
+        if let appointment = try store.bookStandingVisits([visit]).first { update(appointment) }
     }
 
     func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {
@@ -870,6 +877,7 @@ func saveMessage(_ error: Error) -> String {
         case .selectPlan: "Choose a pricing plan from Settings."
         case .selectDuration: "Choose a session duration from Settings."
         case .groupChanged: "The group has changed. Open it again from the client card."
+        case .scheduleHandoverChanged: "The weekly schedule or start date changed. Reopen Create Group to review it."
         }
     }
     switch error as? AttendanceError {

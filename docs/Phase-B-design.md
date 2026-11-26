@@ -543,8 +543,16 @@ changed group drafts in the shared Quit warning. New members share the
 group’s weekly schedule and packages. Enter start time and duration
 on each new weekly appointment. The group’s default session length applies
 to purchase quotes. Booked dates keep their saved time, duration, and roster.
-A handover from existing solo standing slots remains open.
 [Mac verification](status.md#mac-client-groups-and-standing-visits)
+
+The owner approved **Use this weekly schedule** in **Create Group…** on
+the solo client's card. The draft shows the weekly times, durations, and
+the start date. Create the group and transfer the schedule together. Before
+the next practice-local day, proposals remain solo. Starting that day,
+unbooked occurrences use the group roster at their original times and
+durations. Existing booked visits stay solo with their confirmation and
+attendance history. Moved visits and skipped dates keep their occurrence
+identity. [Mac verification](status.md#hand-over-a-solo-weekly-schedule)
 
 The owner approved staging one member's removal in **Edit Group…**.
 Keep at least one existing member. A saved removal preserves booked

@@ -142,7 +142,7 @@ struct CalendarView: View {
 
     private func bookStanding(_ visit: StandingVisit) {
         do {
-            try practice.bookStandingVisit(visit, on: day)
+            try practice.bookStandingVisit(visit)
         } catch {
             self.error = saveMessage(error)
         }

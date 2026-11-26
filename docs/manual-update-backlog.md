@@ -15,6 +15,14 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-016 — Mac solo weekly schedule handover
+
+2026-11-26 · [Hand over a solo weekly schedule](status.md#hand-over-a-solo-weekly-schedule)
+
+Show **Use this weekly schedule** in **Create Group…** with a fake solo
+weekly appointment. Capture the start date in the draft, an unchanged
+confirmed solo booking, and a later proposal with the group roster.
+
 ### MAN-015 — Mac group member removal
 
 2026-11-26 · [Remove a group member](status.md#remove-a-group-member)

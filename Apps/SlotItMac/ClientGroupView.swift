@@ -1,5 +1,6 @@
 import SwiftUI
 import SlotItDomain
+import SlotItStore
 
 struct ClientGroupSection: View {
     let practice: CalendarPractice
@@ -49,9 +50,6 @@ struct ClientGroupSection: View {
             }
             if let group {
                 groupDetails(group)
-            } else if !archived && practice.standingSlots.contains(where: { $0.group == nil && $0.client.id == client.id }) {
-                Text("Clients with solo standing appointments can’t join a group yet.")
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -84,10 +82,13 @@ struct ClientGroupSection: View {
             ForEach(slots) { slot in
                 let start = slot.firstTime.start
                 let format = Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+                let firstDate = max(slot.firstTime.civilDate, slot.groupStartsOn ?? slot.firstTime.civilDate)
+                let groupStart = try? AppointmentTime(civilDate: firstDate, minuteOfDay: 720,
+                                                      zone: practice.store.timeZone, duration: 1)
                 HStack {
                     Text(start.formatted(format.weekday(.wide).hour().minute()))
                     Spacer()
-                    Text("\(slot.firstTime.duration) min · From \(start.formatted(format.month().day().year()))")
+                    Text("\(slot.firstTime.duration) min · From \((groupStart?.start ?? start).formatted(format.month().day().year()))")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -107,18 +108,21 @@ struct InlineGroupDraft {
     let client: Client
     let group: ClientGroup?
     let pricing: SessionPricing
+    let scheduleHandover: GroupScheduleHandover?
     private let originalPlanID: UUID?
     private let originalDuration: Int?
     var planID: UUID?
     var duration: Int?
     var additions: [UUID] = []
     var removedMemberID: UUID?
+    var useWeeklySchedule = false
     var message: String?
 
-    init(client: Client, group: ClientGroup?, pricing: SessionPricing) {
+    init(client: Client, group: ClientGroup?, pricing: SessionPricing, scheduleHandover: GroupScheduleHandover?) {
         self.client = client
         self.group = group
         self.pricing = pricing
+        self.scheduleHandover = scheduleHandover
         let storedPlan = group?.defaults.planID ?? pricing.plans.first?.id
         let storedDuration = group?.defaults.duration ?? pricing.durations.first
         originalPlanID = pricing.plans.first { $0.id == storedPlan }?.id
@@ -131,11 +135,12 @@ struct InlineGroupDraft {
     var members: [Client] { group?.members ?? [client] }
     var memberCount: Int { members.filter { $0.id != removedMemberID }.count + additions.count }
     var hasChanges: Bool {
-        removedMemberID != nil || !additions.isEmpty || planID != originalPlanID || duration != originalDuration
+        useWeeklySchedule || removedMemberID != nil || !additions.isEmpty ||
+            planID != originalPlanID || duration != originalDuration
     }
     var canSave: Bool {
         hasChanges && memberCount >= (group == nil ? 2 : 1) && memberCount <= pricing.maximumPeople &&
-            planID != nil && duration != nil
+            planID != nil && duration != nil && (scheduleHandover == nil || useWeeklySchedule)
     }
 }
 
@@ -155,7 +160,8 @@ final class InlineGroupEdits {
         let id = group?.id ?? client.id
         if drafts[id] == nil {
             let pricing = try practice.store.sessionPricing().settings
-            drafts[id] = InlineGroupDraft(client: client, group: group, pricing: pricing)
+            let handover = group == nil ? try practice.store.groupScheduleHandover(for: client.id) : nil
+            drafts[id] = InlineGroupDraft(client: client, group: group, pricing: pricing, scheduleHandover: handover)
         }
         destinationID = id
     }
@@ -174,7 +180,7 @@ final class InlineGroupEdits {
         } else if !client.isActive(on: AppointmentTime.dayKey(.now, in: practice.calendar)) {
             message = "\(client.name) must be active to join a group."
         } else if practice.standingSlots.contains(where: { $0.group == nil && $0.client.id == clientID }) {
-            message = "\(client.name) has solo standing appointments."
+            message = "Start Create Group from \(client.name)’s card to use their weekly schedule."
         } else if draft.memberCount >= draft.pricing.maximumPeople {
             message = "This group has reached the maximum people per session in Settings."
         } else {
@@ -196,7 +202,8 @@ final class InlineGroupEdits {
             if let group = draft.group {
                 try practice.saveGroup(group, defaults: defaults, adding: draft.additions, removing: draft.removedMemberID)
             } else {
-                try practice.createGroup(memberIDs: [draft.client.id] + draft.additions, defaults: defaults)
+                try practice.createGroup(memberIDs: [draft.client.id] + draft.additions, defaults: defaults,
+                                         handingOver: draft.useWeeklySchedule ? draft.scheduleHandover : nil)
             }
             close(id)
         } catch {
@@ -283,6 +290,18 @@ struct InlineGroupEditor: View {
 
             if draft.removedMemberID != nil {
                 Text("Booked visits keep their rosters. The weekly schedule and unused prepaid sessions stay with the group.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let handover = draft.scheduleHandover {
+                let format = Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+                Toggle("Use this weekly schedule", isOn: $draft.useWeeklySchedule)
+                    .toggleStyle(.checkbox)
+                ForEach(handover.slots) { slot in
+                    Text("\(slot.firstTime.start.formatted(format.weekday(.wide).hour().minute())) · \(slot.firstTime.duration) min")
+                }
+                Text("Starting \(handover.effectiveDay.formatted(format.month(.abbreviated).day())), unbooked visits use the group roster. Booked visits stay solo.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

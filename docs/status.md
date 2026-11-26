@@ -69,8 +69,8 @@ Save the draft to apply its members, pricing plan, and purchase length. New
 members share the schedule and packages. Booked visits keep their rosters.
 Under **Weekly Appointments**, choose **Add Weekly Appointment…**
 and enter the first date, time, and duration. **Book this visit** saves one
-date from the calendar with the group’s roster. Handover of existing solo
-standing appointments remains open.
+date from the calendar with the group’s roster. A solo client can bring
+their existing weekly schedule when creating a group.
 
 On November 26, the isolated Mac walkthrough created a two-person group,
 added a Thursday 9 a.m. series, booked and confirmed one date, and changed
@@ -120,6 +120,30 @@ and 42 prototype tests. The removal test checked an existing database
 upgrade, outbox rollback and retry, stale edits, historical attendance
 after removal, and package use by the group of one. VoiceOver speech and
 signed sync remain unverified.
+
+### Hand over a solo weekly schedule
+
+Open **Create Group…** from the solo client's card. Add eligible members,
+select **Use this weekly schedule**, and review the weekly times, durations,
+and start date before choosing **Create Group**. Starting the next day in
+the practice's time zone, future unbooked occurrences use the group roster.
+Today's proposals stay solo. Existing bookings keep their original
+participants, time, duration, and confirmation. Moved and skipped dates
+retain their original occurrence identity.
+
+On November 26, a native walkthrough in `dev.slotit.KeyboardVerification`
+handed a fake client's Thursday 5–6 p.m. schedule to a two-person group
+starting November 27. After relaunch, November 26 still showed a solo
+proposal. The December 3 booking stayed confirmed and solo at 5 p.m.
+December 10 showed only the moved solo booking at 6:30 p.m. December 17
+stayed skipped. December 24 and 31 each showed one 5–6 p.m. proposal with
+both members. Both clients' cards showed the shared weekly appointment.
+
+The Mac verification build succeeded. The Swift suite passed 76 product
+and 42 prototype tests. The handover test checked stale previews, rollback
+and retry, original occurrence IDs, and resolution of a replayed solo
+booking competing with a group booking. VoiceOver speech and signed sync
+remain unverified.
 
 ## Mac group package purchases
 
