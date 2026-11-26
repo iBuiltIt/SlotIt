@@ -26,6 +26,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
 
     public enum Activity: Equatable, Sendable {
         case purchase(SessionPurchase)
+        case packagePurchase(GroupPackagePurchase)
         case refund(SessionRefund)
         case visit(AttendanceDecision)
         case groupVisit(GroupAttendanceOperation)
@@ -69,6 +70,11 @@ extension PracticeStore {
                     log.append((SessionLogEntry(id: .transaction(id), date: refund.date, activity: .refund(refund)),
                                 snapshot.byID[id]?.recordedAt ?? entry.recordedAt, id.uuidString))
                 }
+            }
+            for record in snapshot.soloPurchases[clientID, default: []] {
+                log.append((SessionLogEntry(id: .transaction(record.id), date: record.purchase.date,
+                                            activity: .packagePurchase(record.purchase)),
+                            record.recordedAt, record.id.uuidString))
             }
             for (id, outcome) in snapshot.outcomes where snapshot.outcomeClients[id] == clientID {
                 guard let decision = outcome.decision else { continue }
@@ -131,7 +137,7 @@ extension PracticeStore {
     private func attendanceReview(for booking: BookingState, snapshot: LedgerSnapshot) -> AttendanceReview {
         let outcome = snapshot.outcomes[booking.id]
         return AttendanceReview(decision: outcome?.decision, headIDs: outcome?.headIDs ?? [],
-                                hasLedgerConflict: outcome?.needsResolution ?? false,
+                                hasLedgerConflict: outcome?.needsResolution == true || snapshot.soloPackageConflicts.contains(booking.id),
                                 hasPendingOutcome: snapshot.hasPendingOutcome(booking.id),
                                 hasActiveCancellation: activeCancellation(booking, outcome: outcome))
     }
@@ -355,12 +361,13 @@ extension PracticeStore {
     public func reconcileAttendance(_ selection: [UUID: AttendanceInput]) throws {
         try db.write { db in
             let bookings = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
-            let snapshot = try ledgerSnapshot(db)
+            var snapshot = try ledgerSnapshot(db)
             for id in selection.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
                 guard let input = selection[id], let booking = bookings[id], !input.kind.isCancellation,
                       booking.group == nil, booking.canEdit, booking.overlappingBookingIDs.isEmpty
                 else { throw AttendanceError.appointmentNotEligible }
                 try record(input, booking: booking, id: UUID(), snapshot: snapshot, in: db)
+                if !snapshot.soloPurchases.isEmpty { snapshot = try ledgerSnapshot(db) }
             }
         }
     }
@@ -498,14 +505,47 @@ extension PracticeStore {
             guard !input.chargeMissedVisit || policy.permitsCharge(for: input.kind) else { throw AttendanceError.invalidEntry }
             return AttendanceDecision(input: input, scheduled: observed, regularValue: historical.regularValue,
                                       guestValue: historical.guestValue, guestUsage: historical.guestUsage,
-                                      policyRevision: input.chargeMissedVisit ? revision : historical.policyRevision)
+                                      policyRevision: input.chargeMissedVisit ? revision : historical.policyRevision,
+                                      packagePayment: try soloPackagePayment(input, booking: booking, time: observed,
+                                                                             guestUsage: historical.guestUsage,
+                                                                             historical: historical, snapshot: snapshot))
         }
         let terms = try snapshot.terms(for: booking)
         guard !input.chargeMissedVisit || terms.practice.permitsCharge(for: input.kind)
         else { throw AttendanceError.invalidEntry }
         return AttendanceDecision(input: input, scheduled: observed, regularValue: terms.rate,
                                   guestValue: terms.guest.price ?? 0, guestUsage: terms.guest.usage ?? .none,
-                                  policyRevision: terms.revision)
+                                  policyRevision: terms.revision,
+                                  packagePayment: try soloPackagePayment(input, booking: booking, time: observed,
+                                                                         guestUsage: terms.guest.usage ?? .none,
+                                                                         snapshot: snapshot))
+    }
+
+    private func soloPackagePayment(_ input: AttendanceInput, booking: BookingState, time: AppointmentTime,
+                                    guestUsage: GuestUsage, historical: AttendanceDecision? = nil,
+                                    snapshot: LedgerSnapshot) throws -> SoloPackagePayment? {
+        guard input.kind == .attended, booking.group == nil else { return nil }
+        if let historical, historical.kind == .attended, historical.packagePayment != .needsPayment {
+            return historical.packagePayment
+        }
+        let purchases = snapshot.soloPurchases[booking.clientID, default: []]
+        if !purchases.isEmpty {
+            let headcount = try snapshot.visitGuest(booking.id).attending ? 2 : 1
+            if let record = GroupPurchaseRecord.eligiblePurchase(
+                in: purchases, ownerID: booking.clientID, duration: time.duration, headcount: headcount,
+                remaining: { snapshot.remainingSoloSessions(in: $0, excluding: booking.id) }
+            ) {
+                return .prepaid(record.id)
+            }
+        }
+        if historical?.packagePayment == .needsPayment { return .needsPayment }
+        let pricing = try? sessionPricing(from: snapshot).settings
+        let usesPackages = !purchases.isEmpty || pricing?.plans.contains { plan in
+            plan.prices.contains { $0.people == 1 }
+        } == true
+        guard usesPackages, snapshot.balance(for: booking.clientID).remainingQuarterUnits < 4 + guestUsage.rawValue
+        else { return nil }
+        return .needsPayment
     }
 
     private func matches(_ decision: AttendanceDecision, input: AttendanceInput) -> Bool {

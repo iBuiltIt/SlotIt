@@ -141,7 +141,7 @@ struct PricingSettingsView: View {
                         }
                     }
                     .fixedSize()
-                    Text("Enter the total price in \(PracticeBilling.currency). Leave a price blank to make that session unavailable for purchase.")
+                    Text("Enter the session price in \(PracticeBilling.currency). Leave a price blank to make that session unavailable for purchase.")
                         .foregroundStyle(.secondary)
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -190,13 +190,17 @@ struct PricingSettingsView: View {
 
     private var tax: some View {
         GroupBox("Sales Tax") {
-            HStack {
-                Text("Included tax rate (%)")
-                TextField("Included tax rate (%)", text: $draft.taxPercentage)
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 72)
-                Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Tax rate (%)")
+                    TextField("Tax rate (%)", text: $draft.taxPercentage)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 72)
+                    Spacer()
+                }
+                Toggle("Included in price", isOn: $draft.taxIncludedInPrice)
+                    .toggleStyle(.checkbox)
             }
             .padding(4)
         }
@@ -349,6 +353,7 @@ private struct PricingDraft: Equatable {
     var durations: [Int] = []
     var maximumPeople = "1"
     var taxPercentage = "0"
+    var taxIncludedInPrice = true
     var plans: [Plan] = []
     var discounts = [Band(percentage: "0")]
 
@@ -362,6 +367,7 @@ private struct PricingDraft: Equatable {
     init(_ pricing: SessionPricing, locale: Locale) {
         durations = pricing.durations
         maximumPeople = String(pricing.maximumPeople)
+        taxIncludedInPrice = pricing.taxIncludedInPrice
         taxPercentage = Self.decimalText(pricing.taxBasisPoints, fractionalDigits: 0...2, locale: locale)
         plans = pricing.plans.map { plan in
             Plan(id: plan.id, name: plan.name, prices: Dictionary(uniqueKeysWithValues: plan.prices.map { price in
@@ -384,6 +390,7 @@ private struct PricingDraft: Equatable {
         }
         maximumPeople = normalized.maximumPeople
         taxPercentage = normalized.taxPercentage
+        taxIncludedInPrice = normalized.taxIncludedInPrice
     }
 
     mutating func removeDuration(_ minutes: Int) {
@@ -433,7 +440,8 @@ private struct PricingDraft: Equatable {
             else { throw SessionPricingError.invalidDiscountBands }
             return SessionPricing.DiscountBand(maximumSessions: maximum, basisPoints: rate)
         }
-        return SessionPricing(durations: durations, maximumPeople: capacity, plans: plans, discounts: discounts, taxBasisPoints: tax)
+        return SessionPricing(durations: durations, maximumPeople: capacity, plans: plans, discounts: discounts,
+                              taxBasisPoints: tax, taxIncludedInPrice: taxIncludedInPrice)
     }
 
     private static func decimalText(_ hundredths: Int, fractionalDigits: ClosedRange<Int>, locale: Locale) -> String {

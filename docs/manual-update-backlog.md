@@ -15,6 +15,24 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-019 — Mac calendar drag scrolling
+
+2026-11-26 · [Mac day timeline and visit insertion](status.md#mac-day-timeline-and-visit-insertion)
+
+Show holding a booking near the top or bottom of the visible timeline
+to scroll while dragging. Explain that dropping inside uses the previewed
+time and releasing outside cancels the move.
+
+### MAN-018 — Mac solo purchases and sales tax
+
+2026-11-26 · [Solo purchases and sales tax](status.md#mac-solo-package-purchases-and-sales-tax)
+
+Show **Buy Sessions…** on a solo profile, its one-person default, and the
+plan picker. Show earlier credit and both purchase types in **Purchase
+Log**. Refresh the payment example to show **Included in price** checked
+and unchecked, and show how to apply a later prepaid session to an unpaid
+solo visit.
+
 ### MAN-017 — Mac Book a Week
 
 2026-11-26 · [Mac Book a Week](status.md#mac-book-a-week)
@@ -71,7 +89,7 @@ into view above the footer.
 
 Show **Buy Sessions…** from a member's card, the prefilled group values,
 and the separate balances for singles and doubles on both members' cards.
-Capture the included rate in Settings and the discount, charge, and tax
+Capture the Sales Tax settings and the discount, charge, and tax
 breakdown on a fake purchase. Show the saved terms in **Group Purchase
 History** and explain that **Cancel** leaves the balances as they were.
 
@@ -93,7 +111,7 @@ confirmed booking and the expanded roster on an unbooked proposal.
 2026-11-25 · [Mac pricing settings](status.md#mac-pricing-settings)
 
 Show how to open **SlotIt > Settings…**, add durations and plans, set the
-maximum people per session, and enter total prices. Explain when to leave
+maximum people per session, and enter session prices. Explain when to leave
 a price blank and when to enter zero. Capture the price grid and four
 discount bands, including the open-ended band at 30. Show **Save Pricing**
 and **Revert Changes**.
@@ -196,7 +214,7 @@ date of a standing appointment, and clearing recorded attendance first.
 
 Replace the Clients sheet walkthrough with the full Clients view. Show a
 profile edit, **Session Log**, and **⌘[** and **⌘]**. Capture the profile,
-the separate log, and the **Add Sessions…** purchase dialog.
+and the separate log.
 
 2026-11-25 · [Mac client profiles, archive, and purchases](status.md#mac-client-profiles-archive-and-purchases)
 

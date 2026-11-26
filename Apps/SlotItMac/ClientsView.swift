@@ -4,28 +4,6 @@ import UniformTypeIdentifiers
 import SlotItDomain
 import SlotItStore
 
-struct PurchaseDraft {
-    let id = UUID()
-    var date = Date.now
-    var sessions = ""
-    var amount = ""
-
-    var sessionCount: Int? {
-        guard let count = Int(sessions.trimmingCharacters(in: .whitespacesAndNewlines)), count > 0 else { return nil }
-        return count
-    }
-
-    func amountInCents(locale: Locale) -> Int? {
-        fixedPointHundredths(amount, locale: locale)
-    }
-
-    func purchase(timeZone: TimeZone, locale: Locale) throws -> SessionPurchase {
-        guard let sessionCount, let amount = amountInCents(locale: locale) else { throw AttendanceError.invalidEntry }
-        let date = try AppointmentTime(day: date, minuteOfDay: 720, zone: timeZone, duration: 1).civilDate
-        return SessionPurchase(date: date, sessions: sessionCount, amount: amount)
-    }
-}
-
 func fixedPointHundredths(_ value: String, locale: Locale) -> Int? {
     let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let parts = text.components(separatedBy: locale.decimalSeparator ?? ".")
@@ -601,7 +579,6 @@ private struct ClientProfileView: View {
     let didChangeArchive: (Bool) -> Void
     @State private var profile: ClientProfile?
     @State private var loadFailed = false
-    @State private var addingSessions = false
     @State private var confirmingArchive = false
     @State private var confirmingDiscard = false
     @State private var error: String?
@@ -614,7 +591,6 @@ private struct ClientProfileView: View {
         .task { load() }
         .onChange(of: practice.clientProfileRevisions[client.id]) { load() }
         .focusedSceneValue(\.clientProfileActions, ClientProfileActions(edit: editCommand, save: saveCommand))
-        .sheet(isPresented: $addingSessions) { AddSessionsView(practice: practice, client: client) }
         .alert("Archive \(client.name)?", isPresented: $confirmingArchive, presenting: profile) { profile in
             Button("Cancel", role: .cancel) {}
             Button("Archive") { changeArchive(true, profile: profile) }
@@ -665,6 +641,12 @@ private struct ClientProfileView: View {
                     VStack(alignment: .leading) { profileActions }
                 }
                 balance
+                if practice.group(for: client.id) == nil {
+                    GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived)
+                } else {
+                    GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived,
+                                      personalHistoryOnly: true)
+                }
                 Divider()
                 if draft == nil || groupEdits.destinationID == groupEdits.key(for: client, in: practice) {
                     ClientGroupSection(practice: practice, client: client, archived: archived, edits: groupEdits)
@@ -728,26 +710,22 @@ private struct ClientProfileView: View {
             Button("Personal Purchase Log") { openLog(.purchases) }
         } else {
             Button("Purchase Log") { openLog(.purchases) }
-            Button("Add Sessions…") { addingSessions = true }
         }
     }
 
     @ViewBuilder
     private var balance: some View {
         if let balance = practice.sessionBalances[client.id] {
-            let grouped = practice.group(for: client.id) != nil
-            if !grouped || balance.purchased != 0 || balance.usedQuarterUnits != 0 {
+            if balance.purchased != 0 || balance.usedQuarterUnits != 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    if grouped {
-                        Text("Personal Sessions").font(.subheadline.weight(.semibold))
-                    }
+                    Text("Earlier Sessions").font(.subheadline.weight(.semibold))
                     HStack(spacing: 12) {
                         stat("Bought", value: balance.purchased.formatted())
                         stat("Used", value: sessionCountText(balance.usedQuarterUnits))
                         stat("Remaining", value: sessionCountText(balance.remainingQuarterUnits))
                     }
                     .accessibilityElement(children: .contain)
-                    .accessibilityLabel(grouped ? "Personal sessions" : "Sessions")
+                    .accessibilityLabel("Earlier sessions")
                 }
             }
         } else {
@@ -1103,57 +1081,6 @@ private struct NewClientCard: View {
     }
 }
 
-private struct AddSessionsView: View {
-    let practice: CalendarPractice
-    let client: Client
-    @Environment(\.locale) private var locale
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft = PurchaseDraft()
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Add Sessions").font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            Text(client.name).foregroundStyle(.secondary)
-            Form {
-                DatePicker("Purchase date", selection: $draft.date, displayedComponents: .date)
-                TextField("Session count", text: $draft.sessions)
-                TextField("Charge (\(PracticeBilling.currency))", text: $draft.amount)
-            }
-            if !draft.sessions.isEmpty && draft.sessionCount == nil {
-                Text("Enter a whole number of sessions.").foregroundStyle(.secondary)
-            } else if !draft.amount.isEmpty && draft.amountInCents(locale: locale) == nil {
-                Text("Enter a CAD amount with up to two decimal places.").foregroundStyle(.secondary)
-            } else {
-                Text("Charge is the total paid, including tax.").foregroundStyle(.secondary)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Record Purchase", action: recordPurchase)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(draft.sessionCount == nil || draft.amountInCents(locale: locale) == nil)
-            }
-        }
-        .padding(22)
-        .frame(width: 410)
-        .saveError($error)
-    }
-
-    private func recordPurchase() {
-        do {
-            let purchase = try draft.purchase(timeZone: practice.store.timeZone, locale: locale)
-            try practice.recordPurchase(purchase, clientID: client.id, id: draft.id)
-            dismiss()
-        } catch AttendanceError.invalidEntry {
-            error = "Check the purchase date, session count, and charge."
-        } catch {
-            self.error = saveMessage(error)
-        }
-    }
-}
-
 enum ClientLogKind: Hashable {
     case sessions
     case purchases
@@ -1212,13 +1139,30 @@ struct ClientLogView: View {
     private func load() {
         let log = try? practice.store.sessionLog(for: clientID)
         entries = kind == .sessions ? log : log?.filter {
-            if case .purchase = $0.activity { return true }
-            return false
+            switch $0.activity {
+            case .purchase, .packagePurchase: true
+            default: false
+            }
         }
         loadFailed = entries == nil
     }
 
+    @ViewBuilder
     private func row(_ entry: SessionLogEntry) -> some View {
+        if case .packagePurchase(let purchase) = entry.activity {
+            DisclosureGroup {
+                LabeledContent("Pricing plan", value: purchase.planName)
+                PackagePurchaseAmounts(purchase: purchase)
+            } label: {
+                logSummary(entry)
+            }
+            .padding(.vertical, 5)
+        } else {
+            logSummary(entry).padding(.vertical, 5)
+        }
+    }
+
+    private func logSummary(_ entry: SessionLogEntry) -> some View {
         let info = activity(entry.activity)
         return HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
@@ -1228,7 +1172,6 @@ struct ClientLogView: View {
             Spacer()
             Text(dateLabel(entry.date)).foregroundStyle(.secondary)
         }
-        .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
     }
 
@@ -1237,6 +1180,8 @@ struct ClientLogView: View {
         case .purchase(let purchase):
             let verb = kind == .purchases ? "bought" : "added"
             return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) \(verb) · \(amountLabel(purchase.amount))")
+        case .packagePurchase(let purchase):
+            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) · \(purchase.package.label) · \(amountLabel(purchase.charge))")
         case .refund(let refund):
             return ("Refund", "\(sessionLabel(refund.sessions * 4)) returned · \(amountLabel(refund.amount))")
         case .groupVisit(let visit):
@@ -1253,7 +1198,8 @@ struct ClientLogView: View {
             case .lateCancellation: "Late cancellation"
             case .professionalCancellation: "Cancelled by trainer"
             }
-            return (title, "\(start) · \(time.duration) min · \(sessionLabel(decision.quarterUnits)) used")
+            let payment = decision.packagePayment == .needsPayment ? "Needs Payment" : "\(sessionLabel(decision.quarterUnits)) used"
+            return (title, "\(start) · \(time.duration) min · \(payment)")
         }
     }
 

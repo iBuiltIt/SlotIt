@@ -64,7 +64,7 @@ struct CalendarView: View {
             } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
                 DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
                             appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
-                            attendance: practice.visitAttendance, sessionBalances: practice.sessionBalances,
+                            attendance: practice.visitAttendance, remainingSoloSessions: practice.soloSessionsRemaining,
                             proposals: standingVisits, clientReferences: practice.clientReferences,
                             openReference: { reference, clientID in
                                 referenceError = practice.openReference(reference, clientID: clientID)
@@ -296,7 +296,7 @@ private struct DayTimeline: View {
     let appointments: [Appointment]
     let confirmedIDs: Set<UUID>
     let attendance: [UUID: VisitAttendance]
-    let sessionBalances: [UUID: SessionBalance]
+    let remainingSoloSessions: (UUID, Int?) -> Int?
     let proposals: [StandingVisit]
     let clientReferences: [UUID: [ClientReference]]
     let openReference: (ClientReference, UUID) -> Void
@@ -311,15 +311,27 @@ private struct DayTimeline: View {
     let deleteBooking: (Appointment) -> Void
     let deleteProposal: (StandingVisit) -> Void
 
-    @State private var drag: DragPreview?
+    @GestureState private var dragGestureActive = false
+    @State private var drag: AppointmentDrag?
+    @State private var dragWasCancelled = false
+    @State private var scroll = TimelineScroll()
     @FocusState private var selectedID: UUID?
     private let hourHeight: CGFloat = 76
     private let labelWidth: CGFloat = 77
     private let minimumCardHeight: CGFloat = 27
 
-    private struct DragPreview {
+    private enum CoordinateSpace { case viewport }
+
+    private struct AppointmentDrag {
         let appointment: Appointment
-        let time: AppointmentTime
+        let startLocation: CGPoint
+        let startOffset: CGFloat
+        var location: CGPoint
+        var target: AppointmentTime?
+
+        func translation(at offset: CGFloat) -> CGFloat {
+            location.y - startLocation.y + offset - startOffset
+        }
     }
 
     private struct Card: Identifiable {
@@ -330,7 +342,9 @@ private struct DayTimeline: View {
         var proposal: StandingVisit?
         var blockingClient: String?
         var name: String { appointment?.displayName ?? proposal?.slot.displayName ?? client.name }
-        var balanceClientID: UUID? { appointment?.group == nil ? client.id : nil }
+        var balanceClientID: UUID? {
+            appointment?.group == nil && proposal?.slot.group == nil ? client.id : nil
+        }
     }
 
     private struct Placement: Identifiable {
@@ -346,6 +360,7 @@ private struct DayTimeline: View {
     var body: some View {
         let bounds = timelineBounds
         let cards = placements(in: bounds)
+        let preview = dragGestureActive ? drag : nil
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 GeometryReader { geometry in
@@ -376,18 +391,18 @@ private struct DayTimeline: View {
                                 }
                                 .offset(x: labelWidth + CGFloat(placement.lane) * laneWidth,
                                         y: position(of: max(card.time.start, bounds.start), from: bounds.start) + 2)
-                                .opacity(drag?.appointment.id == card.id ? 0.3 : 1)
+                                .opacity(preview?.target != nil && preview?.appointment.id == card.id ? 0.3 : 1)
                         }
-                        if let drag, drag.time.start >= bounds.start, drag.time.start < bounds.end {
-                            let height = cardHeight(drag.time, in: bounds)
-                            let card = Card(id: drag.appointment.id, client: drag.appointment.client,
-                                            time: drag.time, appointment: drag.appointment)
+                        if let preview, let target = preview.target {
+                            let height = cardHeight(target, in: bounds)
+                            let card = Card(id: preview.appointment.id, client: preview.appointment.client,
+                                            time: target, appointment: preview.appointment)
                             bookingSurface(remaining: remaining(for: card)) {
                                 bookedFace(card: card, compact: height < 49)
                             }
                                 .frame(width: width - 5, height: height)
                                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2) }
-                                .offset(x: labelWidth, y: position(of: drag.time.start, from: bounds.start) + 2)
+                                .offset(x: labelWidth, y: position(of: target.start, from: bounds.start) + 2)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
@@ -408,6 +423,28 @@ private struct DayTimeline: View {
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
+            .background {
+                TimelineScrollProbe(scroll: scroll)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .coordinateSpace(.named(CoordinateSpace.viewport))
+        .task(id: drag?.appointment.id) {
+            guard let appointmentID = drag?.appointment.id else { return }
+            await scrollWhileDragging(appointmentID, in: bounds)
+        }
+        .onChange(of: dragGestureActive) { _, active in
+            if !active {
+                drag = nil
+                dragWasCancelled = false
+            }
+        }
+        .onExitCommand(perform: cancelDrag)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
+            if let window = notification.object as? NSWindow, window === scroll.anchor?.window {
+                cancelDrag()
+            }
         }
         .accessibilityLabel("Day timeline")
     }
@@ -672,6 +709,9 @@ private struct DayTimeline: View {
     }
 
     private func correctionLabel(_ preview: AttendanceCorrectionPreview) -> String {
+        if preview.impact.previous?.packagePayment == .needsPayment, preview.replacement != nil {
+            return "Apply Prepaid Session"
+        }
         let action = preview.replacement == nil ? "Clear attendance" : "Change to Attended"
         let change = preview.impact.balanceChangeInQuarterUnits
         guard change != 0 else { return "\(action) (no session change)" }
@@ -722,7 +762,7 @@ private struct DayTimeline: View {
     }
 
     private func remaining(for card: Card) -> Int? {
-        card.balanceClientID.flatMap { sessionBalances[$0]?.prepaidRemainingQuarterUnits }
+        card.balanceClientID.flatMap { remainingSoloSessions($0, card.time.duration) }
     }
 
     private func bookingTint(_ remaining: Int?) -> Color {
@@ -769,18 +809,56 @@ private struct DayTimeline: View {
     }
 
     private func dragGesture(for appointment: Appointment, bounds: DateInterval) -> some Gesture {
-        DragGesture(minimumDistance: 5, coordinateSpace: .global)
+        DragGesture(minimumDistance: 5, coordinateSpace: .named(CoordinateSpace.viewport))
+            .updating($dragGestureActive) { _, active, _ in active = true }
             .onChanged { value in
-                drag = dropTime(for: appointment, translation: value.translation.height, in: bounds)
-                    .map { DragPreview(appointment: appointment, time: $0) }
+                guard !dragWasCancelled else { return }
+                var current = drag
+                if current?.appointment.id != appointment.id || current?.startLocation != value.startLocation {
+                    current = AppointmentDrag(appointment: appointment, startLocation: value.startLocation,
+                                              startOffset: scroll.offset, location: value.location)
+                }
+                guard var current else { return }
+                current.location = value.location
+                scroll.revealEdge(at: value.location)
+                current.target = dropTarget(for: current, in: bounds)
+                drag = current
             }
             .onEnded { value in
+                guard var current = drag, current.appointment.id == appointment.id else { return }
                 drag = nil
-                if let target = dropTime(for: appointment, translation: value.translation.height, in: bounds),
+                current.location = value.location
+                if let target = dropTarget(for: current, in: bounds),
                    target != appointment.time {
                     move(appointment, target)
                 }
             }
+    }
+
+    private func cancelDrag() {
+        guard drag != nil else { return }
+        dragWasCancelled = true
+        drag = nil
+    }
+
+    private func scrollWhileDragging(_ appointmentID: UUID, in bounds: DateInterval) async {
+        while !Task.isCancelled, let current = drag, current.appointment.id == appointmentID {
+            scroll.revealEdge(at: current.location)
+            let target = dropTarget(for: current, in: bounds)
+            if current.target != target { drag?.target = target }
+            do {
+                try await Task.sleep(for: .milliseconds(16))
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func dropTarget(for drag: AppointmentDrag, in bounds: DateInterval) -> AppointmentTime? {
+        guard scroll.contains(drag.location),
+              let target = dropTime(for: drag.appointment, translation: drag.translation(at: scroll.offset), in: bounds),
+              bounds.start <= target.start, target.start < bounds.end else { return nil }
+        return target
     }
 
     private func dropTime(for appointment: Appointment, translation: CGFloat, in bounds: DateInterval) -> AppointmentTime? {
@@ -792,6 +870,54 @@ private struct DayTimeline: View {
         let snapped = Int((minute / 15).rounded()) * 15
         return try? AppointmentTime(day: day.start, minuteOfDay: snapped,
                                     zone: calendar.timeZone, duration: appointment.time.duration)
+    }
+}
+
+@MainActor
+private final class TimelineScroll {
+    weak var anchor: NSView?
+    private var lastEdgeScroll: ContinuousClock.Instant?
+    private var scrollView: NSScrollView? { anchor?.enclosingScrollView }
+
+    var offset: CGFloat {
+        guard let clip = scrollView?.contentView else { return 0 }
+        return clip.isFlipped ? clip.bounds.minY : -clip.bounds.minY
+    }
+
+    func contains(_ location: CGPoint) -> Bool {
+        guard let clip = scrollView?.contentView else { return true }
+        return CGRect(origin: .zero, size: clip.bounds.size).contains(location)
+    }
+
+    func revealEdge(at location: CGPoint) {
+        guard let scrollView, contains(location) else { return }
+        let clip = scrollView.contentView
+        let height = clip.bounds.height
+        let edge = min(54, height / 3)
+        guard edge > 0 else { return }
+        let distance = min(location.y, height - location.y)
+        guard distance < edge else { return }
+        let now = ContinuousClock.now
+        if let lastEdgeScroll, now - lastEdgeScroll < .milliseconds(16) { return }
+        let speed = 2 + 7 * (1 - distance / edge)
+        let down = location.y > height / 2
+        let delta = (down == clip.isFlipped ? speed : -speed)
+        let proposed = clip.bounds.offsetBy(dx: 0, dy: delta)
+        let origin = clip.constrainBoundsRect(proposed).origin
+        guard origin != clip.bounds.origin else { return }
+        lastEdgeScroll = now
+        clip.scroll(to: origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+}
+
+private struct TimelineScrollProbe: NSViewRepresentable {
+    let scroll: TimelineScroll
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        scroll.anchor = view
     }
 }
 
@@ -840,7 +966,7 @@ struct BookingEditor: View {
                     LabeledContent("Client", value: client.name)
                 }
                 if draft.groupName == nil, draft.standingGroup == nil, let id = draft.clientID,
-                   let remaining = practice.sessionBalances[id]?.prepaidRemainingQuarterUnits {
+                   let remaining = practice.soloSessionsRemaining(for: id, duration: Int(draft.duration)) {
                     LabeledContent("Sessions remaining", value: sessionCountText(remaining))
                 }
                 DatePicker(draft.isStanding ? "First date" : "Date", selection: $draft.day, displayedComponents: .date)
@@ -925,10 +1051,6 @@ func localClockMinute(_ value: String) -> Int? {
           (0..<24).contains(hour), (0..<60).contains(minute)
     else { return nil }
     return hour * 60 + minute
-}
-
-private extension SessionBalance {
-    var prepaidRemainingQuarterUnits: Int? { purchased > 0 ? remainingQuarterUnits : nil }
 }
 
 private struct WeekBookingReview: View {

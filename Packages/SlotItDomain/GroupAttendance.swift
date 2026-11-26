@@ -113,13 +113,8 @@ public struct GroupAttendanceProjection: Sendable {
 
     public func eligiblePurchase(in purchases: [GroupPurchaseRecord], groupID: UUID, duration: Int, headcount: Int,
                                  excluding appointmentID: UUID) -> GroupPurchaseRecord? {
-        guard headcount > 0 else { return nil }
-        return purchases.filter {
-            $0.purchase.groupID == groupID && $0.purchase.package.duration == duration &&
-                $0.purchase.package.people >= headcount && remaining(in: $0, excluding: appointmentID) > 0
-        }.min {
-            ($0.purchase.package.people, $0.purchase.date, $0.recordedAt, $0.id.uuidString) <
-                ($1.purchase.package.people, $1.purchase.date, $1.recordedAt, $1.id.uuidString)
+        GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: groupID, duration: duration, headcount: headcount) {
+            remaining(in: $0, excluding: appointmentID)
         }
     }
 }

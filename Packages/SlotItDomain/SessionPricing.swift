@@ -48,19 +48,23 @@ public struct SessionPricing: Equatable, Codable, Sendable {
     public let maximumPeople: Int
     public let plans: [Plan]
     public let discounts: [DiscountBand]
-    // Older pricing revisions decode with no included tax.
+    // Keep the stored rate key for older pricing revisions.
     private let includedTaxBasisPoints: Int?
 
+    private let addsTaxToPrice: Bool?
+
+    public var taxIncludedInPrice: Bool { addsTaxToPrice != true }
     public var taxBasisPoints: Int { includedTaxBasisPoints ?? 0 }
 
     public init(durations: [Int] = [], maximumPeople: Int = 1, plans: [Plan] = [],
                 discounts: [DiscountBand] = [DiscountBand(maximumSessions: nil, basisPoints: 0)],
-                taxBasisPoints: Int = 0) {
+                taxBasisPoints: Int = 0, taxIncludedInPrice: Bool = true) {
         self.durations = durations
         self.maximumPeople = maximumPeople
         self.plans = plans
         self.discounts = discounts
         includedTaxBasisPoints = taxBasisPoints == 0 ? nil : taxBasisPoints
+        addsTaxToPrice = taxIncludedInPrice ? nil : true
     }
 
     public func discountBasisPoints(for sessions: Int) -> Int? {

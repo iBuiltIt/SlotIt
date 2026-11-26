@@ -6,41 +6,69 @@ struct LedgerSnapshot {
     let byID: [UUID: LedgerEntry]
     let outcomes: [UUID: OutcomeState]
     let purchases: [(entry: LedgerEntry, purchase: SessionPurchase)]
+    let soloPurchases: [UUID: [GroupPurchaseRecord]]
+    let soloPackageClaims: [UUID: Int]
+    let soloPackageConflicts: Set<UUID>
     let groupPurchases: [GroupPurchaseRecord]
     let groupAttendance: GroupAttendanceProjection
     let outcomeClients: [UUID: UUID]
     private let billingRevisions: [BillingScope: [LedgerEntry]]
     private let refundEntries: [UUID: [LedgerEntry]]
-    private let outcomesWaitingForPolicy: Set<UUID>
+    private let outcomesWaitingForDependency: Set<UUID>
 
     init(_ entries: [LedgerEntry], bookingClients: [UUID: UUID], groupBookingRevisions: [UUID: BookingOperation]) {
         self.entries = entries
         byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
         let entryIDs = Set(entries.map(\.id))
-        var waitingForPolicy: Set<UUID> = []
+        var waitingForDependency: Set<UUID> = []
         let knownOutcomes = entries.filter { entry in
             guard case .outcome(let operation) = entry.fact, entry.clientID != nil,
                   entry.clientID == bookingClients[operation.appointmentID] else { return false }
-            guard let decision = operation.decision, decision.chargedMissedVisit else { return true }
-            guard decision.policyRevision.map(entryIDs.contains) == true else {
-                waitingForPolicy.insert(operation.appointmentID)
-                return false
+            if let decision = operation.decision {
+                if let purchaseID = decision.packagePayment?.purchaseID, !entryIDs.contains(purchaseID) {
+                    waitingForDependency.insert(operation.appointmentID)
+                    return false
+                }
+                if decision.chargedMissedVisit, decision.policyRevision.map(entryIDs.contains) != true {
+                    waitingForDependency.insert(operation.appointmentID)
+                    return false
+                }
             }
             return true
         }
-        outcomesWaitingForPolicy = waitingForPolicy
-        outcomes = LedgerProjection.outcomes(knownOutcomes)
+        outcomesWaitingForDependency = waitingForDependency
+        let outcomes = LedgerProjection.outcomes(knownOutcomes)
+        self.outcomes = outcomes
         purchases = entries.compactMap { entry in
             guard case .purchase(let purchase) = entry.fact else { return nil }
             return (entry, purchase)
         }
-        let groupPurchases = entries.compactMap { entry -> GroupPurchaseRecord? in
-            guard case .groupPurchase(let purchase) = entry.fact else { return nil }
-            return GroupPurchaseRecord(id: entry.id, purchase: purchase, recordedAt: entry.recordedAt)
+        var soloPurchases: [UUID: [GroupPurchaseRecord]] = [:]
+        var groupPurchases: [GroupPurchaseRecord] = []
+        var soloPurchaseSizes: [UUID: Int] = [:]
+        for entry in entries {
+            guard case .groupPurchase(let purchase) = entry.fact else { continue }
+            let record = GroupPurchaseRecord(id: entry.id, purchase: purchase, recordedAt: entry.recordedAt)
+            if let clientID = entry.clientID {
+                soloPurchases[clientID, default: []].append(record)
+                soloPurchaseSizes[record.id] = purchase.sessions
+            } else {
+                groupPurchases.append(record)
+            }
         }
+        self.soloPurchases = soloPurchases
         self.groupPurchases = groupPurchases
         groupAttendance = GroupAttendanceProjection(entries: entries, purchases: groupPurchases,
                                                     bookingRevisions: groupBookingRevisions)
+        let claims = outcomes.values.compactMap { $0.decision?.packagePayment?.purchaseID }.reduce(into: [UUID: Int]()) {
+            $0[$1, default: 0] += 1
+        }
+        soloPackageClaims = claims
+        soloPackageConflicts = Set(outcomes.compactMap { id, outcome in
+            guard let purchaseID = outcome.decision?.packagePayment?.purchaseID,
+                  claims[purchaseID, default: 0] > soloPurchaseSizes[purchaseID, default: 0] else { return nil }
+            return id
+        })
         var clients: [UUID: UUID] = [:]
         for entry in knownOutcomes {
             if case .outcome(let operation) = entry.fact { clients[operation.appointmentID] = entry.clientID }
@@ -64,7 +92,7 @@ struct LedgerSnapshot {
     }
 
     func hasPendingOutcome(_ appointmentID: UUID) -> Bool {
-        outcomesWaitingForPolicy.contains(appointmentID) || outcomes[appointmentID]?.hasPendingOperations == true
+        outcomesWaitingForDependency.contains(appointmentID) || outcomes[appointmentID]?.hasPendingOperations == true
     }
 
     func refundState(purchaseID: UUID, purchase: SessionPurchase) -> LedgerProjection.RefundState {
@@ -78,16 +106,22 @@ struct LedgerSnapshot {
             $0 + refundState(purchaseID: $1.entry.id, purchase: $1.purchase).sessions
         }
         let used = outcomes.reduce(0) { total, pair in
-            total + (outcomeClients[pair.key] == clientID ? pair.value.decision?.quarterUnits ?? 0 : 0)
+            total + (outcomeClients[pair.key] == clientID ? pair.value.decision?.legacyQuarterUnits ?? 0 : 0)
         }
         return SessionBalance(purchased: purchased, refunded: refunded, usedQuarterUnits: used)
     }
 
+    func remainingSoloSessions(in record: GroupPurchaseRecord, excluding appointmentID: UUID? = nil) -> Int {
+        let previous = appointmentID.flatMap { outcomes[$0]?.decision?.packagePayment?.purchaseID }
+        let claims = soloPackageClaims[record.id, default: 0] - (previous == record.id ? 1 : 0)
+        return max(0, record.purchase.sessions - claims)
+    }
+
     func payments(on date: String) -> Int {
-        let groupPayments = groupPurchases.reduce(0) { total, record in
+        let packagePayments = (groupPurchases + soloPurchases.values.flatMap { $0 }).reduce(0) { total, record in
             total + (record.purchase.date == date ? record.purchase.charge : 0)
         }
-        return purchases.reduce(groupPayments) { total, item in
+        return purchases.reduce(packagePayments) { total, item in
             let paid = item.purchase.date == date ? item.purchase.amount : 0
             let refunded = refundState(purchaseID: item.entry.id, purchase: item.purchase).applied.values
                 .filter { $0.date == date }.reduce(0) { $0 + $1.amount }

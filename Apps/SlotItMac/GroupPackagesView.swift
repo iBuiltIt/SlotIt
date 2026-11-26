@@ -3,9 +3,10 @@ import SlotItDomain
 
 struct GroupPackagesView: View {
     let practice: CalendarPractice
-    let group: ClientGroup
+    let group: ClientGroup?
     let memberID: UUID
     let archived: Bool
+    var personalHistoryOnly = false
 
     @State private var history: [GroupPurchaseRecord]?
     @State private var balances: [GroupPackage: Int]?
@@ -14,34 +15,44 @@ struct GroupPackagesView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Packages").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Group Purchase History") {
-                    reloadHistory()
-                    showsHistory = history != nil
+        Group {
+            if !personalHistoryOnly || balances?.isEmpty == false {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(personalHistoryOnly ? "Personal Packages" : "Packages")
+                            .font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if group != nil {
+                            Button("Group Purchase History") {
+                                reloadHistory()
+                                showsHistory = history != nil
+                            }
+                        }
+                        if !archived && !personalHistoryOnly {
+                            Button("Buy Sessions…", action: openPurchase)
+                        }
+                    }
+                    if let balances, !balances.isEmpty {
+                        ForEach(balances.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
+                            let balance = balances[package, default: 0]
+                            PackageDetailRow(label: package.label,
+                                             value: balance == 1 ? "1 session left" : "\(balance.formatted()) sessions left")
+                        }
+                    } else if balances != nil {
+                        Text("No packages purchased").foregroundStyle(.secondary)
+                    }
                 }
-                if !archived {
-                    Button("Buy Sessions…", action: openPurchase)
-                }
-            }
-            if let balances, !balances.isEmpty {
-                ForEach(balances.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
-                    let balance = balances[package, default: 0]
-                    PackageDetailRow(label: package.label,
-                                     value: balance == 1 ? "1 session left" : "\(balance.formatted()) sessions left")
-                }
-            } else if balances != nil {
-                Text("No packages purchased").foregroundStyle(.secondary)
             }
         }
-        .task(id: group.id) { reloadHistory() }
+        .task(id: group?.id ?? memberID) { reloadHistory() }
+        .onChange(of: practice.packageBalanceRevision) { reloadHistory() }
         .sheet(item: $request) { request in
             GroupPurchaseEditor(practice: practice, memberID: memberID, offer: request.offer, onSave: reloadHistory)
         }
         .sheet(isPresented: $showsHistory) {
-            GroupPurchaseHistoryView(groupName: group.roster.name, history: history ?? [], timeZone: practice.store.timeZone)
+            if let group {
+                GroupPurchaseHistoryView(groupName: group.roster.name, history: history ?? [], timeZone: practice.store.timeZone)
+            }
         }
         .saveError($error)
     }
@@ -50,17 +61,18 @@ struct GroupPackagesView: View {
         do {
             request = GroupPurchaseRequest(offer: try practice.store.groupPurchaseOffer(for: memberID))
         } catch {
-            self.error = "SlotIt couldn’t load the group’s pricing. Try opening the form again."
+            self.error = "SlotIt couldn’t load pricing. Try opening the form again."
         }
     }
 
     private func reloadHistory() {
         do {
-            let current = try practice.store.groupPackages(groupID: group.id)
+            let current = try group.map { try practice.store.groupPackages(groupID: $0.id) }
+                ?? practice.store.soloPackages(clientID: memberID)
             history = current.history
             balances = current.balances
         } catch {
-            self.error = "SlotIt couldn’t load the group’s purchase history. Try again."
+            self.error = "SlotIt couldn’t load the package balances. Try again."
         }
     }
 }
@@ -78,7 +90,8 @@ private struct GroupPurchaseEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var offer: GroupPurchaseOffer
     @State private var date = Date.now
-    @State private var duration: Int
+    @State private var duration: Int?
+    @State private var planID: UUID?
     @State private var people: Int
     @State private var sessions = "1"
     @State private var requestID = UUID()
@@ -90,15 +103,23 @@ private struct GroupPurchaseEditor: View {
         self.memberID = memberID
         self.onSave = onSave
         _offer = State(initialValue: offer)
-        _duration = State(initialValue: offer.group.defaults.duration)
-        _people = State(initialValue: offer.group.members.count)
+        _duration = State(initialValue: offer.defaultDuration)
+        _planID = State(initialValue: offer.plan?.id)
+        _people = State(initialValue: offer.defaultPeople)
     }
 
-    private var durationOptions: [Int] { Set(offer.pricing.durations + [duration]).sorted() }
+    private var durationOptions: [Int] {
+        Set(offer.pricing.durations + [duration].compactMap { $0 }).sorted()
+    }
+
+    private var plan: SessionPricing.Plan? {
+        if offer.group != nil { return offer.plan }
+        return offer.pricing.plans.first { $0.id == planID }
+    }
 
     private var peopleOptions: [Int] {
-        let priced = offer.plan?.prices.filter { $0.duration == duration }.map(\.people) ?? []
-        return Set(priced + [people, offer.group.members.count]).sorted()
+        let priced = plan?.prices.filter { $0.duration == duration }.map(\.people) ?? []
+        return Set(priced + [people, offer.defaultPeople]).sorted()
     }
 
     private var sessionCount: Int? {
@@ -108,20 +129,29 @@ private struct GroupPurchaseEditor: View {
     }
 
     private var quote: GroupPackagePurchase? {
-        guard let sessionCount else { return nil }
+        guard let sessionCount, let duration, let plan else { return nil }
         let package = GroupPackage(duration: duration, people: people)
-        return offer.quote(package, sessions: sessionCount, date: AppointmentTime.dayKey(date, in: practice.calendar))
+        return offer.quote(package, sessions: sessionCount, date: AppointmentTime.dayKey(date, in: practice.calendar),
+                           planID: plan.id)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Buy Sessions").font(.headline).accessibilityAddTraits(.isHeader)
-            Text(offer.group.roster.name).foregroundStyle(.secondary)
+            Text(offer.name).foregroundStyle(.secondary)
             Form {
                 DatePicker("Purchase date", selection: $date, displayedComponents: .date)
-                LabeledContent("Pricing plan", value: offer.plan?.name ?? "Unavailable")
+                if offer.group == nil && !offer.pricing.plans.isEmpty {
+                    Picker("Pricing plan", selection: $planID) {
+                        if plan == nil { Text("Choose a plan").tag(nil as UUID?) }
+                        ForEach(offer.pricing.plans) { plan in Text(plan.name).tag(Optional(plan.id)) }
+                    }
+                } else {
+                    LabeledContent("Pricing plan", value: plan?.name ?? "Unavailable")
+                }
                 Picker("Duration", selection: $duration) {
-                    ForEach(durationOptions, id: \.self) { minutes in Text("\(minutes) minutes").tag(minutes) }
+                    if duration == nil { Text("Choose a duration").tag(nil as Int?) }
+                    ForEach(durationOptions, id: \.self) { minutes in Text("\(minutes) minutes").tag(Optional(minutes)) }
                 }
                 Picker("People per session", selection: $people) {
                     ForEach(peopleOptions, id: \.self) { count in Text(count == 1 ? "1 person" : "\(count) people").tag(count) }
@@ -138,8 +168,9 @@ private struct GroupPurchaseEditor: View {
             }
             if let quote {
                 PackagePurchaseAmounts(purchase: quote)
-            } else if offer.plan == nil {
-                Text("Choose an available pricing plan in Edit Group.")
+            } else if plan == nil {
+                Text(offer.group == nil ? "Choose a pricing plan. Add plans in Settings."
+                     : "Choose an available pricing plan in Edit Group.")
                     .foregroundStyle(.secondary)
             } else if sessionCount == nil {
                 Text("Enter a whole number from 1 to 1,000,000.")
@@ -167,6 +198,7 @@ private struct GroupPurchaseEditor: View {
         do {
             switch try practice.store.recordGroupPurchase(quote, for: memberID, id: requestID) {
             case .recorded:
+                practice.refreshPackageBalances()
                 onSave()
                 dismiss()
             case .review(let latest):
@@ -234,7 +266,7 @@ private struct GroupPurchaseHistoryView: View {
     }
 }
 
-private struct PackagePurchaseAmounts: View {
+struct PackagePurchaseAmounts: View {
     let purchase: GroupPackagePurchase
 
     var body: some View {
@@ -244,7 +276,8 @@ private struct PackagePurchaseAmounts: View {
             PackageDetailRow(label: "Discount", value: packageMoney(purchase.discount))
             Divider()
             PackageDetailRow(label: "Charge", value: packageMoney(purchase.charge)).fontWeight(.semibold)
-            PackageDetailRow(label: "Included Tax (\(taxRate))", value: packageMoney(purchase.includedTax))
+            PackageDetailRow(label: "\(purchase.taxIncludedInPrice ? "Included Tax" : "Sales Tax") (\(taxRate))",
+                             value: packageMoney(purchase.includedTax))
             PackageDetailRow(label: "Before Tax", value: packageMoney(purchase.beforeTax))
         }
         .monospacedDigit()

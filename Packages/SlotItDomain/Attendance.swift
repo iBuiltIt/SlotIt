@@ -90,6 +90,16 @@ public struct AttendanceInput: Equatable, Sendable {
     }
 }
 
+public enum SoloPackagePayment: Equatable, Codable, Sendable {
+    case prepaid(UUID)
+    case needsPayment
+
+    public var purchaseID: UUID? {
+        if case .prepaid(let id) = self { return id }
+        return nil
+    }
+}
+
 public struct AttendanceDecision: Equatable, Codable, Sendable {
     public let kind: AttendanceKind
     public let scheduled: AppointmentTime
@@ -100,19 +110,24 @@ public struct AttendanceDecision: Equatable, Codable, Sendable {
     public let guestUsage: GuestUsage
     public let chargedMissedVisit: Bool
     public let policyRevision: UUID?
+    public let packagePayment: SoloPackagePayment?
 
     public var visitDate: String { (actual ?? scheduled).civilDate }
     public var quarterUnits: Int {
+        if packagePayment == .needsPayment { return 0 }
+        if packagePayment != nil { return 4 }
         if kind == .attended { return 4 + guestUsage.rawValue }
         return chargedMissedVisit ? 4 : 0
     }
+    public var legacyQuarterUnits: Int { packagePayment == nil ? quarterUnits : 0 }
+
     public var value: Int {
         if kind == .attended { return regularValue + guestValue }
         return chargedMissedVisit ? regularValue : 0
     }
 
     public init(input: AttendanceInput, scheduled: AppointmentTime, regularValue: Int, guestValue: Int,
-                guestUsage: GuestUsage, policyRevision: UUID?) {
+                guestUsage: GuestUsage, policyRevision: UUID?, packagePayment: SoloPackagePayment? = nil) {
         kind = input.kind
         actual = input.actual
         reportedCancellation = input.reportedCancellation
@@ -122,6 +137,7 @@ public struct AttendanceDecision: Equatable, Codable, Sendable {
         self.guestValue = guestValue
         self.guestUsage = guestUsage
         self.policyRevision = policyRevision
+        self.packagePayment = packagePayment
     }
 }
 

@@ -11,27 +11,43 @@ public struct GroupPackage: Hashable, Codable, Sendable {
 }
 
 public struct GroupPurchaseOffer: Equatable, Sendable {
-    public let group: ClientGroup
+    public let group: ClientGroup?
+    public let soloClient: Client?
     public let pricing: SessionPricing
 
     public init(group: ClientGroup, pricing: SessionPricing) {
         self.group = group
+        soloClient = nil
         self.pricing = pricing
     }
 
-    public var plan: SessionPricing.Plan? {
-        pricing.plans.first { $0.id == group.defaults.planID }
+    public init(soloClient: Client, pricing: SessionPricing) {
+        group = nil
+        self.soloClient = soloClient
+        self.pricing = pricing
     }
 
-    public func quote(_ package: GroupPackage, sessions: Int, date: String) -> GroupPackagePurchase? {
+    public var name: String { group?.roster.name ?? soloClient?.name ?? "" }
+    public var defaultPeople: Int { group?.members.count ?? 1 }
+    public var defaultDuration: Int? { group?.defaults.duration ?? pricing.durations.first }
+    public var plan: SessionPricing.Plan? {
+        if let group { return pricing.plans.first { $0.id == group.defaults.planID } }
+        return pricing.plans.first
+    }
+
+    public func quote(_ package: GroupPackage, sessions: Int, date: String, planID: UUID? = nil) -> GroupPackagePurchase? {
+        let plan = planID.flatMap { id in pricing.plans.first { $0.id == id } } ?? (planID == nil ? self.plan : nil)
+        guard let ownerID = group?.id ?? soloClient?.id,
+              group == nil || plan?.id == group?.defaults.planID else { return nil }
         guard let plan, package.people > 0, package.people <= pricing.maximumPeople,
               pricing.durations.contains(package.duration),
               let price = plan.price(duration: package.duration, people: package.people),
               let discount = pricing.discountBasisPoints(for: sessions)
         else { return nil }
-        return GroupPackagePurchase(groupID: group.id, date: date, package: package, sessions: sessions,
+        return GroupPackagePurchase(groupID: ownerID, date: date, package: package, sessions: sessions,
                                     planID: plan.id, planName: plan.name, sessionPrice: price,
-                                    discountBasisPoints: discount, taxBasisPoints: pricing.taxBasisPoints)
+                                    discountBasisPoints: discount, taxBasisPoints: pricing.taxBasisPoints,
+                                    taxIncludedInPrice: pricing.taxIncludedInPrice)
     }
 }
 
@@ -52,9 +68,13 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
     public let charge: Int
     public let includedTax: Int
     public let beforeTax: Int
+    private let addsTaxToPrice: Bool?
+
+    public var taxIncludedInPrice: Bool { addsTaxToPrice != true }
 
     fileprivate init?(groupID: UUID, date: String, package: GroupPackage, sessions: Int, planID: UUID,
-                       planName: String, sessionPrice: Int, discountBasisPoints: Int, taxBasisPoints: Int) {
+                       planName: String, sessionPrice: Int, discountBasisPoints: Int, taxBasisPoints: Int,
+                       taxIncludedInPrice: Bool) {
         guard Self.sessionCounts.contains(sessions), (1...1440).contains(package.duration), package.people > 0,
               (0...1_000_000_000).contains(sessionPrice), (0...10_000).contains(discountBasisPoints),
               (0...10_000).contains(taxBasisPoints), !planName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -70,15 +90,24 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
         self.taxBasisPoints = taxBasisPoints
         subtotal = sessionPrice * sessions
         discount = Self.roundedShare(of: subtotal, numerator: discountBasisPoints, denominator: 10_000)
-        charge = subtotal - discount
-        beforeTax = Self.roundedShare(of: charge, numerator: 10_000, denominator: 10_000 + taxBasisPoints)
-        includedTax = charge - beforeTax
+        addsTaxToPrice = taxIncludedInPrice ? nil : true
+        let discounted = subtotal - discount
+        if taxIncludedInPrice {
+            charge = discounted
+            beforeTax = Self.roundedShare(of: charge, numerator: 10_000, denominator: 10_000 + taxBasisPoints)
+            includedTax = charge - beforeTax
+        } else {
+            beforeTax = discounted
+            includedTax = Self.roundedShare(of: beforeTax, numerator: taxBasisPoints, denominator: 10_000)
+            charge = beforeTax + includedTax
+        }
     }
 
     public var hasValidTerms: Bool {
         self == GroupPackagePurchase(groupID: groupID, date: date, package: package, sessions: sessions,
                                      planID: planID, planName: planName, sessionPrice: sessionPrice,
-                                     discountBasisPoints: discountBasisPoints, taxBasisPoints: taxBasisPoints)
+                                     discountBasisPoints: discountBasisPoints, taxBasisPoints: taxBasisPoints,
+                                     taxIncludedInPrice: taxIncludedInPrice)
     }
 
     private static func roundedShare(of amount: Int, numerator: Int, denominator: Int) -> Int {
@@ -97,5 +126,17 @@ public struct GroupPurchaseRecord: Identifiable, Equatable, Sendable {
         self.id = id
         self.purchase = purchase
         self.recordedAt = recordedAt
+    }
+
+    public static func eligiblePurchase(in purchases: [Self], ownerID: UUID, duration: Int, headcount: Int,
+                                        remaining: (Self) -> Int) -> Self? {
+        guard headcount > 0 else { return nil }
+        return purchases.filter {
+            $0.purchase.groupID == ownerID && $0.purchase.package.duration == duration &&
+                $0.purchase.package.people >= headcount && remaining($0) > 0
+        }.min {
+            ($0.purchase.package.people, $0.purchase.date, $0.recordedAt, $0.id.uuidString) <
+                ($1.purchase.package.people, $1.purchase.date, $1.recordedAt, $1.id.uuidString)
+        }
     }
 }

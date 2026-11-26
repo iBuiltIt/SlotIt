@@ -16,8 +16,9 @@ attendance is recorded per person. A solo client is a group of one for
 scheduling and billing. The [revised group and package direction](Phase-B-design.md#revised-group-and-package-direction)
 captures the new model and open choices. The owner accepted Mac pricing
 settings on November 26 and reported that [group setup and standing bookings](#mac-client-groups-and-standing-visits)
-look good. [Group package purchases](#mac-group-package-purchases) and the
-[inline new-client card](#mac-create-client) are ready for the owner to try.
+look good. [Group package purchases](#mac-group-package-purchases),
+[solo purchases and sales tax](#mac-solo-package-purchases-and-sales-tax),
+and the [inline new-client card](#mac-create-client) are ready for the owner to try.
 [Group attendance](#mac-group-attendance) is ready for the owner to try.
 The owner accepted [Book a Week](#mac-book-a-week) on November 26.
 
@@ -41,7 +42,7 @@ Mac daily-use scope remains open beyond the first day calendar slice.
 
 Open **SlotIt > Settings…** or press **⌘,** to add session durations and
 pricing plans, set the maximum number of people in a session, and enter
-total prices in CAD by plan, duration, and headcount. An empty price leaves
+session prices in CAD by plan, duration, and headcount. An empty price leaves
 the combination unavailable for future purchases. Enter zero for a free
 session. Under **Package Discounts**, each finite band supplies its last
 quantity. The next band starts one higher and the final band has no limit.
@@ -174,9 +175,9 @@ remain unverified.
 Choose **Buy Sessions…** in **Packages** on either member's card. The form
 uses the group's pricing plan, default duration, and headcount. Change the
 date, duration, people per session, or quantity for this purchase. The quote
-shows the quantity discount and **Charge**, **Included Tax**, and **Before
-Tax**. Set the practice-wide included rate under **SlotIt > Settings… >
-Sales Tax**. It starts at zero for existing practices. **Record Purchase**
+shows the quantity discount, total **Charge**, tax, and **Before Tax**.
+Set the practice-wide rate and **Included in price** under **SlotIt >
+Settings… > Sales Tax**. The rate starts at zero and the box starts checked. **Record Purchase**
 adds sessions to the shared balance for that duration and headcount and
 keeps the quoted amounts in **Group Purchase History**.
 
@@ -189,6 +190,37 @@ after relaunch, and history kept the original amounts. Both Mac Debug builds
 succeeded. The Swift suite passed 69 product and 42 prototype tests, including
 changed-price review, rollback and retry, and historical terms after pricing
 changes. VoiceOver speech and signed sync remain unverified.
+
+## Mac solo package purchases and sales tax
+
+On a solo client's card, choose **Packages > Buy Sessions…**. The purchase
+starts with one person, the first offered duration, and the first pricing
+plan. Choose the plan and package for this purchase, then review the quote
+and choose **Record Purchase**. **Purchase Log** shows the earlier purchases
+and the new itemized purchases. **Earlier Sessions** shows the balance from
+the old purchase form.
+
+When marking a solo visit attended, SlotIt uses a matching package first
+and can still use earlier credit. Once solo package pricing is set, an
+attended visit without enough eligible credit shows **Needs Payment**.
+After buying a qualifying package, right-click the visit and choose
+**Apply Prepaid Session**.
+
+Under **Settings > Sales Tax**, check **Included in price** to extract tax
+from the discounted price. Clear the box to add tax to the discounted price.
+The setting applies to new solo and group package purchases. Recorded
+purchases keep their saved rate, calculation, and amounts.
+
+On November 26, the isolated Mac walkthrough opened a fake solo profile.
+The form defaulted to one person. At 12%, the checked option quoted a
+$60.00 charge with $6.43 included tax. Unchecking it quoted $67.20 with
+$7.20 sales tax. After relaunch, the setting was still unchecked, both
+sessions remained, and both original charges and tax breakdowns appeared
+in Purchase Log. The Mac verification build succeeded. The Swift suite
+passed 80 product and 42 prototype tests. The solo cases checked unchanged
+earlier balances, purchases and refunds, stale tax quotes, outbox rollback
+and retry, applying later credit, and competing claims on a last session.
+VoiceOver speech and signed sync remain unverified.
 
 ## Mac group attendance
 
@@ -435,10 +467,9 @@ place. **Session Log** opens a separate view of purchases, applied refunds,
 and recorded visit outcomes. **⌘[** goes back and **⌘]** goes forward
 through the calendar, selected profiles, and session logs.
 
-**Add Sessions…** opens the purchase dialog for the selected client.
-**Charge** is the total paid, including tax. The planned pricing slice
-will calculate included sales tax at the practice's configured rate and
-show the amount before tax. Gym fees are outside the pricing scope.
+The November 25 build used **Add Sessions…** to record a manually entered
+charge. The current [solo purchase form](#mac-solo-package-purchases-and-sales-tax)
+uses configured pricing and sales tax.
 
 On November 25, the Mac Debug build and all 55 product and 42 prototype
 tests passed. The native fake-practice walkthrough used both shortcuts to
@@ -453,8 +484,8 @@ between client logs. VoiceOver speech remains unverified.
 
 The initial Clients sheet showed sessions bought, used, and remaining.
 **Record Purchase** saved the practice-local purchase date, session count,
-and amount paid in CAD. The full Clients view now opens this form from
-**Add Sessions…**.
+and amount paid in CAD. Those purchases remain available in the
+[solo client's Purchase Log](#mac-solo-package-purchases-and-sales-tax).
 
 Booked visits for clients with a purchase show the current sessions left.
 The booking editor shows the same count. The card starts blending from the
@@ -529,11 +560,24 @@ and VoiceOver speech remain unverified.
 
 The day timeline distinguishes standing proposals, booked visits, and
 confirmed visits. **Book this visit** saves one date. Drag a booked card to
-move it in 15-minute steps. Focus the card and press Return to enter an exact
+move it in 15-minute steps. Hold the pointer near the top or bottom of the
+visible timeline to scroll while dragging. The drop follows the preview
+as the timeline moves. Releasing outside the timeline cancels the move
+and leaves the card ready to pick up again. Focus the card and press Return to enter an exact
 date and start time. If a same-day move overlaps an unconfirmed booking,
 SlotIt proposes moving it forward and shows each affected visit before
 **Save moves**. A confirmed visit stops the insert. Cross-date moves and
 duration edits use the existing destination checks for one visit.
+
+On November 26, the isolated Mac walkthrough dragged a fake appointment
+to the bottom edge and dropped it at 12:15 p.m. After scrolling the
+timeline down, dragging to the top edge scrolled up and dropped it at
+11 a.m., using the scrolled time. Releasing outside the timeline left
+the appointment and its time intact. The next drag picked up and moved
+the same card without reopening the view. The Mac verification build
+succeeded and 80 product and 42 prototype tests passed. A sustained hold
+at the edge and cancelling a held drag on a physical trackpad remain
+unverified.
 
 On November 24, the isolated Mac Debug build booked Jamie Example's 3 p.m.
 proposal and dragged it to 11 a.m. The review showed Robin Example moving to

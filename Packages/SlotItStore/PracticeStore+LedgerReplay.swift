@@ -56,6 +56,7 @@ extension PracticeStore {
             if let decision = operation.decision {
                 try validateAmounts(decision.regularValue, decision.guestValue)
                 guard decision.scheduled.zone == timeZone,
+                      decision.packagePayment == nil || decision.kind == .attended,
                       decision.actual == nil || (decision.kind == .attended && decision.actual?.zone == timeZone),
                       decision.reportedCancellation == nil || decision.kind.isCancellation,
                       !decision.chargedMissedVisit || (decision.policyRevision != nil &&
@@ -82,8 +83,12 @@ extension PracticeStore {
             else { throw AttendanceError.invalidEntry }
         case .groupPurchase(let purchase):
             try validateLedgerDate(purchase.date)
-            guard entry.clientID == nil, purchase.hasValidTerms,
-                  try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM client_group WHERE id = ?)",
+            guard purchase.hasValidTerms else { throw AttendanceError.invalidEntry }
+            if let clientID = entry.clientID {
+                guard purchase.groupID == clientID else { throw AttendanceError.invalidEntry }
+                return
+            }
+            guard try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM client_group WHERE id = ?)",
                                     arguments: [purchase.groupID]) == true
             else { throw AttendanceError.invalidEntry }
         case .refund(let refund):
@@ -112,6 +117,10 @@ extension PracticeStore {
         }
         switch entry.fact {
         case .outcome(let operation):
+            if let decision = operation.decision, let id = decision.packagePayment?.purchaseID, let purchaseEntry = entries[id] {
+                guard purchaseEntry.clientID == entry.clientID, case .groupPurchase(let purchase) = purchaseEntry.fact,
+                      purchase.package.duration == decision.scheduled.duration else { throw AttendanceError.invalidEntry }
+            }
             if let decision = operation.decision, decision.chargedMissedVisit,
                let policyID = decision.policyRevision, let policy = entries[policyID] {
                 guard case .billing(let revision) = policy.fact, case .practice(let terms) = revision.change,
@@ -123,7 +132,7 @@ extension PracticeStore {
             }
         case .groupAttendance(let operation):
             if let id = operation.decision?.purchaseID, let entry = entries[id] {
-                guard case .groupPurchase(let purchase) = entry.fact, operation.matchesPurchase(purchase)
+                guard entry.clientID == nil, case .groupPurchase(let purchase) = entry.fact, operation.matchesPurchase(purchase)
                 else { throw AttendanceError.invalidEntry }
             }
         case .refund(let refund):

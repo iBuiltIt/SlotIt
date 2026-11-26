@@ -214,6 +214,163 @@ import Testing
     #expect(try reopened.sessionBalance(for: karen.id).purchased == 0)
 }
 
+@Test func soloPackagesPreserveEarlierPurchasesAndUseTheSameTaxAndQuoteRules() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let solo = try store.addClient(name: "Jamie Example")
+    let other = try store.addClient(name: "Robin Example")
+    let first = try store.book(clientID: solo.id, at: practice.time("2026-11-24"))
+    let second = try store.book(clientID: solo.id, at: practice.time("2026-11-25"))
+    let oldPurchase = SessionPurchase(date: "2026-11-24", sessions: 4, amount: 25_000)
+    let oldID = try store.recordPurchase(oldPurchase, clientID: solo.id)
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: first.id)
+    _ = try store.refundPurchase(oldID, on: "2026-11-25", sessions: 1, amount: 6_000)
+    let originalLog = try store.sessionLog(for: solo.id)
+    let originalBalance = try store.sessionBalance(for: solo.id)
+    #expect(originalBalance.remainingQuarterUnits == 8)
+
+    let duration = 60
+    let package = GroupPackage(duration: duration, people: 1)
+    let plan = SessionPricing.Plan(name: "Solo Example", prices: [.init(duration: duration, people: 1, cents: 12_500)])
+    let alternate = SessionPricing.Plan(name: "Alternative Example", prices: [.init(duration: duration, people: 1, cents: 20_000)])
+    let discounts = [SessionPricing.DiscountBand(maximumSessions: nil, basisPoints: 2_000)]
+    let included = SessionPricing(durations: [duration], maximumPeople: 2, plans: [plan, alternate],
+                                  discounts: discounts, taxBasisPoints: 1_200)
+    let excluded = SessionPricing(durations: [duration], maximumPeople: 2, plans: [plan, alternate],
+                                  discounts: discounts, taxBasisPoints: 1_200, taxIncludedInPrice: false)
+    let pricingID = try store.saveSessionPricing(included, expectedRevisionID: nil)
+    let date = "2026-11-26"
+    let offer = try store.groupPurchaseOffer(for: solo.id)
+    #expect(offer.defaultPeople == 1)
+    #expect(offer.defaultDuration == duration)
+    #expect(offer.quote(package, sessions: 1, date: date, planID: alternate.id)?.charge == 16_000)
+    let inclusive = try #require(offer.quote(package, sessions: 1, date: date))
+    #expect(inclusive.beforeTax == 8_929)
+    #expect(inclusive.includedTax == 1_071)
+    #expect(inclusive.charge == 10_000)
+    let inclusiveID = UUID()
+    try store.recordGroupPurchase(inclusive, for: solo.id, id: inclusiveID)
+    let peer = try practice.open()
+    try peer.saveSessionPricing(excluded, expectedRevisionID: pricingID)
+
+    let exclusiveID = UUID()
+    guard case .review(let updated) = try store.recordGroupPurchase(inclusive, for: solo.id, id: exclusiveID) else {
+        Issue.record("Changing the tax mode did not require review.")
+        return
+    }
+    #expect(try store.soloPackages(clientID: solo.id).history.map(\.id) == [inclusiveID])
+    let exclusive = try #require(updated.quote(package, sessions: 1, date: date))
+    #expect(exclusive.beforeTax == 10_000)
+    #expect(exclusive.includedTax == 1_200)
+    #expect(exclusive.charge == 11_200)
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_solo_purchase_outbox BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.recordGroupPurchase(exclusive, for: solo.id, id: exclusiveID)
+    }
+    #expect(try peer.soloPackages(clientID: solo.id).history.map(\.id) == [inclusiveID])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_solo_purchase_outbox") }
+    #expect(try store.recordGroupPurchase(exclusive, for: solo.id, id: exclusiveID) == .recorded)
+
+    let reopened = try practice.open()
+    #expect(try reopened.sessionPricing().settings == excluded)
+    #expect(try reopened.recordGroupPurchase(exclusive, for: solo.id, id: exclusiveID) == .recorded)
+    #expect(try reopened.soloPackages(clientID: other.id).history.isEmpty)
+    #expect(try reopened.groupPackages(groupID: solo.id).history.isEmpty)
+    #expect(try reopened.soloPackages(clientID: solo.id).balances == [package: 2])
+    #expect(try reopened.dailyValue(on: date).paymentsCollected == 21_200)
+
+    try reopened.recordAttendance(AttendanceInput(.attended), appointmentID: second.id)
+    let review = try reopened.attendanceReview(appointmentID: second.id)
+    #expect(review.decision?.packagePayment?.purchaseID != nil)
+    #expect(try reopened.soloPackages(clientID: solo.id).balances == [package: 1])
+    #expect(try reopened.sessionBalance(for: solo.id) == originalBalance)
+    let log = try reopened.sessionLog(for: solo.id)
+    #expect(originalLog.allSatisfy(log.contains))
+    #expect(log.contains { $0.id == .transaction(inclusiveID) && $0.activity == .packagePurchase(inclusive) })
+    #expect(log.contains { $0.id == .transaction(exclusiveID) && $0.activity == .packagePurchase(exclusive) })
+    try reopened.correctAttendance(appointmentID: second.id, expectedHeads: review.headIDs,
+                                   replacement: nil, note: "Cleared attendance")
+    #expect(try practice.open().soloPackages(clientID: solo.id).balances == [package: 2])
+    #expect(try reopened.sessionBalance(for: solo.id) == originalBalance)
+}
+
+@Test func soloAttendanceUsesEarlierCreditAndCanApplyALaterPurchase() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let solo = try store.addClient(name: "Jamie Example")
+    let first = try store.book(clientID: solo.id, at: practice.time("2026-11-24"))
+    let second = try store.book(clientID: solo.id, at: practice.time("2026-11-25"))
+    try store.recordPurchase(SessionPurchase(date: "2026-11-24", sessions: 1, amount: 7_500), clientID: solo.id)
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 7_500)])
+    try practice.setPricing(in: store, plans: [plan])
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: first.id)
+    #expect(try store.sessionBalance(for: solo.id).remainingQuarterUnits == 0)
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: second.id)
+    let unpaid = try store.attendanceReview(appointmentID: second.id)
+    #expect(unpaid.decision?.packagePayment == .needsPayment)
+
+    let package = GroupPackage(duration: 60, people: 1)
+    let quote = try #require(try store.groupPurchaseOffer(for: solo.id).quote(package, sessions: 1, date: "2026-11-26"))
+    let purchaseID = UUID()
+    try store.recordGroupPurchase(quote, for: solo.id, id: purchaseID)
+    let replacement = AttendanceInput(.attended)
+    let impact = try store.previewAttendanceCorrection(appointmentID: second.id, expectedHeads: unpaid.headIDs,
+                                                        replacement: replacement)
+    let requestID = UUID()
+    for connection in [store, try practice.open()] {
+        try connection.correctAttendance(appointmentID: second.id, expectedHeads: unpaid.headIDs,
+                                         replacement: replacement, note: "Applied prepaid session",
+                                         expectedImpact: impact, id: requestID)
+    }
+    #expect(try store.soloPackages(clientID: solo.id).balances == [package: 0])
+    #expect(try store.sessionBalance(for: solo.id).remainingQuarterUnits == 0)
+    #expect(try store.attendanceReview(appointmentID: second.id).decision?.packagePayment == .prepaid(purchaseID))
+    #expect(try store.sessionLog(for: solo.id).filter { $0.id == .visit(second.id) }.count == 1)
+}
+
+@Test func competingSoloVisitsCannotSilentlySpendTheSamePackageSession() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let solo = try store.addClient(name: "Jamie Example")
+    let first = try store.book(clientID: solo.id, at: practice.time("2026-11-23"))
+    let second = try store.book(clientID: solo.id, at: practice.time("2026-11-24"))
+    let third = try store.book(clientID: solo.id, at: practice.time("2026-11-25"))
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 7_500)])
+    try practice.setPricing(in: store, plans: [plan])
+    let package = GroupPackage(duration: 60, people: 1)
+    let quote = try #require(try store.groupPurchaseOffer(for: solo.id).quote(package, sessions: 1, date: "2026-11-26"))
+    let purchaseID = UUID()
+    try store.recordGroupPurchase(quote, for: solo.id, id: purchaseID)
+
+    let attended = AttendanceInput(.attended)
+    try store.reconcileAttendance([first.id: attended, second.id: attended])
+    let firstTwo = [first.id, second.id]
+    let reviews = try store.attendanceReviews()
+    let coveredID = try #require(firstTwo.first { reviews[$0]?.decision?.packagePayment == .prepaid(purchaseID) })
+    let unpaidID = try #require(firstTwo.first { $0 != coveredID })
+    #expect(reviews[unpaidID]?.decision?.packagePayment == .needsPayment)
+    #expect(try store.soloPackages(clientID: solo.id).balances == [package: 0])
+
+    let competing = AttendanceDecision(input: attended, scheduled: third.time, regularValue: 0, guestValue: 0,
+                                       guestUsage: .none, policyRevision: nil, packagePayment: .prepaid(purchaseID))
+    let operation = OutcomeOperation(appointmentID: third.id, decision: competing)
+    let entry = LedgerEntry(clientID: solo.id, recordedAt: try practice.time("2026-11-26").start, fact: .outcome(operation))
+    try store.replayLedgerEntries([entry, entry])
+    let reopened = try practice.open()
+    #expect(try reopened.attendanceReview(appointmentID: coveredID).hasLedgerConflict)
+    #expect(try reopened.attendanceReview(appointmentID: third.id).hasLedgerConflict)
+    #expect(try reopened.soloPackages(clientID: solo.id).balances == [package: 0])
+    try reopened.correctAttendance(appointmentID: third.id, expectedHeads: [entry.id], replacement: nil,
+                                   note: "Cleared attendance")
+    #expect(try !reopened.attendanceReview(appointmentID: coveredID).hasLedgerConflict)
+    #expect(try reopened.attendanceReview(appointmentID: third.id).decision == nil)
+    #expect(try reopened.soloPackages(clientID: solo.id).balances == [package: 0])
+}
+
 @Test func groupPurchaseRequotesStalePricingAndRollsBackAnInterruptedOutboxWrite() throws {
     let practice = GroupPractice()
     let store = try practice.open()
@@ -322,9 +479,9 @@ import Testing
     #expect(current.time == stale.time)
     #expect(try reopened.bookStandingVisits([current]).first?.group == updated.roster)
     let updatedOffer = try reopened.groupPurchaseOffer(for: third.id)
-    #expect(updatedOffer.group.members.count == 3)
-    #expect(updatedOffer.group.defaults.duration == 90)
-    #expect(try reopened.groupPurchaseHistory(groupID: updatedOffer.group.id).map(\.purchase) == [purchase])
+    #expect(updatedOffer.group?.members.count == 3)
+    #expect(updatedOffer.group?.defaults.duration == 90)
+    #expect(try reopened.groupPurchaseHistory(groupID: updated.id).map(\.purchase) == [purchase])
 
     let root = try #require(try reopened.bookingHistory(appointmentID: booked.id).first)
     let historicalConfirmation = BookingOperation(appointmentID: booked.id, clientID: first.id, kind: .confirm,
@@ -396,7 +553,7 @@ import Testing
     #expect(try reopened.bookingStates().first { $0.id == booked.id }?.phase == .confirmed)
     #expect(try reopened.standingSlots(for: departing.id).isEmpty)
     #expect(try reopened.standingSlots(for: remaining.id).map(\.id) == [slot.id])
-    #expect(try reopened.groupPurchaseOffer(for: remaining.id).group.id == group.id)
+    #expect(try reopened.groupPurchaseOffer(for: remaining.id).group?.id == group.id)
     #expect(try reopened.groupPackages(groupID: group.id).balances == [doubles: 3])
     #expect(try reopened.groupPurchaseHistory(groupID: group.id).map(\.purchase) == [purchase])
     #expect(throws: BookingError.appointmentChanged) { try reopened.bookStandingVisits([oldProposal]) }

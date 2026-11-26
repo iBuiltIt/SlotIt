@@ -592,6 +592,31 @@ the practice-wide tax rate. The rate starts at zero. **Charge** includes tax,
 and the quote and saved purchase show **Included Tax** and **Before Tax**.
 [Mac verification](status.md#mac-group-package-purchases)
 
+#### Mac solo package purchases and sales tax
+
+The owner approved using **Buy Sessions…** on solo profiles on November 26.
+Use the same form and quote rules as group purchases, with one person as
+the initial headcount. For a solo client, start from the first configured
+plan and duration and allow a different offered plan or package for the
+purchase. Keep earlier purchases, refunds, and debits at their original
+terms. Show the earlier balance on the profile and show both kinds of
+purchase in **Purchase Log**.
+
+Solo visits draw from packages at the booked duration using the same
+eligibility order as group visits. Earlier credit remains usable if no
+package covers the visit. With solo package pricing set, an uncovered visit
+can be marked **Needs Payment** and a later eligible purchase can be applied
+to its attendance. Solo packages are personal credit and stay visible on
+the profile if the client joins a group.
+
+The owner also approved **Included in price** in **Settings > Sales Tax**.
+Current and earlier settings start checked. Apply the quantity discount,
+then either extract the included tax or add tax to the discounted amount.
+Snapshot the tax setting and amounts for each newly recorded purchase.
+Verify both modes with a discounted quote, recheck a stale quote after a
+tax edit, and verify that reopening preserves old and new purchases and
+their balances. [Mac verification](status.md#mac-solo-package-purchases-and-sales-tax)
+
 #### First Mac group attendance slice
 
 From a finished group booking, open **Record Attendance…** using the booked
@@ -629,7 +654,11 @@ before applying. A retry uses the same request and debits once.
   covers targeted moves into known openings.
 - Let the trainer add a visit and manually change its time or duration on a
   selected date. In the Mac day timeline, drag a booked visit in 15-minute
-  steps or open it to enter an exact date and time. When a same-day move
+  steps or open it to enter an exact date and time. While dragging, holding
+  near either edge of the visible timeline scrolls it in that direction.
+  The preview and drop use the scrolled time. A cancelled gesture clears
+  the preview, and releasing outside the timeline preserves the booking
+  so it can be picked up again. When a same-day move
   keeps the visit's duration, put the selected visit at the requested time
   and shift overlapping unconfirmed bookings forward in their original order
   to the end of the previous visit. Stop at the first gap that fits without
