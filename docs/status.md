@@ -78,6 +78,16 @@ exhausted credit. VoiceOver speech and signed sync remain unverified.
 
 ## Mac pricing settings
 
+SlotIt automatically opens **Settings** at startup when the local practice
+has no clients and no saved pricing. Closing Settings leaves the Calendar
+available. If both conditions still hold, Settings opens at the next launch.
+
+On November 26, the native walkthrough in `dev.slotit.KeyboardVerification`
+showed Settings in front of the Calendar on a fresh launch and again after
+quitting without saving. Separate practices with saved pricing only and a
+fake client only opened to the Calendar. **⌘,** still opened Settings. The
+Mac verification build and full Swift suite passed.
+
 Open **SlotIt > Settings…** or press **⌘,** to add session durations and
 pricing plans, set the maximum number of people in a session, and enter
 session prices in the practice currency by plan, duration, and headcount. An empty price leaves

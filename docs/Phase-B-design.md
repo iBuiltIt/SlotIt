@@ -29,6 +29,12 @@ Phase A's verdict was **Fit to harden later**. Automatic sync was active on both
 
 The client profile provides a basic date-range attendance and ledger history on the Mac. It answers date lookup, counts, actual duration, purchases, and available units. The dedicated report, mail composition, and template workflows follow the initial vertical slices. Mac booked and confirmed cards show **Files** and **URLs** when the client has those references. Each button opens a single reference directly or lists multiple references by their profile names. The profile editor shows **Name** beside the filename or URL. Sync URL and labelled desktop-only reference metadata. Keep device-specific file access grants local. After moving to another Mac, relink missing files against the stable reference ID. The iPhone may open web URLs with the system browser.
 
+With the current local Mac store, opening the workspace at startup brings up
+**Settings** once per launch when the practice has no clients and no saved
+pricing. Closing Settings leaves the calendar available. It opens again on
+the next launch if both conditions still hold. The first-connection iCloud
+lookup in the setup workflow applies when product sync is added.
+
 ## 2. Scheduling and commitment
 
 ### Standing schedule and exceptions

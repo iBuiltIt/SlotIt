@@ -6,10 +6,12 @@ import SlotItStore
 @main
 struct SlotItApp: App {
     @NSApplicationDelegateAdaptor(ProfileUndoMenu.self) private var profileUndoMenu
+    @State private var checkedStartupSettings = false
 
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
-            CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard)
+            CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
+                           checkedStartupSettings: $checkedStartupSettings)
                 .frame(minWidth: 640, minHeight: 420)
         }
         .defaultSize(width: 760, height: 540)
@@ -146,6 +148,8 @@ private struct HelpCommand: View {
 
 struct CalendarWindow: View {
     let profileDraftGuard: ProfileDraftGuard
+    @Binding var checkedStartupSettings: Bool
+    @Environment(\.openSettings) private var openSettings
     @State private var practice: CalendarPractice?
     @State private var couldNotOpen = false
 
@@ -153,6 +157,7 @@ struct CalendarWindow: View {
         Group {
             if let practice {
                 WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard)
+                    .task { showStartupSettingsIfNeeded(for: practice) }
             } else if couldNotOpen {
                 ContentUnavailableView {
                     Label("SlotIt couldn’t open your calendar", systemImage: "calendar.badge.exclamationmark")
@@ -164,6 +169,14 @@ struct CalendarWindow: View {
             }
         }
         .task { if practice == nil { open() } }
+    }
+
+    private func showStartupSettingsIfNeeded(for practice: CalendarPractice) {
+        guard !checkedStartupSettings else { return }
+        checkedStartupSettings = true
+        if practice.clients.isEmpty, let pricing = try? practice.store.sessionPricing(), pricing.revisionID == nil {
+            openSettings()
+        }
     }
 
     private func open() {

@@ -15,6 +15,15 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-025 — Mac Settings on first launch
+
+2026-11-26 · [Mac pricing settings](status.md#mac-pricing-settings)
+
+Update the setup and pricing topics to show Settings opening automatically
+when the practice has no clients and no saved pricing. Explain where to reopen
+Settings from the Calendar. Check the first-launch picture with an empty
+practice.
+
 ### MAN-024 — Mac planned attendees
 
 2026-11-26 · [Planned attendees](status.md#mac-planned-attendees)
