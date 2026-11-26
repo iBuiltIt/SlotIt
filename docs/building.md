@@ -10,6 +10,10 @@ xcodebuild -project SlotIt.xcodeproj -scheme SlotIt -destination 'platform=macOS
 open .build/mac/Build/Products/Debug/SlotIt.app
 ```
 
+Run `./run.sh` to build and launch the regular Mac app with its current
+data. Run `./run.sh --clean` to permanently delete its local data,
+including migration backups, before building and launching.
+
 The app targets macOS 14 and uses an ad-hoc signature for local development.
 **Help > SlotIt Help** opens the bundled manual. Xcode runs
 `python3 tools/validate_manual.py` before bundling the source. Run it from
