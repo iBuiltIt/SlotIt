@@ -117,16 +117,18 @@ struct LedgerSnapshot {
         return max(0, record.purchase.sessions - claims)
     }
 
-    func payments(on date: String) -> Int {
-        let packagePayments = (groupPurchases + soloPurchases.values.flatMap { $0 }).reduce(0) { total, record in
-            total + (record.purchase.date == date ? record.purchase.charge : 0)
+    func payments(on date: String) -> [BillingCurrency: Int] {
+        var amounts: [BillingCurrency: Int] = [:]
+        for record in groupPurchases + soloPurchases.values.flatMap({ $0 }) where record.purchase.date == date {
+            amounts[record.purchase.currency, default: 0] += record.purchase.charge
         }
-        return purchases.reduce(packagePayments) { total, item in
+        amounts[.canadianDollar, default: 0] += purchases.reduce(0) { total, item in
             let paid = item.purchase.date == date ? item.purchase.amount : 0
             let refunded = refundState(purchaseID: item.entry.id, purchase: item.purchase).applied.values
                 .filter { $0.date == date }.reduce(0) { $0 + $1.amount }
             return total + paid - refunded
         }
+        return amounts.filter { $0.value != 0 }
     }
 
     func billingHeads(for scope: BillingScope) -> [LedgerEntry] {

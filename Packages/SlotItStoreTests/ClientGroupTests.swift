@@ -298,6 +298,62 @@ import Testing
     #expect(try reopened.sessionBalance(for: solo.id) == originalBalance)
 }
 
+@Test func changingCurrencyReviewsTheQuoteAndPreservesPurchaseCurrencies() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let solo = try store.addClient(name: "Jamie Example")
+    let yen = try #require(BillingCurrency(code: "JPY"))
+    let dinar = try #require(BillingCurrency(code: "BHD"))
+    #expect(yen.fractionDigits == 0)
+    #expect(dinar.fractionDigits == 3)
+    let package = GroupPackage(duration: 60, people: 1)
+    let id = UUID()
+    let date = "2026-11-26"
+    func pricing(in currency: BillingCurrency) -> SessionPricing {
+        let plan = SessionPricing.Plan(id: id, name: "Example", prices: [
+            .init(duration: package.duration, people: package.people, cents: 80 * currency.unitsPerWhole)
+        ])
+        return SessionPricing(durations: [package.duration], plans: [plan], taxBasisPoints: 1_200, currency: currency)
+    }
+    let revision = try store.saveSessionPricing(pricing(in: .canadianDollar), expectedRevisionID: nil)
+    let cadOffer = try store.groupPurchaseOffer(for: solo.id)
+    let cadQuote = try #require(cadOffer.quote(package, sessions: 1, date: date))
+    let paid = UUID()
+    try store.recordGroupPurchase(cadQuote, for: solo.id, id: paid)
+
+    let peer = try practice.open()
+    try peer.saveSessionPricing(pricing(in: yen), expectedRevisionID: revision)
+    #expect(try store.recordGroupPurchase(cadQuote, for: solo.id, id: paid) == .recorded)
+    let pending = UUID()
+    guard case .review(let yenOffer) = try store.recordGroupPurchase(cadQuote, for: solo.id, id: pending) else {
+        Issue.record("A currency change must require review.")
+        return
+    }
+    let yenQuote = try #require(yenOffer.quote(package, sessions: 1, date: date))
+    #expect(yenQuote.charge == 80)
+    #expect(yenQuote.includedTax == 9)
+    #expect(try store.recordGroupPurchase(yenQuote, for: solo.id, id: pending) == .recorded)
+    let reopened = try practice.open()
+    #expect(try reopened.sessionPricing().settings.currency == yen)
+    let purchases = try reopened.soloPackages(clientID: solo.id).history
+    #expect(purchases.first { $0.id == paid }?.purchase == cadQuote)
+    #expect(purchases.first { $0.id == pending }?.purchase == yenQuote)
+    #expect(try reopened.dailyValue(on: date).paymentsByCurrency == [.canadianDollar: 8_000, yen: 80])
+}
+
+@Test func weeklyDurationPrefersTheNearestPrepaidLengthThatCoversTheRoster() {
+    let short = GroupPackage(duration: 45, people: 2)
+    let long = GroupPackage(duration: 75, people: 3)
+    let tooFewPeople = GroupPackage(duration: 60, people: 1)
+    let preferred = GroupPackage(duration: 60, people: 2)
+    var balances = [short: 1, long: 1, tooFewPeople: 5, preferred: 0]
+    #expect(GroupPackage.preferredWeeklyDuration(defaultMinutes: 60, headcount: 2, balances: balances) == 45)
+    #expect(GroupPackage.preferredWeeklyDuration(defaultMinutes: 60, headcount: 3, balances: balances) == 75)
+    #expect(GroupPackage.preferredWeeklyDuration(defaultMinutes: 60, headcount: 4, balances: balances) == 60)
+    balances[preferred] = 1
+    #expect(GroupPackage.preferredWeeklyDuration(defaultMinutes: 60, headcount: 2, balances: balances) == 60)
+}
+
 @Test func soloAttendanceUsesEarlierCreditAndCanApplyALaterPurchase() throws {
     let practice = GroupPractice()
     let store = try practice.open()

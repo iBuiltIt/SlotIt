@@ -13,37 +13,12 @@ struct PricingSettingsView: View {
     @State private var message: String?
     @State private var needsReload = false
 
+    private var canSave: Bool { saved != nil && draft != saved && !needsReload }
+
     var body: some View {
         Group {
             if let saved {
-                VStack(spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            HStack(alignment: .top, spacing: 16) {
-                                sessionSetup.frame(maxWidth: .infinity)
-                                planSetup.frame(maxWidth: .infinity)
-                            }
-                            prices
-                            tax
-                            discounts
-                        }
-                        .padding(20)
-                    }
-                    Divider()
-                    HStack {
-                        if let message {
-                            Text(message)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(needsReload ? "Reload Saved Settings" : "Revert Changes", action: load)
-                            .disabled(!needsReload && draft == saved && newDuration.isEmpty)
-                        Button("Save Pricing", action: save)
-                            .buttonStyle(.borderedProminent)
-                            .disabled(draft == saved || needsReload)
-                    }
-                    .padding(16)
-                }
+                settings(saved)
             } else if let message {
                 ContentUnavailableView {
                     Label("Pricing settings are unavailable", systemImage: "exclamationmark.circle")
@@ -57,9 +32,60 @@ struct PricingSettingsView: View {
             }
         }
         .frame(width: 690, height: 625)
+        .focusedSceneValue(\.settingsSaveAction, saveAction)
         .task { if saved == nil { load() } }
         .onChange(of: draft) {
             if draft != saved && !needsReload { message = nil }
+        }
+    }
+
+    private var saveAction: SettingsSaveAction {
+        let action: (() -> Void)? = canSave ? { save() } : nil
+        return SettingsSaveAction(save: action)
+    }
+
+    private func settings(_ saved: PricingDraft) -> some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    currency
+                    HStack(alignment: .top, spacing: 16) {
+                        sessionSetup.frame(maxWidth: .infinity)
+                        planSetup.frame(maxWidth: .infinity)
+                    }
+                    prices
+                    tax
+                    discounts
+                }
+                .padding(20)
+            }
+            Divider()
+            HStack {
+                if let message {
+                    Text(message).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(needsReload ? "Reload Saved Settings" : "Revert Changes", action: load)
+                    .disabled(!needsReload && draft == saved && newDuration.isEmpty)
+                Button("Save Pricing", action: save)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSave)
+            }
+            .padding(16)
+        }
+    }
+
+    private var currency: some View {
+        GroupBox("Currency") {
+            VStack(alignment: .leading, spacing: 8) {
+                BillingCurrencyPicker(selection: $draft.currency)
+                if let saved, saved.currency != draft.currency {
+                    Text("New purchases will use \(draft.currency.code). Review the price amounts before saving.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
         }
     }
 
@@ -141,7 +167,7 @@ struct PricingSettingsView: View {
                         }
                     }
                     .fixedSize()
-                    Text("Enter the session price in \(PracticeBilling.currency). Leave a price blank to make that session unavailable for purchase.")
+                    Text("Enter the session price in \(draft.currency.code). Leave a price blank to make that session unavailable for purchase.")
                         .foregroundStyle(.secondary)
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -150,6 +176,7 @@ struct PricingSettingsView: View {
                                 Text("\(minutes) min").frame(height: 26)
                             }
                         }
+                        .padding(.vertical, 5)
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 8) {
                                 ForEach(1...maximum, id: \.self) { people in
@@ -169,6 +196,7 @@ struct PricingSettingsView: View {
                                     .frame(width: 95)
                                 }
                             }
+                            .padding(5)
                         }
                         .id(plan.id)
                     }
@@ -294,7 +322,7 @@ struct PricingSettingsView: View {
     }
 
     private func save() {
-        guard let store else { return }
+        guard canSave, let store else { return }
         do {
             let settings = try draft.settings(locale: locale)
             revisionID = try store.saveSessionPricing(settings, expectedRevisionID: revisionID)
@@ -310,7 +338,13 @@ struct PricingSettingsView: View {
         } catch SessionPricingError.invalidPlan {
             message = "Give each pricing plan a different name."
         } catch SessionPricingError.invalidPrice {
-            message = "Enter prices from 0 to 10,000,000 \(PracticeBilling.currency) with up to two decimal places."
+            let digits = draft.currency.fractionDigits
+            let precision = switch digits {
+            case 0: "as whole amounts"
+            case 1: "with up to 1 decimal place"
+            default: "with up to \(digits) decimal places"
+            }
+            message = "Enter prices from 0 to 10,000,000 \(draft.currency.code) \(precision)."
         } catch SessionPricingError.invalidTaxRate {
             message = "Enter a tax rate from 0% to 100%, with up to two decimal places."
         } catch SessionPricingError.invalidDiscountBands {
@@ -319,6 +353,147 @@ struct PricingSettingsView: View {
             message = "SlotIt couldn’t save pricing. Try again."
         }
     }
+}
+
+private struct BillingCurrencyPicker: View {
+    @Environment(\.locale) private var locale
+    @Binding var selection: BillingCurrency
+    @State private var showingChoices = false
+    @State private var highlighted = ""
+    @State private var prefix = ""
+    @State private var lastType: ContinuousClock.Instant?
+    @FocusState private var choicesFocused: Bool
+
+    private struct Choice {
+        let code: String
+        let name: String
+    }
+
+    private var choices: [Choice] {
+        BillingCurrency.availableCodes.union([selection.code])
+            .map { Choice(code: $0, name: locale.localizedString(forCurrencyCode: $0) ?? $0) }
+            .sorted {
+                let order = $0.name.compare($1.name, options: .caseInsensitive, locale: locale)
+                return order == .orderedSame ? $0.code < $1.code : order == .orderedAscending
+            }
+    }
+
+    var body: some View {
+        Button {
+            highlighted = selection.code
+            prefix = ""
+            lastType = nil
+            showingChoices = true
+        } label: {
+            HStack {
+                Text(label(for: selection.code, name: locale.localizedString(forCurrencyCode: selection.code) ?? selection.code))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption)
+            }
+        }
+        .accessibilityLabel("Currency")
+        .accessibilityValue(label(for: selection.code, name: locale.localizedString(forCurrencyCode: selection.code) ?? selection.code))
+        .popover(isPresented: $showingChoices, arrowEdge: .bottom) {
+            let choices = choices
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(choices, id: \.code) { choice in
+                            Button {
+                                choose(choice.code)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "checkmark")
+                                        .opacity(choice.code == selection.code ? 1 : 0)
+                                        .accessibilityHidden(true)
+                                    Text(label(for: choice.code, name: choice.name))
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 5)
+                                .padding(.horizontal, 8)
+                                .contentShape(Rectangle())
+                                .background {
+                                    if choice.code == highlighted {
+                                        RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.18))
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(choice.code == selection.code ? .isSelected : [])
+                            .id(choice.code)
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(width: 335, height: 300)
+                .focusable()
+                .focused($choicesFocused)
+                .accessibilityLabel("Currencies")
+                .onKeyPress(phases: .down) { press in handle(press, choices: choices) }
+                .task {
+                    await Task.yield()
+                    scroll.scrollTo(highlighted, anchor: .center)
+                    choicesFocused = true
+                }
+                .onChange(of: highlighted) { _, code in scroll.scrollTo(code, anchor: .center) }
+            }
+        }
+    }
+
+    private func handle(_ press: KeyPress, choices: [Choice]) -> KeyPress.Result {
+        switch press.key {
+        case .escape: showingChoices = false
+        case .return, .space: choose(highlighted)
+        case .upArrow, .downArrow:
+            guard let index = choices.firstIndex(where: { $0.code == highlighted }) else { return .ignored }
+            let next = index + (press.key == .upArrow ? -1 : 1)
+            if choices.indices.contains(next) { highlighted = choices[next].code }
+            prefix = ""
+            lastType = nil
+        default:
+            guard press.modifiers.intersection([.command, .control, .option]).isEmpty,
+                  !press.characters.isEmpty, press.characters.allSatisfy(\.isLetter) else { return .ignored }
+            let now = ContinuousClock.now
+            if let lastType, lastType.duration(to: now) <= .milliseconds(600) {
+                prefix += press.characters
+            } else {
+                prefix = press.characters
+            }
+            lastType = now
+            let query = searchKey(prefix)
+            if let match = choices.first(where: { searchKey($0.code).hasPrefix(query) || searchKey($0.name).hasPrefix(query) }) {
+                highlighted = match.code
+            }
+        }
+        return .handled
+    }
+
+    private func choose(_ code: String) {
+        if code == selection.code || BillingCurrency.availableCodes.contains(code) {
+            selection = BillingCurrency(code: code) ?? selection
+            showingChoices = false
+        }
+    }
+
+    private func searchKey(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: locale)
+    }
+
+    private func label(for code: String, name: String) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .currency
+        formatter.currencyCode = code
+        if let symbol = formatter.currencySymbol, symbol != code {
+            return "\(name) (\(code), \(symbol))"
+        }
+        return "\(name) (\(code))"
+    }
+}
+
+func currencyAmount(_ minorUnits: Int, in currency: BillingCurrency, locale: Locale) -> String {
+    currency.amount(minorUnits)
+        .formatted(.currency(code: currency.code).precision(.fractionLength(currency.fractionDigits)).locale(locale))
 }
 
 private struct PricingDraft: Equatable {
@@ -351,6 +526,7 @@ private struct PricingDraft: Equatable {
     }
 
     var durations: [Int] = []
+    var currency: BillingCurrency = .canadianDollar
     var maximumPeople = "1"
     var taxPercentage = "0"
     var taxIncludedInPrice = true
@@ -366,13 +542,15 @@ private struct PricingDraft: Equatable {
 
     init(_ pricing: SessionPricing, locale: Locale) {
         durations = pricing.durations
+        currency = pricing.currency
         maximumPeople = String(pricing.maximumPeople)
         taxIncludedInPrice = pricing.taxIncludedInPrice
         taxPercentage = Self.decimalText(pricing.taxBasisPoints, fractionalDigits: 0...2, locale: locale)
         plans = pricing.plans.map { plan in
             Plan(id: plan.id, name: plan.name, prices: Dictionary(uniqueKeysWithValues: plan.prices.map { price in
                 (PriceSlot(minutes: price.duration, people: price.people),
-                 Self.decimalText(price.cents, fractionalDigits: 2...2, locale: locale))
+                 pricing.currency.amount(price.cents).formatted(.number.grouping(.never)
+                    .precision(.fractionLength(pricing.currency.fractionDigits)).locale(locale)))
             }))
         }
         discounts = pricing.discounts.map { band in
@@ -426,7 +604,8 @@ private struct PricingDraft: Equatable {
         let plans = try plans.map { plan in
             let prices = try plan.prices.compactMap { slot, value -> SessionPricing.Price? in
                 guard slot.people <= capacity, !value.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-                guard let cents = fixedPointHundredths(value, locale: locale) else { throw SessionPricingError.invalidPrice }
+                guard let cents = fixedPointUnits(value, fractionDigits: currency.fractionDigits, locale: locale,
+                                                 allowsExtraZeros: true) else { throw SessionPricingError.invalidPrice }
                 return SessionPricing.Price(duration: slot.minutes, people: slot.people, cents: cents)
             }
             .sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }
@@ -441,7 +620,7 @@ private struct PricingDraft: Equatable {
             return SessionPricing.DiscountBand(maximumSessions: maximum, basisPoints: rate)
         }
         return SessionPricing(durations: durations, maximumPeople: capacity, plans: plans, discounts: discounts,
-                              taxBasisPoints: tax, taxIncludedInPrice: taxIncludedInPrice)
+                              taxBasisPoints: tax, taxIncludedInPrice: taxIncludedInPrice, currency: currency)
     }
 
     private static func decimalText(_ hundredths: Int, fractionalDigits: ClosedRange<Int>, locale: Locale) -> String {

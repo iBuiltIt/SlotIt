@@ -112,7 +112,8 @@ block clears the review. Block creation and withdrawal each save a local
 operation and its outbox entry atomically.
 [Verification](status.md#partial-day-trainer-blocks)
 
-The client profile backend stores contact details, notes, labelled web and
+The client profile backend stores contact details, an optional date-only
+birthday, notes, labelled web and
 desktop file references, and optional active and inactive dates. Visits can
 start on or after the active date and before the inactive date. Standing
 proposals and vacancy suggestions use those dates and archive periods.
@@ -123,6 +124,7 @@ security-scoped bookmarks for files selected through the picker in the same
 transaction as the profile revision and pending operation.
 
 The Mac Clients view uses the same form for adding and editing profiles.
+Choose, edit, or clear **Birthday** in the date pop-up before **Notes**.
 First and last names are stored separately from the display name. A greeting
 uses the nickname when supplied and the first name otherwise. For older
 profiles the editor proposes a name split for review and puts the legacy
@@ -131,7 +133,8 @@ sidebar and each filter by name or nickname as the owner types. The add
 button is available in Active. Archive takes effect on the practice-local date.
 Restore reopens scheduling from the restoration date. Dates spent archived
 stay excluded from standing proposals. Archived clients remain accessible
-with their profile, Session Log, and Purchase Log. The Purchase Log shows
+with their profile, Session Log, and Purchase Log. The workspace navigation
+stays at the top while viewing either log, including when it is empty. The Purchase Log shows
 purchase entries newest first, using the same ledger as the Session Log.
 
 Practice hours default to 08:00–22:00 every day. A saved weekday can have
@@ -551,9 +554,13 @@ with **⌘Return**, or drag a client into **Members**. Plain Return opens a
 profile and keeps the named destination visible. Show distinguishing details
 for same-name clients. Keep staged changes until Save or Cancel and include
 changed group drafts in the shared Quit warning. New members share the
-group’s weekly schedule and packages. Enter start time and duration
-on each new weekly appointment. The group’s default session length applies
-to purchase quotes. Booked dates keep their saved time, duration, and roster.
+group’s weekly schedule and packages. A new weekly appointment starts with
+the group's default session length if unused prepaid credit covers the
+current roster at that length. Otherwise use the nearest eligible prepaid
+length, choosing the shorter one on a tie. With no eligible credit, start
+with the group default. The duration stays editable. The group’s default
+session length also applies to purchase quotes. Booked dates keep their
+saved time, duration, and roster.
 [Mac verification](status.md#mac-client-groups-and-standing-visits)
 
 The owner approved **Use this weekly schedule** in **Create Group…** on
@@ -582,12 +589,23 @@ and people covered by each session for this purchase. Calculate the quote
 from the plan's total price for that combination and the quantity discount.
 An empty price blocks recording that combination. An explicit zero is valid.
 
+**Settings > Currency** starts at CAD. The pop-up uses the Mac's
+localized currency names and symbols offline. Typing highlights the first
+name or code with the given prefix. A pause longer than 0.6 seconds
+starts a new prefix. **⌘S** saves the Settings draft. Changing currency
+keeps the entered price numbers. If a price has more precision than the
+chosen currency supports, edit it before saving. New quotes use the saved
+currency and its minor units. Recorded amounts and currency stay with each
+purchase. Earlier entries without a currency are CAD. Daily payment totals
+keep different currencies separate.
+
 **Record Purchase** saves the group, date, plan and quoted terms, and adds
 whole sessions to the balance for that duration and headcount. Show the same
 package balances and purchase history from both cards. Recheck the quote on
 save and show any changed price before recording. Verify that cancelling
 writes nothing, retry adds the purchase once, and later pricing changes keep
-the original purchase amounts. On November 26 the owner approved including
+the original purchase amounts. Each **Group Purchase History** row has its
+own button to show or hide purchase details. On November 26 the owner approved including
 the practice-wide tax rate. The rate starts at zero. **Charge** includes tax,
 and the quote and saved purchase show **Included Tax** and **Before Tax**.
 [Mac verification](status.md#mac-group-package-purchases)

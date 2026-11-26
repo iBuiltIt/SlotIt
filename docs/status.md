@@ -38,11 +38,44 @@ open work on fitting flexible visits
 into a day, schedule and renewal follow-up, and calendar views. The first
 Mac daily-use scope remains open beyond the first day calendar slice.
 
+## Mac Clients and Settings follow-up
+
+The owner approved the seven Mac follow-ups on November 26.
+[Behavior contract](Phase-B-design.md#first-mac-package-purchase-slice)
+
+Client cards show the optional **Birthday** before **Notes**. Open its date
+pop-up to choose, type, or clear the date. **⌘S** saves Settings, where
+**Currency** controls the prices and currency of new package purchases.
+The picker uses Apple's offline names and symbols. A pause longer than
+0.6 seconds starts a new prefix. Older purchases retain their original
+currency and amount. Session price fields and group purchase detail buttons
+leave room for their keyboard focus rings. Workspace navigation stays at
+the top on empty logs. **Add Weekly Appointment…** starts with the group’s
+default when covered by prepaid credit, the nearest eligible length when
+one is available, or the default when none are covered.
+
+The November 26 native walkthrough used fake records in
+`dev.slotit.KeyboardVerification`. The birthday survived relaunch before
+being cleared and saved. A quick **US** selected US Dollar and an **S**
+typed after a pause longer than 0.6 seconds selected the first S match.
+**⌘S** saved Settings with a price field focused. The price focus ring was
+fully visible, and Space opened a purchase detail row with the focus ring
+clear of the text. The empty Purchase Log kept navigation at the top.
+A group with a 60-minute default opened at 60 before any purchase and at
+90 after buying a 90-minute package for two. The purchase still showed
+US$106.40 after relaunch and after changing Settings back to CAD.
+
+The Mac verification build succeeded. The Swift suite passed 82 product
+and 42 prototype tests. The product checks cover birthday persistence and
+clearing, currency changes during an open quote, retry, historical terms,
+payment totals by currency, and duration selection with insufficient or
+exhausted credit. VoiceOver speech and signed sync remain unverified.
+
 ## Mac pricing settings
 
 Open **SlotIt > Settings…** or press **⌘,** to add session durations and
 pricing plans, set the maximum number of people in a session, and enter
-session prices in CAD by plan, duration, and headcount. An empty price leaves
+session prices in the practice currency by plan, duration, and headcount. An empty price leaves
 the combination unavailable for future purchases. Enter zero for a free
 session. Under **Package Discounts**, each finite band supplies its last
 quantity. The next band starts one higher and the final band has no limit.

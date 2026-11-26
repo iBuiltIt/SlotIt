@@ -71,8 +71,7 @@ struct ClientGroupSection: View {
                 Spacer()
                 if !archived {
                     Button("Add Weekly Appointment…") {
-                        standingDraft = BookingDraft(day: .now, clockTime: .now, duration: "",
-                                                     isStanding: true, standingGroup: group)
+                        openWeeklyAppointment(for: group)
                     }
                 }
             }
@@ -92,6 +91,18 @@ struct ClientGroupSection: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    private func openWeeklyAppointment(for group: ClientGroup) {
+        do {
+            let balances = try practice.store.groupPackages(groupID: group.id).balances
+            let minutes = GroupPackage.preferredWeeklyDuration(defaultMinutes: group.defaults.duration,
+                                                               headcount: group.members.count, balances: balances)
+            standingDraft = BookingDraft(day: .now, clockTime: .now, duration: String(minutes),
+                                         isStanding: true, standingGroup: group)
+        } catch {
+            self.error = "SlotIt couldn’t load the package balances. Try opening the appointment again."
         }
     }
 

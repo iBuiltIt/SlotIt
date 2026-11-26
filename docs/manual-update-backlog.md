@@ -15,6 +15,17 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-020 — Mac client cards, currency, and keyboard fixes
+
+2026-11-26 · [Mac workflow follow-up](status.md#mac-clients-and-settings-follow-up)
+
+Show choosing and clearing a birthday before **Notes**. Update Settings
+for **Currency**, type-ahead, and **⌘S**. Capture the session price field
+with keyboard focus and show a purchase in a second currency alongside
+an earlier purchase. Update the weekly appointment example to show
+the prepaid-duration fallback. Refresh the empty personal log and group
+purchase history pictures with the current navigation and detail controls.
+
 ### MAN-019 — Mac calendar drag scrolling
 
 2026-11-26 · [Mac day timeline and visit insertion](status.md#mac-day-timeline-and-visit-insertion)

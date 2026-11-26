@@ -2,7 +2,47 @@ import Foundation
 
 public enum SessionPricingError: Error, Equatable {
     case invalidDuration, invalidCapacity, invalidPlan, invalidPrice, invalidDiscountBands
-    case invalidTaxRate, settingsChanged
+    case invalidTaxRate, invalidCurrency, settingsChanged
+}
+
+public struct BillingCurrency: Hashable, Codable, Sendable {
+    public static let availableCodes = Set(NSLocale.commonISOCurrencyCodes)
+    public static let canadianDollar = BillingCurrency(code: PracticeBilling.currency, fractionDigits: 2)
+
+    public let code: String
+    public let fractionDigits: Int
+
+    public init?(code: String) {
+        guard Self.availableCodes.contains(code) else { return nil }
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.numberStyle = .currency
+        formatter.currencyCode = code
+        self.init(code: code, fractionDigits: formatter.maximumFractionDigits)
+        guard isValid else { return nil }
+    }
+
+    private init(code: String, fractionDigits: Int) {
+        self.code = code
+        self.fractionDigits = fractionDigits
+    }
+
+    var isValid: Bool {
+        // Validate recorded terms even if the OS no longer offers a historical currency.
+        code.utf8.count == 3 && code.utf8.allSatisfy { (65...90).contains($0) } && (0...4).contains(fractionDigits)
+    }
+
+    public var unitsPerWhole: Int {
+        (0..<fractionDigits).reduce(1) { units, _ in units * 10 }
+    }
+
+    func isValidPrice(_ amount: Int) -> Bool {
+        (0...(10_000_000 * unitsPerWhole)).contains(amount)
+    }
+
+    public func amount(_ minorUnits: Int) -> Decimal {
+        Decimal(minorUnits) / Decimal(unitsPerWhole)
+    }
 }
 
 public struct SessionPricing: Equatable, Codable, Sendable {
@@ -25,7 +65,7 @@ public struct SessionPricing: Equatable, Codable, Sendable {
     public struct Price: Equatable, Codable, Sendable {
         public let duration: Int
         public let people: Int
-        public let cents: Int
+        public let cents: Int // Minor units in the pricing revision's currency.
 
         public init(duration: Int, people: Int, cents: Int) {
             self.duration = duration
@@ -52,19 +92,23 @@ public struct SessionPricing: Equatable, Codable, Sendable {
     private let includedTaxBasisPoints: Int?
 
     private let addsTaxToPrice: Bool?
+    private let billingCurrency: BillingCurrency?
 
+    public var currency: BillingCurrency { billingCurrency ?? .canadianDollar }
     public var taxIncludedInPrice: Bool { addsTaxToPrice != true }
     public var taxBasisPoints: Int { includedTaxBasisPoints ?? 0 }
 
     public init(durations: [Int] = [], maximumPeople: Int = 1, plans: [Plan] = [],
                 discounts: [DiscountBand] = [DiscountBand(maximumSessions: nil, basisPoints: 0)],
-                taxBasisPoints: Int = 0, taxIncludedInPrice: Bool = true) {
+                taxBasisPoints: Int = 0, taxIncludedInPrice: Bool = true,
+                currency: BillingCurrency = .canadianDollar) {
         self.durations = durations
         self.maximumPeople = maximumPeople
         self.plans = plans
         self.discounts = discounts
         includedTaxBasisPoints = taxBasisPoints == 0 ? nil : taxBasisPoints
         addsTaxToPrice = taxIncludedInPrice ? nil : true
+        billingCurrency = currency == .canadianDollar ? nil : currency
     }
 
     public func discountBasisPoints(for sessions: Int) -> Int? {
@@ -73,6 +117,7 @@ public struct SessionPricing: Equatable, Codable, Sendable {
     }
 
     public func validate() throws {
+        guard currency.isValid else { throw SessionPricingError.invalidCurrency }
         guard (0...10_000).contains(taxBasisPoints) else { throw SessionPricingError.invalidTaxRate }
         let offeredDurations = Set(durations)
         guard offeredDurations.count == durations.count,
@@ -85,7 +130,7 @@ public struct SessionPricing: Equatable, Codable, Sendable {
             var headcountsByDuration: [Int: Set<Int>] = [:]
             for price in plan.prices {
                 guard offeredDurations.contains(price.duration), (1...maximumPeople).contains(price.people),
-                      (0...1_000_000_000).contains(price.cents),
+                      currency.isValidPrice(price.cents),
                       headcountsByDuration[price.duration, default: []].insert(price.people).inserted
                 else { throw SessionPricingError.invalidPrice }
             }

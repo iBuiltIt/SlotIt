@@ -216,6 +216,8 @@ private struct GroupPurchaseHistoryView: View {
     let history: [GroupPurchaseRecord]
     let timeZone: TimeZone
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @State private var expanded: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -228,26 +230,11 @@ private struct GroupPurchaseHistoryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(history) { record in
-                            let purchase = record.purchase
-                            DisclosureGroup {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    LabeledContent("Pricing plan", value: purchase.planName)
-                                    PackagePurchaseAmounts(purchase: purchase)
-                                }
-                                .padding(.top, 6)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    LabeledContent(dateText(purchase.date), value: packageMoney(purchase.charge))
-                                        .fontWeight(.medium)
-                                    let count = purchase.sessions == 1 ? "1 session" : "\(purchase.sessions.formatted()) sessions"
-                                    Text("\(count) · \(purchase.package.label)")
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            purchaseRow(record)
                             Divider()
                         }
                     }
-                    .padding(.trailing, 5)
+                    .padding(5)
                 }
             }
             HStack {
@@ -259,6 +246,36 @@ private struct GroupPurchaseHistoryView: View {
         .frame(width: 500, height: 350)
     }
 
+    private func purchaseRow(_ record: GroupPurchaseRecord) -> some View {
+        let purchase = record.purchase
+        let date = dateText(purchase.date)
+        let isExpanded = expanded.contains(record.id)
+        return HStack(alignment: .top, spacing: 10) {
+            Button {
+                if isExpanded { expanded.remove(record.id) } else { expanded.insert(record.id) }
+            } label: {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .frame(width: 14)
+            }
+            .controlSize(.small)
+            .accessibilityLabel(isExpanded ? "Hide purchase details for \(date)" : "Show purchase details for \(date)")
+            VStack(alignment: .leading, spacing: 3) {
+                PackageDetailRow(label: date, value: currencyAmount(purchase.charge, in: purchase.currency, locale: locale))
+                    .fontWeight(.medium)
+                let count = purchase.sessions == 1 ? "1 session" : "\(purchase.sessions.formatted()) sessions"
+                Text("\(count) · \(purchase.package.label)")
+                    .foregroundStyle(.secondary)
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("Pricing plan", value: purchase.planName)
+                        PackagePurchaseAmounts(purchase: purchase)
+                    }
+                    .padding(.top, 6)
+                }
+            }
+        }
+    }
+
     private func dateText(_ key: String) -> String {
         guard let time = try? AppointmentTime(civilDate: key, minuteOfDay: 720, zone: timeZone, duration: 1)
         else { return key }
@@ -268,6 +285,7 @@ private struct GroupPurchaseHistoryView: View {
 
 struct PackagePurchaseAmounts: View {
     let purchase: GroupPackagePurchase
+    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(spacing: 6) {
@@ -286,6 +304,10 @@ struct PackagePurchaseAmounts: View {
 
     private var taxRate: String {
         (Decimal(purchase.taxBasisPoints) / 10_000).formatted(.percent.precision(.fractionLength(0...2)))
+    }
+
+    private func packageMoney(_ minorUnits: Int) -> String {
+        currencyAmount(minorUnits, in: purchase.currency, locale: locale)
     }
 }
 
@@ -307,8 +329,4 @@ private struct PackageDetailRow: View {
 
 extension GroupPackage {
     var label: String { people == 1 ? "\(duration) min · 1 person" : "\(duration) min · \(people) people" }
-}
-
-private func packageMoney(_ cents: Int) -> String {
-    (Decimal(cents) / 100).formatted(.currency(code: PracticeBilling.currency))
 }

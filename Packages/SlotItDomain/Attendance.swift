@@ -325,12 +325,18 @@ public struct RefundImpact: Equatable, Sendable {
 public struct DailyPracticeValue: Equatable, Sendable {
     public let projected: Int
     public let recorded: Int
-    public let paymentsCollected: Int
+    public let paymentsByCurrency: [BillingCurrency: Int]
+    public var paymentsCollected: Int { paymentsByCurrency[.canadianDollar, default: 0] }
     public var estimated: Int { projected + recorded }
 
     public init(projected: Int, recorded: Int, paymentsCollected: Int) {
+        self.init(projected: projected, recorded: recorded,
+                  paymentsByCurrency: paymentsCollected == 0 ? [:] : [.canadianDollar: paymentsCollected])
+    }
+
+    public init(projected: Int, recorded: Int, paymentsByCurrency: [BillingCurrency: Int]) {
         self.projected = projected
         self.recorded = recorded
-        self.paymentsCollected = paymentsCollected
+        self.paymentsByCurrency = paymentsByCurrency
     }
 }

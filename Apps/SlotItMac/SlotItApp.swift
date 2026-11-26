@@ -62,6 +62,11 @@ extension FocusedValues {
     @Entry var calendarActions: CalendarActions?
     @Entry var clientListActions: ClientListActions?
     @Entry var clientProfileActions: ClientProfileActions?
+    @Entry var settingsSaveAction: SettingsSaveAction?
+}
+
+struct SettingsSaveAction {
+    let save: (() -> Void)?
 }
 
 private struct WorkspaceCommands: Commands {
@@ -69,6 +74,7 @@ private struct WorkspaceCommands: Commands {
     @FocusedValue(\.calendarActions) private var calendar
     @FocusedValue(\.clientListActions) private var clients
     @FocusedValue(\.clientProfileActions) private var profile
+    @FocusedValue(\.settingsSaveAction) private var settings
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -85,9 +91,15 @@ private struct WorkspaceCommands: Commands {
             }
         }
         CommandGroup(after: .saveItem) {
-            Button("Save Profile") { profile?.save?() }
-                .keyboardShortcut("s")
-                .disabled(profile?.save == nil)
+            if let settings {
+                Button("Save Pricing") { settings.save?() }
+                    .keyboardShortcut("s")
+                    .disabled(settings.save == nil)
+            } else {
+                Button("Save Profile") { profile?.save?() }
+                    .keyboardShortcut("s")
+                    .disabled(profile?.save == nil)
+            }
         }
         CommandMenu("Navigate") {
             Button("Calendar") { navigation?.calendar() }
@@ -205,6 +217,7 @@ struct WorkspaceView: View {
                     .id(ClientLogIdentity(clientID: clientID, kind: kind))
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .background {
             ProfileDraftWindowObserver(draftGuard: profileDraftGuard, changedDrafts: changedDrafts,
                                        review: reviewDraft, discard: {

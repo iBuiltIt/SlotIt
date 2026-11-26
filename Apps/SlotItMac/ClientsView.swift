@@ -5,6 +5,10 @@ import SlotItDomain
 import SlotItStore
 
 func fixedPointHundredths(_ value: String, locale: Locale) -> Int? {
+    fixedPointUnits(value, fractionDigits: 2, locale: locale)
+}
+
+func fixedPointUnits(_ value: String, fractionDigits: Int, locale: Locale, allowsExtraZeros: Bool = false) -> Int? {
     let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let parts = text.components(separatedBy: locale.decimalSeparator ?? ".")
     guard parts.count <= 2,
@@ -13,13 +17,21 @@ func fixedPointHundredths(_ value: String, locale: Locale) -> Int? {
     else { return nil }
     let whole = parts[0].isEmpty ? "0" : parts[0]
     let fraction = parts.count == 2 ? parts[1] : ""
-    guard fraction.count <= 2 else { return nil }
-    return Int(whole + fraction.padding(toLength: 2, withPad: "0", startingAt: 0))
+    guard fraction.count <= fractionDigits ||
+            (allowsExtraZeros && fraction.dropFirst(fractionDigits).allSatisfy { $0 == "0" }) else { return nil }
+    return Int(whole + String(fraction.prefix(fractionDigits)).padding(toLength: fractionDigits, withPad: "0", startingAt: 0))
 }
 
 func sessionCountText(_ quarterUnits: Int) -> String {
     (Double(quarterUnits) / 4).formatted()
 }
+
+private func birthdayDate(_ day: String) -> Date? {
+    try? AppointmentTime(civilDate: day, minuteOfDay: 720, zone: .gmt, duration: 1).start
+}
+
+@MainActor private let birthdayFormat = Date.FormatStyle(calendar: CalendarView.clock, timeZone: .gmt)
+    .month(.abbreviated).day().year()
 
 struct ClientProfileDraft {
     private let originalName: String?
@@ -754,6 +766,7 @@ private struct ClientProfileView: View {
                 detail("Address", formattedAddress(details))
                 detail("Phone", details.phone)
                 detail("Email", details.email)
+                detail("Birthday", details.birthday.flatMap { birthdayDate($0) }?.formatted(birthdayFormat))
                 detail("Notes", details.notes)
             }
             referenceLinks("Files", references: details.references.filter { $0.target == .desktopFile })
@@ -848,7 +861,7 @@ private struct ClientProfileView: View {
 
 private struct ClientProfileFields: View {
     private enum Field: Hashable {
-        case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, notes
+        case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, notes
         case addFile, addURL, referenceName(UUID), webAddress(UUID), removeReference(UUID)
     }
 
@@ -856,6 +869,8 @@ private struct ClientProfileFields: View {
     let scroll: ScrollViewProxy
     @State private var pickingFiles = false
     @State private var importError: String?
+    @State private var pickingBirthday = false
+    @State private var birthdaySelection = Date.now
     @FocusState private var focusedField: Field?
 
     var body: some View {
@@ -874,6 +889,7 @@ private struct ClientProfileFields: View {
                     focus(.postalCode, TextField("Postal code / ZIP", text: $fields.address.postalCode))
                 }
 
+                birthdayEditor
                 LabeledContent("Notes") {
                     notesEditor
                 }
@@ -908,6 +924,49 @@ private struct ClientProfileFields: View {
             .id(field)
     }
 
+    private var birthdayEditor: some View {
+        let birthday = fields.details.birthday.flatMap { birthdayDate($0) }
+        var localCalendar = CalendarView.clock
+        localCalendar.timeZone = .current
+        let today = birthdayDate(AppointmentTime.dayKey(.now, in: localCalendar)) ?? .now
+        return LabeledContent("Birthday") {
+            focus(.birthday, Button {
+                birthdaySelection = birthday ?? today
+                pickingBirthday = true
+            } label: {
+                Label(birthday?.formatted(birthdayFormat) ?? "Choose Date…", systemImage: "calendar")
+            }
+            .accessibilityLabel(birthday.map { "Birthday, \($0.formatted(birthdayFormat))" } ?? "Choose Birthday")
+            .popover(isPresented: $pickingBirthday, arrowEdge: .bottom) {
+                VStack(spacing: 12) {
+                    DatePicker("Birthday", selection: $birthdaySelection, in: ...today, displayedComponents: .date)
+                        .datePickerStyle(.field)
+                    DatePicker("Birthday calendar", selection: $birthdaySelection, in: ...today, displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                    HStack {
+                        if birthday != nil {
+                            Button("Clear Birthday") {
+                                fields.details.birthday = nil
+                                pickingBirthday = false
+                            }
+                        }
+                        Spacer()
+                        Button("Done") {
+                            fields.details.birthday = AppointmentTime.dayKey(birthdaySelection, in: CalendarView.clock)
+                            pickingBirthday = false
+                        }
+                        .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .environment(\.calendar, CalendarView.clock)
+                .environment(\.timeZone, .gmt)
+                .padding(12)
+                .frame(width: 280)
+            })
+        }
+    }
+
     private var notesEditor: some View {
         let notes = text($fields.details.notes)
         // AppKit can report Shift-Tab as the backtab character.
@@ -930,7 +989,7 @@ private struct ClientProfileFields: View {
                             return .ignored
                         }
                         if press.key == backTab || press.modifiers.contains(.shift) {
-                            focusedField = .postalCode
+                            focusedField = .birthday
                         } else {
                             window.selectNextKeyView(nil)
                         }
@@ -1102,6 +1161,7 @@ struct ClientLogView: View {
     let practice: CalendarPractice
     let clientID: UUID
     let kind: ClientLogKind
+    @Environment(\.locale) private var locale
     @State private var entries: [SessionLogEntry]?
     @State private var loadFailed = false
 
@@ -1120,6 +1180,7 @@ struct ClientLogView: View {
                 if entries.isEmpty {
                     ContentUnavailableView(kind == .purchases ? "No purchases recorded" : "No sessions recorded",
                                            systemImage: "list.bullet")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(entries, rowContent: row).listStyle(.inset)
                 }
@@ -1129,10 +1190,12 @@ struct ClientLogView: View {
                 } actions: {
                     Button("Try Again", action: load)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView("Opening log…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { load() }
     }
 
@@ -1179,11 +1242,11 @@ struct ClientLogView: View {
         switch activity {
         case .purchase(let purchase):
             let verb = kind == .purchases ? "bought" : "added"
-            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) \(verb) · \(amountLabel(purchase.amount))")
+            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) \(verb) · \(currencyAmount(purchase.amount, in: .canadianDollar, locale: locale))")
         case .packagePurchase(let purchase):
-            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) · \(purchase.package.label) · \(amountLabel(purchase.charge))")
+            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) · \(purchase.package.label) · \(currencyAmount(purchase.charge, in: purchase.currency, locale: locale))")
         case .refund(let refund):
-            return ("Refund", "\(sessionLabel(refund.sessions * 4)) returned · \(amountLabel(refund.amount))")
+            return ("Refund", "\(sessionLabel(refund.sessions * 4)) returned · \(currencyAmount(refund.amount, in: .canadianDollar, locale: locale))")
         case .groupVisit(let visit):
             let time = visit.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
@@ -1206,10 +1269,6 @@ struct ClientLogView: View {
     private func sessionLabel(_ quarterUnits: Int) -> String {
         let number = sessionCountText(quarterUnits)
         return quarterUnits == 4 ? "\(number) session" : "\(number) sessions"
-    }
-
-    private func amountLabel(_ cents: Int) -> String {
-        (Decimal(cents) / 100).formatted(.currency(code: PracticeBilling.currency))
     }
 
     private func dateLabel(_ date: String) -> String {

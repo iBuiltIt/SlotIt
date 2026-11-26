@@ -184,7 +184,8 @@ import Testing
     let file = ClientReference(label: "Training notes", target: .desktopFile)
     let location = URL(fileURLWithPath: "/Example/Private/Training notes.txt")
     let details = ClientDetails(nickname: "Jay", address: "123 Example Street", email: "jamie@example.com", phone: "555-0100",
-                                notes: "Prefers Wednesdays.", activeFrom: "2026-11-25", references: [web, file])
+                                notes: "Prefers Wednesdays.", activeFrom: "2026-11-25", references: [web, file],
+                                birthday: "1988-02-29")
     let profile: ClientProfile
     do {
         let store = try practice.open()
@@ -198,6 +199,7 @@ import Testing
     let clientID = profile.client.id
     #expect(try store.clientProfile(id: clientID) == profile)
     #expect(try store.clientProfile(id: clientID).details.nickname == "Jay")
+    #expect(try store.clientProfile(id: clientID).details.birthday == "1988-02-29")
     #expect(profile.client.name == "Jamie Example")
     #expect(try store.clientFileLocation(clientID: clientID, referenceID: file.id) == location)
     let db = try DatabaseQueue(path: practice.database.path)
@@ -208,9 +210,11 @@ import Testing
     let other = try practice.open()
     var changed = details
     changed.references.removeLast()
+    changed.birthday = nil
     let revision = try other.updateClientProfile(clientID: clientID, expectedRevisionID: profile.revisionID,
                                                  name: "Jamie Updated", details: changed)
     #expect(revision.client.id == clientID)
+    #expect(try practice.open().clientProfile(id: clientID).details.birthday == nil)
     #expect(try store.clientFileLocation(clientID: clientID, referenceID: file.id) == nil)
     #expect(try store.updateClientProfile(clientID: clientID, expectedRevisionID: profile.revisionID,
                                         name: "Jamie Updated", details: changed) == revision)

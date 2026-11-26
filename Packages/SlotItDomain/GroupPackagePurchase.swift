@@ -8,6 +8,12 @@ public struct GroupPackage: Hashable, Codable, Sendable {
         self.duration = duration
         self.people = people
     }
+
+    public static func preferredWeeklyDuration(defaultMinutes: Int, headcount: Int, balances: [Self: Int]) -> Int {
+        balances.filter { $0.key.people >= headcount && $0.value > 0 }.keys.map(\.duration).min {
+            (abs($0 - defaultMinutes), $0) < (abs($1 - defaultMinutes), $1)
+        } ?? defaultMinutes
+    }
 }
 
 public struct GroupPurchaseOffer: Equatable, Sendable {
@@ -47,7 +53,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
         return GroupPackagePurchase(groupID: ownerID, date: date, package: package, sessions: sessions,
                                     planID: plan.id, planName: plan.name, sessionPrice: price,
                                     discountBasisPoints: discount, taxBasisPoints: pricing.taxBasisPoints,
-                                    taxIncludedInPrice: pricing.taxIncludedInPrice)
+                                    taxIncludedInPrice: pricing.taxIncludedInPrice, currency: pricing.currency)
     }
 }
 
@@ -69,14 +75,16 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
     public let includedTax: Int
     public let beforeTax: Int
     private let addsTaxToPrice: Bool?
+    private let billingCurrency: BillingCurrency?
 
     public var taxIncludedInPrice: Bool { addsTaxToPrice != true }
+    public var currency: BillingCurrency { billingCurrency ?? .canadianDollar }
 
     fileprivate init?(groupID: UUID, date: String, package: GroupPackage, sessions: Int, planID: UUID,
                        planName: String, sessionPrice: Int, discountBasisPoints: Int, taxBasisPoints: Int,
-                       taxIncludedInPrice: Bool) {
+                       taxIncludedInPrice: Bool, currency: BillingCurrency) {
         guard Self.sessionCounts.contains(sessions), (1...1440).contains(package.duration), package.people > 0,
-              (0...1_000_000_000).contains(sessionPrice), (0...10_000).contains(discountBasisPoints),
+              currency.isValid, currency.isValidPrice(sessionPrice), (0...10_000).contains(discountBasisPoints),
               (0...10_000).contains(taxBasisPoints), !planName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
         self.groupID = groupID
@@ -88,6 +96,7 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
         self.sessionPrice = sessionPrice
         self.discountBasisPoints = discountBasisPoints
         self.taxBasisPoints = taxBasisPoints
+        billingCurrency = currency == .canadianDollar ? nil : currency
         subtotal = sessionPrice * sessions
         discount = Self.roundedShare(of: subtotal, numerator: discountBasisPoints, denominator: 10_000)
         addsTaxToPrice = taxIncludedInPrice ? nil : true
@@ -107,11 +116,11 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
         self == GroupPackagePurchase(groupID: groupID, date: date, package: package, sessions: sessions,
                                      planID: planID, planName: planName, sessionPrice: sessionPrice,
                                      discountBasisPoints: discountBasisPoints, taxBasisPoints: taxBasisPoints,
-                                     taxIncludedInPrice: taxIncludedInPrice)
+                                     taxIncludedInPrice: taxIncludedInPrice, currency: currency)
     }
 
     private static func roundedShare(of amount: Int, numerator: Int, denominator: Int) -> Int {
-        // Divide before multiplying to keep the full range of allowed quotes in integer cents.
+        // Divide before multiplying to keep the full range of quotes in integer minor units.
         let (whole, remainder) = amount.quotientAndRemainder(dividingBy: denominator)
         return whole * numerator + (remainder * numerator + denominator / 2) / denominator
     }

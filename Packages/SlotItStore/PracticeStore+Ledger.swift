@@ -170,7 +170,7 @@ extension PracticeStore {
                 let terms = try snapshot.terms(for: booking)
                 total += terms.rate + (terms.guest.price ?? 0)
             }
-            return DailyPracticeValue(projected: projected, recorded: recorded, paymentsCollected: snapshot.payments(on: date))
+            return DailyPracticeValue(projected: projected, recorded: recorded, paymentsByCurrency: snapshot.payments(on: date))
         }
     }
 
