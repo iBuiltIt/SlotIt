@@ -1,16 +1,64 @@
-.DS_Store
-
 # SwiftPM and Xcode build output
 /.build/
+/build/
+/build-*/
+/dist/
+/out/
 /DerivedData/
-/.swiftpm/configuration/
+/.swiftpm/
 xcuserdata/
 *.xcuserstate
+*.o
+*.dSYM/
+*.app/
+*.xcarchive/
+*.xcresult/
+*.ipa
+*.profraw
+*.profdata
 
-# Local practice databases and sidecars
+# Local editor settings and caches
+TODO.txt
+/.idea/
+/.vscode/
+/.vs/
+.cache/
+__pycache__/
+*.py[cod]
+.venv/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Local agent settings and credentials
+/.codex/
+/.agents/
+/.aws/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+
+# Local practice data, sidecars, backups, and logs
+/private/
+/local-data/
 *.sqlite
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
 *.db
 *.db-*
+*.bak
+*.backup
+*.log
