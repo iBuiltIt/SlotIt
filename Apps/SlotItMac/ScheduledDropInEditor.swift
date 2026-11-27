@@ -2,7 +2,37 @@ import SwiftUI
 import SlotItDomain
 import SlotItStore
 
-struct PlannedAttendeesEditor: View {
+enum PlannedAttendeesSheet: Identifiable {
+    case visit(PlannedAttendeesReview)
+    case recurring(StandingSlot)
+
+    var id: UUID {
+        switch self {
+        case .visit(let review): review.id
+        case .recurring(let slot): slot.id
+        }
+    }
+
+    @MainActor
+    static func open(_ target: PlannedAttendeesTarget, recurringSlot: StandingSlot?, practice: CalendarPractice) throws -> Self {
+        do {
+            return .visit(try practice.store.reviewPlannedAttendees(for: target))
+        } catch BookingError.visitHasRecordedOutcome {
+            guard let recurringSlot, recurringSlot.deletedOn == nil else { throw BookingError.visitHasRecordedOutcome }
+            return .recurring(recurringSlot)
+        }
+    }
+
+    @MainActor @ViewBuilder
+    func content(practice: CalendarPractice) -> some View {
+        switch self {
+        case .visit(let review): PlannedAttendeesEditor(practice: practice, review: review)
+        case .recurring(let slot): RecurringAttendeesEditor(practice: practice, slot: slot)
+        }
+    }
+}
+
+private struct PlannedAttendeesEditor: View {
     private enum AddMode { case once, recurring }
 
     private struct ScheduleDraft: Identifiable {
@@ -19,11 +49,13 @@ struct PlannedAttendeesEditor: View {
     @State private var oneTime: [PlannedDropIn]
     @State private var recurringChanges: [ScheduledDropInPlan] = []
     @State private var removedRecurring: Set<UUID>
+    @State private var endingRecurring: Set<UUID> = []
     @State private var addMode = AddMode.once
     @State private var pickerFocusRequest = 0
     @State private var addedAttendeeIDs: [UUID] = []
     @State private var newestAttendeeID: UUID?
     @State private var scheduleDraft: ScheduleDraft?
+    @State private var showsRecurring = false
     @State private var requestID = UUID()
     @State private var needsReload = false
     @State private var error: String?
@@ -37,7 +69,27 @@ struct PlannedAttendeesEditor: View {
     }
 
     private var recurring: [PlannedDropIn] {
-        review.recurringDropIns(staging: recurringChanges, removing: removedRecurring)
+        let today = AppointmentTime.dayKey(.now, in: practice.calendar)
+        let endedHere = review.time.civilDate >= today ? endingRecurring : []
+        return review.recurringDropIns(staging: activeRecurringChanges, removing: removedRecurring.union(endedHere))
+    }
+
+    private var activeRecurringChanges: [ScheduledDropInPlan] {
+        recurringChanges.filter { !endingRecurring.contains($0.id) }
+    }
+
+    private var savedPlansToEnd: Set<UUID> {
+        endingRecurring.intersection(review.recurringPlans.map(\.id))
+    }
+
+    private var occurrenceRemovals: Set<UUID> {
+        let discardedPlans = endingRecurring.subtracting(savedPlansToEnd)
+        return removedRecurring.subtracting(discardedPlans)
+    }
+
+    private var draftPlans: [ScheduledDropInPlan] {
+        let editedIDs = Set(recurringChanges.map(\.id))
+        return review.recurringPlans.filter { !editedIDs.contains($0.id) } + recurringChanges
     }
 
     private var otherAttendees: [PlannedDropIn] {
@@ -50,7 +102,7 @@ struct PlannedAttendeesEditor: View {
 
     private var hasChanges: Bool {
         away != review.away || oneTime != review.oneTimeDropIns ||
-            removedRecurring != review.removedRecurring || !recurringChanges.isEmpty
+            occurrenceRemovals != review.removedRecurring || !activeRecurringChanges.isEmpty || !savedPlansToEnd.isEmpty
     }
 
     private var dateFormat: Date.FormatStyle {
@@ -72,6 +124,9 @@ struct PlannedAttendeesEditor: View {
             groupBox
             otherBox
             HStack {
+                if review.standingStart != nil {
+                    Button("Recurring Attendees…") { showsRecurring = true }
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save Planned Attendees", action: save)
@@ -82,6 +137,12 @@ struct PlannedAttendeesEditor: View {
         }
         .padding(22)
         .frame(width: 510)
+        .sheet(isPresented: $showsRecurring, onDismiss: { pickerFocusRequest += 1 }) {
+            if let start = review.standingStart {
+                RecurringAttendeesEditor(practice: practice, slot: start.slot,
+                    draft: .init(plans: draftPlans, ending: $endingRecurring))
+            }
+        }
         .sheet(item: $scheduleDraft, onDismiss: { pickerFocusRequest += 1 }) { draft in
             if let start = review.standingStart {
                 ScheduledDropInEditor(practice: practice, slot: start.slot, start: start.date,
@@ -167,7 +228,7 @@ struct PlannedAttendeesEditor: View {
                     Divider()
                     Text(addMode == .recurring ? "Add recurring attendee" : "Add attendee")
                         .font(.subheadline.weight(.medium))
-                    DropInPicker(practice: practice, clients: eligibleClients, autofocus: true,
+                    DropInPicker(practice: practice, clients: eligibleClients,
                                  focusRequest: pickerFocusRequest) { person in
                         add(person, mode: addMode)
                     }
@@ -249,7 +310,7 @@ struct PlannedAttendeesEditor: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
-            if let plan, plan.schedule.stoppedBefore == nil, review.standingStart != nil {
+            if let plan, plan.schedule.stoppedBefore == nil, !endingRecurring.contains(plan.id), review.standingStart != nil {
                 Button { scheduleDraft = ScheduleDraft(person: person.person, plan: plan) } label: {
                     Label("Edit schedule for \(name)", systemImage: "calendar.badge.clock").labelStyle(.iconOnly)
                 }
@@ -311,8 +372,9 @@ struct PlannedAttendeesEditor: View {
         if mode == .recurring {
             let existing: ScheduledDropInPlan?
             if case .client = person {
-                existing = (recurringChanges + review.recurringPlans).first {
-                    $0.schedule.person == person && $0.schedule.stoppedBefore == nil
+                existing = draftPlans.first {
+                    $0.schedule.person == person && $0.schedule.stoppedBefore == nil &&
+                        !endingRecurring.contains($0.id) && $0.visits.contains { $0.id == review.id }
                 }
             } else { existing = nil }
             scheduleDraft = ScheduleDraft(person: person, plan: existing)
@@ -343,8 +405,11 @@ struct PlannedAttendeesEditor: View {
 
     private func save() {
         do {
-            try practice.store.savePlannedAttendees(away, oneTimeDropIns: oneTime, recurringChanges: recurringChanges,
-                                                    removedRecurring: removedRecurring, review: review, id: requestID)
+            let storedAttendees = PlannedDropIn.attendees(oneTime: oneTime, recurring: recurring, roster: review.group)
+            let validIDs = Set(review.group.members.map { PlannedAttendeeID.client($0.id) } + storedAttendees.map(\.attendeeID))
+            try practice.store.savePlannedAttendees(away.intersection(validIDs), oneTimeDropIns: oneTime,
+                recurringChanges: activeRecurringChanges, removedRecurring: occurrenceRemovals,
+                endingRecurring: savedPlansToEnd, review: review, id: requestID)
             practice.visitPlanningChanged()
             dismiss()
         } catch PlannedAttendeesError.visitChanged {
@@ -362,35 +427,34 @@ struct PlannedAttendeesEditor: View {
     }
 }
 
-struct ScheduledDropInEditor: View {
+private struct ScheduledDropInEditor: View {
     private enum EndKind: Hashable { case count, date }
 
     let practice: CalendarPractice
     let slot: StandingSlot
+    let start: Date
+    let person: DropInPerson
     let original: ScheduledDropInPlan?
-    var stage: ((ScheduledDropInPlan) -> Void)?
+    let stage: (ScheduledDropInPlan) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var person: DropInPerson?
     @State private var endKind: EndKind
-    @State private var start: Date
     @State private var end: Date
     @State private var count: String
     @State private var usesOwnSessions: Bool
     @State private var plan: ScheduledDropInPlan?
     @State private var notice: String?
-    @State private var error: String?
     @State private var requestID: UUID
 
-    init(practice: CalendarPractice, slot: StandingSlot, start: Date, person: DropInPerson? = nil,
-         draft: ScheduledDropInPlan? = nil, original: ScheduledDropInPlan? = nil,
-         stage: ((ScheduledDropInPlan) -> Void)? = nil) {
+    init(practice: CalendarPractice, slot: StandingSlot, start: Date, person: DropInPerson,
+         draft: ScheduledDropInPlan?, original: ScheduledDropInPlan?,
+         stage: @escaping (ScheduledDropInPlan) -> Void) {
         self.practice = practice
         self.slot = slot
+        self.start = start
+        self.person = person
         self.original = original
         self.stage = stage
-        _person = State(initialValue: person)
-        _start = State(initialValue: start)
         let date = AppointmentTime.dayKey(start, in: practice.calendar)
         _usesOwnSessions = State(initialValue: draft?.usesOwnSessions(on: date) ?? false)
         switch draft?.ending(from: date) ?? .visits(1) {
@@ -419,67 +483,54 @@ struct ScheduledDropInEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(original != nil ? "Edit Attendee Schedule" : "Plan Recurring Drop-in")
+                Text(original != nil ? "Edit Attendee Schedule" : "Plan Recurring Attendee")
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 let weekly = slot.firstTime.start.formatted(dateFormat.weekday(.wide).hour().minute())
                 Text("\(slot.displayName) · \(weekly)").foregroundStyle(.secondary)
             }
-            if let person {
-                HStack {
-                    Text(practice.dropInName(person)).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    if stage == nil { Button("Choose Another…") { self.person = nil } }
-                }
-                GroupBox {
-                    Form {
-                        if stage == nil {
-                            DatePicker("Start date", selection: $start, displayedComponents: .date)
-                                .accessibilityLabel("Start date")
-                        } else {
-                            LabeledContent(original == nil ? "Starts" : "Changes start",
-                                           value: start.formatted(dateFormat.month(.abbreviated).day().year()))
-                        }
-                        Picker("End after", selection: $endKind) {
-                            Text("Number of visits").tag(EndKind.count)
-                            Text("End date").tag(EndKind.date)
-                        }
-                        .pickerStyle(.segmented)
-                        if endKind == .count {
-                            TextField("Number of visits", text: $count)
-                                .accessibilityLabel("Number of visits")
-                        } else {
-                            DatePicker("End date", selection: $end, in: start..., displayedComponents: .date)
-                                .accessibilityLabel("End date")
-                        }
+            Text(practice.dropInName(person)).font(.subheadline.weight(.semibold))
+            GroupBox {
+                Form {
+                    LabeledContent(original == nil ? "Starts" : "Changes start",
+                                   value: start.formatted(dateFormat.month(.abbreviated).day().year()))
+                    Picker("End after", selection: $endKind) {
+                        Text("Number of visits").tag(EndKind.count)
+                        Text("End date").tag(EndKind.date)
                     }
-                }
-                if case .client(let id) = person {
-                    if practice.noChargeClientIDs.contains(id) {
-                        Text("No Charge").font(.callout).foregroundStyle(.secondary)
+                    .pickerStyle(.segmented)
+                    if endKind == .count {
+                        TextField("Number of visits", text: $count)
+                            .accessibilityLabel("Number of visits")
                     } else {
-                        Toggle("Use Own Sessions", isOn: $usesOwnSessions).toggleStyle(.checkbox)
-                        if usesOwnSessions, let plan {
-                            let shortage = practice.personalSessionShortfall(clientID: id, durations: plan.visits.map { $0.time.duration })
-                            if shortage > 0 { sessionShortfallLabel(shortage) }
-                        }
+                        DatePicker("End date", selection: $end, in: start..., displayedComponents: .date)
+                            .accessibilityLabel("End date")
                     }
                 }
-                if let notice { Text(notice).foregroundStyle(.secondary) }
-                if let plan { previewDates(plan) }
-            } else {
-                let members = Set(slot.participantIDs)
-                DropInPicker(practice: practice, clients: practice.clients.filter { !members.contains($0.id) },
-                             autofocus: true) { person = $0 }
             }
+            if case .client(let id) = person {
+                if practice.noChargeClientIDs.contains(id) {
+                    Text("No Charge").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Toggle("Use Own Sessions", isOn: $usesOwnSessions).toggleStyle(.checkbox)
+                    if usesOwnSessions, let plan {
+                        let shortage = practice.personalSessionShortfall(clientID: id, durations: plan.visits.map { $0.time.duration })
+                        if shortage > 0 { sessionShortfallLabel(shortage) }
+                    }
+                }
+            }
+            if let notice { Text(notice).foregroundStyle(.secondary) }
+            if let plan { previewDates(plan) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                if person != nil {
-                    Button(stage == nil ? "Save Drop-in" : "Use Schedule", action: save)
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(plan?.visits.isEmpty != false)
+                Button("Use Schedule") {
+                    guard let plan else { return }
+                    stage(plan)
+                    dismiss()
                 }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(plan?.visits.isEmpty != false)
             }
         }
         .padding(22)
@@ -487,17 +538,8 @@ struct ScheduledDropInEditor: View {
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
         .task { reload() }
-        .onChange(of: person) {
-            if stage == nil { usesOwnSessions = false }
-            reload()
-        }
         .onChange(of: usesOwnSessions) { reload() }
-        .onChange(of: start) {
-            if end < start { end = start }
-            reload()
-        }
         .onChange(of: ending) { reload() }
-        .saveError($error)
     }
 
     @ViewBuilder
@@ -530,7 +572,6 @@ struct ScheduledDropInEditor: View {
     private func reload() {
         plan = nil
         notice = nil
-        guard let person else { return }
         guard let ending else {
             notice = "Enter a whole number of visits greater than zero."
             return
@@ -549,26 +590,7 @@ struct ScheduledDropInEditor: View {
         } catch ScheduledDropInError.scheduleChanged {
             notice = "The plan changed. Close this editor and reopen the attendee list."
         } catch {
-            notice = "SlotIt couldn’t preview the drop-in. Check the dates and try again."
-        }
-    }
-
-    private func save() {
-        guard let plan else { return }
-        if let stage {
-            stage(plan)
-            dismiss()
-            return
-        }
-        do {
-            try practice.store.saveScheduledDropIn(plan)
-            practice.visitPlanningChanged()
-            dismiss()
-        } catch ScheduledDropInError.scheduleChanged {
-            reload()
-            if self.plan != nil { notice = "The schedule changed. Review the updated dates before saving." }
-        } catch {
-            self.error = "SlotIt couldn’t save the drop-in. Try again."
+            notice = "SlotIt couldn’t preview the visits. Check the dates and try again."
         }
     }
 }
@@ -579,11 +601,11 @@ private func sessionShortfallLabel(_ count: Int) -> some View {
         .foregroundStyle(.orange)
 }
 
-private struct DropInPicker: View {
+struct DropInPicker: View {
     let practice: CalendarPractice
     let clients: [Client]
-    var autofocus = false
-    var focusRequest: Int? = nil
+    var focusRequest = 0
+    var allowsGuest = true
     let select: (DropInPerson) -> Void
 
     @State private var query = ""
@@ -596,7 +618,6 @@ private struct DropInPicker: View {
             search.isEmpty || $0.matchesName(search) || details[$0.id]?.localizedStandardContains(search) == true
         }
         let noMatch = matches.isEmpty && !search.isEmpty && !"Guest".localizedStandardContains(search)
-        let visibleClientRows = focusRequest != nil ? 3 : min(4, max(matches.count, noMatch ? 1 : 0))
         VStack(alignment: .leading, spacing: 5) {
             TextField("Search attendees", text: $query)
                 .focused($searchFocused)
@@ -613,6 +634,7 @@ private struct DropInPicker: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(!allowsGuest)
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -639,63 +661,60 @@ private struct DropInPicker: View {
                         }
                     }
                 }
-                .frame(height: CGFloat(visibleClientRows) * 24)
+                .frame(height: 72)
                 .onChange(of: query) { proxy.scrollTo("Top", anchor: .top) }
             }
         }
         .task(id: focusRequest) {
             await Task.yield()
-            if autofocus && !Task.isCancelled { searchFocused = true }
+            if !Task.isCancelled { searchFocused = true }
         }
     }
 
     private func choose(_ person: DropInPerson) {
-        if focusRequest != nil {
-            query = ""
-            searchFocused = true
-        }
+        guard person != .guest || allowsGuest else { return }
+        query = ""
+        searchFocused = true
         select(person)
     }
 }
 
-struct ScheduledDropInManagement: View {
+private struct RecurringAttendeesEditor: View {
+    struct Draft {
+        let plans: [ScheduledDropInPlan]
+        @Binding var ending: Set<UUID>
+    }
+
     let practice: CalendarPractice
     let slot: StandingSlot
+    var draft: Draft? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var plans: [ScheduledDropInPlan] = []
-    @State private var ending: ScheduledDropIn?
+    @State private var confirmingEnd: ScheduledDropInPlan?
     @State private var error: String?
 
     var body: some View {
+        let upcoming = (draft?.plans ?? plans).filter { plan in
+            plan.schedule.stoppedBefore == nil && (draft?.ending.contains(plan.id) == true ||
+                plan.visits.contains { $0.time.end > .now })
+        }
         VStack(alignment: .leading, spacing: 12) {
-            Text("Recurring Drop-ins").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(draft == nil ? "Planned Attendees" : "Recurring Attendees")
+                .font(.headline).accessibilityAddTraits(.isHeader)
             Text(slot.displayName).foregroundStyle(.secondary)
-            if plans.isEmpty {
-                Text("No upcoming drop-ins").foregroundStyle(.secondary)
+            if upcoming.isEmpty {
+                Text("No upcoming recurring attendees").foregroundStyle(.secondary)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(plans) { plan in
-                            let upcoming = plan.visits.filter { $0.time.end > .now }
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(practice.dropInName(plan.schedule.person)).fontWeight(.medium)
-                                    if let next = upcoming.min(by: { $0.time.start < $1.time.start }) {
-                                        let style = Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
-                                            .month(.abbreviated).day().hour().minute()
-                                        Text("\(upcoming.count) upcoming · Next \(next.time.start.formatted(style))")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                Button("End Drop-in…") { ending = plan.schedule }
-                            }
+                        ForEach(upcoming) { plan in
+                            planRow(plan)
                         }
                     }
                     .padding(4)
                 }
-                .frame(height: min(190, CGFloat(plans.count) * 54))
+                .frame(height: min(190, CGFloat(upcoming.count) * 54))
             }
             HStack {
                 Spacer()
@@ -704,35 +723,67 @@ struct ScheduledDropInManagement: View {
         }
         .padding(22)
         .frame(width: 450)
-        .task { reload() }
-        .alert("End Recurring Drop-in?", isPresented: Binding(
-            get: { ending != nil }, set: { if !$0 { ending = nil } }
-        ), presenting: ending) { schedule in
+        .task { if draft == nil { reload() } }
+        .alert("End Recurring Plan?", isPresented: Binding(
+            get: { confirmingEnd != nil }, set: { if !$0 { confirmingEnd = nil } }
+        ), presenting: confirmingEnd) { plan in
             Button("Cancel", role: .cancel) {}
-            Button("End Drop-in", role: .destructive) { stop(schedule) }
-        } message: { schedule in
-            Text("Remove \(practice.dropInName(schedule.person)) from today’s and later planned visits.")
+            Button("End Plan", role: .destructive) { stop(plan) }
+        } message: { plan in
+            Text("Remove \(practice.dropInName(plan.schedule.person)) from planned visits from today onward.")
         }
         .saveError($error)
     }
 
-    private func reload() {
-        do {
-            plans = try practice.store.scheduledDropInPlans(for: slot.seriesID).filter {
-                $0.schedule.stoppedBefore == nil && $0.visits.contains { $0.time.end > .now }
+    private func planRow(_ plan: ScheduledDropInPlan) -> some View {
+        let upcoming = plan.visits.filter { $0.time.end > .now }
+        let staged = draft?.ending.contains(plan.id) == true
+        let name = practice.dropInName(plan.schedule.person)
+        return HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).fontWeight(.medium)
+                if staged {
+                    Text("Ends when you save").foregroundStyle(.secondary)
+                } else if let next = upcoming.min(by: { $0.time.start < $1.time.start }) {
+                    let style = Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+                        .month(.abbreviated).day().hour().minute()
+                    Text("\(upcoming.count) upcoming · Next \(next.time.start.formatted(style))")
+                        .foregroundStyle(.secondary)
+                }
             }
-        } catch {
-            self.error = "SlotIt couldn’t load the recurring drop-ins. Try again."
+            Spacer()
+            if staged, let draft {
+                Button("Keep Plan") { draft.ending.remove(plan.id) }
+                    .accessibilityLabel("Keep plan for \(name)")
+            } else {
+                Button("End Plan…") { confirmingEnd = plan }
+                    .accessibilityLabel("End plan for \(name)")
+            }
         }
     }
 
-    private func stop(_ schedule: ScheduledDropIn) {
+    private func reload() {
         do {
-            try practice.store.endScheduledDropIn(schedule)
+            plans = try practice.store.scheduledDropInPlans(for: slot.seriesID)
+        } catch {
+            self.error = "SlotIt couldn’t load recurring attendees. Reopen Planned Attendees to try again."
+        }
+    }
+
+    private func stop(_ plan: ScheduledDropInPlan) {
+        if let draft {
+            draft.ending.insert(plan.id)
+            return
+        }
+        do {
+            try practice.store.endScheduledDropIn(plan)
             practice.visitPlanningChanged()
             reload()
+        } catch ScheduledDropInError.scheduleChanged {
+            reload()
+            error = "The plan changed. Review the latest dates before ending it."
         } catch {
-            self.error = "SlotIt couldn’t end the drop-in. Try again."
+            self.error = "SlotIt couldn’t end the plan. Try again."
         }
     }
 }

@@ -397,17 +397,35 @@ speech and signed sync remain unverified.
 
 ## Mac scheduled drop-ins
 
-Right-click a weekly group proposal or booking in Calendar and choose
-**Plan Recurring Drop-in…**. The selected occurrence supplies the start
-date. Pick a client or **Guest** and choose **Number of visits** or
-**End date**. Review the affected dates before saving. A skipped or cancelled
-week leaves the visit count available. A moved booking carries the drop-in
-to its new date.
+Open **Planned Attendees…** on a weekly Calendar visit or from **Visits…**
+on a client card. Choose **Add Recurring Attendee**, pick a client or
+**Guest**, and choose **Number of visits** or **End date**. The selected
+occurrence supplies the start. Review the affected dates before saving.
+A skipped or cancelled week leaves the visit count available. A moved
+booking carries the drop-in to its new date.
 
-Calendar shows the planned drop-ins. In **Record Attendance**, check each
-drop-in who came. **Manage Recurring Drop-ins…** in the same menu can end
-an upcoming plan.
+**Recurring Attendees…** lists upcoming plans even if they start after the
+selected visit. Choose **End Plan…** to remove the remaining dates from
+today onward. The ending saves with the rest of the draft. On a weekly
+visit with recorded attendance, **Planned Attendees…** opens the recurring
+list directly, where ending a plan applies on confirmation.
 [Behavior contract](Phase-B-design.md#scheduled-drop-ins)
+
+The November 27 Mac verification build and full Swift suite passed with
+115 product and 42 prototype tests. The store checks covered ending a plan
+that starts after the selected visit, a concurrently changed plan, rollback
+of plan endings when the attendee outbox write failed, and retry after
+reopening. A finished visit kept its planned attendee and recorded outcome.
+
+In the November 27 native walkthrough, a November 27 visit’s **Planned
+Attendees** showed a Guest plan starting December 11. Cancel preserved
+both dates after an ending was staged. Saving the ending cleared the plan.
+The same editor added a named attendee for two visits and a Guest for one.
+**Record Attendance** opened the same Guest-first picker. After recording
+an earlier visit, Calendar and Clients both opened that visit’s upcoming
+plans. VoiceOver speech and signed sync remain unverified.
+
+The following walkthrough used the earlier standalone Calendar commands.
 
 On November 26, the isolated Mac walkthrough opened **Plan Recurring
 Drop-in…** from a weekly proposal’s Calendar menu. The form started on
@@ -460,14 +478,16 @@ remain unverified.
 
 ## Mac planned attendees
 
-Right-click a solo or group visit in Calendar and choose **Planned
-Attendees…**. The scheduled roster and **Other attendees** each show up
+Choose **Planned Attendees…** on a solo or group Calendar visit or from
+**Visits…** on a weekly client-card row. The scheduled roster and **Other attendees** each show up
 to four rows and scroll independently. The searchable picker stays open
 with **Guest** first. Each add scrolls the new row into view and readies
 search for the next person. Recurring rows show their schedule and offer
 **Edit Schedule** to change it from this visit onward. The remove button
-applies to the selected date. Choose **Save Planned Attendees** to apply
-the draft. The charge uses actual attendance.
+applies to the selected date. **Recurring Attendees…** is where to end the
+remaining plan. Choose **Save Planned Attendees** to apply the draft.
+The charge uses actual attendance, where **Add Drop-in…** opens the
+same person and guest picker.
 
 The November 26 native Mac walkthrough checked the two boxes, the
 separate accessible add buttons, and keyboard search with Guest first.

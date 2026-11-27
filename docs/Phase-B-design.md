@@ -783,11 +783,11 @@ identity are preserved when settling or waiving.
 
 #### Scheduled drop-ins
 
-In Calendar, open a weekly group proposal or booking’s menu and choose
-**Plan Recurring Drop-in…**. The clicked occurrence sets the start date.
-For a moved booking, use its original weekly date and show the moved date in
-the preview. Choose a named client or **Guest**, then a start date and either
-a number of visits or an inclusive end date. Review the dates before saving.
+Open **Planned Attendees…** from a weekly Calendar visit or the weekly
+**Visits…** review on a client card. Choose **Add Recurring Attendee**, pick
+a client or **Guest**, and set a visit count or inclusive end date. The
+selected visit sets the start. For a moved booking, use its original weekly
+date and show the moved date in the preview. Review the dates before saving.
 The schedule follows the weekly series. Skips and cancelled bookings
 do not count. A moved booking keeps its drop-in, even when its current
 calendar date falls outside the original range. A changed set of dates
@@ -800,15 +800,20 @@ drop-in unchecked. The occurrence still counts toward a visit-count plan
 and the planned dates stay as scheduled. Previously saved drop-in
 exceptions retain their effect on existing plans. Saving the plan does
 not create bookings, record attendance, or change package balances.
-**Manage Recurring Drop-ins…** in Calendar can end a plan from today onward. Earlier
-planned dates and recorded attendance keep their history. Create and stop
-operations each commit with their local outbox entry.
+**Recurring Attendees…** in **Planned Attendees** lists upcoming plans,
+including those that start after the selected visit. **End Plan…** removes
+planned visits from today onward. Earlier dates and recorded attendance
+retain their history. In an editable visit, ending is part of the same
+draft as other changes. After attendance is recorded on a weekly visit,
+**Planned Attendees…** opens the recurring plans directly. Ending a plan
+still rechecks the schedule and commits with its local outbox entry.
 [Mac verification](status.md#mac-scheduled-drop-ins)
 
 #### Planned attendees
 
-Open **Planned Attendees…** on a solo or group Calendar visit. The date
-and time appear on their own line below the client or group name. **Group members**
+Open **Planned Attendees…** on a solo or group Calendar visit or from
+**Visits…** on a weekly client-card row. The date and time appear on their
+own line below the client or group name. **Group members**
 lists the regular roster with an **Attending** checkbox for each person.
 The roster and **Other attendees** each show up to four rows and scroll
 independently. The searchable picker stays open under **Other attendees**,
@@ -822,13 +827,15 @@ Choose **Edit Schedule…** beside a recurring attendee to change the plan
 from the selected occurrence onward. Earlier dates retain the same plan
 and guest identity. Remove an attendee from **Other attendees** to remove
 them from just this visit. The remaining recurring dates stay in place.
-Save Planned Attendees applies the attendee list, recurring changes and
-their outbox operations together. Cancel discards the draft. Calendar names
+**Save Planned Attendees** applies the attendee list, recurring changes,
+plan endings, and their outbox operations together. **Cancel** discards
+the draft. Calendar names
 planned drop-ins and group members marked away. The plan follows the dated
 occurrence through booking, time locks, and moves.
 
 Solo and group visits use the same drop-in controls, including **Add
-Drop-in…** when someone arrives for a finished visit. The original booked
+Drop-in…** when someone arrives for a finished visit. Attendance uses the
+same searchable person and **Guest** picker as planning. The original booked
 host stays in place. The host's own package covers the host-paid attendees,
 including guests, using the existing duration, headcount, and overage
 rules. Named attendees with **Use Own Sessions** use their own packages or
@@ -836,8 +843,7 @@ carry their own shortfall. Existing solo attendance stays in its original
 history. Clear it before recording the visit again with drop-ins.
 
 The change saves the planned attendees and pending sync operation
-together. A stale review must be reopened. Calendar shows the planning
-action until attendance is recorded. **Record Attendance** starts all
+together. A stale review must be reopened. **Record Attendance** starts all
 planned drop-ins and regular members marked away unchecked. The trainer
 can check anyone who came. Package charges use the saved attendance.
 [Mac verification](status.md#mac-planned-attendees)

@@ -246,7 +246,7 @@ private struct WeeklyVisitsEditor: View {
     @State private var review: (day: Date, week: StandingWeekReview)?
     @State private var draft: BookingDraft?
     @State private var groupAttendance: AttendanceSheet?
-    @State private var plannedAttendees: PlannedAttendeesReview?
+    @State private var plannedAttendees: PlannedAttendeesSheet?
     @State private var deletion: StandingDeletionPreview?
     @State private var removedSchedule = false
     @State private var destructiveAction: VisitRemoval?
@@ -325,8 +325,8 @@ private struct WeeklyVisitsEditor: View {
         .sheet(item: $groupAttendance, onDismiss: reload) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
         }
-        .sheet(item: $plannedAttendees, onDismiss: reload) { review in
-            PlannedAttendeesEditor(practice: practice, review: review)
+        .sheet(item: $plannedAttendees, onDismiss: reload) { sheet in
+            sheet.content(practice: practice)
         }
         .sheet(item: $deletion, onDismiss: {
             if removedSchedule { dismiss() }
@@ -349,6 +349,7 @@ private struct WeeklyVisitsEditor: View {
         switch review.visit {
         case .none:
             Text("There’s no visit for this schedule in the selected week.").foregroundStyle(.secondary)
+            recurringPlanningButton
         case .proposal(let unavailable, let hasAttendeePlan):
             if let visit = review.standingVisit {
                 if let time = visit.time {
@@ -359,6 +360,7 @@ private struct WeeklyVisitsEditor: View {
                 } else {
                     Text("The usual time doesn’t occur on \(review.occurrenceDay.formatted(format.weekday(.wide).month().day())).")
                         .foregroundStyle(.secondary)
+                    recurringPlanningButton
                 }
             }
         case .booked(let booked):
@@ -369,6 +371,7 @@ private struct WeeklyVisitsEditor: View {
             if let visit = review.standingVisit, visit.time != nil, visit.slot.isActive(on: visit.civilDate) {
                 Button("Restore Visit") { save { try practice.restoreSkippedStandingVisit(visit, expectedHeads: heads) } }
             }
+            recurringPlanningButton
         case .cancelled(let preview):
             if let appointment = preview.appointment {
                 visitSummary(appointment.time, status: "Cancelled", occurrence: review.occurrenceDay)
@@ -380,6 +383,7 @@ private struct WeeklyVisitsEditor: View {
             }
             if case .blocked(_, let issue) = preview { Text(standingBookingUnavailableReason(issue)).foregroundStyle(.secondary) }
             if case .hasAttendance = preview { Text("Review the recorded attendance before restoring this visit.").foregroundStyle(.secondary) }
+            recurringPlanningButton
         case .conflict:
             Text("Resolve this visit’s booking conflict before making changes.").foregroundStyle(.secondary)
         }
@@ -461,7 +465,7 @@ private struct WeeklyVisitsEditor: View {
                     Button("Cancel This Visit…") { destructiveAction = .cancel(booked) }
                 }
             }
-            if booked.canCancel {
+            if booked.canCancel || slot.deletedOn == nil {
                 Button("Planned Attendees…") { openPlanning(.booking(appointment)) }
             }
             if booked.canCancel || outcome != nil {
@@ -509,8 +513,15 @@ private struct WeeklyVisitsEditor: View {
     }
 
     private func openPlanning(_ target: PlannedAttendeesTarget) {
-        do { plannedAttendees = try practice.store.reviewPlannedAttendees(for: target) }
+        do { plannedAttendees = try PlannedAttendeesSheet.open(target, recurringSlot: slot, practice: practice) }
         catch { self.error = "This visit’s plans changed. Choose the visit again." }
+    }
+
+    @ViewBuilder
+    private var recurringPlanningButton: some View {
+        if slot.deletedOn == nil {
+            Button("Planned Attendees…") { plannedAttendees = .recurring(slot) }
+        }
     }
 
     private func openAttendance(_ target: PlannedAttendeesTarget, mode: GroupAttendanceEditor.Mode) {

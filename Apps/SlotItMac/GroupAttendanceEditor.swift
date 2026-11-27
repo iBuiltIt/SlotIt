@@ -18,9 +18,7 @@ struct GroupAttendanceEditor: View {
     @State private var guestCount: Int
     @State private var checkedScheduledGuests: Set<UUID>
     @State private var showsDropIns: Bool
-    @State private var clientSearch = ""
     @State private var useSmallerPackage: Bool?
-    @FocusState private var searchFocused: Bool
     @State private var clearing = false
     @State private var ownSessions: Set<UUID> = []
     @State private var applyingPersonalSessionFor: UUID?
@@ -127,10 +125,7 @@ struct GroupAttendanceEditor: View {
         }
         .padding(22)
         .frame(width: 460)
-        .task {
-            reload()
-            if mode == .addDropIn { searchFocused = true }
-        }
+        .task { reload() }
         .onChange(of: attendees) { refreshSelection() }
         .onChange(of: attendingGuestCount) { refreshSelection() }
         .onChange(of: useSmallerPackage) { reload() }
@@ -236,11 +231,9 @@ struct GroupAttendanceEditor: View {
 
     private var dropInControls: some View {
         let details = practice.clientSidebarDetails
-        let query = clientSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let excluded = memberIDs.union(dropInIDs).union(scheduledClientIDs)
         let available = practice.clients.filter {
-            !memberIDs.contains($0.id) && !dropInIDs.contains($0.id) && !scheduledClientIDs.contains($0.id) &&
-                (query.isEmpty || $0.name.localizedStandardContains(query) ||
-                    details[$0.id]?.localizedStandardContains(query) == true)
+            !excluded.contains($0.id)
         }
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(practice.clients.filter { dropInIDs.contains($0.id) }) { client in
@@ -272,45 +265,14 @@ struct GroupAttendanceEditor: View {
                 }
             }
             if showsDropIns {
-                HStack {
-                    TextField("Search clients", text: $clientSearch)
-                        .focused($searchFocused)
-                    Button("Add Guest") { guestCount += 1 }.disabled(attendingGuestCount >= 1_000_000)
-                }
-                if available.isEmpty {
-                    Text(query.isEmpty ? "No clients to add" : "No matching clients").foregroundStyle(.secondary)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(available) { client in
-                                Button {
-                                    attendees.insert(client.id)
-                                    clientSearch = ""
-                                } label: {
-                                    HStack {
-                                        Text(client.name)
-                                        if let detail = details[client.id] {
-                                            Text(detail).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "plus").accessibilityHidden(true)
-                                    }
-                                    .padding(.vertical, 3)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Add drop-in \(client.name)\(details[client.id].map { ", \($0)" } ?? "")")
-                            }
-                        }
-                        .padding(5)
+                DropInPicker(practice: practice, clients: available, allowsGuest: attendingGuestCount < 1_000_000) { person in
+                    switch person {
+                    case .client(let id): attendees.insert(id)
+                    case .guest: guestCount += 1
                     }
-                    .frame(height: min(112, CGFloat(available.count) * 28))
                 }
             } else {
-                Button("Add Drop-in…") {
-                    showsDropIns = true
-                    searchFocused = true
-                }
+                Button("Add Drop-in…") { showsDropIns = true }
             }
         }
     }

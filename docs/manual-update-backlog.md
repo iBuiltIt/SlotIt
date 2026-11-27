@@ -73,27 +73,28 @@ practice.
 
 ### MAN-024 — Mac planned attendees
 
-2026-11-26 · [Planned attendees](status.md#mac-planned-attendees)
+2026-11-27 · [Planned attendees](status.md#mac-planned-attendees)
 
 Show the scheduled roster and **Other attendees** lists in **Planned
 Attendees…**, including the date and time below the client or group name
 and the four-row scrolling lists. Capture adding
 several people in succession with the persistent searchable picker and
-**Guest** first. Also cover adding and editing a recurring attendee and
-removing an attendee from a single date. Show **Record Attendance** with
-the planned drop-ins and a charge based on who attended.
+**Guest** first. Cover opening the same form from **Visits…**, editing
+a recurring schedule, and removing an attendee from a single date.
+Show **Record Attendance** with the shared person and guest picker
+and a charge based on who attended.
 
 ### MAN-023 — Mac scheduled drop-ins
 
-2026-11-26 · [Scheduled drop-ins](status.md#mac-scheduled-drop-ins)
+2026-11-27 · [Scheduled drop-ins](status.md#mac-scheduled-drop-ins)
 
-Show **Plan Recurring Drop-in…** on the Calendar menu for a weekly group
-proposal and booking. Capture a client
-with a visit count, a guest with an end date, and the preview when a week
-is skipped or a booking moved. Show how to check off a planned drop-in
-in attendance and how to end a plan from **Manage Recurring Drop-ins…**.
-Show an absent drop-in left unchecked, with the charge based on who
-attended and the planned dates intact.
+Show **Add Recurring Attendee** and **Recurring Attendees…** within
+**Planned Attendees…**. Capture a client with a visit count, a guest with
+an end date, and the preview when a week is skipped or a booking moved.
+Show how to find and end a plan that begins after the selected visit,
+and where to find that list after recording attendance. Show an absent
+drop-in left unchecked so the charge reflects who attended and the
+planned dates stay intact.
 
 ### MAN-022 — Mac delete a weekly appointment
 

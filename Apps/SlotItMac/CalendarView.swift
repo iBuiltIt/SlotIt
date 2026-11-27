@@ -57,13 +57,6 @@ struct CalendarView: View {
         var id: UUID { session.id }
     }
 
-    private struct RecurringDropInSheet: Identifiable {
-        let slot: StandingSlot
-        let start: Date
-        let managing: Bool
-        var id: UUID { slot.id }
-    }
-
     let practice: CalendarPractice
     @Binding var day: Date
     let createClient: () -> Void
@@ -72,8 +65,7 @@ struct CalendarView: View {
     @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
     @State private var groupAttendance: GroupAttendanceSheet?
-    @State private var plannedAttendees: PlannedAttendeesReview?
-    @State private var recurringDropIn: RecurringDropInSheet?
+    @State private var plannedAttendees: PlannedAttendeesSheet?
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
     @State private var weekToBook: Date?
     @State private var plannedDropIns: [UUID: [PlannedDropIn]] = [:]
@@ -114,9 +106,7 @@ struct CalendarView: View {
                             legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
                             plannedVisitIDs: Set(plannedDropIns.keys).union(plannedAway.keys), remainingSoloSessions: practice.soloSessionsRemaining,
                             dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
-                            bookedStandingStarts: bookedStandingStarts, openRecurringDropIn: { slot, start, managing in
-                                recurringDropIn = RecurringDropInSheet(slot: slot, start: start, managing: managing)
-                            },
+                            bookedStandingStarts: bookedStandingStarts,
                             proposals: standingVisits, clientReferences: practice.clientReferences,
                             openReference: { reference, clientID in
                                 referenceError = practice.openReference(reference, clientID: clientID)
@@ -154,15 +144,8 @@ struct CalendarView: View {
         }
         .task(id: dayAppointments) { loadBookedStandingStarts(for: dayAppointments) }
         .onChange(of: practice.standingSlots) { loadBookedStandingStarts(for: dayAppointments) }
-        .sheet(item: $plannedAttendees) { review in
-            PlannedAttendeesEditor(practice: practice, review: review)
-        }
-        .sheet(item: $recurringDropIn) { sheet in
-            if sheet.managing {
-                ScheduledDropInManagement(practice: practice, slot: sheet.slot)
-            } else {
-                ScheduledDropInEditor(practice: practice, slot: sheet.slot, start: sheet.start)
-            }
+        .sheet(item: $plannedAttendees) { sheet in
+            sheet.content(practice: practice)
         }
         .sheet(item: $groupAttendance) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
@@ -449,9 +432,9 @@ struct CalendarView: View {
         return names.isEmpty ? nil : names.joined(separator: ", ")
     }
 
-    private func openPlannedAttendees(_ target: PlannedAttendeesTarget) {
+    private func openPlannedAttendees(_ target: PlannedAttendeesTarget, recurringSlot: StandingSlot?) {
         do {
-            plannedAttendees = try practice.store.reviewPlannedAttendees(for: target)
+            plannedAttendees = try PlannedAttendeesSheet.open(target, recurringSlot: recurringSlot, practice: practice)
         } catch BookingError.visitHasRecordedOutcome {
             error = "Attendance has already been recorded for this visit."
         } catch {
@@ -473,9 +456,8 @@ private struct DayTimeline: View {
     let remainingSoloSessions: (UUID, Int?) -> Int?
     let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
-    let openPlannedAttendees: (PlannedAttendeesTarget) -> Void
+    let openPlannedAttendees: (PlannedAttendeesTarget, StandingSlot?) -> Void
     let bookedStandingStarts: [UUID: StandingBookingStart]
-    let openRecurringDropIn: (StandingSlot, Date, Bool) -> Void
     let proposals: [StandingVisit]
     let clientReferences: [UUID: [ClientReference]]
     let openReference: (ClientReference, UUID) -> Void
@@ -792,8 +774,7 @@ private struct DayTimeline: View {
             if card.blockingClient == nil {
                 Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
             }
-            Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit)) }
-            if visit.slot.deletedOn == nil { recurringDropInActions(slot: visit.slot, start: card.time.start) }
+            Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
             if card.blockingClient == nil {
                 visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
                                        corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
@@ -807,11 +788,9 @@ private struct DayTimeline: View {
             }
         } else {
             confirmationAction(for: appointment, confirm: !confirmed)
-            if outcome == nil {
-                Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment)) }
-            }
-            if let start = bookedStandingStarts[appointment.id], start.slot.deletedOn == nil {
-                recurringDropInActions(slot: start.slot, start: start.date)
+            let recurringSlot = bookedStandingStarts[appointment.id]?.slot
+            if outcome == nil || recurringSlot.map({ $0.deletedOn == nil }) == true {
+                Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
             }
             attendanceActions(for: appointment)
         }
@@ -860,12 +839,6 @@ private struct DayTimeline: View {
                                corrections: { attendanceCorrections(appointment) },
                                record: { recordAttendance($0, appointment) },
                                openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance)
-    }
-
-    @ViewBuilder
-    private func recurringDropInActions(slot: StandingSlot, start: Date) -> some View {
-        Button("Plan Recurring Drop-in…") { openRecurringDropIn(slot, start, false) }
-        Button("Manage Recurring Drop-ins…") { openRecurringDropIn(slot, start, true) }
     }
 
     private func withDropIns(_ status: String, for card: Card) -> String {

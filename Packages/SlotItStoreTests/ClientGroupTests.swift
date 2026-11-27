@@ -2198,6 +2198,68 @@ func deletingWeeklyAppointmentCancelsDatedBookingsButKeepsAttendance(isGroup: Bo
     #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_stop_outbox") } == 1)
 }
 
+@Test func plannedAttendeesCanEndPlansOutsideTheSelectedVisit() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-01")
+    let peer = try practice.open(asOf: "2026-12-01")
+    try practice.setPricing(in: store)
+    let host = try store.addClient(name: "Robin Example")
+    let attendee = try store.addClient(name: "Meghan Example")
+    let first = try practice.time("2026-11-26")
+    let next = try practice.time("2026-12-03")
+    let later = try practice.time("2026-12-10")
+    let slot = try store.addStandingSlot(clientID: host.id, startingAt: first)
+    let regular = try store.previewScheduledDropIn(slotID: slot.id, person: .client(attendee.id),
+        startDate: first.civilDate, ending: .visits(3), id: UUID(), usesOwnSessions: true)
+    try store.saveScheduledDropIn(regular)
+    let futureGuest = try store.previewScheduledDropIn(slotID: slot.id, person: .guest,
+        startDate: later.civilDate, ending: .visits(2), id: UUID())
+    try store.saveScheduledDropIn(futureGuest)
+    let finished = try store.bookStandingVisit(slotID: slot.id, on: first.start)
+    let attendance = try store.groupAttendanceSession(for: finished)
+    let outcome = try store.previewGroupAttendance([host.id, attendee.id], in: attendance)
+    _ = try store.saveGroupAttendance(outcome, in: attendance)
+    let visit = try #require(slot.visit(on: next.start))
+    let target = PlannedAttendeesTarget.proposal(visit)
+    let stale = try store.reviewPlannedAttendees(for: target)
+    #expect(Set(stale.recurringPlans.map(\.id)) == [regular.id, futureGuest.id])
+    #expect(stale.dropIns.map(\.id) == [regular.id])
+    let savedFuture = try #require(stale.recurringPlans.first { $0.id == futureGuest.id })
+    let edited = try peer.previewScheduledDropInEdit(savedFuture, from: later.civilDate, ending: .visits(1), id: UUID())
+    try peer.saveScheduledDropIn(edited)
+    #expect(throws: ScheduledDropInError.scheduleChanged) { try store.endScheduledDropIn(savedFuture) }
+    #expect(throws: PlannedAttendeesError.visitChanged) {
+        try store.savePlannedAttendees([], endingRecurring: [futureGuest.id], review: stale, id: UUID())
+    }
+
+    let fresh = try store.reviewPlannedAttendees(for: target)
+    let oneTime = PlannedDropIn(person: .client(attendee.id))
+    let request = UUID()
+    let endings: Set<UUID> = [regular.id, futureGuest.id]
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_combined_plan_outbox BEFORE INSERT ON planned_attendees_outbox
+        BEGIN SELECT RAISE(ABORT, 'interrupted'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.savePlannedAttendees([], oneTimeDropIns: [oneTime], endingRecurring: endings, review: fresh, id: request)
+    }
+    #expect(try peer.reviewPlannedAttendees(for: target) == fresh)
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_stop_outbox") } == 0)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_combined_plan_outbox") }
+
+    try store.savePlannedAttendees([], oneTimeDropIns: [oneTime], endingRecurring: endings, review: fresh, id: request)
+    let reopened = try practice.open(asOf: "2026-12-01")
+    try reopened.savePlannedAttendees([], oneTimeDropIns: [oneTime], endingRecurring: endings, review: fresh, id: request)
+    let saved = try reopened.scheduledDropInPlans(for: slot.seriesID)
+    #expect(saved.first { $0.id == regular.id }?.visits.map(\.id) == [finished.id])
+    #expect(saved.first { $0.id == futureGuest.id }?.visits.isEmpty == true)
+    #expect(try reopened.reviewPlannedAttendees(for: target).dropIns == [oneTime])
+    #expect(try reopened.appointments().map(\.id) == [finished.id])
+    #expect(try reopened.groupAttendanceSession(for: finished).review?.decision?.attendeeIDs == [host.id, attendee.id])
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_stop_outbox") } == 2)
+}
+
 @Test(arguments: [true, false])
 func absentDropInKeepsThePlannedDatesAndUsesTheActualHeadcount(byCount: Bool) throws {
     let practice = GroupPractice()

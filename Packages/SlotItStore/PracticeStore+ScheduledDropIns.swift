@@ -287,15 +287,25 @@ extension PracticeStore {
     }
 
     public func endScheduledDropIn(_ schedule: ScheduledDropIn) throws {
+        try db.write { try endScheduledDropIn(schedule, in: $0) }
+    }
+
+    public func endScheduledDropIn(_ plan: ScheduledDropInPlan) throws {
         try db.write { db in
-            guard let saved = try ScheduledDropIns.schedules(in: db, seriesID: schedule.seriesID)
-                .first(where: { $0.id == schedule.id }) else { throw ScheduledDropInError.scheduleChanged }
-            if saved.stoppedBefore != nil { return }
-            guard saved == schedule else { throw ScheduledDropInError.scheduleChanged }
-            let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
-            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop VALUES (?, ?)", arguments: [saved.id, today])
-            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [saved.id])
+            guard try scheduledDropInPlans(in: db, seriesID: plan.schedule.seriesID)
+                .first(where: { $0.id == plan.id }) == plan else { throw ScheduledDropInError.scheduleChanged }
+            try endScheduledDropIn(plan.schedule, in: db)
         }
+    }
+
+    func endScheduledDropIn(_ schedule: ScheduledDropIn, in db: Database, requireExisting: Bool = false) throws {
+        guard let saved = try ScheduledDropIns.schedules(in: db, seriesID: schedule.seriesID)
+            .first(where: { $0.id == schedule.id }) else { throw ScheduledDropInError.scheduleChanged }
+        if saved.stoppedBefore != nil { return }
+        guard !requireExisting, saved == schedule else { throw ScheduledDropInError.scheduleChanged }
+        let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
+        try db.execute(sql: "INSERT INTO scheduled_drop_in_stop VALUES (?, ?)", arguments: [saved.id, today])
+        try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [saved.id])
     }
 
     public func scheduledDropInPlans(for seriesID: UUID) throws -> [ScheduledDropInPlan] {

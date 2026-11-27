@@ -127,17 +127,23 @@ extension PracticeStore {
 
     public func savePlannedAttendees(_ away: Set<PlannedAttendeeID>, oneTimeDropIns: [PlannedDropIn]? = nil,
                                      recurringChanges: [ScheduledDropInPlan] = [], removedRecurring: Set<UUID>? = nil,
-                                     review: PlannedAttendeesReview, id: UUID) throws {
+                                     endingRecurring: Set<UUID> = [], review: PlannedAttendeesReview, id: UUID) throws {
         let dropIns = oneTimeDropIns ?? review.oneTimeDropIns
         let removed = removedRecurring ?? review.removedRecurring
-        let recurring = review.recurringDropIns(staging: recurringChanges, removing: removed)
+        let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
+        let endedHere = review.time.civilDate >= today ? endingRecurring : []
+        let recurring = review.recurringDropIns(staging: recurringChanges, removing: removed.union(endedHere))
         let planned = PlannedDropIn.attendees(oneTime: dropIns, recurring: recurring, roster: review.group)
         let regulars = Set(review.group.members.map { PlannedAttendeeID.client($0.id) })
         let attendeeIDs = regulars.union(planned.map(\.attendeeID))
         let expectedRecurringIDs = Set(review.recurringPlans.map(\.id) + recurringChanges.map(\.id))
+        let endingPlans = review.recurringPlans.filter { endingRecurring.contains($0.id) }
         guard away.isSubset(of: attendeeIDs), Set(dropIns.map(\.id)).count == dropIns.count,
               Set(dropIns.map(\.attendeeID)).count == dropIns.count,
               removed.subtracting(review.removedRecurring).isSubset(of: expectedRecurringIDs),
+              endingPlans.count == endingRecurring.count,
+              endingPlans.allSatisfy({ $0.schedule.stoppedBefore == nil && $0.schedule.seriesID == review.standingStart?.slot.seriesID }),
+              endingRecurring.isDisjoint(with: recurringChanges.map(\.id)),
               Set(recurringChanges.map(\.id)).count == recurringChanges.count,
               recurringChanges.allSatisfy({ plan in
                   plan.schedule.groupID == review.group.id && plan.schedule.seriesID == review.standingStart?.slot.seriesID &&
@@ -153,6 +159,7 @@ extension PracticeStore {
                     throw PlannedAttendeesError.visitChanged
                 }
                 for plan in recurringChanges { try saveScheduledDropIn(plan, in: db, requireExisting: true) }
+                for plan in endingPlans { try endScheduledDropIn(plan.schedule, in: db, requireExisting: true) }
                 return
             }
             guard try plannedAttendeesReview(for: review.target, in: db) == review else {
@@ -175,8 +182,9 @@ extension PracticeStore {
                 }
                 try saveScheduledDropIn(plan, in: db)
             }
+            for plan in endingPlans { try endScheduledDropIn(plan.schedule, in: db) }
             guard desired != review.storedAway || dropIns != review.oneTimeDropIns || removed != review.removedRecurring ||
-                    !recurringChanges.isEmpty else { return }
+                    !recurringChanges.isEmpty || !endingPlans.isEmpty else { return }
             let encoded = try dropIns.isEmpty ? nil : JSONEncoder().encode(dropIns)
             let encodedRemovals = try removed.isEmpty ? nil : JSONEncoder().encode(removed)
             try db.execute(sql: "INSERT INTO planned_attendees_revision VALUES (?, ?, ?, ?, ?, ?)",
@@ -218,7 +226,7 @@ extension PracticeStore {
         try requireUnrecordedOutcome(target.id, ledger: ledger ?? ledgerSnapshot(db))
         let recurring = try seriesID.map {
             try scheduledDropInPlans(in: db, seriesID: $0, bookingStates: bookings).filter { plan in
-                plan.schedule.groupID == group.id && plan.visits.contains { $0.id == target.id }
+                plan.schedule.groupID == group.id
             }
         } ?? []
         let saved = try PlannedAttendeeRecords.current(for: target.id, in: db)
