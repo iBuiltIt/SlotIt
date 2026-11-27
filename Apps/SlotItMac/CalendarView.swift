@@ -17,6 +17,7 @@ struct BookingDraft: Identifiable {
     var standingRevision: StandingVisit?
     var fixedStandingClient = false
     var standingMove: StandingMoveSelection?
+    var occurrenceToMove: StandingVisit?
 }
 
 struct CalendarView: View {
@@ -24,6 +25,13 @@ struct CalendarView: View {
         let session: GroupAttendanceSession
         let mode: GroupAttendanceEditor.Mode
         var id: UUID { session.id }
+    }
+
+    private struct RecurringDropInSheet: Identifiable {
+        let slot: StandingSlot
+        let start: Date
+        let managing: Bool
+        var id: UUID { slot.id }
     }
 
     let practice: CalendarPractice
@@ -35,6 +43,8 @@ struct CalendarView: View {
     @State private var pendingMove: BookingMovePreview?
     @State private var groupAttendance: GroupAttendanceSheet?
     @State private var plannedAttendees: PlannedAttendeesReview?
+    @State private var recurringDropIn: RecurringDropInSheet?
+    @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
     @State private var weekToBook: Date?
     @State private var plannedDropIns: [UUID: [PlannedDropIn]] = [:]
     @State private var plannedAway: [UUID: Set<PlannedAttendeeID>] = [:]
@@ -72,12 +82,17 @@ struct CalendarView: View {
                             appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
                             attendance: practice.visitAttendance, remainingSoloSessions: practice.soloSessionsRemaining,
                             dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
+                            bookedStandingStarts: bookedStandingStarts, openRecurringDropIn: { slot, start, managing in
+                                recurringDropIn = RecurringDropInSheet(slot: slot, start: start, managing: managing)
+                            },
                             proposals: standingVisits, clientReferences: practice.clientReferences,
                             openReference: { reference, clientID in
                                 referenceError = practice.openReference(reference, clientID: clientID)
                             },
-                            edit: edit, editStanding: editStanding, move: move, book: bookStanding, setConfirmation: setConfirmation,
+                            edit: edit, editStanding: editStanding, editOccurrence: editOccurrence,
+                            move: move, moveOccurrence: move, setConfirmation: setConfirmation, lockOccurrence: lockOccurrence,
                             recordAttendance: recordAttendance, openGroupAttendance: openGroupAttendance,
+                            recordOccurrenceAttendance: recordAttendance, openOccurrenceAttendance: openGroupAttendance,
                             attendanceCorrections: practice.attendanceCorrections,
                             correctAttendance: correctAttendance,
                             deleteBooking: requestDeletion, deleteProposal: requestDeletion)
@@ -110,8 +125,17 @@ struct CalendarView: View {
             plannedDropIns = (try? practice.store.plannedDropIns()) ?? [:]
             plannedAway = (try? practice.store.plannedAttendeeAbsences()) ?? [:]
         }
+        .task(id: dayAppointments) { loadBookedStandingStarts(for: dayAppointments) }
+        .onChange(of: practice.standingSlots) { loadBookedStandingStarts(for: dayAppointments) }
         .sheet(item: $plannedAttendees) { review in
             PlannedAttendeesEditor(practice: practice, review: review)
+        }
+        .sheet(item: $recurringDropIn) { sheet in
+            if sheet.managing {
+                ScheduledDropInManagement(practice: practice, slot: sheet.slot)
+            } else {
+                ScheduledDropInEditor(practice: practice, slot: sheet.slot, start: sheet.start)
+            }
         }
         .sheet(item: $groupAttendance) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
@@ -164,9 +188,9 @@ struct CalendarView: View {
             .weekday(.wide).month(.abbreviated).day()
     }
 
-    private func bookStanding(_ visit: StandingVisit) {
+    private func lockOccurrence(_ visit: StandingVisit) {
         do {
-            try practice.bookStandingVisit(visit)
+            try practice.lockTime(for: visit)
         } catch {
             self.error = saveMessage(error)
         }
@@ -181,7 +205,7 @@ struct CalendarView: View {
                   booking.canEdit, booking.time == appointment.time, booking.clientID == appointment.client.id else {
                 throw BookingError.appointmentChanged
             }
-            confirmDeletion(for: appointment.displayName, at: appointment.time) {
+            confirmDeletion(for: appointment.displayName, at: appointment.time, skipping: bookedStandingStarts[appointment.id] != nil) {
                 try practice.deleteBooking(appointment, expectedRevisionIDs: booking.headIDs.union(booking.confirmationIDs))
             }
         } catch {
@@ -191,16 +215,16 @@ struct CalendarView: View {
 
     private func requestDeletion(_ proposal: StandingVisit) {
         guard let time = proposal.time else { return }
-        let selectedDay = day
+        let selectedDay = time.start
         let endSchedule: (() throws -> Void)? = proposal.slot.deletedOn == nil
             ? { try practice.endStandingSlot(from: proposal) }
             : nil
-        confirmDeletion(for: proposal.slot.displayName, at: time, endWeeklyAppointments: endSchedule) {
+        confirmDeletion(for: proposal.slot.displayName, at: time, skipping: true, endWeeklyAppointments: endSchedule) {
             try practice.deleteStandingVisit(proposal, on: selectedDay)
         }
     }
 
-    private func confirmDeletion(for name: String, at time: AppointmentTime,
+    private func confirmDeletion(for name: String, at time: AppointmentTime, skipping: Bool,
                                  endWeeklyAppointments: (() throws -> Void)? = nil,
                                  save: @escaping () throws -> Void) {
         guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
@@ -212,12 +236,15 @@ struct CalendarView: View {
         if endWeeklyAppointments != nil {
             alert.messageText = "Skip this visit or end weekly appointments?"
             alert.informativeText = "\(name) · \(date) at \(clock)\n\nEnding weekly appointments removes unbooked visits from this date onward. Visits you’ve already booked stay on the calendar."
+        } else if skipping {
+            alert.messageText = "Skip this visit?"
+            alert.informativeText = "Skip \(name)’s visit on \(date) at \(clock)?"
         } else {
             alert.messageText = "Delete appointment?"
             alert.informativeText = "Remove \(name)’s appointment on \(date) at \(clock)?"
         }
         alert.addButton(withTitle: "Keep Appointment")
-        let deleteButton = alert.addButton(withTitle: endWeeklyAppointments == nil ? "Delete Appointment" : "Skip This Visit")
+        let deleteButton = alert.addButton(withTitle: skipping ? "Skip This Visit" : "Delete Appointment")
         deleteButton.hasDestructiveAction = true
         deleteButton.keyEquivalent = ""
         if endWeeklyAppointments != nil {
@@ -272,9 +299,26 @@ struct CalendarView: View {
         }
     }
 
+    private func openGroupAttendance(_ visit: StandingVisit) {
+        do {
+            let session = try practice.store.groupAttendanceSession(for: visit)
+            groupAttendance = GroupAttendanceSheet(session: session, mode: .attendance)
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+
     private func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) {
         do {
             try practice.recordAttendance(kind, for: appointment)
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+
+    private func recordAttendance(_ kind: AttendanceKind, for visit: StandingVisit) {
+        do {
+            try practice.recordAttendance(kind, for: visit)
         } catch {
             self.error = saveMessage(error)
         }
@@ -292,13 +336,25 @@ struct CalendarView: View {
         do {
             let preview = try practice.store.previewBookingMove(appointmentID: appointment.id, to: time)
             guard preview.changes.first?.originalTime == appointment.time else { throw BookingError.appointmentChanged }
-            if preview.changes.count > 1 {
-                pendingMove = preview
-            } else {
-                day = try practice.saveMove(preview)
-            }
+            try applyMove(preview)
         } catch {
             self.error = saveMessage(error)
+        }
+    }
+
+    private func move(_ visit: StandingVisit, to time: AppointmentTime) {
+        do {
+            try applyMove(practice.store.previewStandingVisitMove(visit, to: time))
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+
+    private func applyMove(_ preview: BookingMovePreview) throws {
+        if preview.changes.count > 1 {
+            pendingMove = preview
+        } else {
+            day = try practice.saveMove(preview)
         }
     }
 
@@ -326,13 +382,30 @@ struct CalendarView: View {
                              duration: String(time.duration), isStanding: true, standingRevision: visit)
     }
 
+    private func editOccurrence(_ visit: StandingVisit) {
+        guard let time = visit.time else { return }
+        draft = BookingDraft(clientID: visit.slot.client.id, day: time.start, clockTime: clockTime(time.minuteOfDay),
+                             duration: String(time.duration), originalTime: time,
+                             groupName: visit.slot.group?.roster.name, occurrenceToMove: visit)
+    }
+
     private func clockTime(_ minute: Int) -> Date {
         Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
     }
 
-    private func dropInNames(_ id: UUID) -> String? {
+    private func loadBookedStandingStarts(for appointments: [Appointment]) {
+        let ids = Set(appointments.map(\.id))
+        bookedStandingStarts = (try? practice.store.standingBookingStarts(for: ids)) ?? [:]
+    }
+
+    private func dropIns(for id: UUID, roster: GroupRoster?) -> [PlannedDropIn] {
+        guard let roster else { return [] }
+        return PlannedDropIn.attendees(oneTime: plannedDropIns[id, default: []], recurring: [], roster: roster)
+    }
+
+    private func dropInNames(_ id: UUID, roster: GroupRoster?) -> String? {
         let away = plannedAway[id, default: []]
-        let people = plannedDropIns[id, default: []].filter { !away.contains($0.attendeeID) }
+        let people = dropIns(for: id, roster: roster).filter { !away.contains($0.attendeeID) }
         guard !people.isEmpty else { return nil }
         return people.map { practice.dropInName($0.person) }.joined(separator: ", ")
     }
@@ -341,7 +414,7 @@ struct CalendarView: View {
         guard let away = plannedAway[id] else { return nil }
         let regulars = roster?.members.filter { away.contains(.client($0.id)) }
             .map { practice.dropInName(.client($0.id)) } ?? []
-        let incoming = plannedDropIns[id, default: []]
+        let incoming = dropIns(for: id, roster: roster)
         let guestIDs = incoming.filter { $0.person == .guest }.map(\.id)
         let dropIns = incoming.filter { away.contains($0.attendeeID) }.map { dropIn in
             if guestIDs.count > 1, let index = guestIDs.firstIndex(of: dropIn.id) { return "Guest \(index + 1)" }
@@ -370,19 +443,25 @@ private struct DayTimeline: View {
     let confirmedIDs: Set<UUID>
     let attendance: [UUID: VisitAttendance]
     let remainingSoloSessions: (UUID, Int?) -> Int?
-    let dropInNames: (UUID) -> String?
+    let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
     let openPlannedAttendees: (PlannedAttendeesTarget) -> Void
+    let bookedStandingStarts: [UUID: StandingBookingStart]
+    let openRecurringDropIn: (StandingSlot, Date, Bool) -> Void
     let proposals: [StandingVisit]
     let clientReferences: [UUID: [ClientReference]]
     let openReference: (ClientReference, UUID) -> Void
     let edit: (Appointment) -> Void
     let editStanding: (StandingVisit) -> Void
+    let editOccurrence: (StandingVisit) -> Void
     let move: (Appointment, AppointmentTime) -> Void
-    let book: (StandingVisit) -> Void
+    let moveOccurrence: (StandingVisit, AppointmentTime) -> Void
     let setConfirmation: (Bool, Appointment) -> Void
+    let lockOccurrence: (StandingVisit) -> Void
     let recordAttendance: (AttendanceKind, Appointment) -> Void
     let openGroupAttendance: (Appointment, GroupAttendanceEditor.Mode) -> Void
+    let recordOccurrenceAttendance: (AttendanceKind, StandingVisit) -> Void
+    let openOccurrenceAttendance: (StandingVisit) -> Void
     let attendanceCorrections: (Appointment) -> [AttendanceCorrectionPreview]
     let correctAttendance: (AttendanceCorrectionPreview, UUID) -> Void
     let deleteBooking: (Appointment) -> Void
@@ -419,6 +498,7 @@ private struct DayTimeline: View {
         var proposal: StandingVisit?
         var blockingClient: String?
         var name: String { appointment?.displayName ?? proposal?.slot.displayName ?? client.name }
+        var roster: GroupRoster? { appointment?.group ?? proposal?.slot.group?.roster }
         var balanceClientID: UUID? {
             appointment?.group == nil && proposal?.slot.group == nil ? client.id : nil
         }
@@ -597,78 +677,12 @@ private struct DayTimeline: View {
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval) -> some View {
-        if let appointment = card.appointment {
-            bookingSurface(remaining: remaining(for: card)) {
-                HStack(spacing: 0) {
-                    bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds)
-                    if appointment.group == nil { referenceButtons(for: card.client.id) }
-                }
-            }
-        } else if let proposal = card.proposal {
+        let appointment = card.appointment ?? Appointment(id: card.id, client: card.client, time: card.time, group: card.roster)
+        return bookingSurface(remaining: remaining(for: card)) {
             HStack(spacing: 0) {
-                selectableFace(card, deletion: { deleteProposal(proposal) }) {
-                    HStack(spacing: 10) {
-                        cardDetails(name: card.name, status: withDropIns("Standing proposal", for: card.id),
-                                    time: card.time, compact: compact, away: awayNames(card.id, proposal.slot.group?.roster))
-                        Spacer(minLength: 0)
-                        if let name = card.blockingClient {
-                            Text("Overlaps \(name)’s booking")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { selectedID = card.id }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
-                    .accessibilityAction { selectedID = card.id }
-                    .accessibilityActions {
-                        if proposal.slot.deletedOn == nil {
-                            Button("Edit This and Future Weekly Visits") { editStanding(proposal) }
-                        }
-                        if proposal.slot.group != nil {
-                            Button("Planned Attendees…") { openPlannedAttendees(.proposal(proposal)) }
-                        }
-                        Button("Delete Appointment") { deleteProposal(proposal) }
-                    }
-                }
-                if card.blockingClient == nil {
-                    Button("Book this visit") { book(proposal) }
-                        .controlSize(.small)
-                        .padding(.trailing, 10)
-                        .accessibilityLabel("Book this visit with \(card.name), \(timeRange(card.time))")
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(.secondary.opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .allowsHitTesting(false)
-            }
-            .accessibilityElement(children: .contain)
-            .contextMenu {
-                if card.blockingClient == nil {
-                    Button("Book this visit") { book(proposal) }
-                }
-                if proposal.slot.deletedOn == nil {
-                    Button("Edit This and Future Weekly Visits…") {
-                        selectedID = card.id
-                        editStanding(proposal)
-                    }
-                }
-                if proposal.slot.group != nil {
-                    Button("Planned Attendees…") { openPlannedAttendees(.proposal(proposal)) }
-                }
-                Button("Delete Appointment…", role: .destructive) {
-                    selectedID = card.id
-                    deleteProposal(proposal)
-                }
+                bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds)
+                if card.roster == nil { referenceButtons(for: card.client.id) }
             }
         }
     }
@@ -692,17 +706,29 @@ private struct DayTimeline: View {
         let outcome = attendance[card.id]
         let confirmed = confirmedIDs.contains(card.id)
         let canEdit = !confirmed && outcome == nil
-        selectableFace(card, deletion: { deleteBooking(appointment) }) {
+        let editDate = {
+            selectedID = card.id
+            if let visit = card.proposal { editOccurrence(visit) }
+            else { edit(appointment) }
+        }
+        let remove = {
+            selectedID = card.id
+            if let visit = card.proposal { deleteProposal(visit) }
+            else { deleteBooking(appointment) }
+        }
+        let weekly = card.proposal != nil || bookedStandingStarts[card.id] != nil
+        selectableFace(card, deletion: remove) {
             let face = bookedFace(card: card, compact: compact,
                                   confirmed: confirmed, outcome: outcome)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
                 .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
             if canEdit {
-                face.gesture(dragGesture(for: appointment, bounds: bounds).exclusively(before:
-                    TapGesture(count: 2).onEnded {
-                        selectedID = card.id
-                        edit(appointment)
-                    }.exclusively(before: TapGesture().onEnded { selectedID = card.id })
+                face.gesture(dragGesture(for: appointment, bounds: bounds) { target in
+                    if let visit = card.proposal { moveOccurrence(visit, target) }
+                    else { move(appointment, target) }
+                }.exclusively(before:
+                    TapGesture(count: 2).onEnded { editDate() }
+                        .exclusively(before: TapGesture().onEnded { selectedID = card.id })
                 ))
             } else {
                 face.onTapGesture { selectedID = card.id }
@@ -710,7 +736,7 @@ private struct DayTimeline: View {
         }
         .onKeyPress(.return) {
             guard canEdit else { return .ignored }
-            edit(appointment)
+            editDate()
             return .handled
         }
         .accessibilityElement(children: .ignore)
@@ -718,38 +744,53 @@ private struct DayTimeline: View {
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
         .accessibilityAction { selectedID = card.id }
         .accessibilityActions {
-            if canEdit {
-                Button("Edit Date & Time") { edit(appointment) }
-            }
-            confirmationAction(for: appointment, confirm: !confirmed)
-            attendanceActions(for: appointment)
-            if outcome == nil {
-                if appointment.group != nil {
-                    Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment)) }
-                }
-                Button("Delete Appointment") { deleteBooking(appointment) }
-            }
+            if canEdit { Button("Edit Date & Time", action: editDate) }
+            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
+            if outcome == nil { Button(weekly ? "Skip This Visit" : "Delete Appointment", action: remove) }
         }
         .contextMenu {
-            if canEdit {
-                Button("Edit Date & Time…") {
+            if canEdit { Button("Edit Date & Time…", action: editDate) }
+            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
+            Divider()
+            Button(weekly ? "Skip This Visit…" : "Delete Appointment…", role: .destructive, action: remove)
+                .disabled(outcome != nil)
+        }
+        .help(canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select.")
+    }
+
+    @ViewBuilder
+    private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
+        if let visit = card.proposal {
+            if card.blockingClient == nil {
+                Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
+            }
+            if card.roster != nil {
+                Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit)) }
+                if visit.slot.deletedOn == nil { recurringDropInActions(slot: visit.slot, start: card.time.start) }
+                if card.blockingClient == nil, card.time.end <= .now {
+                    Button("Record Attendance…") { openOccurrenceAttendance(visit) }
+                }
+            } else if card.blockingClient == nil, card.time.end <= .now {
+                Button(VisitAttendance.attended.rawValue) { recordOccurrenceAttendance(.attended, visit) }
+                Button(VisitAttendance.noShow.rawValue) { recordOccurrenceAttendance(.noShow, visit) }
+            }
+            if visit.slot.deletedOn == nil {
+                Button("Edit This and Future Weekly Visits…") {
                     selectedID = card.id
-                    edit(appointment)
+                    editStanding(visit)
                 }
             }
+        } else {
             confirmationAction(for: appointment, confirm: !confirmed)
             if outcome == nil, appointment.group != nil {
                 Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment)) }
             }
-            attendanceActions(for: appointment)
-            Divider()
-            Button("Delete Appointment…", role: .destructive) {
-                selectedID = card.id
-                deleteBooking(appointment)
+            if let start = bookedStandingStarts[appointment.id], let group = appointment.group,
+               start.slot.group?.id == group.id, start.slot.deletedOn == nil {
+                recurringDropInActions(slot: start.slot, start: start.date)
             }
-            .disabled(outcome != nil)
+            attendanceActions(for: appointment)
         }
-        .help(canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select.")
     }
 
     @ViewBuilder
@@ -782,8 +823,8 @@ private struct DayTimeline: View {
         Button {
             setConfirmation(confirm, appointment)
         } label: {
-            if confirm { Label("Confirm visit", systemImage: "lock") }
-            else { Label("Unconfirm visit", systemImage: "lock.open") }
+            if confirm { Label("Lock Time", systemImage: "lock") }
+            else { Label("Unlock Time", systemImage: "lock.open") }
         }
     }
 
@@ -794,22 +835,28 @@ private struct DayTimeline: View {
                                      openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance)
     }
 
-    private func withDropIns(_ status: String, for id: UUID) -> String {
-        dropInNames(id).map { "\(status) · Drop-in: \($0)" } ?? status
+    @ViewBuilder
+    private func recurringDropInActions(slot: StandingSlot, start: Date) -> some View {
+        Button("Plan Recurring Drop-in…") { openRecurringDropIn(slot, start, false) }
+        Button("Manage Recurring Drop-ins…") { openRecurringDropIn(slot, start, true) }
     }
 
-    private func bookingStatus(for id: UUID, confirmed: Bool, outcome: VisitAttendance?) -> String {
-        let scheduling = confirmed ? "Confirmed" : "Booked"
-        return outcome.map { "\(scheduling) · \($0.rawValue)" } ?? withDropIns(scheduling, for: id)
+    private func withDropIns(_ status: String, for card: Card) -> String {
+        dropInNames(card.id, card.roster).map { "\(status) · Drop-in: \($0)" } ?? status
+    }
+
+    private func bookingStatus(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
+        let scheduling = confirmed ? "Time locked" : (card.blockingClient == nil ? "Scheduled" : "Needs a new time")
+        return outcome.map { "\(scheduling) · \($0.rawValue)" } ?? withDropIns(scheduling, for: card)
     }
 
     private func bookedFace(card: Card, compact: Bool, confirmed: Bool = false,
                             outcome: VisitAttendance? = nil) -> some View {
         let remaining = remaining(for: card)
         return HStack(spacing: 8) {
-            cardDetails(name: card.name, status: bookingStatus(for: card.id, confirmed: confirmed, outcome: outcome), time: card.time,
+            cardDetails(name: card.name, status: bookingStatus(for: card, confirmed: confirmed, outcome: outcome), time: card.time,
                         compact: compact, locked: confirmed,
-                        away: outcome == nil ? awayNames(card.id, card.appointment?.group) : nil)
+                        away: outcome == nil ? awayNames(card.id, card.roster) : nil)
             Spacer(minLength: 0)
             if let remaining {
                 Text("\(sessionCountText(remaining)) left")
@@ -834,8 +881,9 @@ private struct DayTimeline: View {
     }
 
     private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
-        var label = "\(card.name), \(bookingStatus(for: card.id, confirmed: confirmed, outcome: outcome)), \(timeRange(card.time))"
-        if outcome == nil, let away = awayNames(card.id, card.appointment?.group) { label += ", Away: \(away)" }
+        var label = "\(card.name), \(bookingStatus(for: card, confirmed: confirmed, outcome: outcome)), \(timeRange(card.time))"
+        if let blocker = card.blockingClient { label += ", Overlaps \(blocker)’s booking" }
+        if outcome == nil, let away = awayNames(card.id, card.roster) { label += ", Away: \(away)" }
         guard let remaining = remaining(for: card) else { return label }
         let quantity = sessionCountText(remaining)
         return remaining == 4 ? "\(label), \(quantity) session remaining" : "\(label), \(quantity) sessions remaining"
@@ -893,7 +941,8 @@ private struct DayTimeline: View {
         "\(time.start.formatted(timeFormat)) – \(time.end.formatted(timeFormat))"
     }
 
-    private func dragGesture(for appointment: Appointment, bounds: DateInterval) -> some Gesture {
+    private func dragGesture(for appointment: Appointment, bounds: DateInterval,
+                             apply: @escaping (AppointmentTime) -> Void) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .named(CoordinateSpace.viewport))
             .updating($dragGestureActive) { _, active, _ in active = true }
             .onChanged { value in
@@ -915,7 +964,7 @@ private struct DayTimeline: View {
                 current.location = value.location
                 if let target = dropTarget(for: current, in: bounds),
                    target != appointment.time {
-                    move(appointment, target)
+                    apply(target)
                 }
             }
     }
@@ -1055,12 +1104,14 @@ struct BookingEditor: View {
     @FocusState private var focusExactTime: Bool
 
     private var usesExactTime: Bool {
-        draft.appointmentID != nil || draft.standingGroup != nil || draft.standingRevision != nil || draft.fixedStandingClient
+        draft.appointmentID != nil || draft.standingGroup != nil || draft.standingRevision != nil ||
+            draft.fixedStandingClient || draft.occurrenceToMove != nil
     }
 
     private var title: String {
         if draft.standingRevision != nil { return "Edit This and Future Weekly Visits" }
         if draft.standingMove != nil { return "Move Booked Visit" }
+        if draft.occurrenceToMove != nil { return "Move This Visit" }
         if draft.standingGroup != nil || draft.fixedStandingClient { return "Add Weekly Appointment" }
         if draft.isStanding { return "Add standing appointment" }
         return draft.appointmentID == nil ? "Book appointment" : "Move appointment"
@@ -1091,7 +1142,7 @@ struct BookingEditor: View {
                     LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
                 } else if let name = draft.standingGroup?.roster.name ?? draft.groupName {
                     LabeledContent("Group", value: name)
-                } else if draft.appointmentID == nil, !draft.fixedStandingClient {
+                } else if draft.appointmentID == nil, !draft.fixedStandingClient, draft.occurrenceToMove == nil {
                     Picker("Client", selection: $draft.clientID) {
                         ForEach(draft.isStanding ? practice.soloClients : practice.activeClients) { client in
                             Text(client.name).tag(Optional(client.id))
@@ -1168,7 +1219,8 @@ struct BookingEditor: View {
             }
         }
         .onAppear {
-            guard draft.appointmentID != nil || draft.standingRevision != nil || draft.fixedStandingClient else { return }
+            guard draft.appointmentID != nil || draft.standingRevision != nil || draft.fixedStandingClient ||
+                    draft.occurrenceToMove != nil else { return }
             if exactStartTime.isEmpty {
                 let clock = CalendarView.clock.dateComponents([.hour, .minute], from: draft.clockTime)
                 exactStartTime = String(format: "%02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
@@ -1188,7 +1240,7 @@ struct BookingEditor: View {
                                            zone: practice.store.timeZone, duration: duration)
             standingPreview = try practice.store.previewStandingRevision(from: visit, startingAt: time)
             return
-        } else if draft.appointmentID != nil {
+        } else if draft.appointmentID != nil || draft.occurrenceToMove != nil {
             let preview = try practice.previewMove(draft)
             guard preview.changes.first?.originalTime == draft.originalTime else { throw BookingError.appointmentChanged }
             if preview.changes.count > 1 {
@@ -1270,7 +1322,7 @@ func weeklyScheduleSaveMessage(_ error: Error) -> String {
 
 func bookedVisitMoveMessage(_ error: Error) -> String {
     switch error as? BookingError {
-    case .confirmedVisitLocked: return "Unconfirm this visit in Calendar before moving it."
+    case .confirmedVisitLocked: return "Unlock this visit’s time in Calendar before moving it."
     case .visitHasRecordedOutcome: return "Clear this visit’s attendance or resolve its attendance review before moving it."
     case .unresolvedConflict: return "Resolve this visit’s booking conflict before moving it."
     case .sameDayVisitNeedsReview: return "A participant already has another weekly visit that day. Choose a different date."

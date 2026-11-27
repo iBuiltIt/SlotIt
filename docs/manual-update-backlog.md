@@ -15,6 +15,15 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-027 — Direct weekly Calendar visits
+
+2026-11-26 · [Weekly Calendar actions](status.md#mac-calendar-selection-and-deletion)
+
+Show a weekly visit as a scheduled appointment. Capture moving and
+skipping a date, opening Planned Attendees on a weekly group visit, and
+recording attendance directly. Update the time-lock and Book a Week
+topics to explain when those optional actions are useful.
+
 ### MAN-026 — Mac solo and group defaults
 
 2026-11-26 · [Solo and group defaults](status.md#mac-solo-and-group-defaults)
@@ -38,19 +47,21 @@ practice.
 
 2026-11-26 · [Planned attendees](status.md#mac-planned-attendees)
 
-Show **Planned Attendees…** for a confirmed group booking. Capture a
-regular member marked away on the Calendar card and restored from the
-same list. Show **Record Attendance** when someone who was planned away
-arrives and the charge uses the actual headcount.
+Show the **Group members** and **Other attendees** lists in **Planned
+Attendees…**. Capture the searchable picker with **Guest** first, adding
+a recurring attendee and editing their schedule, and removing an attendee
+from a single date. Show **Record Attendance** with the planned drop-ins
+and a charge based on who attended.
 
 ### MAN-023 — Mac scheduled drop-ins
 
 2026-11-26 · [Scheduled drop-ins](status.md#mac-scheduled-drop-ins)
 
-Show **Schedule Drop-in…** on the group weekly menu. Capture a client
+Show **Plan Recurring Drop-in…** on the Calendar menu for a weekly group
+proposal and booking. Capture a client
 with a visit count, a guest with an end date, and the preview when a week
 is skipped or a booking moved. Show how to check off a planned drop-in
-in attendance and how to end a plan from **Manage Scheduled Drop-ins…**.
+in attendance and how to end a plan from **Manage Recurring Drop-ins…**.
 Show an absent drop-in left unchecked, with the charge based on who
 attended and the planned dates intact.
 

@@ -118,8 +118,8 @@ Same-name clients show distinguishing details in search and on the card.
 Save the draft to apply its members, pricing plan, and purchase length. New
 members share the schedule and packages. Booked visits keep their rosters.
 Under **Weekly Appointments**, choose **Add Weekly Appointment…**
-and enter the first date, time, and duration. **Book this visit** saves one
-date from the calendar with the group’s roster. A solo client can bring
+and enter the first date, time, and duration. The group’s weekly visits
+appear on the Calendar with their current roster. A solo client can bring
 their existing weekly schedule when creating a group.
 
 On November 26, the isolated Mac walkthrough created a two-person group,
@@ -395,15 +395,26 @@ speech and signed sync remain unverified.
 
 ## Mac scheduled drop-ins
 
-In a group’s **Weekly Appointments**, open the menu beside a weekly time
-and choose **Schedule Drop-in…**. Pick a client or **Guest**, set the start
-date, and choose **Number of visits** or **End date**. Review the affected
-dates before saving. A skipped or cancelled week leaves the visit count
-available. A moved booking carries the drop-in to its new date.
+Right-click a weekly group proposal or booking in Calendar and choose
+**Plan Recurring Drop-in…**. The selected occurrence supplies the start
+date. Pick a client or **Guest** and choose **Number of visits** or
+**End date**. Review the affected dates before saving. A skipped or cancelled
+week leaves the visit count available. A moved booking carries the drop-in
+to its new date.
 
 Calendar shows the planned drop-ins. In **Record Attendance**, check each
-drop-in who came. **Manage Scheduled Drop-ins…** can end an upcoming plan.
+drop-in who came. **Manage Recurring Drop-ins…** in the same menu can end
+an upcoming plan.
 [Behavior contract](Phase-B-design.md#scheduled-drop-ins)
+
+On November 26, the isolated Mac walkthrough opened **Plan Recurring
+Drop-in…** from a weekly proposal’s Calendar menu. The form started on
+the selected date and previewed two dates for a fake client. After booking,
+moving, and relaunching, the first visit showed the drop-in at its new time,
+and the next proposal showed only the recurring drop-in. **Manage Recurring
+Drop-ins…** opened from the booked visit and ended the plan. The one-time
+additions stayed on that booking. The client card’s weekly menu had no
+drop-in scheduling commands.
 
 ### Record a drop-in absence
 
@@ -447,14 +458,36 @@ remain unverified.
 
 ## Mac planned attendees
 
-Right-click a group booking or weekly proposal in Calendar and choose
-**Planned Attendees…**. Uncheck a regular member, named drop-in, or guest
-who is away for that visit. Check the same entry to restore them.
-Calendar shows the away names before attendance is recorded. The
-booking and confirmation stay in place. In **Record Attendance**, a
-regular member planned away starts unchecked and can be checked if
-they arrive. The charge uses the actual attendees.
+Right-click a group visit in Calendar and choose **Planned Attendees…**.
+**Group members** lists the regulars with **Attending** checkboxes. In
+**Other attendees**, use **Add Attendee** or **Add Recurring Attendee**
+to open a searchable picker with **Guest** first. Recurring rows show
+their schedule and open **Edit Schedule…** to change it from this visit
+onward. The remove button applies to the selected date. Choose **Save
+Planned Attendees** to apply the draft. The charge uses actual attendance.
+
+The November 26 native Mac walkthrough checked the two boxes, the
+separate accessible add buttons, and keyboard search with Guest first.
+It added a named attendee for one date and another for two dates, then
+edited the recurring plan to three. Cancel kept the two-date plan until
+the edit was saved. Removing the recurring attendee from the second
+date left the third date in place. The schedule editor also offered an
+end date. The edited schedule survived relaunch. The Mac verification
+build and 107 product and 42 prototype
+tests passed. The store test checked an interrupted save, retry, stale
+edits, a moved occurrence, stable guest identity, and reopening SQLite.
+VoiceOver speech and signed sync remain unverified.
+The owner accepted the redesigned dialog in the regular Mac build.
 [Behavior contract](Phase-B-design.md#planned-attendees)
+
+The November 26 Calendar follow-up added a fake client and a guest to one
+weekly proposal. Both stayed on the first visit through booking, a move,
+and relaunch. **Record Attendance** listed those additions and the
+recurring drop-in with all three unchecked. The Mac verification build and
+104 product and 42 prototype tests passed. Store checks covered stale
+edits, interrupted outbox writes, retry, removal, and the package charge
+and session log after recording actual attendance. VoiceOver speech and
+signed sync remain unverified.
 
 On November 26 in `dev.slotit.KeyboardVerification`, a confirmed
 fake group booking showed the regular members, named drop-in, and guest
@@ -473,6 +506,27 @@ a proposal is booked and moved. Other drop-in dates stayed scheduled.
 VoiceOver speech and signed sync remain unverified.
 
 ## Mac calendar selection and deletion
+
+Weekly visits appear directly as appointments. Use **Edit Date & Time…**
+or drag to move the selected visit. **Skip This Visit…** cancels one date.
+Use **Planned Attendees…** for group visits. After a visit ends, record
+attendance from its Calendar card. **Lock Time** pins a visit’s time and
+**Unlock Time** makes it movable. **Book a Week…** remains available to
+commit several dates together.
+
+The November 26 walkthrough in `dev.slotit.KeyboardVerification` planned
+a guest, recorded solo and group attendance directly, moved a visit by
+drag and another by exact time, and toggled the time lock. It skipped one
+group date and checked that the following week still appeared. The guest
+plan, exact-time move, and attendance outcomes survived relaunch. The Mac
+verification build and full Swift suite passed with 106 product and 42
+prototype tests. Store tests also checked that an interrupted attendance
+write rolls back the dated visit, retry saves one outcome, and a locked
+visit prevents an overlapping move. VoiceOver speech and signed sync
+remain unverified.
+
+The earlier Calendar selection walkthrough below refers to the former
+booking labels.
 
 Click a calendar card to select it. Double-click, Return, or **Edit Date &
 Time…** in the right-click menu opens the editor for an editable booking.
@@ -920,10 +974,9 @@ VoiceOver speech remain unverified.
 
 ## Mac visit confirmation menu
 
-Right-click a dated booking and choose **Confirm visit** to lock it in place.
-Choose **Unconfirm visit** on a confirmed card to make it eligible to move
-again. The menu changes confirmation for that dated visit. The confirmed
-card shows a lock and **Confirmed**.
+Right-click a visit and choose **Lock Time** to protect the selected date
+from moves. **Unlock Time** makes it eligible to move again. The card
+shows a lock and **Time locked**.
 
 In the isolated Mac Debug build, confirming Robin Example at 11 a.m. blocked
 the drop of Jamie Example at 11 a.m. Both times stayed in place. Unconfirming
@@ -936,8 +989,8 @@ and VoiceOver speech remain unverified.
 
 ## Mac day timeline and visit insertion
 
-The day timeline distinguishes standing proposals, booked visits, and
-confirmed visits. **Book this visit** saves one date. Drag a booked card to
+The day timeline shows weekly visits and dated bookings as scheduled
+appointments. Drag a card to
 move it in 15-minute steps. Hold the pointer near the top or bottom of the
 visible timeline to scroll while dragging. The drop follows the preview
 as the timeline moves. Releasing outside the timeline cancels the move

@@ -845,10 +845,25 @@ final class CalendarPractice {
         }
     }
 
+    func lockTime(for visit: StandingVisit) throws {
+        let appointment = try store.lockStandingVisit(visit)
+        update(appointment)
+        confirmedBookingIDs.insert(appointment.id)
+    }
+
+    func recordAttendance(_ kind: AttendanceKind, for visit: StandingVisit) throws {
+        let appointment = try store.recordStandingAttendance(AttendanceInput(kind), for: visit)
+        update(appointment)
+        refreshSoloAttendance(for: appointment.id)
+        refreshBalance(for: appointment.client.id)
+        refreshPackageBalances()
+    }
+
     func saveGroupAttendance(_ preview: GroupAttendancePreview, in session: GroupAttendanceSession,
                              id: UUID) throws -> GroupAttendanceSaveResult {
         let result = try store.saveGroupAttendance(preview, in: session, id: id)
         if case .recorded(let review) = result {
+            if session.standingVisit != nil { update(session.appointment) }
             visitAttendance[session.id] = VisitAttendance(groupReview: review)
             refreshGroupAttendance()
         }
@@ -935,6 +950,9 @@ final class CalendarPractice {
     }
 
     func previewMove(_ draft: BookingDraft) throws -> BookingMovePreview {
+        if let visit = draft.occurrenceToMove {
+            return try store.previewStandingVisitMove(visit, to: appointmentTime(for: draft))
+        }
         guard let id = draft.appointmentID else { throw ScheduleError.appointmentUnavailable }
         return try store.previewBookingMove(appointmentID: id, to: appointmentTime(for: draft))
     }
@@ -948,6 +966,7 @@ final class CalendarPractice {
     func saveMove(_ preview: BookingMovePreview) throws -> Date {
         let changed = try store.saveBookingMove(preview)
         guard let first = changed.first else { throw ScheduleError.appointmentUnavailable }
+        if preview.changes.allSatisfy({ $0.originalTime == $0.appointment.time }) { return first.time.start }
         for appointment in changed { update(appointment) }
         return first.time.start
     }
@@ -1043,7 +1062,7 @@ func saveMessage(_ error: Error) -> String {
         case .invalidOperation, .selectionExceedsSevenDays:
             return "Check the selected dates and try again."
         case .confirmedVisitLocked:
-            return "A confirmed visit is fixed. Choose another time."
+            return "A visit’s time is locked. Choose another time."
         case .visitHasRecordedOutcome:
             return "A visit with recorded attendance or a missed-visit outcome is fixed. Choose another time."
         }

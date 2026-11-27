@@ -99,13 +99,6 @@ struct ClientGroupSection: View {
 }
 
 private struct ClientWeeklyAppointments: View {
-    private struct DropInSheet: Identifiable {
-        let slot: StandingSlot
-        let start: Date
-        let managing: Bool
-        var id: UUID { slot.id }
-    }
-
     let practice: CalendarPractice
     let archived: Bool
     let slots: [StandingSlot]
@@ -113,7 +106,6 @@ private struct ClientWeeklyAppointments: View {
 
     @State private var change: WeeklyScheduleChange?
     @State private var deletion: StandingDeletionPreview?
-    @State private var dropInSheet: DropInSheet?
     @State private var deletionError: String?
 
     private var format: Date.FormatStyle {
@@ -163,7 +155,7 @@ private struct ClientWeeklyAppointments: View {
                             Button("Move Booked Visit…") {
                                 change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .moveBooking)
                             }
-                            Button("Confirm or Unconfirm Visit…") {
+                            Button("Lock or Unlock Visit Time…") {
                                 change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .confirmBooking)
                             }
                             Button("Visit Attendance…") {
@@ -193,16 +185,6 @@ private struct ClientWeeklyAppointments: View {
                                     change = WeeklyScheduleChange(slot: slot, day: next, action: .end)
                                 }
                             }
-                            if slot.group != nil {
-                                if hasUpcomingVisit {
-                                    Button("Schedule Drop-in…") {
-                                        dropInSheet = DropInSheet(slot: slot, start: next, managing: false)
-                                    }
-                                }
-                                Button("Manage Scheduled Drop-ins…") {
-                                    dropInSheet = DropInSheet(slot: slot, start: next, managing: true)
-                                }
-                            }
                             Button("Delete Weekly Appointment…", role: .destructive) {
                                 do {
                                     deletion = try practice.store.previewStandingDeletion(slotID: slot.id)
@@ -227,13 +209,6 @@ private struct ClientWeeklyAppointments: View {
         }
         .sheet(item: $deletion) { preview in
             WeeklyAppointmentDeletionReview(practice: practice, preview: preview)
-        }
-        .sheet(item: $dropInSheet) { sheet in
-            if sheet.managing {
-                ScheduledDropInManagement(practice: practice, slot: sheet.slot)
-            } else {
-                ScheduledDropInEditor(practice: practice, slot: sheet.slot, start: sheet.start)
-            }
         }
         .saveError($deletionError)
     }
@@ -370,7 +345,7 @@ private struct WeeklyScheduleChangeEditor: View {
         switch change.action {
         case .book: "Book One Week"
         case .moveBooking: "Move Booked Visit"
-        case .confirmBooking: "Confirm or Unconfirm Visit"
+        case .confirmBooking: "Lock or Unlock Visit Time"
         case .attendance: "Visit Attendance"
         case .cancelBooking: "Cancel Booked Visit"
         case .reinstateBooking: "Restore Cancelled Booking"
@@ -441,7 +416,7 @@ private struct WeeklyScheduleChangeEditor: View {
                     }
                 }
                 if change.action == .confirmBooking, case .booked(_, let confirmed, _) = booked {
-                    LabeledContent("Status", value: confirmed ? "Confirmed" : "Booked")
+                    LabeledContent("Status", value: confirmed ? "Time locked" : "Scheduled")
                 }
             } else if visit != nil {
                 LabeledContent("Scheduled day", value: occurrenceDay.formatted(format.weekday(.wide).month(.abbreviated).day().year()))
@@ -466,7 +441,7 @@ private struct WeeklyScheduleChangeEditor: View {
                 switch change.action {
                 case .confirmBooking:
                     if case .booked(let appointment, let confirmed, let revisions) = booked {
-                        Button(confirmed ? "Unconfirm Visit" : "Confirm Visit") {
+                        Button(confirmed ? "Unlock Time" : "Lock Time") {
                             do {
                                 try practice.setConfirmation(!confirmed, for: appointment, expectedRevisionIDs: revisions)
                                 checkBooked(on: occurrenceDay)

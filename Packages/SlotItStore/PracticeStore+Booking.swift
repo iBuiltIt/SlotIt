@@ -79,6 +79,7 @@ public struct BookingMovePreview: Equatable, Sendable {
     }
 
     public let changes: [Change]
+    fileprivate var standingVisit: StandingVisit?
 }
 
 extension PracticeStore {
@@ -196,16 +197,25 @@ extension PracticeStore {
         try db.read { try bookingMovePreview(appointmentID: appointmentID, to: time, in: $0) }
     }
 
+    public func previewStandingVisitMove(_ visit: StandingVisit, to time: AppointmentTime) throws -> BookingMovePreview {
+        try db.read { try standingVisitMovePreview(visit, to: time, in: $0) }
+    }
+
     public func saveBookingMove(_ preview: BookingMovePreview) throws -> [Appointment] {
         guard let selected = preview.changes.first else { throw BookingError.invalidOperation }
         return try db.write { db in
-            let current = try bookingMovePreview(appointmentID: selected.appointment.id,
-                                                 to: selected.appointment.time, in: db)
+            let current = try preview.standingVisit.map {
+                try standingVisitMovePreview($0, to: selected.appointment.time, in: db)
+            } ?? bookingMovePreview(appointmentID: selected.appointment.id, to: selected.appointment.time, in: db)
             guard current == preview else { throw BookingError.appointmentChanged }
             let states = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
             for change in current.changes.reversed() where change.originalTime != change.appointment.time {
-                try appendBooking(change.appointment, kind: .move, after: change.expectedHeads,
-                                  inheriting: states[change.appointment.id]?.heads.first, in: db)
+                if let visit = current.standingVisit, change.appointment.id == visit.id {
+                    try appendBooking(change.appointment, kind: .create, occurrence: visit, in: db)
+                } else {
+                    try appendBooking(change.appointment, kind: .move, after: change.expectedHeads,
+                                      inheriting: states[change.appointment.id]?.heads.first, in: db)
+                }
             }
             return current.changes.map(\.appointment)
         }
@@ -237,6 +247,17 @@ extension PracticeStore {
             let visit = try standingVisit(slotID: slotID, on: day, in: db)
             _ = try commit(visit, requireSelectedTime: true, in: db)
             try confirm(state(visit.id, in: db), in: db)
+        }
+    }
+
+    public func lockStandingVisit(_ selected: StandingVisit) throws -> Appointment {
+        try db.write { db in
+            let visit = try matchingStandingVisit(selected, in: db)
+            let appointment = try commit(visit, requireSelectedTime: true, in: db)
+            let booking = try state(visit.id, in: db)
+            guard booking.group == visit.slot.group?.roster else { throw BookingError.appointmentChanged }
+            try confirm(booking, in: db)
+            return appointment
         }
     }
 
@@ -703,8 +724,33 @@ extension PracticeStore {
         let client = try Self.client(withID: selected.clientID, in: db)
         let target = Appointment(id: selected.id, client: client, time: time, group: selected.group)
         let first = BookingMovePreview.Change(appointment: target, originalTime: original, expectedHeads: selected.headIDs)
-        guard time != original else { return BookingMovePreview(changes: [first]) }
+        let changes = try bookingMoveChanges(first, using: validation, in: db)
+        if time != original { try checkCrossDateMove(selected, to: time, accepted: false, in: db) }
+        return BookingMovePreview(changes: changes)
+    }
 
+    private func standingVisitMovePreview(_ selected: StandingVisit, to time: AppointmentTime, in db: Database) throws
+        -> BookingMovePreview {
+        let validation = try bookingValidation(in: db)
+        let visit = try matchingStandingVisit(selected, slots: validation.slots, in: db)
+        guard validation.states[visit.id] == nil, let original = visit.time else {
+            throw BookingError.appointmentChanged
+        }
+        let target = Appointment(id: visit.id, client: visit.slot.client, time: time, group: visit.slot.group?.roster)
+        let first = BookingMovePreview.Change(appointment: target, originalTime: original, expectedHeads: [])
+        let changes = try bookingMoveChanges(first, using: validation, in: db)
+        if time != original {
+            try checkCrossDateMove(from: visit.civilDate, appointment: target, accepted: false, in: db)
+        }
+        return BookingMovePreview(changes: changes, standingVisit: visit)
+    }
+
+    private func bookingMoveChanges(_ first: BookingMovePreview.Change, using validation: BookingValidation,
+                                    in db: Database) throws -> [BookingMovePreview.Change] {
+        let target = first.appointment
+        let time = target.time
+        let original = first.originalTime
+        guard time != original else { return [first] }
         var changes = [first]
         if original.civilDate == time.civilDate, original.duration == time.duration {
             let displaced = try BookingSchedule.displacedBookings(by: target, among: Array(validation.states.values))
@@ -724,8 +770,7 @@ extension PracticeStore {
             try validateDestination(appointment, using: validation, added: placed, replacing: movedIDs, in: db)
             placed.append(appointment)
         }
-        try checkCrossDateMove(selected, to: time, accepted: false, in: db)
-        return BookingMovePreview(changes: changes)
+        return changes
     }
 
     func validateDestination(_ appointment: Appointment, overridingAvailability: Bool = false, in db: Database) throws {
@@ -810,6 +855,16 @@ extension PracticeStore {
                 throw ScheduleError.standingVisitUnavailable
             }
         }
+        return visit
+    }
+
+    func matchingStandingVisit(_ selected: StandingVisit, slots: [StandingSlot]? = nil, in db: Database) throws -> StandingVisit {
+        let day = try AppointmentTime(civilDate: selected.civilDate, minuteOfDay: 720, zone: timeZone, duration: 1).start
+        let slots = try slots ?? standingSlots(in: db)
+        guard let slot = slots.first(where: { $0.id == selected.slot.id }),
+              let visit = slot.visit(on: day), visit.id == selected.id, visit.time == selected.time,
+              visit.slot.client.id == selected.slot.client.id, visit.slot.group?.roster == selected.slot.group?.roster,
+              visit.slot.isActive(on: visit.civilDate) else { throw BookingError.appointmentChanged }
         return visit
     }
 

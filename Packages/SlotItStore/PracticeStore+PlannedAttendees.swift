@@ -22,12 +22,30 @@ public struct PlannedAttendeesReview: Equatable, Identifiable, Sendable {
     public let target: PlannedAttendeesTarget
     public let group: GroupRoster
     public let time: AppointmentTime
-    public let dropIns: [PlannedDropIn]
+    public let oneTimeDropIns: [PlannedDropIn]
+    public let recurringPlans: [ScheduledDropInPlan]
+    public let standingStart: StandingBookingStart?
+    public let removedRecurring: Set<UUID>
+    public var recurringDropIns: [PlannedDropIn] { recurringDropIns(staging: [], removing: removedRecurring) }
+    public var dropIns: [PlannedDropIn] { dropIns(including: oneTimeDropIns) }
     public var id: UUID { target.id }
     public var away: Set<PlannedAttendeeID> { storedAway.intersection(attendeeIDs) }
 
-    fileprivate var attendeeIDs: Set<PlannedAttendeeID> {
-        Set(group.members.map { .client($0.id) } + dropIns.map(\.attendeeID))
+    public func dropIns(including oneTime: [PlannedDropIn]) -> [PlannedDropIn] {
+        PlannedDropIn.attendees(oneTime: oneTime, recurring: recurringDropIns, roster: group)
+    }
+
+    public func recurringDropIns(staging plans: [ScheduledDropInPlan], removing removed: Set<UUID>) -> [PlannedDropIn] {
+        let edited = Set(plans.map(\.id))
+        return (recurringPlans.filter { !edited.contains($0.id) } + plans)
+            .filter { !removed.contains($0.id) && $0.visits.contains(where: { $0.id == id }) }
+            .map { PlannedDropIn(id: $0.id, person: $0.schedule.person) }
+    }
+
+    fileprivate var attendeeIDs: Set<PlannedAttendeeID> { attendeeIDs(including: oneTimeDropIns) }
+
+    fileprivate func attendeeIDs(including oneTime: [PlannedDropIn]) -> Set<PlannedAttendeeID> {
+        Set(group.members.map { .client($0.id) } + dropIns(including: oneTime).map(\.attendeeID))
     }
     fileprivate let storedAway: Set<PlannedAttendeeID>
     fileprivate let revisionID: UUID?
@@ -36,6 +54,8 @@ public struct PlannedAttendeesReview: Equatable, Identifiable, Sendable {
 
 enum PlannedAttendeeRecords {
     static let migration = "planned-attendees"
+    static let dropInMigration = "one-time-planned-drop-ins"
+    static let removalMigration = "planned-attendee-occurrence-removals"
 
     static func migrate(_ db: Database) throws {
         try db.execute(sql: """
@@ -52,25 +72,48 @@ enum PlannedAttendeeRecords {
             """)
     }
 
-    static func current(for visitID: UUID, in db: Database) throws -> (id: UUID?, away: Set<PlannedAttendeeID>) {
+    static func migrateDropIns(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE planned_attendees_revision ADD COLUMN drop_ins BLOB")
+    }
+
+    static func migrateRemovals(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE planned_attendees_revision ADD COLUMN removed_recurring BLOB")
+    }
+
+    static func current(for visitID: UUID, in db: Database) throws
+        -> (id: UUID?, away: Set<PlannedAttendeeID>, dropIns: [PlannedDropIn], removedRecurring: Set<UUID>) {
         guard let row = try Row.fetchOne(db, sql: """
-            SELECT id, away FROM planned_attendees_revision WHERE visit_id = ? ORDER BY rowid DESC LIMIT 1
-            """, arguments: [visitID]) else { return (nil, []) }
-        return (row["id"], try decodeAway(row))
+            SELECT id, away, drop_ins, removed_recurring FROM planned_attendees_revision WHERE visit_id = ? ORDER BY rowid DESC LIMIT 1
+            """, arguments: [visitID]) else { return (nil, [], [], []) }
+        return (row["id"], try decodeAway(row), try decodeDropIns(row), try decodeRemovals(row))
+    }
+
+    static func latest(in db: Database) throws -> [Row] {
+        try Row.fetchAll(db, sql: """
+            SELECT visit_id, away, drop_ins, removed_recurring FROM planned_attendees_revision
+            WHERE rowid IN (SELECT MAX(rowid) FROM planned_attendees_revision GROUP BY visit_id)
+            """)
     }
 
     static func decodeAway(_ row: Row) throws -> Set<PlannedAttendeeID> {
         try JSONDecoder().decode(Set<PlannedAttendeeID>.self, from: row["away"])
+    }
+
+    static func decodeDropIns(_ row: Row) throws -> [PlannedDropIn] {
+        guard let data: Data = row["drop_ins"] else { return [] }
+        return try JSONDecoder().decode([PlannedDropIn].self, from: data)
+    }
+
+    static func decodeRemovals(_ row: Row) throws -> Set<UUID> {
+        guard let data: Data = row["removed_recurring"] else { return [] }
+        return try JSONDecoder().decode(Set<UUID>.self, from: data)
     }
 }
 
 extension PracticeStore {
     public func plannedAttendeeAbsences() throws -> [UUID: Set<PlannedAttendeeID>] {
         try db.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT revision.visit_id, revision.away FROM planned_attendees_revision revision
-                WHERE revision.rowid IN (SELECT MAX(rowid) FROM planned_attendees_revision GROUP BY visit_id)
-                """).reduce(into: [:]) { result, row in
+            try PlannedAttendeeRecords.latest(in: db).reduce(into: [:]) { result, row in
                     let away = try PlannedAttendeeRecords.decodeAway(row)
                     if !away.isEmpty { result[row["visit_id"]] = away }
                 }
@@ -81,34 +124,74 @@ extension PracticeStore {
         try db.read { try plannedAttendeesReview(for: target, in: $0) }
     }
 
-    public func savePlannedAttendees(_ away: Set<PlannedAttendeeID>, review: PlannedAttendeesReview, id: UUID) throws {
-        guard away.isSubset(of: review.attendeeIDs) else { throw PlannedAttendeesError.invalidAttendee }
-        let desired = away.union(review.storedAway.subtracting(review.attendeeIDs))
+    public func savePlannedAttendees(_ away: Set<PlannedAttendeeID>, oneTimeDropIns: [PlannedDropIn]? = nil,
+                                     recurringChanges: [ScheduledDropInPlan] = [], removedRecurring: Set<UUID>? = nil,
+                                     review: PlannedAttendeesReview, id: UUID) throws {
+        let dropIns = oneTimeDropIns ?? review.oneTimeDropIns
+        let removed = removedRecurring ?? review.removedRecurring
+        let recurring = review.recurringDropIns(staging: recurringChanges, removing: removed)
+        let planned = PlannedDropIn.attendees(oneTime: dropIns, recurring: recurring, roster: review.group)
+        let regulars = Set(review.group.members.map { PlannedAttendeeID.client($0.id) })
+        let attendeeIDs = regulars.union(planned.map(\.attendeeID))
+        let expectedRecurringIDs = Set(review.recurringPlans.map(\.id) + recurringChanges.map(\.id))
+        guard away.isSubset(of: attendeeIDs), Set(dropIns.map(\.id)).count == dropIns.count,
+              Set(dropIns.map(\.attendeeID)).count == dropIns.count,
+              removed.subtracting(review.removedRecurring).isSubset(of: expectedRecurringIDs),
+              Set(recurringChanges.map(\.id)).count == recurringChanges.count,
+              recurringChanges.allSatisfy({ plan in
+                  plan.schedule.groupID == review.group.id && plan.schedule.seriesID == review.standingStart?.slot.seriesID &&
+                  plan.visits.contains(where: { $0.id == review.id && $0.occurrenceDate == plan.draftStartDate })
+              }) else { throw PlannedAttendeesError.invalidAttendee }
+        let desired = away.union(review.storedAway.subtracting(review.attendeeIDs.union(attendeeIDs)))
         try db.write { db in
             if let saved = try Row.fetchOne(db, sql: "SELECT * FROM planned_attendees_revision WHERE id = ?", arguments: [id]) {
                 guard saved["visit_id"] as UUID == review.id, saved["predecessor_id"] as UUID? == review.revisionID,
-                      try PlannedAttendeeRecords.decodeAway(saved) == desired else {
+                      try PlannedAttendeeRecords.decodeAway(saved) == desired,
+                      try PlannedAttendeeRecords.decodeDropIns(saved) == dropIns,
+                      try PlannedAttendeeRecords.decodeRemovals(saved) == removed else {
                     throw PlannedAttendeesError.visitChanged
                 }
+                for plan in recurringChanges { try saveScheduledDropIn(plan, in: db, requireExisting: true) }
                 return
             }
             guard try plannedAttendeesReview(for: review.target, in: db) == review else {
                 throw PlannedAttendeesError.visitChanged
             }
-            guard desired != review.storedAway else { return }
-            try db.execute(sql: "INSERT INTO planned_attendees_revision VALUES (?, ?, ?, ?)",
-                           arguments: [id, review.id, review.revisionID, try JSONEncoder().encode(desired)])
+            for dropIn in dropIns where !review.oneTimeDropIns.contains(dropIn) {
+                guard !regulars.contains(dropIn.attendeeID), !recurring.contains(where: { $0.attendeeID == dropIn.attendeeID }) else {
+                    throw PlannedAttendeesError.invalidAttendee
+                }
+                if case .client(let id) = dropIn.person,
+                   try !Self.client(withID: id, in: db).isActive(on: review.time.civilDate) {
+                    throw PlannedAttendeesError.invalidAttendee
+                }
+            }
+            for plan in recurringChanges {
+                if !review.recurringPlans.contains(where: { $0.id == plan.id }),
+                   case .client(let id) = plan.schedule.person,
+                   try !Self.client(withID: id, in: db).isActive(on: review.time.civilDate) {
+                    throw PlannedAttendeesError.invalidAttendee
+                }
+                try saveScheduledDropIn(plan, in: db)
+            }
+            guard desired != review.storedAway || dropIns != review.oneTimeDropIns || removed != review.removedRecurring ||
+                    !recurringChanges.isEmpty else { return }
+            let encoded = try dropIns.isEmpty ? nil : JSONEncoder().encode(dropIns)
+            let encodedRemovals = try removed.isEmpty ? nil : JSONEncoder().encode(removed)
+            try db.execute(sql: "INSERT INTO planned_attendees_revision VALUES (?, ?, ?, ?, ?, ?)",
+                           arguments: [id, review.id, review.revisionID, try JSONEncoder().encode(desired), encoded, encodedRemovals])
             try db.execute(sql: "INSERT INTO planned_attendees_outbox VALUES (?)", arguments: [id])
         }
     }
 
-    private func plannedAttendeesReview(for target: PlannedAttendeesTarget, in db: Database) throws
+    func plannedAttendeesReview(for target: PlannedAttendeesTarget, ledger: LedgerSnapshot? = nil, in db: Database) throws
         -> PlannedAttendeesReview {
         let bookings = try bookingStates(in: db)
         let booking = bookings.first { $0.id == target.id }
         let group: GroupRoster
         let time: AppointmentTime
         let seriesID: UUID?
+        let start: StandingBookingStart?
         switch target {
         case .booking(let appointment):
             guard let booking, booking.canEdit,
@@ -117,6 +200,11 @@ extension PracticeStore {
             group = roster
             time = appointment.time
             seriesID = try standingSeriesID(for: booking, in: db)
+            if let head = booking.heads.first, let slotID = head.standingSlotID, let date = head.occurrenceDate,
+               let slot = try standingSlots(in: db).first(where: { $0.id == slotID && $0.group?.id == roster.id && $0.deletedOn == nil }) {
+                start = StandingBookingStart(slot: slot, date: try AppointmentTime(civilDate: date, minuteOfDay: 720,
+                                                                                 zone: timeZone, duration: 1).start)
+            } else { start = nil }
         case .proposal(let visit):
             guard booking == nil, let slot = try standingSlots(in: db).first(where: { $0.id == visit.slot.id }),
                   let scheduled = visit.time, slot.visit(on: scheduled.start) == visit, let roster = visit.slot.group?.roster
@@ -124,13 +212,18 @@ extension PracticeStore {
             group = roster
             time = scheduled
             seriesID = slot.seriesID
+            start = slot.deletedOn == nil ? StandingBookingStart(slot: slot, date: scheduled.start) : nil
         }
-        try requireUnrecordedOutcome(target.id, ledger: ledgerSnapshot(db))
-        let dropIns = try seriesID.map {
-            try plannedDropIns(in: db, bookingStates: bookings, seriesID: $0)[target.id, default: []]
+        try requireUnrecordedOutcome(target.id, ledger: ledger ?? ledgerSnapshot(db))
+        let recurring = try seriesID.map {
+            try scheduledDropInPlans(in: db, seriesID: $0, bookingStates: bookings).filter { plan in
+                plan.schedule.groupID == group.id && plan.visits.contains { $0.id == target.id }
+            }
         } ?? []
         let saved = try PlannedAttendeeRecords.current(for: target.id, in: db)
-        return PlannedAttendeesReview(target: target, group: group, time: time, dropIns: dropIns, storedAway: saved.away,
+        return PlannedAttendeesReview(target: target, group: group, time: time, oneTimeDropIns: saved.dropIns,
+                                      recurringPlans: recurring, standingStart: start, removedRecurring: saved.removedRecurring,
+                                      storedAway: saved.away,
                                       revisionID: saved.id, bookingHeads: booking?.headIDs ?? [])
     }
 

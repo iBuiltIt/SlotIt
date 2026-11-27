@@ -2048,6 +2048,10 @@ func deletingWeeklyAppointmentCancelsDatedBookingsButKeepsAttendance(isGroup: Bo
     try store.cancel(appointmentID: cancelled.id, reason: "Cancelled")
 
     let peer = try practice.open(asOf: "2026-12-31")
+    let calendarStart = try #require(try peer.standingBookingStarts(for: [moved.id, cancelled.id])[moved.id])
+    #expect(calendarStart.slot.id == slot.id)
+    #expect(AppointmentTime.dayKey(calendarStart.date, in: StandingSlot.weekCalendar(in: .gmt)) == scheduled.civilDate)
+    #expect(try peer.standingBookingStarts(for: [cancelled.id]).isEmpty)
     let plans = try peer.scheduledDropInPlans(for: slot.seriesID)
     let named = try #require(plans.first { $0.schedule.person == .client(meghan.id) })
     #expect(named.visits.map(\.occurrenceDate) == ["2026-11-26", "2026-12-10", "2026-12-24"])
@@ -2285,6 +2289,230 @@ func absentDropInKeepsThePlannedDatesAndUsesTheActualHeadcount(byCount: Bool) th
     let after = try reopened.scheduledDropInPlans(for: slot.seriesID)
     #expect(before.map { $0.visits.map(\.id) } == after.map { $0.visits.map(\.id) })
     #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM planned_attendees_outbox") } == 1)
+}
+
+@Test func oneTimeDropInsFollowOneVisitAndOnlyChargeForActualAttendance() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let three = GroupPackage(duration: 60, people: 3)
+    let pricing = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name,
+                                      prices: [.init(duration: 60, people: 3, cents: 12_000)])
+    try practice.setPricing(in: store, plans: [pricing])
+    let jack = try store.addClient(name: "Jack Example")
+    let karen = try store.addClient(name: "Karen Example")
+    let meghan = try store.addClient(name: "Meghan Example")
+    let group = try store.createClientGroup(memberIDs: [jack.id, karen.id], defaults: practice.defaults)
+    let first = try practice.time("2026-11-30")
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: first)
+    let proposal = try #require(slot.visit(on: first.start))
+    let next = try #require(slot.visit(on: practice.time("2026-12-07").start))
+    let target = PlannedAttendeesTarget.proposal(proposal)
+    let review = try store.reviewPlannedAttendees(for: target)
+    let named = PlannedDropIn(person: .client(meghan.id))
+    let guest = PlannedDropIn(person: .guest)
+    let away: Set<PlannedAttendeeID> = [.client(karen.id)]
+    #expect(throws: PlannedAttendeesError.invalidAttendee) {
+        try store.savePlannedAttendees([], oneTimeDropIns: [.init(person: .client(jack.id))], review: review, id: UUID())
+    }
+    let purchase = try #require(try store.groupPurchaseOffer(for: jack.id).quote(three, sessions: 1, date: first.civilDate))
+    try store.recordGroupPurchase(purchase, for: jack.id)
+    let ledgerBefore = try store.ledgerHistory()
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write {
+        try $0.execute(sql: """
+            CREATE TRIGGER fail_one_time_drop_in BEFORE INSERT ON planned_attendees_outbox
+            BEGIN SELECT RAISE(ABORT, 'interrupted planning save'); END
+            """)
+    }
+    let request = UUID()
+    #expect(throws: DatabaseError.self) {
+        try store.savePlannedAttendees(away, oneTimeDropIns: [named, guest], review: review, id: request)
+    }
+    #expect(try store.reviewPlannedAttendees(for: target) == review)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_one_time_drop_in") }
+    try store.savePlannedAttendees(away, oneTimeDropIns: [named, guest], review: review, id: request)
+    let peer = try practice.open(asOf: "2026-12-12")
+    try peer.savePlannedAttendees(away, oneTimeDropIns: [named, guest], review: review, id: request)
+    #expect(throws: PlannedAttendeesError.visitChanged) {
+        try peer.savePlannedAttendees([], oneTimeDropIns: [guest], review: review, id: UUID())
+    }
+    #expect(try peer.plannedDropIns() == [proposal.id: [named, guest]])
+    #expect(try peer.reviewPlannedAttendees(for: .proposal(next)).dropIns.isEmpty)
+    #expect(try peer.appointments().isEmpty)
+    #expect(try peer.ledgerHistory() == ledgerBefore)
+
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: first.start)
+    try store.confirm(appointmentID: booked.id)
+    let moved = try store.move(appointmentID: booked.id, to: practice.time("2026-12-02"))
+    let movedReview = try peer.reviewPlannedAttendees(for: .booking(moved))
+    #expect(movedReview.id == proposal.id)
+    #expect(movedReview.oneTimeDropIns == [named, guest])
+    #expect(movedReview.away == away)
+    #expect(moved.group == group.roster)
+    let session = try peer.groupAttendanceSession(for: moved)
+    #expect(session.scheduledDropIns == [named, guest])
+    try peer.savePlannedAttendees(away, oneTimeDropIns: [named], review: movedReview, id: UUID())
+    #expect(throws: AttendanceError.outcomeChanged) {
+        try peer.previewGroupAttendance([jack.id, meghan.id], guestCount: 1, in: session)
+    }
+    let refreshed = try peer.groupAttendanceSession(for: moved)
+    #expect(refreshed.scheduledDropIns == [named])
+    let actual = try peer.previewGroupAttendance([jack.id, karen.id, meghan.id], in: refreshed)
+    #expect(actual.selectedPackage == three)
+    _ = try peer.saveGroupAttendance(actual, in: refreshed)
+    #expect(try peer.sessionLog(for: meghan.id).count == 1)
+    #expect(try peer.groupPackages(groupID: group.id).balances == [three: 0])
+    #expect(throws: BookingError.visitHasRecordedOutcome) {
+        try peer.reviewPlannedAttendees(for: .booking(moved))
+    }
+}
+
+@Test func weeklyGroupAttendanceSavesTheVisitAndOutcomeTogether() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    try practice.setPricing(in: store)
+    let jack = try store.addClient(name: "Jack Example")
+    let karen = try store.addClient(name: "Karen Example")
+    let guestClient = try store.addClient(name: "Meghan Example")
+    let group = try store.createClientGroup(memberIDs: [jack.id, karen.id], defaults: practice.defaults)
+    let time = try practice.time("2026-11-30")
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: time)
+    let visit = try #require(slot.visit(on: time.start))
+    let plan = try store.reviewPlannedAttendees(for: .proposal(visit))
+    let dropIn = PlannedDropIn(person: .client(guestClient.id))
+    try store.savePlannedAttendees([.client(karen.id)], oneTimeDropIns: [dropIn], review: plan, id: UUID())
+    let session = try store.groupAttendanceSession(for: visit)
+    #expect(session.scheduledDropIns == [dropIn])
+    #expect(session.plannedAway == [.client(karen.id)])
+    let preview = try store.previewGroupAttendance([jack.id, guestClient.id], in: session)
+    #expect(try store.appointments().isEmpty)
+    #expect(try store.sessionLog(for: guestClient.id).isEmpty)
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write {
+        try $0.execute(sql: """
+            CREATE TRIGGER fail_direct_attendance BEFORE INSERT ON ledger_outbox
+            BEGIN SELECT RAISE(ABORT, 'interrupted attendance save'); END
+            """)
+    }
+    let request = UUID()
+    #expect(throws: DatabaseError.self) { try store.saveGroupAttendance(preview, in: session, id: request) }
+    #expect(try store.bookingHistory(appointmentID: visit.id).isEmpty)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_direct_attendance") }
+    _ = try store.saveGroupAttendance(preview, in: session, id: request)
+    let reopened = try practice.open(asOf: "2026-12-15")
+    _ = try reopened.saveGroupAttendance(preview, in: session, id: request)
+    let saved = try #require(try reopened.groupAttendanceReviews()[visit.id]?.settled)
+    #expect(saved.decision?.attendeeIDs == [jack.id, guestClient.id])
+    #expect(saved.bookingHeads.count == 1)
+    #expect(try reopened.bookingHistory(appointmentID: visit.id).map(\.id) == Array(saved.bookingHeads))
+    #expect(try reopened.sessionLog(for: guestClient.id).count == 1)
+    #expect(try reopened.sessionLog(for: karen.id).isEmpty)
+    let next = try #require(slot.visit(on: practice.time("2026-12-07").start))
+    #expect(try reopened.bookingHistory(appointmentID: next.id).isEmpty)
+    #expect(try reopened.reviewPlannedAttendees(for: .proposal(next)).dropIns.isEmpty)
+}
+
+@Test func weeklySoloVisitsCanMoveSkipLockAndRecordAttendanceDirectly() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-31")
+    let client = try store.addClient(name: "Robin Example")
+    let other = try store.addClient(name: "Jamie Example")
+    let start = try practice.time("2026-11-30")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: start)
+    let first = try #require(slot.visit(on: start.start))
+    let second = try #require(slot.visit(on: practice.time("2026-12-07").start))
+    let third = try #require(slot.visit(on: practice.time("2026-12-14").start))
+    let fourth = try #require(slot.visit(on: practice.time("2026-12-21").start))
+    let target = try practice.time("2026-11-30", minute: 960)
+    let displaced = try store.book(clientID: other.id, at: target)
+    let move = try store.previewStandingVisitMove(first, to: target)
+    #expect(move.changes.map(\.appointment.id) == [first.id, displaced.id])
+    #expect(try store.bookingHistory(appointmentID: first.id).isEmpty)
+    try store.confirm(appointmentID: displaced.id)
+    #expect(throws: BookingError.confirmedVisitLocked) { try store.saveBookingMove(move) }
+    try store.setBookingConfirmation(false, for: displaced)
+    let refreshed = try store.previewStandingVisitMove(first, to: target)
+    #expect(try store.saveBookingMove(refreshed).first?.time == target)
+    try store.cancelStandingVisit(slotID: slot.id, on: try #require(second.time?.start), reason: "Skipped",
+                                  expectedProposal: second)
+    let locked = try store.lockStandingVisit(third)
+    #expect(try store.bookingStates().first(where: { $0.id == locked.id })?.phase == .confirmed)
+    try store.setBookingConfirmation(false, for: locked)
+    #expect(try store.bookingStates().first(where: { $0.id == locked.id })?.phase == .scheduled)
+    let request = UUID()
+    let input = AttendanceInput(.attended)
+    let recorded = try store.recordStandingAttendance(input, for: fourth, id: request)
+    let reopened = try practice.open(asOf: "2026-12-31")
+    #expect(try reopened.recordStandingAttendance(input, for: fourth, id: request) == recorded)
+    #expect(try reopened.sessionLog(for: client.id).count == 1)
+    #expect(try reopened.bookingHistory(appointmentID: second.id).first?.isCancelled == true)
+    #expect(try reopened.bookingHistory(appointmentID: first.id).first?.occurrenceDate == first.civilDate)
+    let later = try #require(slot.visit(on: practice.time("2026-12-28").start))
+    #expect(try reopened.bookingHistory(appointmentID: later.id).isEmpty)
+}
+
+@Test func plannedAttendeesCanStageEditAndRemoveOneOccurrenceOfARecurringGuest() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-11-26")
+    try practice.setPricing(in: store)
+    let jack = try store.addClient(name: "Jack Example")
+    let karen = try store.addClient(name: "Karen Example")
+    let meghan = try store.addClient(name: "Meghan Example")
+    let group = try store.createClientGroup(memberIDs: [jack.id, karen.id], defaults: practice.defaults)
+    let start = try practice.time("2026-11-30")
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: start)
+    let first = try #require(slot.visit(on: start.start))
+    let second = try #require(slot.visit(on: practice.time("2026-12-07").start))
+    let third = try #require(slot.visit(on: practice.time("2026-12-14").start))
+    let fourth = try #require(slot.visit(on: practice.time("2026-12-21").start))
+    let initial = try store.reviewPlannedAttendees(for: .proposal(first))
+    let recurring = try store.previewScheduledDropIn(slotID: slot.id, person: .guest, startDate: first.civilDate,
+                                                     ending: .visits(3), id: UUID())
+    #expect(try store.plannedDropIns().isEmpty)
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write {
+        try $0.execute(sql: """
+            CREATE TRIGGER fail_attendee_plan BEFORE INSERT ON planned_attendees_outbox
+            BEGIN SELECT RAISE(ABORT, 'interrupted planned attendee save'); END
+            """)
+    }
+    let create = UUID()
+    #expect(throws: DatabaseError.self) {
+        try store.savePlannedAttendees([], recurringChanges: [recurring], review: initial, id: create)
+    }
+    #expect(try store.scheduledDropInPlans(for: slot.seriesID).isEmpty)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_attendee_plan") }
+    try store.savePlannedAttendees([], recurringChanges: [recurring], review: initial, id: create)
+    try store.savePlannedAttendees([], recurringChanges: [recurring], review: initial, id: create)
+
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: try #require(second.time?.start))
+    let moved = try store.move(appointmentID: booked.id, to: practice.time("2026-12-08"))
+    let review = try store.reviewPlannedAttendees(for: .booking(moved))
+    let original = try #require(review.recurringPlans.first)
+    let edit = try store.previewScheduledDropInEdit(original, from: second.civilDate,
+                                                     ending: .through(fourth.civilDate), id: UUID())
+    #expect(edit.visits.map(\.id) == [second.id, third.id, fourth.id])
+    #expect(edit.visits.first?.time == moved.time)
+    let named = PlannedDropIn(person: .client(meghan.id))
+    let request = UUID()
+    try store.savePlannedAttendees([], oneTimeDropIns: [named], recurringChanges: [edit], removedRecurring: [original.id],
+                                   review: review, id: request)
+    let reopened = try practice.open(asOf: "2026-12-09")
+    try reopened.savePlannedAttendees([], oneTimeDropIns: [named], recurringChanges: [edit], removedRecurring: [original.id],
+                                      review: review, id: request)
+    #expect(throws: PlannedAttendeesError.visitChanged) {
+        try reopened.savePlannedAttendees([], recurringChanges: [edit], review: review, id: UUID())
+    }
+    let saved = try #require(try reopened.scheduledDropInPlans(for: slot.seriesID).first)
+    #expect(saved.id == original.id)
+    #expect(saved.visits.map(\.id) == [first.id, second.id, third.id, fourth.id])
+    let projected = try reopened.plannedDropIns()
+    #expect(projected[second.id] == [named])
+    for visit in [first, third, fourth] {
+        #expect(projected[visit.id] == [.init(id: original.id, person: .guest)])
+    }
+    #expect(try reopened.groupAttendanceSession(for: moved).scheduledDropIns == [named])
+    #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_revision_outbox") } == 1)
 }
 
 private final class GroupPractice {

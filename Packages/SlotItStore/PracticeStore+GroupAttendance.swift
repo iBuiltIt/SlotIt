@@ -8,6 +8,7 @@ public struct GroupAttendanceSession: Equatable, Identifiable, Sendable {
     public let review: GroupAttendanceReview?
     public let scheduledDropIns: [PlannedDropIn]
     public let plannedAway: Set<PlannedAttendeeID>
+    public fileprivate(set) var standingVisit: StandingVisit?
 
     public var id: UUID { appointment.id }
 }
@@ -40,6 +41,10 @@ extension PracticeStore {
         }
     }
 
+    public func groupAttendanceSession(for visit: StandingVisit) throws -> GroupAttendanceSession {
+        try db.read { try standingGroupAttendanceSession(for: visit, in: $0) }
+    }
+
     public func previewGroupAttendance(_ attendeeIDs: Set<UUID>?, guestCount: Int = 0, useSmallerPackage: Bool? = nil,
                                        in session: GroupAttendanceSession) throws
         -> GroupAttendancePreview {
@@ -58,7 +63,7 @@ extension PracticeStore {
                                         appliesPrepaidSession: Bool) throws -> GroupAttendancePreview {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
-            let live = try groupAttendanceSession(for: session.appointment, snapshot: snapshot, in: db)
+            let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
             guard live == session else { throw AttendanceError.outcomeChanged }
             return try groupAttendancePreview(attendeeIDs, guestCount: guestCount, useSmallerPackage: useSmallerPackage,
                                               in: live, snapshot: snapshot, appliesPrepaidSession: appliesPrepaidSession,
@@ -73,11 +78,12 @@ extension PracticeStore {
             let operation = preview.operation
             guard operation.appointmentID == session.id else { throw AttendanceError.invalidEntry }
             if let prior = snapshot.byID[id] {
-                guard prior.clientID == nil, prior.fact == .groupAttendance(operation),
+                guard prior.clientID == nil, case .groupAttendance(let saved) = prior.fact,
+                      saved == storedGroupOperation(operation, for: session, bookingHeads: saved.bookingHeads),
                       let review = snapshot.groupAttendance.reviews[session.id] else { throw AttendanceError.invalidEntry }
                 return .recorded(review)
             }
-            let live = try groupAttendanceSession(for: session.appointment, snapshot: snapshot, in: db)
+            let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
             guard live == session else { throw AttendanceError.outcomeChanged }
             let current = try groupAttendancePreview(operation.decision?.attendeeIDs,
                                                      guestCount: operation.decision?.guestCount ?? 0,
@@ -90,7 +96,16 @@ extension PracticeStore {
                 return .recorded(review)
             }
 
-            let entry = LedgerEntry(id: id, clientID: nil, recordedAt: now(), fact: .groupAttendance(operation))
+            var heads = live.bookingHeads
+            if let visit = live.standingVisit {
+                _ = try commit(visit, requireSelectedTime: true, in: db)
+                guard let booking = try bookingStates(in: db).first(where: { $0.id == visit.id }) else {
+                    throw AttendanceError.appointmentNotEligible
+                }
+                heads = booking.headIDs
+            }
+            let recorded = storedGroupOperation(operation, for: session, bookingHeads: heads)
+            let entry = LedgerEntry(id: id, clientID: nil, recordedAt: now(), fact: .groupAttendance(recorded))
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: snapshot.byID)
             try LedgerRecords.append(entry, in: db)
@@ -98,6 +113,32 @@ extension PracticeStore {
             else { throw AttendanceError.invalidEntry }
             return .recorded(saved)
         }
+    }
+
+    private func storedGroupOperation(_ operation: GroupAttendanceOperation, for session: GroupAttendanceSession,
+                                      bookingHeads: Set<UUID>) -> GroupAttendanceOperation {
+        guard session.standingVisit != nil else { return operation }
+        return GroupAttendanceOperation(appointmentID: operation.appointmentID, roster: operation.roster,
+                                        scheduled: operation.scheduled, bookingHeads: bookingHeads,
+                                        predecessors: operation.predecessors, decision: operation.decision,
+                                        overageResolution: operation.overageResolution)
+    }
+
+    private func liveGroupAttendanceSession(_ session: GroupAttendanceSession, snapshot: LedgerSnapshot, in db: Database)
+        throws -> GroupAttendanceSession {
+        if let visit = session.standingVisit { return try standingGroupAttendanceSession(for: visit, snapshot: snapshot, in: db) }
+        return try groupAttendanceSession(for: session.appointment, snapshot: snapshot, in: db)
+    }
+
+    private func standingGroupAttendanceSession(for selected: StandingVisit, snapshot: LedgerSnapshot? = nil,
+                                                in db: Database) throws -> GroupAttendanceSession {
+        guard let time = selected.time, time.end <= now(), let roster = selected.slot.group?.roster else {
+            throw AttendanceError.appointmentNotEligible
+        }
+        let plan = try plannedAttendeesReview(for: .proposal(selected), ledger: snapshot, in: db)
+        let appointment = Appointment(id: selected.id, client: selected.slot.client, time: time, group: roster)
+        return GroupAttendanceSession(appointment: appointment, bookingHeads: [], review: nil,
+                                      scheduledDropIns: plan.dropIns, plannedAway: plan.away, standingVisit: selected)
     }
 
     private func groupAttendanceSession(for appointment: Appointment, snapshot: LedgerSnapshot, in db: Database) throws
@@ -111,14 +152,15 @@ extension PracticeStore {
         let review = snapshot.groupAttendance.reviews[booking.id]
         if let settled = review?.settled, settled.decision != nil,
            settled.scheduled != time || settled.roster != roster { throw AttendanceError.outcomeNeedsReview }
-        var dropIns: [PlannedDropIn] = []
-        if let seriesID = try standingSeriesID(for: booking, in: db) {
-            dropIns = try plannedDropIns(in: db, bookingStates: bookings, seriesID: seriesID)[booking.id, default: []]
-        }
-        let savedAway = try PlannedAttendeeRecords.current(for: booking.id, in: db).away
+        let recurring = try standingSeriesID(for: booking, in: db).map {
+            try recurringDropIns(in: db, bookingStates: bookings, seriesID: $0)[booking.id, default: []]
+        } ?? []
+        let saved = try PlannedAttendeeRecords.current(for: booking.id, in: db)
+        let dropIns = PlannedDropIn.attendees(oneTime: saved.dropIns,
+                                             recurring: recurring.filter { !saved.removedRecurring.contains($0.id) }, roster: roster)
         let attendees = Set(roster.members.map { PlannedAttendeeID.client($0.id) } + dropIns.map(\.attendeeID))
         return GroupAttendanceSession(appointment: appointment, bookingHeads: booking.headIDs, review: review,
-                                      scheduledDropIns: dropIns, plannedAway: savedAway.intersection(attendees))
+                                      scheduledDropIns: dropIns, plannedAway: saved.away.intersection(attendees))
     }
 
     private func groupAttendancePreview(_ attendees: Set<UUID>?, guestCount: Int, useSmallerPackage: Bool?,

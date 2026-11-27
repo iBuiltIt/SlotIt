@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DropInPerson: Equatable, Hashable, Sendable {
+public enum DropInPerson: Codable, Hashable, Sendable {
     case client(UUID)
     case guest
 }
@@ -36,7 +36,7 @@ public struct ScheduledDropIn: Equatable, Identifiable, Sendable {
     }
 }
 
-public struct PlannedDropIn: Equatable, Identifiable, Sendable {
+public struct PlannedDropIn: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let person: DropInPerson
 
@@ -47,9 +47,14 @@ public struct PlannedDropIn: Equatable, Identifiable, Sendable {
         }
     }
 
-    package init(_ schedule: ScheduledDropIn) {
-        id = schedule.id
-        person = schedule.person
+    public init(id: UUID = UUID(), person: DropInPerson) {
+        self.id = id
+        self.person = person
+    }
+
+    public static func attendees(oneTime: [Self], recurring: [Self], roster: GroupRoster) -> [Self] {
+        var seen = Set(roster.members.map { PlannedAttendeeID.client($0.id) })
+        return (oneTime + recurring).filter { seen.insert($0.attendeeID).inserted }
     }
 }
 

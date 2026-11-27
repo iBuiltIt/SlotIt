@@ -39,6 +39,21 @@ lookup in the setup workflow applies when product sync is added.
 
 ### Standing schedule and exceptions
 
+Weekly visits appear as scheduled appointments in Calendar. Move one with
+drag or **Edit Date & Time…**, skip one with **Skip This Visit…**, or
+record attendance after it ends. Group visits also offer **Planned
+Attendees…**. **Lock Time** is optional and protects just the selected
+date. **Unlock Time** makes it movable again.
+
+Viewing a weekly occurrence or opening an editor leaves the schedule and
+ledger unchanged. A saved move, lock, or attendance outcome can create
+the dated booking. An attendance save commits the dated booking and
+outcome together. Skipping writes a cancellation for that occurrence.
+Other dates follow the weekly schedule. **Book a Week…** is available
+when the trainer wants to commit several dates together.
+
+The first Mac standing slice below describes the earlier Calendar flow.
+
 The first Mac standing slice uses a first date and local start time to show
 one weekly slot from that date onward. **Book this visit** commits one
 occurrence. A dated move retains the original occurrence identity, including
@@ -803,9 +818,11 @@ identity are preserved when settling or waiving.
 
 #### Scheduled drop-ins
 
-The owner approved **Schedule Drop-in…** from a group’s weekly appointment
-menu. Choose a named client or **Guest**, then a start date and either a
-number of visits or an inclusive end date. Review the dates before saving.
+In Calendar, open a weekly group proposal or booking’s menu and choose
+**Plan Recurring Drop-in…**. The clicked occurrence sets the start date.
+For a moved booking, use its original weekly date and show the moved date in
+the preview. Choose a named client or **Guest**, then a start date and either
+a number of visits or an inclusive end date. Review the dates before saving.
 The schedule follows the weekly series. Skips and cancelled bookings
 do not count. A moved booking keeps its drop-in, even when its current
 calendar date falls outside the original range. A changed set of dates
@@ -818,25 +835,34 @@ drop-in unchecked. The occurrence still counts toward a visit-count plan
 and the planned dates stay as scheduled. Previously saved drop-in
 exceptions retain their effect on existing plans. Saving the plan does
 not create bookings, record attendance, or change package balances.
-**Manage Scheduled Drop-ins…** can end a plan from today onward. Earlier
+**Manage Recurring Drop-ins…** in Calendar can end a plan from today onward. Earlier
 planned dates and recorded attendance keep their history. Create and stop
 operations each commit with their local outbox entry.
 [Mac verification](status.md#mac-scheduled-drop-ins)
 
 #### Planned attendees
 
-The owner approved **Planned Attendees…** on Calendar proposals and
-bookings for groups. Uncheck an expected regular member, named drop-in,
-or guest to mark them away for this visit. Recheck the same entry to
-restore them. Calendar names who is away. The plan follows the dated
-occurrence through booking, confirmation, and moves. Other occurrences,
-including the drop-in plan’s dates, keep their existing plans.
+Open **Planned Attendees…** on a group's Calendar visit. **Group members**
+lists the regular roster with an **Attending** checkbox for each person.
+**Other attendees** has **Add Attendee** and, for a weekly visit,
+**Add Recurring Attendee**. Both open the same searchable picker, with
+**Guest** first. Choose a person for a one-time visit or review the dates
+for a recurring plan by number of visits or end date.
+
+Choose **Edit Schedule…** beside a recurring attendee to change the plan
+from the selected occurrence onward. Earlier dates retain the same plan
+and guest identity. Remove an attendee from **Other attendees** to remove
+them from just this visit. The remaining recurring dates stay in place.
+Save Planned Attendees applies the attendee list, recurring changes and
+their outbox operations together. Cancel discards the draft. Calendar names
+planned drop-ins and group members marked away. The plan follows the dated
+occurrence through booking, time locks, and moves.
 
 The change saves the planned attendees and pending sync operation
 together. A stale review must be reopened. Calendar shows the planning
-action until attendance is recorded. **Record Attendance** starts
-regular members marked away unchecked. The trainer can still check
-anyone who came. Package charges use the saved attendance.
+action until attendance is recorded. **Record Attendance** starts all
+planned drop-ins and regular members marked away unchecked. The trainer
+can check anyone who came. Package charges use the saved attendance.
 [Mac verification](status.md#mac-planned-attendees)
 
 ### First-pass scheduling and manual changes
@@ -864,8 +890,8 @@ anyone who came. Package charges use the saved attendance.
   reservations, practice hours, and client availability are checked before
   any change is saved. Cross-date moves and duration edits use the single-visit
   rules. [Mac verification](status.md#mac-day-timeline-and-visit-insertion)
-- The Mac day timeline has a right-click menu with **Confirm visit** or
-  **Unconfirm visit** for the dated booking. The iPhone tap menu and drag
+- The Mac day timeline has a right-click menu with **Lock Time** or
+  **Unlock Time** for a visit. The iPhone tap menu and drag
   resizing remain future slices. [Mac verification](status.md#mac-visit-confirmation-menu)
 - Carry forward easy entry and review of trainer blackouts for part of a
   day, a full day, or a range of dates. Show affected visits so the trainer

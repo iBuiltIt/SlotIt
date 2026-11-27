@@ -391,6 +391,25 @@ extension PracticeStore {
         }
     }
 
+    public func recordStandingAttendance(_ input: AttendanceInput, for selected: StandingVisit, id: UUID = UUID()) throws
+        -> Appointment {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            if try savedOutcome(id, appointmentID: selected.id, input: input, snapshot: snapshot) {
+                let booking = try ledgerBooking(selected.id, in: db)
+                guard let time = booking.time else { throw AttendanceError.appointmentNotEligible }
+                return Appointment(id: booking.id, client: try Self.client(withID: booking.clientID, in: db), time: time)
+            }
+            let visit = try matchingStandingVisit(selected, in: db)
+            guard visit.slot.group == nil, try !bookingStates(in: db).contains(where: { $0.id == visit.id }) else {
+                throw AttendanceError.outcomeChanged
+            }
+            let appointment = try commit(visit, requireSelectedTime: true, in: db)
+            try record(input, booking: ledgerBooking(visit.id, in: db), id: id, snapshot: snapshot, in: db)
+            return appointment
+        }
+    }
+
     public func cancelBookingRecordingOutcome(appointmentID: UUID, reason: String, outcome input: AttendanceInput,
                                               expectedBookingHeads: Set<UUID>? = nil,
                                               expectedDecision: AttendanceDecision? = nil, id: UUID = UUID()) throws {
