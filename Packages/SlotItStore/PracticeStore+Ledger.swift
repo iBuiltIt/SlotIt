@@ -38,6 +38,11 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
     public let activity: Activity
 }
 
+public struct SessionPricingSnapshot: Equatable, Sendable {
+    public let settings: SessionPricing
+    public let revisionID: UUID?
+}
+
 extension PracticeStore {
     public func ledgerHistory(for clientID: UUID? = nil) throws -> [LedgerEntry] {
         try db.read { try LedgerRecords.entries(in: $0).filter { clientID == nil || $0.clientID == clientID } }
@@ -101,6 +106,33 @@ extension PracticeStore {
             }
 
             return log.sorted { ($0.entry.date, $0.time, $0.tieBreak) > ($1.entry.date, $1.time, $1.tieBreak) }.map(\.entry)
+        }
+    }
+
+    public func groupSessionLog(for groupID: UUID) throws -> [SessionLogEntry] {
+        try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            let visits = snapshot.groupAttendance.reviews.values.compactMap { review -> GroupAttendanceOperation? in
+                guard let visit = review.settled, visit.roster.id == groupID, visit.soloHostID == nil,
+                      visit.decision != nil else { return nil }
+                return visit
+            }.sorted { ($0.scheduled.start, $0.appointmentID.uuidString) > ($1.scheduled.start, $1.appointmentID.uuidString) }
+            return visits.map { SessionLogEntry(id: .visit($0.appointmentID), date: $0.scheduled.civilDate, activity: .groupVisit($0)) }
+        }
+    }
+
+    public func restoreCancelledOneOff(_ appointment: Appointment, expectedHeads: Set<UUID>,
+                                       recording: ((BookingEditReceipt) -> Void)? = nil) throws -> Appointment {
+        try writeBookingEdit([appointment.id], recording: recording) { db in
+            guard let booking = try bookingStates(in: db).first(where: { $0.id == appointment.id }),
+                  booking.phase == .cancelled, booking.headIDs == expectedHeads, let parent = booking.heads.first,
+                  booking.clientID == appointment.client.id,
+                  booking.heads.allSatisfy({ $0.standingSlotID == nil && $0.time == appointment.time && $0.group == appointment.group })
+            else { throw BookingError.appointmentChanged }
+            try requireUnrecordedOutcome(booking.id, ledger: ledgerSnapshot(db))
+            try validateDestination(appointment, in: db)
+            try appendBooking(appointment, kind: .reinstate, after: expectedHeads, inheriting: parent, in: db)
+            return appointment
         }
     }
 
@@ -206,18 +238,39 @@ extension PracticeStore {
 
     @discardableResult
     public func saveSessionPricing(_ pricing: SessionPricing, expectedRevisionID: UUID?) throws -> UUID {
+        let (_, after) = try editSessionPricing(pricing, expectedRevisionID: expectedRevisionID)
+        guard let id = after.revisionID else { throw SessionPricingError.settingsChanged }
+        return id
+    }
+
+    public func editSessionPricing(_ pricing: SessionPricing, expectedRevisionID: UUID?) throws
+        -> (before: SessionPricingSnapshot, after: SessionPricingSnapshot) {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
-            let current = try snapshot.settledBilling(for: .sessionPricing)
-            let change = BillingChange.sessionPricing(pricing)
-            if let current, case .billing(let revision) = current.fact, revision.change == change {
-                return current.id
-            }
-            guard current?.id == expectedRevisionID else { throw SessionPricingError.settingsChanged }
-            let predecessors = Set(snapshot.billingHeads(for: .sessionPricing).map(\.id))
-            let entry = try appendBilling(change, clientID: nil, predecessors: predecessors, in: db)
-            return entry.id
+            let current = try sessionPricing(from: snapshot)
+            let before = SessionPricingSnapshot(settings: current.settings, revisionID: current.revisionID)
+            if before.revisionID != nil, before.settings == pricing { return (before, before) }
+            guard before.revisionID == expectedRevisionID else { throw SessionPricingError.settingsChanged }
+            return (before, try appendSessionPricing(pricing, using: snapshot, in: db))
         }
+    }
+
+    public func restoreSessionPricing(_ desired: SessionPricingSnapshot, ifCurrent expected: SessionPricingSnapshot)
+        throws -> SessionPricingSnapshot {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            let current = try sessionPricing(from: snapshot)
+            guard current.revisionID == expected.revisionID, current.settings == expected.settings
+            else { throw SessionPricingError.settingsChanged }
+            return try appendSessionPricing(desired.settings, using: snapshot, in: db)
+        }
+    }
+
+    private func appendSessionPricing(_ pricing: SessionPricing, using snapshot: LedgerSnapshot, in db: Database) throws
+        -> SessionPricingSnapshot {
+        let predecessors = Set(snapshot.billingHeads(for: .sessionPricing).map(\.id))
+        let entry = try appendBilling(.sessionPricing(pricing), clientID: nil, predecessors: predecessors, in: db)
+        return SessionPricingSnapshot(settings: pricing, revisionID: entry.id)
     }
 
     public func practiceBilling() throws -> PracticeBilling {

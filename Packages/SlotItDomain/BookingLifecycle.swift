@@ -8,6 +8,7 @@ public enum BookingError: Error, Equatable {
     case sameDayVisitNeedsReview
     case standingRevisionDate
     case standingRevisionUnchanged
+    case standingRevisionMissingDate
     case cancellationReasonRequired
     case confirmedVisitLocked
     case visitHasRecordedOutcome
@@ -15,7 +16,7 @@ public enum BookingError: Error, Equatable {
 
 public struct BookingOperation: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
-        case create, move, confirm, unconfirm, cancel, restoreProposal, reinstate, resolve, resolveCancellation
+        case create, move, confirm, unconfirm, cancel, skipProposal, restoreProposal, withdraw, reinstate, resolve, resolveCancellation
 
         public var isConfirmationChange: Bool { self == .confirm || self == .unconfirm }
     }
@@ -50,10 +51,10 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
         self.group = group
     }
 
-    public var isCancelled: Bool { kind == .cancel || kind == .resolveCancellation }
+    public var isCancelled: Bool { kind == .cancel || kind == .skipProposal || kind == .resolveCancellation }
 
     public var isStandingSkip: Bool {
-        kind == .cancel && standingSlotID != nil && predecessors.isEmpty
+        kind == .skipProposal || (kind == .cancel && standingSlotID != nil && predecessors.isEmpty)
     }
 }
 
@@ -145,7 +146,7 @@ public enum BookingSchedule {
         }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
-    private static func projectBooking(_ operations: [BookingOperation]) -> BookingState? {
+    private static func appliedOperations(_ operations: [BookingOperation]) -> [BookingOperation] {
         // A child delivered before its ancestors stays in history until its causal chain arrives.
         var available: Set<UUID> = []
         var pending = operations.sorted { $0.id.uuidString < $1.id.uuidString }
@@ -159,11 +160,24 @@ public enum BookingSchedule {
             pending.removeAll { readyIDs.contains($0.id) }
         }
 
+        return applied
+    }
+
+    package static func withdrawalHeads(in history: [BookingOperation]) -> Set<UUID> {
+        let changes = appliedOperations(history).filter { !$0.kind.isConfirmationChange }
+        let superseded = Set(changes.flatMap(\.predecessors))
+        return Set(changes.filter { $0.kind == .withdraw && !superseded.contains($0.id) }.map(\.id))
+    }
+
+    private static func projectBooking(_ operations: [BookingOperation]) -> BookingState? {
+        let applied = appliedOperations(operations)
         let changes = applied.filter { !$0.kind.isConfirmationChange }
         let superseded = Set(changes.flatMap(\.predecessors))
-        // A restoration supersedes its skips without becoming a booking or reserving time.
-        let heads = changes.filter { $0.kind != .restoreProposal && !superseded.contains($0.id) }
-            .sorted { $0.id.uuidString < $1.id.uuidString }
+        // A restored proposal or withdrawn booking suppresses its predecessor without occupying time.
+        let latest = changes.filter { $0.kind != .restoreProposal && !superseded.contains($0.id) }
+        guard latest.contains(where: { $0.kind != .withdraw }) else { return nil }
+        // Withdrawing a booking can conflict with a concurrent move or a cancellation that suppresses its proposal.
+        let heads = latest.sorted { $0.id.uuidString < $1.id.uuidString }
         guard let first = heads.first else { return nil }
 
         let phase: BookingState.Phase
@@ -173,7 +187,7 @@ public enum BookingSchedule {
         if heads.allSatisfy(\.isCancelled) {
             phase = .cancelled
             time = nil
-        } else if heads.allSatisfy({ !$0.isCancelled && $0.time == first.time && $0.group == first.group }) {
+        } else if heads.allSatisfy({ !$0.isCancelled && $0.kind != .withdraw && $0.time == first.time && $0.group == first.group }) {
             let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
             var confirmationTargets = Set(heads.map(\.id))
             var choices = heads.compactMap(\.chosenOperationID)

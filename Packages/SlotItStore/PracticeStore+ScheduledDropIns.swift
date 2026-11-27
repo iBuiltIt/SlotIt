@@ -33,7 +33,7 @@ public struct ScheduledDropInPlan: Equatable, Identifiable, Sendable {
     }
 }
 
-fileprivate struct ScheduledDropInRevision: Equatable, Sendable {
+struct ScheduledDropInRevision: Equatable, Sendable {
     let id: UUID
     let previousID: UUID?
     let fromDate: String
@@ -52,6 +52,41 @@ enum ScheduledDropIns {
     static let editMigration = "scheduled-drop-in-edits"
     static let billingMigration = "scheduled-drop-in-own-sessions"
     static let soloMigration = "solo-scheduled-drop-ins"
+    static let historyMigration = "scheduled-drop-in-history"
+
+    static func migrateHistory(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE scheduled_drop_in_history (
+                id TEXT PRIMARY KEY NOT NULL,
+                schedule_id TEXT NOT NULL REFERENCES scheduled_drop_in(id),
+                subject TEXT NOT NULL,
+                previous_id TEXT REFERENCES scheduled_drop_in_history(id),
+                visible INTEGER CHECK (visible IN (0, 1)),
+                effective_date TEXT,
+                CHECK ((subject = 'stop' AND visible IS NULL) OR
+                       (subject != 'stop' AND visible IS NOT NULL AND effective_date IS NULL))
+            );
+            CREATE INDEX scheduled_drop_in_history_subject ON scheduled_drop_in_history(schedule_id, subject);
+            CREATE TABLE scheduled_drop_in_history_outbox (
+                op_id TEXT PRIMARY KEY NOT NULL REFERENCES scheduled_drop_in_history(id)
+            );
+            CREATE TABLE planned_attendees_restoration (
+                id TEXT PRIMARY KEY NOT NULL REFERENCES planned_attendees_revision(id),
+                restored_id TEXT REFERENCES planned_attendees_revision(id)
+            );
+            """)
+    }
+
+    static func appendHistory(scheduleID: UUID, subject: DatabaseValue, visible: Bool? = nil,
+                              effectiveDate: String? = nil, in db: Database) throws {
+        let previous = try UUID.fetchOne(db, sql: """
+            SELECT id FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = ? ORDER BY rowid DESC LIMIT 1
+            """, arguments: [scheduleID, subject])
+        let id = UUID()
+        try db.execute(sql: "INSERT INTO scheduled_drop_in_history VALUES (?, ?, ?, ?, ?, ?)",
+                       arguments: [id, scheduleID, subject, previous, visible, effectiveDate])
+        try db.execute(sql: "INSERT INTO scheduled_drop_in_history_outbox VALUES (?)", arguments: [id])
+    }
 
     static func migrate(_ db: Database) throws {
         try db.execute(sql: """
@@ -154,13 +189,21 @@ enum ScheduledDropIns {
         }
     }
 
-    static func schedules(in db: Database, seriesID: UUID?) throws -> [ScheduledDropIn] {
+    static func schedules(in db: Database, seriesID: UUID?, includingHidden: Bool = false) throws -> [ScheduledDropIn] {
         try Row.fetchAll(db, sql: """
-            SELECT plan.*, stop.effective_date FROM scheduled_drop_in plan
+            SELECT plan.*, CASE WHEN stop_override.id IS NULL THEN stop.effective_date
+                ELSE stop_override.effective_date END AS effective_date FROM scheduled_drop_in plan
             LEFT JOIN scheduled_drop_in_stop stop ON stop.id = plan.id
-            WHERE ? IS NULL OR plan.series_id = ?
+            LEFT JOIN scheduled_drop_in_history stop_override ON stop_override.id = (
+                SELECT id FROM scheduled_drop_in_history WHERE schedule_id = plan.id AND subject = 'stop'
+                ORDER BY rowid DESC LIMIT 1
+            )
+            WHERE (? IS NULL OR plan.series_id = ?) AND (? OR COALESCE((
+                SELECT visible FROM scheduled_drop_in_history WHERE schedule_id = plan.id AND subject = 'plan'
+                ORDER BY rowid DESC LIMIT 1
+            ), 1))
             ORDER BY plan.start_date, plan.id
-            """, arguments: [seriesID, seriesID]).map { row in
+            """, arguments: [seriesID, seriesID, includingHidden]).map { row in
                 let client: UUID? = row["client_id"]
                 let count: Int? = row["visit_count"]
                 let ending = count.map(ScheduledDropIn.Ending.visits) ?? .through(row["end_date"])
@@ -172,12 +215,16 @@ enum ScheduledDropIns {
             }
     }
 
-    fileprivate static func revisions(in db: Database, seriesID: UUID?) throws -> [UUID: [ScheduledDropInRevision]] {
+    static func revisions(in db: Database, seriesID: UUID?,
+                          includingHidden: Bool = false) throws -> [UUID: [ScheduledDropInRevision]] {
         try Row.fetchAll(db, sql: """
             SELECT revision.* FROM scheduled_drop_in_revision revision
             JOIN scheduled_drop_in plan ON plan.id = revision.schedule_id
-            WHERE ? IS NULL OR plan.series_id = ? ORDER BY revision.rowid
-            """, arguments: [seriesID, seriesID]).reduce(into: [:]) { result, row in
+            WHERE (? IS NULL OR plan.series_id = ?) AND (? OR COALESCE((
+                SELECT visible FROM scheduled_drop_in_history WHERE schedule_id = plan.id AND subject = revision.id
+                ORDER BY rowid DESC LIMIT 1
+            ), 1)) ORDER BY revision.rowid
+            """, arguments: [seriesID, seriesID, includingHidden]).reduce(into: [:]) { result, row in
                 let count: Int? = row["visit_count"]
                 let ending = count.map(ScheduledDropIn.Ending.visits) ?? .through(row["end_date"])
                 result[row["schedule_id"], default: []].append(.init(id: row["id"], previousID: row["previous_id"],
@@ -211,7 +258,7 @@ extension PracticeStore {
             try saveScheduledDropInEdit(preview, edit: edit, in: db, requireExisting: requireExisting)
         } else {
             let schedule = preview.schedule
-            if let saved = try ScheduledDropIns.schedules(in: db, seriesID: schedule.seriesID)
+            if let saved = try ScheduledDropIns.schedules(in: db, seriesID: schedule.seriesID, includingHidden: true)
                 .first(where: { $0.id == schedule.id }) {
                 guard saved.id == schedule.id, saved.person == schedule.person, saved.startDate == schedule.startDate,
                       saved.ending == schedule.ending, saved.groupID == schedule.groupID,
@@ -267,7 +314,7 @@ extension PracticeStore {
     private func saveScheduledDropInEdit(_ preview: ScheduledDropInPlan, edit: ScheduledDropInRevision, in db: Database,
                                          requireExisting: Bool) throws {
         let schedule = preview.schedule
-        let revisions = try ScheduledDropIns.revisions(in: db, seriesID: schedule.seriesID)
+        let revisions = try ScheduledDropIns.revisions(in: db, seriesID: schedule.seriesID, includingHidden: true)
         if let saved = revisions[schedule.id]?.first(where: { $0.id == edit.id }) {
             guard saved == edit else { throw ScheduledDropInError.scheduleChanged }
             return
@@ -290,22 +337,101 @@ extension PracticeStore {
         try db.write { try endScheduledDropIn(schedule, in: $0) }
     }
 
-    public func endScheduledDropIn(_ plan: ScheduledDropInPlan) throws {
+    @discardableResult
+    public func endScheduledDropIn(_ plan: ScheduledDropInPlan) throws -> ScheduledDropInPlan {
         try db.write { db in
             guard try scheduledDropInPlans(in: db, seriesID: plan.schedule.seriesID)
                 .first(where: { $0.id == plan.id }) == plan else { throw ScheduledDropInError.scheduleChanged }
             try endScheduledDropIn(plan.schedule, in: db)
+            guard let saved = try scheduledDropInPlans(in: db, seriesID: plan.schedule.seriesID)
+                .first(where: { $0.id == plan.id }) else { throw ScheduledDropInError.scheduleChanged }
+            return saved
+        }
+    }
+
+    public func restoreScheduledDropIn(_ target: ScheduledDropInPlan,
+                                       ifCurrent expected: ScheduledDropInPlan) throws -> ScheduledDropInPlan {
+        try db.write { db in
+            guard target.id == expected.id,
+                  let current = try scheduledDropInPlans(in: db, seriesID: expected.schedule.seriesID)
+                    .first(where: { $0.id == expected.id }),
+                  current == expected else { throw ScheduledDropInError.scheduleChanged }
+            try checkRecurringAttendeesHistory([target], from: [current], ledger: ledgerSnapshot(db))
+            try restoreRecurringAttendees([target], from: [current], in: db)
+            guard let restored = try scheduledDropInPlans(in: db, seriesID: expected.schedule.seriesID)
+                .first(where: { $0.id == expected.id }),
+                  restored == target else { throw ScheduledDropInError.scheduleChanged }
+            return restored
         }
     }
 
     func endScheduledDropIn(_ schedule: ScheduledDropIn, in db: Database, requireExisting: Bool = false) throws {
+        if requireExisting {
+            guard try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM scheduled_drop_in_stop WHERE id = ?)
+                    OR EXISTS (SELECT 1 FROM scheduled_drop_in_history
+                               WHERE schedule_id = ? AND subject = 'stop' AND effective_date IS NOT NULL)
+                """, arguments: [schedule.id, schedule.id]) == true else { throw ScheduledDropInError.scheduleChanged }
+            return
+        }
         guard let saved = try ScheduledDropIns.schedules(in: db, seriesID: schedule.seriesID)
             .first(where: { $0.id == schedule.id }) else { throw ScheduledDropInError.scheduleChanged }
         if saved.stoppedBefore != nil { return }
-        guard !requireExisting, saved == schedule else { throw ScheduledDropInError.scheduleChanged }
+        guard saved == schedule else { throw ScheduledDropInError.scheduleChanged }
         let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
-        try db.execute(sql: "INSERT INTO scheduled_drop_in_stop VALUES (?, ?)", arguments: [saved.id, today])
-        try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [saved.id])
+        if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scheduled_drop_in_stop WHERE id = ?)",
+                             arguments: [saved.id]) == true {
+            try ScheduledDropIns.appendHistory(scheduleID: saved.id, subject: "stop".databaseValue,
+                                               effectiveDate: today, in: db)
+        } else {
+            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop VALUES (?, ?)", arguments: [saved.id, today])
+            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [saved.id])
+        }
+    }
+
+    func restoreRecurringAttendees(_ target: [ScheduledDropInPlan], from current: [ScheduledDropInPlan],
+                                   in db: Database) throws {
+        let desired = Dictionary(uniqueKeysWithValues: target.map { ($0.id, $0) })
+        let existing = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+        for id in Set(desired.keys).union(existing.keys) {
+            switch (desired[id], existing[id]) {
+            case (let next?, let previous?):
+                let oldRevisions = Set(previous.revisions.map(\.id))
+                let newRevisions = Set(next.revisions.map(\.id))
+                for revision in oldRevisions.symmetricDifference(newRevisions) {
+                    try ScheduledDropIns.appendHistory(scheduleID: id, subject: revision.databaseValue,
+                                                       visible: newRevisions.contains(revision), in: db)
+                }
+                if next.schedule.stoppedBefore != previous.schedule.stoppedBefore {
+                    try ScheduledDropIns.appendHistory(scheduleID: id, subject: "stop".databaseValue,
+                                                       effectiveDate: next.schedule.stoppedBefore, in: db)
+                }
+            case (.none, .some):
+                try ScheduledDropIns.appendHistory(scheduleID: id, subject: "plan".databaseValue, visible: false, in: db)
+            case (.some, .none):
+                try ScheduledDropIns.appendHistory(scheduleID: id, subject: "plan".databaseValue, visible: true, in: db)
+            case (.none, .none):
+                break
+            }
+        }
+    }
+
+    func checkRecurringAttendeesHistory(_ target: [ScheduledDropInPlan], from current: [ScheduledDropInPlan],
+                                        ledger: LedgerSnapshot) throws {
+        func attendeesByVisit(_ plans: [ScheduledDropInPlan]) -> [UUID: [PlannedDropIn]] {
+            var result: [UUID: [PlannedDropIn]] = [:]
+            for plan in plans.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+                for visit in plan.visits {
+                    result[visit.id, default: []].append(plan.attendee(on: visit))
+                }
+            }
+            return result
+        }
+        let oldVisits = attendeesByVisit(current)
+        let newVisits = attendeesByVisit(target)
+        for visitID in Set(oldVisits.keys).union(newVisits.keys) where oldVisits[visitID] != newVisits[visitID] {
+            try requireUnrecordedOutcome(visitID, ledger: ledger)
+        }
     }
 
     public func scheduledDropInPlans(for seriesID: UUID) throws -> [ScheduledDropInPlan] {

@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import SlotItDomain
 import SlotItStore
 import Testing
@@ -73,4 +74,120 @@ import Testing
     let unavailable = try #require(slot.visit(on: gap.start))
     #expect(unavailable.time == nil)
     #expect(slot.visit(on: following.start)?.time == following)
+}
+
+@Test func fortnightlyAndMonthlySchedulesKeepTheirPracticeDatesAndSkipMissingMonths() throws {
+    let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+    let client = Client(id: UUID(), name: "Jamie Example")
+    func time(_ day: String) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: day, minuteOfDay: 540, zone: zone, duration: 60)
+    }
+    func visit(_ date: String, in slot: StandingSlot) throws -> StandingVisit? {
+        slot.visit(on: try time(date).start)
+    }
+    let alternate = StandingSlot(id: UUID(), client: client, firstTime: try time("2026-03-01"),
+                                 recurrence: .everyOtherWeek)
+    #expect(try visit("2026-03-08", in: alternate) == nil)
+    #expect(try visit("2026-03-15", in: alternate)?.time == time("2026-03-15"))
+
+    let monthlyDate = StandingSlot(id: UUID(), client: client, firstTime: try time("2027-01-31"),
+                                   recurrence: .monthlyDate)
+    #expect(try visit("2027-02-28", in: monthlyDate) == nil)
+    #expect(try visit("2027-03-31", in: monthlyDate)?.time == time("2027-03-31"))
+    let following = try #require(monthlyDate.nextOccurrence(onOrAfter: time("2027-02-01").start))
+    #expect(try monthlyDate.visit(on: following)?.time == time("2027-03-31"))
+    let previous = try #require(monthlyDate.previousOccurrence(before: time("2027-03-31").start))
+    #expect(try monthlyDate.visit(on: previous)?.time == time("2027-01-31"))
+
+    let ordinal = StandingSlot(id: UUID(), client: client, firstTime: try time("2026-11-30"),
+                               recurrence: .monthlyWeekday)
+    #expect(try visit("2026-12-28", in: ordinal) == nil)
+    #expect(try visit("2027-03-29", in: ordinal)?.time == time("2027-03-29"))
+    let movedFirst = try time("2026-12-29")
+    let revision = StandingSlot(id: UUID(), client: client, firstTime: movedFirst,
+                                series: ordinal.seriesForRevision(from: ordinal.firstTime.start),
+                                recurrence: .monthlyWeekday)
+    #expect(revision.visit(on: movedFirst.start)?.id == ordinal.visit(on: ordinal.firstTime.start)?.id)
+}
+
+@Test func monthlyStandingAppointmentsReopenAndCountOnlyActualRepeatsForDropIns() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "Practice.sqlite")
+    let store = try PracticeStore(url: database, initialTimeZone: .gmt)
+    let client = try store.addClient(name: "Jamie Example")
+    func time(_ day: String) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: day, minuteOfDay: 540, zone: store.timeZone, duration: 60)
+    }
+    let first = try time("2027-01-31")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: first, recurrence: .monthlyDate)
+    let march = try time("2027-03-31")
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: march.start)
+    let moved = try store.move(appointmentID: booked.id, to: time("2027-04-01"))
+    let december = try time("2027-12-31")
+    let dropIn = try store.previewScheduledDropIn(slotID: slot.id, person: .guest,
+        startDate: first.civilDate, ending: .visits(3), id: UUID())
+    #expect(dropIn.visits.map(\.occurrenceDate) == ["2027-01-31", "2027-03-31", "2027-05-31"])
+    #expect(dropIn.visits[1].time == moved.time)
+    try store.saveScheduledDropIn(dropIn)
+
+    let reopened = try PracticeStore(url: database)
+    let saved = try #require(try reopened.standingSlots().first)
+    #expect(saved.recurrence == .monthlyDate)
+    #expect(saved.visit(on: march.start)?.id == moved.id)
+    #expect(saved.visit(on: december.start)?.time == december)
+    #expect(try reopened.scheduledDropInPlans(for: slot.seriesID).first?.visits == dropIn.visits)
+}
+
+@Test func personalRecurrenceAndItsOutboxEntrySaveTogether() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "Practice.sqlite")
+    let store = try PracticeStore(url: database, initialTimeZone: .gmt)
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try AppointmentTime(civilDate: "2027-01-04", minuteOfDay: 540, zone: .gmt, duration: 60)
+    let connection = try DatabaseQueue(path: database.path)
+    try connection.write {
+        try $0.execute(sql: """
+            CREATE TRIGGER interrupt_personal_repeat BEFORE INSERT ON personal_standing_slot_outbox
+            BEGIN SELECT RAISE(ABORT, 'interrupted repeat'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) {
+        try store.addStandingSlot(clientID: client.id, startingAt: first, recurrence: .everyOtherWeek)
+    }
+    #expect(try store.standingSlots().isEmpty)
+    try connection.write { try $0.execute(sql: "DROP TRIGGER interrupt_personal_repeat") }
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: first, recurrence: .everyOtherWeek)
+    #expect(try connection.read {
+        try UUID.fetchAll($0, sql: "SELECT standing_id FROM personal_standing_slot_outbox")
+    } == [slot.id])
+}
+
+@Test func recurringDropInsCountInSeriesOrderAfterALaterStart() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func time(_ day: String) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: day, minuteOfDay: 540, zone: .gmt, duration: 60)
+    }
+    let now = try time("2027-01-01")
+    let store = try PracticeStore(url: directory.appending(path: "Practice.sqlite"), initialTimeZone: .gmt,
+                                  now: { now.start })
+    let client = try store.addClient(name: "Jamie Example")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: time("2027-01-15"),
+                                         recurrence: .monthlyDate)
+    let march = try time("2027-03-15")
+    let selected = try #require(slot.visit(on: march.start))
+    let firstBooked = try store.bookStandingVisit(slotID: slot.id, on: march.start)
+    _ = try store.bookStandingVisit(slotID: slot.id, on: time("2027-05-15").start)
+    let guest = try store.previewScheduledDropIn(slotID: slot.id, person: .guest,
+        startDate: march.civilDate, ending: .visits(2), id: UUID())
+    try store.saveScheduledDropIn(guest)
+
+    let later = try store.previewStandingRevision(from: selected, startingAt: time("2027-05-20"),
+                                                  movingBookedVisits: true)
+    _ = try store.saveStandingRevision(later, id: UUID())
+    let plan = try #require(try store.scheduledDropInPlans(for: slot.seriesID).first)
+    #expect(plan.visits.first?.id == firstBooked.id)
+    #expect(plan.visits.map(\.time.civilDate) == ["2027-05-20", "2027-06-20"])
 }

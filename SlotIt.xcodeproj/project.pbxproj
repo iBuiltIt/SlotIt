@@ -21,6 +21,7 @@
 		DD0000000000000000000022 /* GroupAttendanceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* GroupAttendanceEditor.swift */; };
 		DD0000000000000000000023 /* ScheduledDropInEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000013 /* ScheduledDropInEditor.swift */; };
 		DD0000000000000000000024 /* VisitPaymentReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000014 /* VisitPaymentReview.swift */; };
+		DD0000000000000000000025 /* SessionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000015 /* SessionsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,6 +39,7 @@
 		AA0000000000000000000012 /* GroupAttendanceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupAttendanceEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000013 /* ScheduledDropInEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledDropInEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000014 /* VisitPaymentReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisitPaymentReview.swift; sourceTree = "<group>"; };
+		AA0000000000000000000015 /* SessionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,6 +69,7 @@
 				AA0000000000000000000012 /* GroupAttendanceEditor.swift */,
 				AA0000000000000000000013 /* ScheduledDropInEditor.swift */,
 				AA0000000000000000000014 /* VisitPaymentReview.swift */,
+				AA0000000000000000000015 /* SessionsView.swift */,
 			);
 			path = Apps/SlotItMac;
 			sourceTree = "<group>";
@@ -188,6 +191,7 @@
 				DD0000000000000000000022 /* GroupAttendanceEditor.swift in Sources */,
 				DD0000000000000000000023 /* ScheduledDropInEditor.swift in Sources */,
 				DD0000000000000000000024 /* VisitPaymentReview.swift in Sources */,
+				DD0000000000000000000025 /* SessionsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

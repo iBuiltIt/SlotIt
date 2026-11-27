@@ -110,6 +110,20 @@ public final class PracticeStore {
         migrator.registerMigration(PlannedAttendeeRecords.removalMigration, migrate: PlannedAttendeeRecords.migrateRemovals)
         migrator.registerMigration(ScheduledDropIns.billingMigration, migrate: ScheduledDropIns.migrateBilling)
         migrator.registerMigration(ScheduledDropIns.soloMigration, foreignKeyChecks: .deferred, migrate: ScheduledDropIns.migrateSolo)
+        let standingRecurrenceMigration = "standing-recurrence"
+        migrator.registerMigration(standingRecurrenceMigration) { db in
+            try db.execute(sql: """
+                ALTER TABLE standing_slot ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'weekly'
+                    CHECK (recurrence IN ('weekly', 'everyOtherWeek', 'monthlyDate', 'monthlyWeekday'));
+                ALTER TABLE standing_slot_revision ADD COLUMN first_cycle_index INTEGER
+                    CHECK (first_cycle_index IS NULL OR first_cycle_index >= 0);
+                CREATE TABLE personal_standing_slot_outbox (
+                    standing_id TEXT PRIMARY KEY NOT NULL REFERENCES standing_slot(id)
+                );
+                """)
+        }
+        migrator.registerMigration(ScheduledDropIns.historyMigration, migrate: ScheduledDropIns.migrateHistory)
+        migrator.registerMigration(StandingEditOperations.migration, migrate: StandingEditOperations.migrate)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -131,7 +145,10 @@ public final class PracticeStore {
             if !applied.contains(ScheduledDropIns.editMigration) { return ScheduledDropIns.editMigration }
             if !applied.contains(PlannedAttendeeRecords.removalMigration) { return PlannedAttendeeRecords.removalMigration }
             if !applied.contains(ScheduledDropIns.billingMigration) { return ScheduledDropIns.billingMigration }
-            return applied.contains(ScheduledDropIns.soloMigration) ? nil : ScheduledDropIns.soloMigration
+            if !applied.contains(ScheduledDropIns.soloMigration) { return ScheduledDropIns.soloMigration }
+            if !applied.contains(standingRecurrenceMigration) { return standingRecurrenceMigration }
+            if !applied.contains(ScheduledDropIns.historyMigration) { return ScheduledDropIns.historyMigration }
+            return applied.contains(StandingEditOperations.migration) ? nil : StandingEditOperations.migration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
@@ -255,19 +272,26 @@ public final class PracticeStore {
     }
 
     public func setClientArchived(_ archived: Bool, clientID: UUID, expectedRevisionID: UUID) throws -> ClientProfile {
-        let current = try clientProfile(id: clientID)
+        try editClientArchive(archived, clientID: clientID, expectedRevisionID: expectedRevisionID).after.profile
+    }
+
+    public func editClientArchive(_ archived: Bool, clientID: UUID, expectedRevisionID: UUID) throws
+        -> (before: ClientProfileSnapshot, after: ClientProfileSnapshot) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let today = AppointmentTime.dayKey(now(), in: calendar)
-        guard current.client.isArchived(on: today) != archived else { return current }
-        var details = current.details
-        if archived {
-            details.archive(from: today)
-        } else {
-            details.restore(from: today)
+        return try db.write { db in
+            let current = try PracticeDataRecords.profile(for: clientID, in: db)
+            let before = try clientProfileSnapshot(current, in: db)
+            guard current.client.isArchived(on: today) != archived else { return (before, before) }
+            var details = current.details
+            if archived { details.archive(from: today) }
+            else { details.restore(from: today) }
+            let changed = try makeProfile(clientID: clientID, name: current.client.name, details: details)
+            let saved = try updateClientProfile(changed, current: current, expectedRevisionID: expectedRevisionID,
+                                                fileLocations: [:], in: db)
+            return (before, try clientProfileSnapshot(saved, in: db))
         }
-        return try updateClientProfile(clientID: clientID, expectedRevisionID: expectedRevisionID,
-                                       name: current.client.name, details: details)
     }
 
     public func clientFileLocation(clientID: UUID, referenceID: UUID) throws -> URL? {
@@ -353,16 +377,20 @@ public final class PracticeStore {
     }
 
     @discardableResult
-    public func addStandingSlot(clientID: UUID, startingAt time: AppointmentTime) throws -> StandingSlot {
+    public func addStandingSlot(clientID: UUID, startingAt time: AppointmentTime,
+                                recurrence: StandingRecurrence = .weekly,
+                                capture: ((StandingEditReceipt) -> Void)? = nil) throws -> StandingSlot {
         guard time.zone == timeZone else { throw ScheduleError.invalidTime }
-        return try db.write { db in
+        return try writeStandingEdit(capture) { db, capture in
             let client = try Self.client(withID: clientID, in: db)
-            guard try !Self.hasClientGroup(clientID, in: db) else { throw ClientGroupError.memberAlreadyGrouped }
-            let slot = StandingSlot(id: UUID(), client: client, firstTime: time)
+            let slot = StandingSlot(id: UUID(), client: client, firstTime: time, recurrence: recurrence)
+            let before = try standingEditBefore(seriesID: slot.id, capture: capture, in: db)
             try db.execute(
-                sql: "INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration) VALUES (?, ?, ?, ?, ?)",
-                arguments: [slot.id, clientID, time.civilDate, time.minuteOfDay, time.duration]
+                sql: "INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, recurrence) VALUES (?, ?, ?, ?, ?, ?)",
+                arguments: [slot.id, clientID, time.civilDate, time.minuteOfDay, time.duration, recurrence.rawValue]
             )
+            try db.execute(sql: "INSERT INTO personal_standing_slot_outbox VALUES (?)", arguments: [slot.id])
+            try captureStandingEdit(seriesID: slot.id, effects: [slot.id], before: before, capture: capture, in: db)
             return slot
         }
     }
@@ -612,18 +640,19 @@ public final class PracticeStore {
 
     @discardableResult
     public func book(clientID: UUID, at time: AppointmentTime,
-                     overridingAvailability: Bool = false) throws -> Appointment {
-        try db.write { db in
+                     overridingAvailability: Bool = false, recording: ((BookingEditReceipt) -> Void)? = nil) throws -> Appointment {
+        let id = UUID()
+        return try writeBookingEdit([id], recording: recording) { db in
             let client = try Self.client(withID: clientID, in: db)
-            return try createDatedBooking(Appointment(id: UUID(), client: client, time: time),
+            return try createDatedBooking(Appointment(id: id, client: client, time: time),
                                           overridingAvailability: overridingAvailability, in: db)
         }
     }
 
     @discardableResult
     public func book(groupID: UUID, expectedRevisionID: UUID, at time: AppointmentTime,
-                     id: UUID = UUID()) throws -> Appointment {
-        try db.write { db in
+                     id: UUID = UUID(), recording: ((BookingEditReceipt) -> Void)? = nil) throws -> Appointment {
+        try writeBookingEdit([id], recording: recording) { db in
             let operations = try BookingRecords.operations(in: db, appointmentID: id)
             if !operations.isEmpty {
                 guard let created = operations.first(where: { $0.kind == .create && $0.predecessors.isEmpty }),
@@ -654,19 +683,26 @@ public final class PracticeStore {
         return try Row.fetchAll(db, sql: """
             SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details,
                    COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date,
-                   edit.series_id, root.first_date AS series_first_date, deletion.effective_date AS deleted_on,
-                   (SELECT MIN(ending.effective_date) FROM standing_slot_end ending WHERE ending.standing_id = slot.id) AS ends_before
+                   edit.series_id, edit.first_cycle_index, root.first_date AS series_first_date,
+                   root.recurrence AS series_recurrence,
+                   (SELECT MIN(deletion.effective_date) FROM standing_series_deletion deletion
+                    WHERE deletion.series_id = COALESCE(edit.series_id, slot.id)
+                      AND deletion.id NOT IN (SELECT effect_id FROM inactive_standing_effect)) AS deleted_on,
+                   (SELECT MIN(ending.effective_date) FROM standing_slot_end ending
+                    WHERE ending.standing_id = slot.id
+                      AND COALESCE(ending.revision_id, ending.id)
+                          NOT IN (SELECT effect_id FROM inactive_standing_effect)) AS ends_before
             FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
             LEFT JOIN client_group_schedule_handover handover ON handover.standing_id = slot.id
             LEFT JOIN client_group_revision revision ON revision.id = handover.revision_id
             LEFT JOIN standing_slot_revision edit ON edit.replacement_id = slot.id
             LEFT JOIN standing_slot root ON root.id = edit.series_id
-            LEFT JOIN standing_series_deletion deletion ON deletion.series_id = COALESCE(edit.series_id, slot.id)
-            WHERE ? IS NULL OR (slot.group_id IS NULL AND handover.standing_id IS NULL AND slot.client_id = ?) OR EXISTS (
+            WHERE slot.id NOT IN (SELECT effect_id FROM inactive_standing_effect)
+              AND (? IS NULL OR (slot.group_id IS NULL AND handover.standing_id IS NULL AND slot.client_id = ?) OR EXISTS (
                 SELECT 1 FROM client_group_member member
                 WHERE member.group_id = COALESCE(slot.group_id, revision.group_id) AND member.client_id = ?
-            )
+              ))
             ORDER BY slot.first_date, slot.minute_of_day, slot.id
             """, arguments: [clientID, clientID, clientID]).map { row in
                 let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: row["minute_of_day"],
@@ -674,16 +710,21 @@ public final class PracticeStore {
                 let groupID: UUID? = row["owner_group_id"]
                 let seriesID: UUID? = row["series_id"]
                 let rootDate: String? = row["series_first_date"]
+                let rawRecurrence: String = row["recurrence"]
+                guard let recurrence = StandingRecurrence(rawValue: rawRecurrence) else { throw ScheduleError.invalidTime }
                 let series = try seriesID.flatMap { id in
                     try rootDate.map { date in
-                        let day = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: timeZone, duration: 1)
-                        return StandingSlot.Series(id: id, weekday: StandingSlot.weekCalendar(in: timeZone)
-                            .component(.weekday, from: day.start))
+                        let rawRootRecurrence: String = row["series_recurrence"]
+                        guard let rootRecurrence = StandingRecurrence(rawValue: rawRootRecurrence)
+                        else { throw ScheduleError.invalidTime }
+                        return StandingSlot.Series(id: id, firstDate: date, recurrence: rootRecurrence,
+                                                   firstCycleIndex: row["first_cycle_index"])
                     }
                 }
                 return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time,
-                                        group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"],
-                                        endsBefore: row["ends_before"], series: series, deletedOn: row["deleted_on"])
+                                    group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"],
+                                    endsBefore: row["ends_before"], series: series, deletedOn: row["deleted_on"],
+                                    recurrence: recurrence)
             }
     }
 

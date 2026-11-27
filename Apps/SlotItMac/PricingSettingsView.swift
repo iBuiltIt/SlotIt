@@ -3,8 +3,9 @@ import SlotItDomain
 import SlotItStore
 
 struct PricingSettingsView: View {
-    let didSave: () -> Void
+    let practice: CalendarPractice?
     @Environment(\.locale) private var locale
+    @Environment(\.pricingSettingsRevision) private var pricingSettingsRevision
     @State private var store: PracticeStore?
     @State private var saved: PricingDraft?
     @State private var revisionID: UUID?
@@ -34,9 +35,19 @@ struct PricingSettingsView: View {
         }
         .frame(width: 690, height: 625)
         .focusedSceneValue(\.settingsSaveAction, saveAction)
+        .focusedSceneValue(\.profileUndoContext, practice.map { ProfileUndoContext(practice: $0, editingProfile: canSave) })
         .task { if saved == nil { load() } }
         .onChange(of: draft) {
             if draft != saved && !needsReload { message = nil }
+        }
+        .onChange(of: pricingSettingsRevision) {
+            guard let store, let current = try? store.sessionPricing(), current.revisionID != revisionID else { return }
+            if canSave || needsReload {
+                needsReload = true
+                message = "Pricing changed while you were editing. Reload the saved settings to continue."
+            } else {
+                load()
+            }
         }
     }
 
@@ -326,12 +337,13 @@ struct PricingSettingsView: View {
         guard canSave, let store else { return }
         do {
             let settings = try draft.settings(locale: locale)
-            revisionID = try store.saveSessionPricing(settings, expectedRevisionID: revisionID)
+            let (before, after) = try store.editSessionPricing(settings, expectedRevisionID: revisionID)
+            revisionID = after.revisionID
             // Rebuild normalized fields while keeping discount row identities and keyboard focus.
             draft.keepSavedValues(settings, locale: locale)
             saved = draft
             message = "Pricing saved."
-            didSave()
+            practice?.recordPricingEdit(before: before, after: after)
         } catch SessionPricingError.settingsChanged {
             needsReload = true
             message = "Pricing changed while you were editing. Reload the saved settings to continue."

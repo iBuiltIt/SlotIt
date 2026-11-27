@@ -107,7 +107,8 @@ extension PracticeStore {
             let offer = try groupPurchaseOffer(for: target, snapshot: snapshot, in: db)
             guard (offer.group?.id ?? offer.soloClient?.id) == purchase.groupID else { throw ClientGroupError.groupChanged }
             guard purchase == offer.quote(purchase.package, sessions: purchase.sessions, date: purchase.date,
-                                          planID: offer.soloClient == nil ? nil : purchase.planID)
+                                          planID: offer.soloClient == nil ? nil : purchase.planID,
+                                          overrides: purchase.overrides)
             else { return .review(offer) }
             let entry = LedgerEntry(id: id, clientID: offer.soloClient?.id, recordedAt: now(), fact: fact)
             try validateLedgerEntry(entry, in: db)

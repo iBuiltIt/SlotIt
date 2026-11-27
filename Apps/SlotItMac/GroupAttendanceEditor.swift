@@ -5,18 +5,17 @@ import SlotItStore
 struct GroupAttendanceEditor: View {
     enum Mode {
         case attendance
-        case addDropIn
     }
 
     let practice: CalendarPractice
     let session: GroupAttendanceSession
-    let mode: Mode
+    let recordSolo: ((AttendanceKind) throws -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var attendees: Set<UUID>
     @State private var guestCount: Int
     @State private var checkedScheduledGuests: Set<UUID>
-    @State private var showsDropIns: Bool
+    @State private var showsDropIns = false
     @State private var useSmallerPackage: Bool?
     @State private var clearing = false
     @State private var ownSessions: Set<UUID> = []
@@ -25,17 +24,17 @@ struct GroupAttendanceEditor: View {
     @State private var error: String?
     @State private var requestID = UUID()
 
-    init(practice: CalendarPractice, session: GroupAttendanceSession, mode: Mode) {
+    init(practice: CalendarPractice, session: GroupAttendanceSession, mode: Mode,
+         recordSolo: ((AttendanceKind) throws -> Void)? = nil) {
         self.practice = practice
         self.session = session
-        self.mode = mode
+        self.recordSolo = recordSolo
         let expectedRegulars = session.roster.members.filter { !session.plannedAway.contains(.client($0.id)) }
         _attendees = State(initialValue: session.review?.decision?.attendeeIDs ?? Set(expectedRegulars.map(\.id)))
         let savedGuests = session.review?.decision?.guestCount ?? 0
         let scheduledGuests = session.scheduledDropIns.filter { $0.person == .guest }.prefix(savedGuests)
         _checkedScheduledGuests = State(initialValue: Set(scheduledGuests.map(\.id)))
         _guestCount = State(initialValue: savedGuests - scheduledGuests.count)
-        _showsDropIns = State(initialValue: mode == .addDropIn)
     }
 
     private var isCorrection: Bool { session.review?.blocksBookingEdit == true }
@@ -53,9 +52,17 @@ struct GroupAttendanceEditor: View {
         session.review?.decision?.attendeeIDs == attendees && (session.review?.decision?.guestCount ?? 0) == attendingGuestCount
     }
     private var canSave: Bool {
+        if soloKind != nil { return true }
         guard let preview else { return false }
         return preview.operation.decision?.attendeeIDs == selection &&
             (preview.operation.decision?.guestCount ?? 0) == (clearing ? 0 : attendingGuestCount)
+    }
+
+    private var soloKind: AttendanceKind? {
+        guard recordSolo != nil, session.appointment.group == nil, !isCorrection,
+              session.scheduledDropIns.isEmpty, session.plannedAway.isEmpty,
+              attendingGuestCount == 0, dropInIDs.isEmpty else { return nil }
+        return attendees.contains(session.appointment.client.id) ? .attended : .noShow
     }
 
     var body: some View {
@@ -84,7 +91,9 @@ struct GroupAttendanceEditor: View {
                 Toggle("Use 1 session from \(smaller.label) and record overage", isOn: smallerPackageSelection)
                     .toggleStyle(.checkbox)
             }
-            if let preview {
+            if let soloKind {
+                if soloKind == .noShow { Text("Record a no-show for this visit.").font(.callout) }
+            } else if let preview {
                 Text(effectText(preview)).font(.callout.weight(.medium))
                 personalPaymentRows(preview)
             }
@@ -111,7 +120,6 @@ struct GroupAttendanceEditor: View {
     }
 
     private var title: String {
-        if mode == .addDropIn { return "Add Drop-in" }
         return isCorrection ? "Edit Attendance" : "Record Attendance"
     }
 
@@ -284,6 +292,11 @@ struct GroupAttendanceEditor: View {
     }
 
     private func reload() {
+        if soloKind != nil {
+            preview = nil
+            notice = nil
+            return
+        }
         do {
             preview = try practice.store.previewGroupAttendance(selection, guestCount: clearing ? 0 : attendingGuestCount,
                 useSmallerPackage: clearing ? nil : useSmallerPackage,
@@ -296,8 +309,13 @@ struct GroupAttendanceEditor: View {
     }
 
     private func save() {
-        guard let preview, canSave else { return }
         do {
+            if let soloKind, let recordSolo {
+                try recordSolo(soloKind)
+                dismiss()
+                return
+            }
+            guard let preview, canSave else { return }
             switch try practice.saveGroupAttendance(preview, in: session, id: requestID) {
             case .recorded:
                 dismiss()
@@ -305,6 +323,8 @@ struct GroupAttendanceEditor: View {
                 self.preview = updated
                 notice = "The available sessions changed. Review the updated charge before saving."
             }
+        } catch AttendanceError.attendeesNeedReview {
+            notice = "Planned attendees changed. Reopen this visit to review the updated list."
         } catch AttendanceError.outcomeChanged {
             self.preview = nil
             notice = "Attendance or the booking changed. Reopen the visit to check the latest details."

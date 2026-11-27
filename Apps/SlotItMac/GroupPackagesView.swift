@@ -8,11 +8,10 @@ struct GroupPackagesView: View {
     let memberID: UUID
     let archived: Bool
     var personal = false
+    var openPurchaseHistory: (() -> Void)? = nil
 
-    @State private var history: [GroupPurchaseRecord]?
     @State private var balances: [GroupPackage: Int]?
     @State private var request: GroupPurchaseRequest?
-    @State private var showsHistory = false
     @State private var overageCount = 0
     @State private var overageHistory: [GroupOverageAdjustment] = []
     @State private var showsOverages = false
@@ -26,11 +25,8 @@ struct GroupPackagesView: View {
                         Text(personal ? "Personal Packages" : "Packages")
                             .font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        if group != nil {
-                            Button("Group Purchase History") {
-                                reloadHistory()
-                                showsHistory = history != nil
-                            }
+                        if let openPurchaseHistory {
+                            Button("Group Purchase History", action: openPurchaseHistory)
                         }
                         if !archived {
                             Button(personal ? "Buy Personal Sessions…" : "Buy Sessions…", action: openPurchase)
@@ -57,15 +53,11 @@ struct GroupPackagesView: View {
                 }
             }
         }
-        .task(id: group?.id ?? memberID) { reloadHistory() }
-        .onChange(of: practice.packageBalanceRevision) { reloadHistory() }
+        .task(id: group?.id ?? memberID) { reloadBalances() }
+        .onChange(of: practice.packageBalanceRevision) { reloadBalances() }
         .sheet(item: $request) { request in
-            GroupPurchaseEditor(practice: practice, memberID: memberID, offer: request.offer, personal: personal, onSave: reloadHistory)
-        }
-        .sheet(isPresented: $showsHistory) {
-            if let group {
-                GroupPurchaseHistoryView(groupName: group.roster.name, history: history ?? [], timeZone: practice.store.timeZone)
-            }
+            GroupPurchaseEditor(practice: practice, memberID: memberID, offer: request.offer, personal: personal,
+                                onSave: reloadBalances)
         }
         .sheet(isPresented: $showsOverages) {
             if let group {
@@ -83,11 +75,10 @@ struct GroupPackagesView: View {
         }
     }
 
-    private func reloadHistory() {
+    private func reloadBalances() {
         do {
             let current = try group.map { try practice.store.groupPackages(groupID: $0.id) }
                 ?? practice.store.soloPackages(clientID: memberID)
-            history = current.history
             balances = current.balances
             let overages = try group.map { try practice.store.groupOverageSummary(groupID: $0.id) }
             overageCount = overages?.openCount ?? 0
@@ -255,17 +246,25 @@ struct GroupPurchaseEditor: View {
         case account(PackagePurchaseAccount)
     }
 
+    private enum DiscountInput {
+        case percentage(String)
+        case amount(String)
+    }
+
     let practice: CalendarPractice
     private let target: Target
     private let onSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var offer: GroupPurchaseOffer
     @State private var date = Date.now
     @State private var duration: Int?
     @State private var planID: UUID?
     @State private var people: Int
     @State private var sessions = "1"
+    @State private var priceInput: String?
+    @State private var discountInput: DiscountInput?
     @State private var requestID = UUID()
     @State private var priceChanged = false
     @State private var error: String?
@@ -313,16 +312,54 @@ struct GroupPurchaseEditor: View {
     }
 
     private var sessionCount: Int? {
-        guard let count = Int(sessions.trimmingCharacters(in: .whitespaces)),
+        guard let count = Int(sessions.trimmingCharacters(in: .whitespacesAndNewlines)),
               GroupPackagePurchase.sessionCounts.contains(count) else { return nil }
         return count
     }
 
     private var quote: GroupPackagePurchase? {
-        guard let sessionCount, let duration, let plan else { return nil }
-        let package = GroupPackage(duration: duration, people: people)
+        guard let sessionCount, let package, let plan, let overrides else { return nil }
         return offer.quote(package, sessions: sessionCount, date: AppointmentTime.dayKey(date, in: practice.calendar),
-                           planID: plan.id)
+                           planID: plan.id, overrides: overrides)
+    }
+
+    private var package: GroupPackage? {
+        duration.map { GroupPackage(duration: $0, people: people) }
+    }
+
+    private var suggestedPrice: Int? {
+        guard let package, let plan else { return nil }
+        return offer.suggestedSessionPrice(for: package, planID: plan.id)
+    }
+
+    private var currency: BillingCurrency { offer.pricing.currency }
+
+    private var currencySymbol: String {
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .currency
+        formatter.currencyCode = currency.code
+        return formatter.currencySymbol ?? currency.code
+    }
+
+    private var overrides: PackagePurchaseOverrides? {
+        var price: Int?
+        if let priceInput {
+            guard let parsed = moneyValue(priceInput) else { return nil }
+            price = parsed
+        }
+        let discount: PackageDiscountOverride?
+        switch discountInput {
+        case .percentage(let text):
+            guard let rate = fixedPointHundredths(numberText(text, removing: "%"), locale: locale) else { return nil }
+            discount = .percentage(basisPoints: rate)
+        case .amount(let text):
+            guard let amount = moneyValue(text) else { return nil }
+            discount = .amount(minorUnits: amount)
+        case nil:
+            discount = nil
+        }
+        return PackagePurchaseOverrides(sessionPrice: price, discount: discount)
     }
 
     var body: some View {
@@ -356,17 +393,21 @@ struct GroupPurchaseEditor: View {
                 Text("Pricing changed. Review the updated quote before recording.")
                     .foregroundStyle(.secondary)
             }
-            if let quote {
-                PackagePurchaseAmounts(purchase: quote)
+            if let suggestedPrice {
+                pricingBreakdown(suggestedPrice: suggestedPrice)
+                if sessionCount == nil && !sessions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Enter a whole number from 1 to 1,000,000.")
+                        .foregroundStyle(.secondary)
+                } else if sessionCount != nil && quote == nil {
+                    Text("Enter a valid session price and a discount no larger than the subtotal.")
+                        .foregroundStyle(.secondary)
+                }
             } else if plan == nil {
                 Text(offer.group == nil ? "Choose a pricing plan. Add plans in Settings."
                      : "Choose an available pricing plan in Edit Group.")
                     .foregroundStyle(.secondary)
             } else if duration == nil {
                 Text("Choose a duration. Add session lengths in Settings.")
-                    .foregroundStyle(.secondary)
-            } else if sessionCount == nil {
-                Text("Enter a whole number from 1 to 1,000,000.")
                     .foregroundStyle(.secondary)
             } else {
                 Text("This combination has no price. Choose another duration or number of people, or set a price in Settings.")
@@ -386,6 +427,89 @@ struct GroupPurchaseEditor: View {
         .saveError($error)
     }
 
+    private func pricingBreakdown(suggestedPrice: Int) -> some View {
+        let current = quote
+        let quantityMissing = sessionCount == nil
+        let suggestedRate = sessionCount.flatMap { offer.pricing.discountBasisPoints(for: $0) } ?? 0
+        let price = Binding(
+            get: { priceInput ?? moneyText(suggestedPrice) },
+            set: { priceInput = moneyInputText($0) }
+        )
+        let percentage = Binding(
+            get: {
+                if case .percentage(let entered) = discountInput { return entered }
+                let rate = current?.discountBasisPoints ?? ((quantityMissing || discountInput == nil) ? suggestedRate : nil)
+                return rate.map(percentageText) ?? ""
+            },
+            set: { discountInput = .percentage(numberText($0, removing: "%")) }
+        )
+        let amount = Binding(
+            get: {
+                if case .amount(let entered) = discountInput { return entered }
+                return (current?.discount ?? (quantityMissing ? 0 : nil)).map(moneyText) ?? ""
+            },
+            set: { discountInput = .amount(moneyInputText($0)) }
+        )
+        return VStack(spacing: 6) {
+            HStack {
+                Text("Price per Session")
+                Spacer()
+                priceField("Price per session in \(currency.code)", text: price, unit: currencySymbol)
+            }
+            PackageDetailRow(label: "Subtotal", value: amountText(current?.subtotal, zeroWhenMissing: quantityMissing))
+            HStack {
+                Text("Discount")
+                Spacer()
+                priceField("Discount percentage", text: percentage, unit: "%")
+                priceField("Discount amount in \(currency.code)", text: amount, unit: currencySymbol)
+            }
+            PackagePurchaseTotals(purchase: current, currency: currency, taxBasisPoints: offer.pricing.taxBasisPoints,
+                                  taxIncludedInPrice: offer.pricing.taxIncludedInPrice, zeroWhenMissing: quantityMissing)
+        }
+        .monospacedDigit()
+    }
+
+    private func priceField(_ label: String, text: Binding<String>, unit: String) -> some View {
+        HStack(spacing: 5) {
+            TextField(label, text: text)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .labelsHidden()
+                .accessibilityLabel(label)
+                .frame(width: 96)
+            Text(unit).foregroundStyle(.secondary).accessibilityHidden(true)
+        }
+    }
+
+    private func moneyValue(_ text: String) -> Int? {
+        fixedPointUnits(text, fractionDigits: currency.fractionDigits, locale: locale, allowsExtraZeros: true)
+    }
+
+    private func moneyInputText(_ text: String) -> String {
+        numberText(numberText(text, removing: currency.code), removing: currencySymbol)
+    }
+
+    private func numberText(_ text: String, removing unit: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix(unit) { return String(trimmed.dropFirst(unit.count)) }
+        if trimmed.hasSuffix(unit) { return String(trimmed.dropLast(unit.count)) }
+        return trimmed
+    }
+
+    private func moneyText(_ units: Int) -> String {
+        currency.amount(units).formatted(.number.grouping(.never)
+            .precision(.fractionLength(currency.fractionDigits)).locale(locale))
+    }
+
+    private func percentageText(_ basisPoints: Int) -> String {
+        (Decimal(basisPoints) / 100).formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(locale))
+    }
+
+    private func amountText(_ units: Int?, zeroWhenMissing: Bool) -> String {
+        guard let units = units ?? (zeroWhenMissing ? 0 : nil) else { return "—" }
+        return currencyAmount(units, in: currency, locale: locale)
+    }
+
     private func save() {
         guard let quote else { return }
         do {
@@ -401,6 +525,10 @@ struct GroupPurchaseEditor: View {
                 onSave()
                 dismiss()
             case .review(let latest):
+                if latest.pricing.currency != currency {
+                    priceInput = nil
+                    if case .amount = discountInput { discountInput = nil }
+                }
                 offer = latest
                 priceChanged = true
             }
@@ -410,39 +538,59 @@ struct GroupPurchaseEditor: View {
     }
 }
 
-private struct GroupPurchaseHistoryView: View {
-    let groupName: String
-    let history: [GroupPurchaseRecord]
-    let timeZone: TimeZone
-    @Environment(\.dismiss) private var dismiss
+struct GroupPurchaseHistoryView: View {
+    let practice: CalendarPractice
+    let groupID: UUID
     @Environment(\.locale) private var locale
+    @State private var history: [GroupPurchaseRecord]?
+    @State private var loadFailed = false
     @State private var expanded: Set<UUID> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Group Purchase History").font(.headline).accessibilityAddTraits(.isHeader)
-            Text(groupName).foregroundStyle(.secondary)
-            if history.isEmpty {
-                Text("No packages purchased").foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(history) { record in
-                            purchaseRow(record)
-                            Divider()
-                        }
-                    }
-                    .padding(5)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Group Purchase History").font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if let group = practice.groups.first(where: { $0.id == groupID }) {
+                    Text(group.roster.name).foregroundStyle(.secondary)
                 }
             }
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            .padding(22)
+            Divider()
+            if let history {
+                if history.isEmpty {
+                    ContentUnavailableView("No purchases recorded", systemImage: "list.bullet")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(history) { record in
+                                purchaseRow(record)
+                                Divider()
+                            }
+                        }
+                        .padding(22)
+                    }
+                }
+            } else if loadFailed {
+                ContentUnavailableView {
+                    Label("Couldn’t open Group Purchase History", systemImage: "list.bullet")
+                } actions: {
+                    Button("Try Again", action: load)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(22)
-        .frame(width: 500, height: 350)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task { load() }
+        .onChange(of: practice.packageBalanceRevision) { load() }
+    }
+
+    private func load() {
+        history = try? practice.store.groupPurchaseHistory(groupID: groupID)
+        loadFailed = history == nil
     }
 
     private func purchaseRow(_ record: GroupPurchaseRecord) -> some View {
@@ -476,6 +624,7 @@ private struct GroupPurchaseHistoryView: View {
     }
 
     private func dateText(_ key: String) -> String {
+        let timeZone = practice.store.timeZone
         guard let time = try? AppointmentTime(civilDate: key, minuteOfDay: 720, zone: timeZone, duration: 1)
         else { return key }
         return time.start.formatted(Date.FormatStyle(timeZone: timeZone).month(.abbreviated).day().year())
@@ -491,22 +640,43 @@ struct PackagePurchaseAmounts: View {
             PackageDetailRow(label: "Price per Session", value: packageMoney(purchase.sessionPrice))
             PackageDetailRow(label: "Subtotal", value: packageMoney(purchase.subtotal))
             PackageDetailRow(label: "Discount", value: packageMoney(purchase.discount))
-            Divider()
-            PackageDetailRow(label: "Charge", value: packageMoney(purchase.charge)).fontWeight(.semibold)
-            PackageDetailRow(label: "\(purchase.taxIncludedInPrice ? "Included Tax" : "Sales Tax") (\(taxRate))",
-                             value: packageMoney(purchase.includedTax))
-            PackageDetailRow(label: "Before Tax", value: packageMoney(purchase.beforeTax))
+            PackagePurchaseTotals(purchase: purchase, currency: purchase.currency, taxBasisPoints: purchase.taxBasisPoints,
+                                  taxIncludedInPrice: purchase.taxIncludedInPrice)
         }
         .monospacedDigit()
         .accessibilityElement(children: .contain)
     }
 
-    private var taxRate: String {
-        (Decimal(purchase.taxBasisPoints) / 10_000).formatted(.percent.precision(.fractionLength(0...2)))
-    }
-
     private func packageMoney(_ minorUnits: Int) -> String {
         currencyAmount(minorUnits, in: purchase.currency, locale: locale)
+    }
+}
+
+private struct PackagePurchaseTotals: View {
+    let purchase: GroupPackagePurchase?
+    let currency: BillingCurrency
+    let taxBasisPoints: Int
+    let taxIncludedInPrice: Bool
+    var zeroWhenMissing = false
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Divider()
+            PackageDetailRow(label: "Charge", value: packageMoney(purchase?.charge)).fontWeight(.semibold)
+            PackageDetailRow(label: "\(taxIncludedInPrice ? "Included Tax" : "Sales Tax") (\(taxRate))",
+                             value: packageMoney(purchase?.includedTax))
+            PackageDetailRow(label: "Before Tax", value: packageMoney(purchase?.beforeTax))
+        }
+    }
+
+    private var taxRate: String {
+        (Decimal(taxBasisPoints) / 10_000).formatted(.percent.precision(.fractionLength(0...2)).locale(locale))
+    }
+
+    private func packageMoney(_ units: Int?) -> String {
+        guard let minorUnits = units ?? (zeroWhenMissing ? 0 : nil) else { return "—" }
+        return currencyAmount(minorUnits, in: currency, locale: locale)
     }
 }
 

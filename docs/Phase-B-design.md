@@ -440,6 +440,57 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 
 ## 9. Roadmap workflows
 
+### Mac Calendar, Sessions, and purchase follow-up
+
+The owner approved this batch on November 27. The earlier Mac walkthroughs
+below use the controls and behavior available in their builds.
+
+- Opening Clients keeps keyboard search available with the focus outline
+  around the search field. **Purchase History** includes purchases and their
+  refunds. **Group Purchase History** opens in the workspace and uses Back.
+  **Attendance Log** shows recorded visits and their attendance adjustments.
+- **Buy Sessions…** keeps the unit price and quote visible while editing
+  quantity. An empty or invalid count displays zero totals and disables
+  **Record Purchase**. The unit price and discount start with the configured
+  terms. The money and percentage fields edit the same discount. The last
+  edit determines the charge, and a money entry keeps its exact currency
+  amount. The saved purchase retains the final terms and calculated tax.
+- Right-click empty Calendar space for **New Appointment…** and **Clients**.
+  Visit actions put attendance and planned attendees before time lock,
+  **Edit Date & Time…**, and **Delete…**, when applicable. Add an actual
+  drop-in inside **Record Attendance…**. Use **Planned Attendees…** for an
+  expected attendee.
+- **Delete…** can remove one visit or end a repeating schedule from the
+  displayed calendar date. Ending the series reviews saved bookings from
+  that date, including locked bookings, before cancelling them. Recorded
+  attendance and past visits remain available. Earlier upcoming repeats keep
+  their schedule and the Sessions view shows its last remaining visit.
+- **Edit Date & Time…** offers **This Visit** and **This and Future Repeats**
+  for a repeating visit. The second choice revises the rule and reschedules
+  its selected and future bookings together. An elapsed visit can anchor a
+  revised schedule and retains its historical booking. Review dated moves and
+  any affected time locks. A changed locked time needs to be locked again
+  after agreement on the new time. Preserve booking identities, saved rosters,
+  and prior revisions. A stale or conflicting review saves no part of the batch.
+- A group member can keep and add their own repeating visits. Personal and
+  group **Sessions** show the corresponding schedules and can both open
+  **New Appointment…**. Each shows an attendance log. A group's historical
+  visits follow the booked group ID and roster snapshot. A person's log includes
+  group visits they attended. Use **Needs Attendance** to review older visits
+  and **Skipped and Cancelled** for recovery where available. Attendance log
+  rows retain attendance and payment actions. The former **Visits…** sheet is
+  retired. **View** on a named planned attendee opens their profile. The
+  group name opens its card. Back restores the same planned-attendee draft.
+- **New Appointment…** supports **Once**, **Every Week**, **Every 2 Weeks**,
+  and monthly repeats by date or weekday occurrence. The first visit sets the
+  anchor in the practice time zone. A month without that date or ordinal weekday
+  has no occurrence. Preserve existing weekly occurrence IDs, and count recurring
+  drop-ins against the series' actual cadence.
+- Use a bounded app-session history for checked Undo and Redo of saved edits.
+  Text undo retains its normal behavior. Attendance and purchases use their
+  own correction and refund workflows. Reversals append operations and check
+  current revisions and dependent bookings before writing.
+
 These workflows add detail to the [product brief](../SlotIt.md) and the
 milestones above. Ordering, screen design, and inclusion in the first
 daily-use release are open. Use the examples to agree on slices and their

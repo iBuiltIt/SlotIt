@@ -7,13 +7,13 @@ import SlotItStore
 struct SlotItApp: App {
     @NSApplicationDelegateAdaptor(ProfileUndoMenu.self) private var profileUndoMenu
     @State private var checkedStartupSettings = false
-    @State private var pricingSettingsRevision = 0
+    @State private var practice: CalendarPractice?
 
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
             CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
-                           checkedStartupSettings: $checkedStartupSettings)
-                .environment(\.pricingSettingsRevision, pricingSettingsRevision)
+                           checkedStartupSettings: $checkedStartupSettings, practice: $practice)
+                .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
                 .frame(minWidth: 640, minHeight: 420)
         }
         .defaultSize(width: 760, height: 540)
@@ -30,7 +30,8 @@ struct SlotItApp: App {
         .defaultSize(width: 560, height: 500)
 
         Settings {
-            PricingSettingsView { pricingSettingsRevision += 1 }
+            PricingSettingsView(practice: practice)
+                .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
         }
     }
 }
@@ -155,8 +156,8 @@ private struct HelpCommand: View {
 struct CalendarWindow: View {
     let profileDraftGuard: ProfileDraftGuard
     @Binding var checkedStartupSettings: Bool
+    @Binding var practice: CalendarPractice?
     @Environment(\.openSettings) private var openSettings
-    @State private var practice: CalendarPractice?
     @State private var couldNotOpen = false
 
     var body: some View {
@@ -204,7 +205,18 @@ private enum WorkspaceRoute: Equatable {
     case calendar
     case clients(UUID?)
     case newClient(UUID)
-    case clientLog(UUID, ClientLogKind)
+    case personalPurchaseHistory(UUID)
+    case groupPurchaseHistory(UUID)
+    case group(UUID)
+    case sessions(SessionsScope)
+    case plannedAttendees(UUID)
+}
+
+private struct WorkspacePlanning: Identifiable {
+    let id = UUID()
+    let sheet: PlannedAttendeesSheet
+    let source: WorkspaceRoute
+    let draft: PlannedAttendeesDraft?
 }
 
 struct WorkspaceView: View {
@@ -221,22 +233,37 @@ struct WorkspaceView: View {
     @State private var clientList = ClientListKind.active
     @State private var clientSearch = ""
     @State private var clientSearchRequest = 0
+    @State private var planningHistory: [UUID: WorkspacePlanning] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
             navigationBar
             Divider()
-            switch route {
+            switch activePlanning?.source ?? route {
             case .calendar:
-                CalendarView(practice: practice, day: $day, createClient: createClient)
+                CalendarView(practice: practice, day: $day, createClient: createClient,
+                             openClients: openClients, openPlanning: openPlannedAttendees)
             case .clients, .newClient:
                 clientsWorkspace
-            case .clientLog(let clientID, let kind):
-                ClientLogView(practice: practice, clientID: clientID, kind: kind)
-                    .id(ClientLogIdentity(clientID: clientID, kind: kind))
+            case .personalPurchaseHistory(let clientID):
+                PersonalPurchaseHistoryView(practice: practice, clientID: clientID).id(clientID)
+            case .groupPurchaseHistory(let groupID):
+                GroupPurchaseHistoryView(practice: practice, groupID: groupID).id(groupID)
+            case .group(let groupID):
+                GroupHomeView(practice: practice, groupID: groupID, openPerson: { open(.clients($0)) },
+                              openSessions: { open(.sessions(.group($0))) },
+                              openHistory: { open(.groupPurchaseHistory($0)) }).id(groupID)
+            case .sessions(let scope):
+                SessionsView(practice: practice, scope: scope, openPlanning: openPlannedAttendees).id(scope)
+            case .plannedAttendees:
+                EmptyView()
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .sheet(item: planningPresentation) { planning in
+            planning.sheet.content(practice: practice, draft: planning.draft,
+                                   viewPerson: { open(.clients($0)) }, viewGroup: { open(.group($0)) })
+        }
         .background {
             ProfileDraftWindowObserver(draftGuard: profileDraftGuard, changedDrafts: changedDrafts,
                                        review: reviewDraft, discard: {
@@ -266,7 +293,31 @@ struct WorkspaceView: View {
                            list: $clientList, search: $clientSearch,
                            searchRequest: clientSearchRequest, groupEdits: groupEdits,
                            selectClient: { open(.clients($0)) }, profileDraft: draft(for:),
-                           openLog: { open(.clientLog($0, $1)) })
+                           openPurchaseHistory: { open(.personalPurchaseHistory($0)) },
+                           openSessions: { open(.sessions($0)) }, openGroup: { open(.group($0)) },
+                           openGroupPurchaseHistory: { open(.groupPurchaseHistory($0)) })
+    }
+
+    private var activePlanning: WorkspacePlanning? {
+        if case .plannedAttendees(let id) = route { return planningHistory[id] }
+        return nil
+    }
+
+    private var planningPresentation: Binding<WorkspacePlanning?> {
+        let presentedID = activePlanning?.id
+        return Binding(get: { activePlanning }, set: { value in
+            guard value == nil, let presentedID, route == .plannedAttendees(presentedID),
+                  let planning = planningHistory.removeValue(forKey: presentedID) else { return }
+            if back.last == planning.source { back.removeLast() }
+            forward.removeAll { $0 == .plannedAttendees(presentedID) }
+            show(planning.source)
+        })
+    }
+
+    private func openPlannedAttendees(_ sheet: PlannedAttendeesSheet) {
+        let planning = WorkspacePlanning(sheet: sheet, source: route, draft: sheet.makeDraft())
+        planningHistory[planning.id] = planning
+        open(.plannedAttendees(planning.id))
     }
 
     private func newClientProfile(for id: UUID) -> Binding<ClientProfileDraft>? {
@@ -401,6 +452,9 @@ struct WorkspaceView: View {
     private func open(_ destination: WorkspaceRoute) {
         guard destination != route else { return }
         back.append(route)
+        for entry in forward {
+            if case .plannedAttendees(let id) = entry { planningHistory.removeValue(forKey: id) }
+        }
         forward.removeAll()
         show(destination)
     }
@@ -424,8 +478,8 @@ struct WorkspaceView: View {
             if let client = practice.clients.first(where: { $0.id == id }) {
                 clientList = practice.isArchived(client) ? .archived : .active
             }
-        case .clientLog(let id, _): lastClientID = id
-        case .calendar, .newClient: break
+        case .personalPurchaseHistory(let id), .sessions(.person(let id)): lastClientID = id
+        case .calendar, .newClient, .groupPurchaseHistory, .group, .sessions(.group), .plannedAttendees: break
         }
         route = destination
     }
@@ -489,10 +543,12 @@ final class CalendarPractice {
     private(set) var soloPackageBalances: [UUID: [GroupPackage: Int]]
     private(set) var noChargeClientIDs: Set<UUID>
     private(set) var packageBalanceRevision = 0
+    private(set) var pricingSettingsRevision = 0
     private(set) var visitPlanningRevision = 0
     private(set) var clientProfileRevisions: [UUID: UUID] = [:]
-    private var undoProfileEdits: [SavedProfileEdit] = []
-    private var redoProfileEdits: [SavedProfileEdit] = []
+    private var undoEdits: [SessionUndoEntry] = []
+    private var redoEdits: [SessionUndoEntry] = []
+    private static let undoLimit = 100
     private var materializedBookingIDs: Set<UUID>
 
     init(store: PracticeStore) throws {
@@ -591,14 +647,32 @@ final class CalendarPractice {
             standingSlots.append(contentsOf: handover.slots.map {
                 StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime,
                              group: group, groupStartsOn: handover.effectiveDate, endsBefore: $0.endsBefore,
-                             series: $0.series, deletedOn: $0.deletedOn)
+                             series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence)
             })
         }
     }
 
     func saveGroup(_ group: ClientGroup, defaults: GroupDefaults, adding memberIDs: [UUID], removing memberID: UUID?) throws {
         let saved = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
-                                                  defaults: defaults, adding: memberIDs, removing: memberID)
+                                                  defaults: defaults, adding: memberIDs, removing: memberID) { receipt in
+            self.registerSessionEdit("Edit Group", resource: .group(group.id), before: receipt.before, after: receipt.after) {
+                practice, target, expected in
+                do {
+                    let restored = try practice.store.restoreGroupEdit(target, ifCurrent: expected)
+                    practice.refreshGroup(restored.group)
+                    return restored.revision
+                } catch ClientGroupError.groupChanged {
+                    if let current = try? practice.store.clientGroups().first(where: { $0.id == expected.groupID }) {
+                        practice.refreshGroup(current)
+                    }
+                    throw SavedBookingEditError.changed
+                }
+            }
+        }
+        refreshGroup(saved)
+    }
+
+    private func refreshGroup(_ saved: ClientGroup) {
         groups = groups.map { $0.id == saved.id ? saved : $0 }
         updateStandingGroup(saved)
     }
@@ -608,7 +682,7 @@ final class CalendarPractice {
             guard $0.group?.id == group.id else { return $0 }
             return StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime, group: group,
                                 groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore,
-                                series: $0.series, deletedOn: $0.deletedOn)
+                                series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence)
         }
         visitPlanningChanged()
     }
@@ -631,68 +705,141 @@ final class CalendarPractice {
         let (before, after) = try store.editClientProfile(clientID: clientID, expectedRevisionID: revisionID,
                                                          name: draft.name, details: draft.savedDetails(),
                                                          fileLocations: draft.fileLocations)
-        if before != after {
-            if let last = undoProfileEdits.last(where: { $0.clientID == clientID }), last.after != before {
-                removeProfileHistory(for: clientID)
-            }
-            undoProfileEdits.append(SavedProfileEdit(before: before, after: after))
-            redoProfileEdits.removeAll()
-        }
+        recordProfileEdit("Edit Profile", before: before, after: after)
         updateClient(after.profile)
         return after.profile
     }
 
-    var canUndoProfileEdit: Bool { !undoProfileEdits.isEmpty }
-    var canRedoProfileEdit: Bool { !redoProfileEdits.isEmpty }
-
-    func undoProfileEdit() throws {
-        guard var edit = undoProfileEdits.last else { return }
-        let restored = try restoreProfileEdit(edit.before, ifCurrent: edit.after)
-        undoProfileEdits.removeLast()
-        if let index = undoProfileEdits.lastIndex(where: { $0.clientID == edit.clientID }),
-           undoProfileEdits[index].after == edit.before {
-            undoProfileEdits[index].after = restored
-        }
-        edit.before = restored
-        redoProfileEdits.append(edit)
-    }
-
-    func redoProfileEdit() throws {
-        guard var edit = redoProfileEdits.last else { return }
-        let restored = try restoreProfileEdit(edit.after, ifCurrent: edit.before)
-        redoProfileEdits.removeLast()
-        if let index = redoProfileEdits.lastIndex(where: { $0.clientID == edit.clientID }),
-           redoProfileEdits[index].before == edit.after {
-            redoProfileEdits[index].before = restored
-        }
-        edit.after = restored
-        undoProfileEdits.append(edit)
-    }
-
-    private func restoreProfileEdit(_ target: ClientProfileSnapshot, ifCurrent expected: ClientProfileSnapshot) throws
-        -> ClientProfileSnapshot {
-        do {
-            let restored = try store.restoreClientProfileEdit(target, ifCurrent: expected)
-            updateClient(restored.profile)
+    private func recordProfileEdit(_ title: String, before: ClientProfileSnapshot, after: ClientProfileSnapshot) {
+        registerSessionEdit(title, resource: .profile(before.profile.client.id), before: before, after: after) {
+            practice, target, expected in
+            let restored = try practice.store.restoreClientProfileEdit(target, ifCurrent: expected)
+            practice.updateClient(restored.profile)
             return restored
-        } catch ScheduleError.clientProfileChanged {
-            let id = expected.profile.client.id
-            removeProfileHistory(for: id)
-            if let current = try? store.clientProfile(id: id) { updateClient(current) }
-            throw ScheduleError.clientProfileChanged
         }
     }
 
-    private func removeProfileHistory(for clientID: UUID) {
-        undoProfileEdits.removeAll { $0.clientID == clientID }
-        redoProfileEdits.removeAll { $0.clientID == clientID }
+    func sessionEditTitle(redo: Bool) -> String? { (redo ? redoEdits : undoEdits).last?.title }
+
+    func registerSessionEdit<Value: Equatable>(
+        _ title: String, resource: SessionUndoResource, before: Value, after: Value,
+        restore: @escaping @MainActor (CalendarPractice, Value, Value) throws -> Value
+    ) {
+        guard before != after else { return }
+        registerSessionEdit(title, before: [resource: SessionUndoValue(before)], after: [resource: SessionUndoValue(after)]) {
+            practice, desired, expected in
+            guard let target = desired[resource]?.value as? Value, let current = expected[resource]?.value as? Value else {
+                throw SavedBookingEditError.changed
+            }
+            return [resource: SessionUndoValue(try restore(practice, target, current))]
+        }
+    }
+
+    func registerSessionEdit(
+        _ title: String, before: SessionUndoVersions, after: SessionUndoVersions,
+        restore: @escaping @MainActor (CalendarPractice, SessionUndoVersions, SessionUndoVersions) throws -> SessionUndoVersions
+    ) {
+        guard !before.isEmpty, before != after else { return }
+        let staleResources = Set(before.compactMap { resource, version in
+            if let last = undoEdits.last(where: { $0.after[resource] != nil }), last.after[resource] != version {
+                return resource
+            }
+            return nil
+        })
+        invalidateSessionEdits(for: staleResources)
+        undoEdits.append(SessionUndoEntry(title: title, before: before, after: after, restore: restore))
+        if undoEdits.count > Self.undoLimit { undoEdits.removeFirst() }
+        redoEdits.removeAll()
+    }
+
+    func performSessionEdit(redo: Bool) throws {
+        guard var edit = (redo ? redoEdits : undoEdits).last else { return }
+        let destination = redo ? edit.after : edit.before
+        let expected = redo ? edit.before : edit.after
+        let restored: SessionUndoVersions
+        do {
+            restored = try edit.restore(self, destination, expected)
+        } catch {
+            if case .recordedAttendance(let id) = error as? SavedBookingEditError {
+                invalidateSessionEdits(for: [.booking(id)])
+            } else if error as? SavedBookingEditError == .changed || error as? ScheduleError == .clientProfileChanged {
+                invalidateSessionEdits(for: Set(expected.keys))
+                for resource in expected.keys {
+                    if case .profile(let id) = resource, let current = try? store.clientProfile(id: id) {
+                        updateClient(current)
+                    }
+                }
+                refreshAfterSessionBookingEdit()
+            }
+            throw error
+        }
+        if redo {
+            redoEdits.removeLast()
+            for (resource, version) in restored {
+                if let index = redoEdits.lastIndex(where: { $0.before[resource] != nil }),
+                   redoEdits[index].before[resource] == destination[resource] {
+                    redoEdits[index].before[resource] = version
+                }
+            }
+            edit.after = restored
+            undoEdits.append(edit)
+        } else {
+            undoEdits.removeLast()
+            for (resource, version) in restored {
+                if let index = undoEdits.lastIndex(where: { $0.after[resource] != nil }),
+                   undoEdits[index].after[resource] == destination[resource] {
+                    undoEdits[index].after[resource] = version
+                }
+            }
+            edit.before = restored
+            redoEdits.append(edit)
+        }
+    }
+
+    private func invalidateSessionEdits(for resources: Set<SessionUndoResource>) {
+        guard !resources.isEmpty else { return }
+        undoEdits.removeAll { !resources.isDisjoint(with: $0.before.keys) }
+        redoEdits.removeAll { !resources.isDisjoint(with: $0.before.keys) }
+    }
+
+    func recordBookingEdit(_ title: String) -> (BookingEditReceipt) -> Void {
+        { receipt in
+            self.registerSessionEdit(title, before: Self.bookingVersions(receipt.before),
+                                     after: Self.bookingVersions(receipt.after)) { practice, desired, expected in
+                let restored = try practice.store.restoreBookingEdit(Self.bookingSnapshots(desired),
+                                                                      ifCurrent: Self.bookingSnapshots(expected))
+                practice.refreshAfterSessionBookingEdit()
+                return Self.bookingVersions(restored)
+            }
+        }
+    }
+
+    static func bookingVersions(_ snapshots: [UUID: BookingEditSnapshot]) -> SessionUndoVersions {
+        Dictionary(uniqueKeysWithValues: snapshots.map { (.booking($0.key), SessionUndoValue($0.value)) })
+    }
+
+    static func bookingSnapshots(_ versions: SessionUndoVersions) -> [UUID: BookingEditSnapshot] {
+        Dictionary(uniqueKeysWithValues: versions.compactMap { resource, snapshot in
+            guard case .booking(let id) = resource, let value = snapshot.value as? BookingEditSnapshot else { return nil }
+            return (id, value)
+        })
+    }
+
+    func refreshAfterSessionBookingEdit() {
+        if let states = try? store.bookingStates(), let currentAppointments = try? store.appointments() {
+            materializedBookingIDs = Set(states.map(\.id))
+            confirmedBookingIDs = Set(states.filter { $0.phase == .confirmed }.map(\.id))
+            appointments = currentAppointments
+        }
+        if let currentSlots = try? store.standingSlots() { standingSlots = currentSlots }
+        visitPlanningChanged()
     }
 
     func setClientArchived(_ archived: Bool, profile: ClientProfile) throws -> ClientProfile {
-        let updated = try store.setClientArchived(archived, clientID: profile.client.id, expectedRevisionID: profile.revisionID)
-        if updated.revisionID != profile.revisionID { removeProfileHistory(for: profile.client.id) }
-        updateClient(updated)
-        return updated
+        let edit = try store.editClientArchive(archived, clientID: profile.client.id, expectedRevisionID: profile.revisionID)
+        recordProfileEdit(archived ? "Archive Client" : "Restore Client", before: edit.before, after: edit.after)
+        updateClient(edit.after.profile)
+        return edit.after.profile
     }
 
     private func updateClient(_ profile: ClientProfile) {
@@ -722,7 +869,7 @@ final class CalendarPractice {
             guard $0.client.id == client.id else { return $0 }
             return StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime, group: $0.group,
                                 groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore,
-                                series: $0.series, deletedOn: $0.deletedOn)
+                                series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence)
         }
     }
 
@@ -795,13 +942,19 @@ final class CalendarPractice {
         let slot: StandingSlot
         switch draft.participant {
         case .group(let group):
-            slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: time)
+            slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                 startingAt: time, recurrence: draft.recurrence,
+                                                 capture: recordStandingEdit("Add Repeating Appointment"))
         case .client(let client):
-            slot = try store.addStandingSlot(clientID: client.id, startingAt: time)
+            slot = try store.addStandingSlot(clientID: client.id, startingAt: time, recurrence: draft.recurrence,
+                                            capture: recordStandingEdit("Add Repeating Appointment"))
         case nil:
             throw ScheduleError.clientUnavailable
         }
-        if !standingSlots.contains(where: { $0.id == slot.id }) { standingSlots.append(slot) }
+        if !standingSlots.contains(where: { $0.id == slot.id }) {
+            standingSlots.append(slot)
+            visitPlanningChanged()
+        }
         return slot
     }
 
@@ -810,12 +963,15 @@ final class CalendarPractice {
     }
 
     func bookStandingVisits(_ visits: [StandingVisit]) throws {
-        for appointment in try store.bookStandingVisits(visits) { update(appointment) }
+        let title = visits.count == 1 ? "Book Visit" : "Book Visits"
+        for appointment in try store.bookStandingVisits(visits, recording: recordBookingEdit(title)) {
+            update(appointment)
+        }
     }
 
     func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {
         try store.cancelUnrecordedBooking(appointment, expectedRevisionIDs: expectedRevisionIDs,
-                                          reason: "Removed from calendar")
+                                          reason: "Removed from calendar", recording: recordBookingEdit("Delete Visit"))
         materializedBookingIDs.insert(appointment.id)
         appointments.removeAll { $0.id == appointment.id }
         confirmedBookingIDs.remove(appointment.id)
@@ -824,29 +980,36 @@ final class CalendarPractice {
     }
 
     func restoreCancelledBooking(_ appointment: Appointment, expectedHeads: Set<UUID>) throws {
-        update(try store.restoreCancelledStandingBooking(appointment, expectedHeads: expectedHeads))
+        update(try store.restoreCancelledStandingBooking(appointment, expectedHeads: expectedHeads,
+                                                         recording: recordBookingEdit("Restore Visit")))
+    }
+
+    func restoreCancelledOneOff(_ appointment: Appointment, expectedHeads: Set<UUID>) throws {
+        update(try store.restoreCancelledOneOff(appointment, expectedHeads: expectedHeads,
+                                                recording: recordBookingEdit("Restore Visit")))
     }
 
     func deleteStandingVisit(_ visit: StandingVisit, on day: Date) throws {
         try store.cancelStandingVisit(slotID: visit.slot.id, on: day, reason: "Removed from calendar",
-                                      expectedProposal: visit)
+                                      expectedProposal: visit, recording: recordBookingEdit("Delete Visit"))
         materializedBookingIDs.insert(visit.id)
         visitPlanningChanged()
     }
 
     func restoreSkippedStandingVisit(_ visit: StandingVisit, expectedHeads: Set<UUID>) throws {
-        try store.restoreSkippedStandingVisit(visit, expectedHeads: expectedHeads)
+        try store.restoreSkippedStandingVisit(visit, expectedHeads: expectedHeads,
+                                             recording: recordBookingEdit("Restore Visit"))
         materializedBookingIDs.remove(visit.id)
         visitPlanningChanged()
     }
 
     func endStandingSlot(from visit: StandingVisit) throws {
-        standingSlots = try store.endStandingSchedule(from: visit)
+        standingSlots = try store.endStandingSchedule(from: visit, capture: recordStandingEdit("End Series"))
         visitPlanningChanged()
     }
 
     func deleteStandingSchedule(_ preview: StandingDeletionPreview, id: UUID) throws {
-        standingSlots = try store.saveStandingDeletion(preview, id: id)
+        standingSlots = try store.saveStandingDeletion(preview, id: id, capture: recordStandingEdit("End Series"))
         let cancelled = preview.cancelledIDs
         appointments.removeAll { cancelled.contains($0.id) }
         materializedBookingIDs.formUnion(cancelled)
@@ -856,12 +1019,56 @@ final class CalendarPractice {
     }
 
     func saveStandingRevision(_ preview: StandingRevisionPreview, id: UUID) throws {
-        standingSlots = try store.saveStandingRevision(preview, id: id)
+        standingSlots = try store.saveStandingRevision(preview, id: id, capture: recordStandingEdit("Edit Repeating Schedule"))
+        let moves = preview.bookedChanges.filter { $0.originalTime != $0.appointment.time }
+        if !moves.isEmpty {
+            let movedIDs = Set(moves.map(\.id))
+            appointments.removeAll { movedIDs.contains($0.id) }
+            appointments.append(contentsOf: moves.map(\.appointment))
+            appointments.sort { $0.time.start < $1.time.start }
+            confirmedBookingIDs.subtract(movedIDs)
+        }
         visitPlanningChanged()
+    }
+
+    private func recordStandingEdit(_ title: String) -> (StandingEditReceipt) -> Void {
+        { receipt in
+            let rule = SessionUndoResource.standing(receipt.seriesID)
+            var before = Self.bookingVersions(receipt.bookedEdit?.before ?? [:])
+            var after = Self.bookingVersions(receipt.bookedEdit?.after ?? [:])
+            before[rule] = SessionUndoValue(receipt.before)
+            after[rule] = SessionUndoValue(receipt.after)
+            self.registerSessionEdit(title, before: before, after: after) { practice, desired, expected in
+                guard let target = desired[rule]?.value as? StandingEditState,
+                      let current = expected[rule]?.value as? StandingEditState else {
+                    throw SavedBookingEditError.changed
+                }
+                let restored = try practice.store.restoreStandingEdit(receipt, target: target, ifCurrent: current,
+                    targetBookings: Self.bookingSnapshots(desired), ifCurrentBookings: Self.bookingSnapshots(expected))
+                practice.refreshAfterSessionBookingEdit()
+                var versions = Self.bookingVersions(restored)
+                versions[rule] = SessionUndoValue(target)
+                return versions
+            }
+        }
     }
 
     func visitPlanningChanged() {
         visitPlanningRevision += 1
+    }
+
+    func recordPricingEdit(before: SessionPricingSnapshot, after: SessionPricingSnapshot) {
+        registerSessionEdit("Edit Pricing", resource: .pricing, before: before, after: after) { practice, desired, expected in
+            do {
+                let saved = try practice.store.restoreSessionPricing(desired, ifCurrent: expected)
+                practice.pricingSettingsRevision += 1
+                return saved
+            } catch SessionPricingError.settingsChanged {
+                practice.pricingSettingsRevision += 1
+                throw SavedBookingEditError.changed
+            }
+        }
+        if before != after { pricingSettingsRevision += 1 }
     }
 
     func dropInName(_ person: DropInPerson) -> String {
@@ -872,7 +1079,8 @@ final class CalendarPractice {
     }
 
     func setConfirmation(_ confirmed: Bool, for appointment: Appointment, expectedRevisionIDs: Set<UUID>? = nil) throws {
-        try store.setBookingConfirmation(confirmed, for: appointment, expectedRevisionIDs: expectedRevisionIDs)
+        try store.setBookingConfirmation(confirmed, for: appointment, expectedRevisionIDs: expectedRevisionIDs,
+                                         recording: recordBookingEdit(confirmed ? "Lock Time" : "Unlock Time"))
         if confirmed {
             confirmedBookingIDs.insert(appointment.id)
         } else {
@@ -881,7 +1089,7 @@ final class CalendarPractice {
     }
 
     func lockTime(for visit: StandingVisit) throws {
-        let appointment = try store.lockStandingVisit(visit)
+        let appointment = try store.lockStandingVisit(visit, recording: recordBookingEdit("Lock Time"))
         update(appointment)
         confirmedBookingIDs.insert(appointment.id)
     }
@@ -980,9 +1188,10 @@ final class CalendarPractice {
         let appointment: Appointment
         switch draft.participant {
         case .client(let client):
-            appointment = try store.book(clientID: client.id, at: time)
+            appointment = try store.book(clientID: client.id, at: time, recording: recordBookingEdit("Book Appointment"))
         case .group(let group):
-            appointment = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time, id: draft.id)
+            appointment = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time, id: draft.id,
+                                         recording: recordBookingEdit("Book Appointment"))
         case nil:
             throw ScheduleError.clientUnavailable
         }
@@ -999,13 +1208,14 @@ final class CalendarPractice {
     }
 
     func saveStandingMove(_ selection: StandingMoveSelection, draft: BookingDraft) throws -> Date {
-        let saved = try store.moveBookedStandingVisit(selection, to: appointmentTime(for: draft))
+        let saved = try store.moveBookedStandingVisit(selection, to: appointmentTime(for: draft),
+                                                       recording: recordBookingEdit("Move Visit"))
         update(saved)
         return saved.time.start
     }
 
     func saveMove(_ preview: BookingMovePreview) throws -> Date {
-        let changed = try store.saveBookingMove(preview)
+        let changed = try store.saveBookingMove(preview, recording: recordBookingEdit("Move Visit"))
         guard let first = changed.first else { throw ScheduleError.appointmentUnavailable }
         if preview.changes.allSatisfy({ $0.originalTime == $0.appointment.time }) { return first.time.start }
         for appointment in changed { update(appointment) }
@@ -1030,11 +1240,29 @@ final class CalendarPractice {
 
 }
 
-private struct SavedProfileEdit {
-    var before: ClientProfileSnapshot
-    var after: ClientProfileSnapshot
+enum SessionUndoResource: Hashable {
+    case profile(UUID), booking(UUID), standing(UUID), group(UUID), attendees(UUID), pricing
+}
 
-    var clientID: UUID { before.profile.client.id }
+struct SessionUndoValue: Equatable {
+    let value: Any
+    private let matches: (Any) -> Bool
+
+    init<Value: Equatable>(_ value: Value) {
+        self.value = value
+        matches = { ($0 as? Value) == value }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.matches(rhs.value) }
+}
+
+typealias SessionUndoVersions = [SessionUndoResource: SessionUndoValue]
+
+private struct SessionUndoEntry {
+    let title: String
+    var before: SessionUndoVersions
+    var after: SessionUndoVersions
+    let restore: @MainActor (CalendarPractice, SessionUndoVersions, SessionUndoVersions) throws -> SessionUndoVersions
 }
 
 extension View {
@@ -1098,6 +1326,8 @@ func saveMessage(_ error: Error) -> String {
             return "Choose a first date in the selected week or later, before the weekly schedule ends."
         case .standingRevisionUnchanged:
             return "Choose a different first date or start time."
+        case .standingRevisionMissingDate:
+            return "The new schedule has no date for a booked visit. Choose a different first date."
         case .appointmentChanged, .unresolvedConflict:
             return "This appointment has changed. Open it again from the calendar."
         case .cancellationReasonRequired:

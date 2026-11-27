@@ -2,10 +2,51 @@
 
 Updated 2026-11-27.
 
-SlotIt is Apple-only. The existing Mac calendar supports dated and standing
-weekly appointments. The iPhone sync proof of concept remains separate.
+SlotIt is Apple-only. The Mac calendar supports dated and repeating
+appointments. The iPhone sync proof of concept remains separate.
 
 ## Next Mac slices
+
+### Mac Calendar, Sessions, and purchase follow-up
+
+The November 27 Mac follow-up is ready for the owner to try. Calendar has
+one date-and-time editor and one Delete entry for a repeating visit. Review
+moves or cancellations of booked dates before committing the series change.
+Personal and group Sessions have their own schedules and attendance history.
+Group members can book repeats of their own. The available cadences include
+weekly, every two weeks, and monthly by date or weekday occurrence. Back from
+a person or group opened in Planned Attendees restores the existing draft.
+Group Purchase History opens in the workspace. Buy Sessions keeps its quote
+visible through quantity edits and accepts a one-purchase price or discount.
+
+Undo and Redo retain up to 100 saved edits while the app is running. This
+covers profile edits and archive or restore, changes to an existing group,
+pricing, bookings and repeating schedules, and planned attendees. Attendance
+and purchases use their correction and refund actions. Creation of a client
+or group continues through its own workflow.
+
+The isolated Mac run used `dev.slotit.KeyboardVerification` and fake clients.
+It checked the first Clients click and search focus, group Purchase History
+and Back, a blank quantity with zero charge, and the exact money discount and
+tax preview. It opened personal and group Sessions, followed a planned
+attendee to a card and returned to the unsaved draft, and added a personal
+two-week repeat for a group member. Calendar showed the blank-space shortcuts
+and the reordered visit menu. The review moved a locked booking and explained
+that its new time would unlock. After fixing the earlier cutoff constraint,
+the revised series ended from the selected date, and keyboard Undo and Redo
+restored and removed its dated booking. Record Attendance kept Add Drop-in.
+From Group Sessions, ending a series on December 31 displayed **Last visit
+Dec 24, 2026** and kept earlier visits. A single skipped visit could be
+restored from **Skipped and Cancelled**. The Attendance Log retained its
+**Edit Attendance…** action.
+
+The Mac verification build passed. The full suite passed 136 product and 42
+prototype tests, including price override precision, recurrence persistence,
+bulk booking rollback and stale previews, and checked Undo and Redo of
+bookings, series, group edits, and attendee plans. The first-open view and
+focus were checked after the click. The short flash was not captured frame
+by frame. VoiceOver speech and signed sync are still unverified.
+[Behavior contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
 The Mac day calendar, per-visit attendance and corrections, and the Clients
 view with archive, search, and both logs are ready for the owner to try.

@@ -169,7 +169,10 @@ struct ClientsView: View {
     let groupEdits: InlineGroupEdits
     let selectClient: (UUID?) -> Void
     let profileDraft: (UUID) -> Binding<ClientProfileDraft?>
-    let openLog: (UUID, ClientLogKind) -> Void
+    let openPurchaseHistory: (UUID) -> Void
+    let openSessions: (SessionsScope) -> Void
+    let openGroup: (UUID) -> Void
+    let openGroupPurchaseHistory: (UUID) -> Void
     @Environment(\.pricingSettingsRevision) private var pricingSettingsRevision
     @State private var pricing: SessionPricing?
     @State private var highlightedClientID: UUID? = nil
@@ -254,7 +257,9 @@ struct ClientsView: View {
             } else if let client = viewedClient {
                 ClientProfileView(practice: practice, client: client, archived: list == .archived, pricing: pricing, groupEdits: groupEdits,
                                   canEditUsingShortcut: matchingClients.contains { $0.id == client.id },
-                                  draft: profileDraft(client.id), openLog: { openLog(client.id, $0) },
+                                  draft: profileDraft(client.id), openPurchaseHistory: { openPurchaseHistory(client.id) },
+                                  openSessions: openSessions, openGroup: openGroup,
+                                  openGroupPurchaseHistory: openGroupPurchaseHistory,
                                   didChangeArchive: { archived in
                                       if archived {
                                           selectClient(nil)
@@ -391,6 +396,13 @@ struct ClientsView: View {
                 }
                 .padding(6)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                .overlay {
+                    if searchFocused {
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
             }
             .padding(8)
             Divider()
@@ -516,6 +528,8 @@ private struct ClientSearchField: NSViewRepresentable {
         field.isSelectable = true
         field.isBordered = false
         field.drawsBackground = false
+        // The surrounding SwiftUI search box draws the focus ring at its own bounds.
+        field.focusRingType = .none
         field.font = .systemFont(ofSize: NSFont.systemFontSize)
         field.cell?.usesSingleLineMode = true
         field.delegate = context.coordinator
@@ -536,6 +550,7 @@ private struct ClientSearchField: NSViewRepresentable {
                   let window = field.window, window.attachedSheet == nil,
                   window.makeFirstResponder(field) else { return }
             field.selectText(nil)
+            coordinator?.field.focused = true
         }
     }
 
@@ -591,7 +606,10 @@ private struct ClientProfileView: View {
     let groupEdits: InlineGroupEdits
     let canEditUsingShortcut: Bool
     @Binding var draft: ClientProfileDraft?
-    let openLog: (ClientLogKind) -> Void
+    let openPurchaseHistory: () -> Void
+    let openSessions: (SessionsScope) -> Void
+    let openGroup: (UUID) -> Void
+    let openGroupPurchaseHistory: (UUID) -> Void
     let didChangeArchive: (Bool) -> Void
     @State private var profile: ClientProfile?
     @State private var loadFailed = false
@@ -667,7 +685,9 @@ private struct ClientProfileView: View {
                 }
                 Divider()
                 if draft == nil || groupEdits.destinationID == groupEdits.key(for: client, in: practice) {
-                    ClientGroupSection(practice: practice, client: client, archived: archived, edits: groupEdits, pricing: pricing)
+                    ClientGroupSection(practice: practice, client: client, archived: archived, edits: groupEdits,
+                                       pricing: pricing, openPurchaseHistory: openGroupPurchaseHistory,
+                                       openSessions: openSessions, openGroup: openGroup)
                     Divider()
                 }
                 if let profile {
@@ -727,12 +747,8 @@ private struct ClientProfileView: View {
 
     @ViewBuilder
     private var profileActions: some View {
-        Button("Session Log") { openLog(.sessions) }
-        if !isSolo {
-            Button("Personal Purchase Log") { openLog(.purchases) }
-        } else {
-            Button("Purchase Log") { openLog(.purchases) }
-        }
+        Button(isSolo ? "Sessions" : "Personal Sessions") { openSessions(.person(client.id)) }
+        Button(isSolo ? "Purchase History" : "Personal Purchase History") { openPurchaseHistory() }
     }
 
     @ViewBuilder
@@ -1193,35 +1209,16 @@ private struct NewClientCard: View {
     }
 }
 
-enum ClientLogKind: Hashable {
-    case sessions
-    case purchases
-
-    var title: String {
-        switch self {
-        case .sessions: "Session Log"
-        case .purchases: "Purchase Log"
-        }
-    }
-}
-
-struct ClientLogIdentity: Hashable {
-    let clientID: UUID
-    let kind: ClientLogKind
-}
-
-struct ClientLogView: View {
+struct PersonalPurchaseHistoryView: View {
     let practice: CalendarPractice
     let clientID: UUID
-    let kind: ClientLogKind
-    @Environment(\.locale) private var locale
     @State private var entries: [SessionLogEntry]?
     @State private var loadFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(kind.title).font(.title2.weight(.semibold))
+                Text(title).font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 if let client = practice.clients.first(where: { $0.id == clientID }) {
                     Text(client.name).foregroundStyle(.secondary)
@@ -1231,21 +1228,21 @@ struct ClientLogView: View {
             Divider()
             if let entries {
                 if entries.isEmpty {
-                    ContentUnavailableView(kind == .purchases ? "No purchases recorded" : "No sessions recorded",
+                    ContentUnavailableView("No purchases recorded",
                                            systemImage: "list.bullet")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(entries, rowContent: row).listStyle(.inset)
+                    List(entries) { SessionHistoryRow(practice: practice, clientID: clientID, entry: $0) }.listStyle(.inset)
                 }
             } else if loadFailed {
                 ContentUnavailableView {
-                    Label("Couldn’t open the log", systemImage: "list.bullet")
+                    Label("Couldn’t open \(title)", systemImage: "list.bullet")
                 } actions: {
                     Button("Try Again", action: load)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ProgressView("Opening log…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1253,19 +1250,30 @@ struct ClientLogView: View {
         .onChange(of: practice.packageBalanceRevision) { load() }
     }
 
+    private var title: String {
+        practice.group(for: clientID) == nil ? "Purchase History" : "Personal Purchase History"
+    }
+
     private func load() {
         let log = try? practice.store.sessionLog(for: clientID)
-        entries = kind == .sessions ? log : log?.filter {
+        entries = log?.filter {
             switch $0.activity {
-            case .purchase, .packagePurchase: true
-            default: false
+            case .purchase, .packagePurchase, .refund: true
+            case .visit, .groupVisit, .groupOverageAdjustment: false
             }
         }
         loadFailed = entries == nil
     }
 
-    @ViewBuilder
-    private func row(_ entry: SessionLogEntry) -> some View {
+}
+
+struct SessionHistoryRow: View {
+    let practice: CalendarPractice
+    let clientID: UUID?
+    let entry: SessionLogEntry
+    @Environment(\.locale) private var locale
+
+    var body: some View {
         if case .packagePurchase(let purchase) = entry.activity {
             DisclosureGroup {
                 LabeledContent("Pricing plan", value: purchase.planName)
@@ -1295,8 +1303,7 @@ struct ClientLogView: View {
     private func activity(_ activity: SessionLogEntry.Activity) -> (title: String, detail: String) {
         switch activity {
         case .purchase(let purchase):
-            let verb = kind == .purchases ? "bought" : "added"
-            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) \(verb) · \(currencyAmount(purchase.amount, in: .canadianDollar, locale: locale))")
+            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) bought · \(currencyAmount(purchase.amount, in: .canadianDollar, locale: locale))")
         case .packagePurchase(let purchase):
             return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) · \(purchase.package.label) · \(currencyAmount(purchase.charge, in: purchase.currency, locale: locale))")
         case .refund(let refund):
@@ -1304,11 +1311,19 @@ struct ClientLogView: View {
         case .groupVisit(let visit):
             let time = visit.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
-            let detail = "\(start) · \(time.duration) min · \(visit.roster.name)"
+            let timeDetail = "\(start) · \(time.duration) min"
+            let detail = "\(timeDetail) · \(visit.roster.name)"
             guard let decision = visit.decision else { return ("Attended", detail) }
             let guests = decision.guestCount ?? 0
             let guestDetail = guests == 0 ? "" : (guests == 1 ? " · 1 guest" : " · \(guests) guests")
-            if let own = decision.attendeePayments[clientID] {
+            if clientID == nil {
+                let names = visit.roster.members.filter { decision.attendeeIDs.contains($0.id) }.map(\.name)
+                let extra = decision.attendeeIDs.count - names.count + (decision.guestCount ?? 0)
+                let additional = extra == 0 ? "" : (extra == 1 ? " · 1 other attendee" : " · \(extra) other attendees")
+                return (decision.headcount == 0 ? "No Show" : "Attended",
+                        decision.headcount == 0 ? detail : ([timeDetail] + names).joined(separator: " · ") + additional)
+            }
+            if let clientID, let own = decision.attendeePayments[clientID] {
                 let payment = switch own {
                 case .prepaid: "1 personal session used"
                 case .needsPayment: "Needs Payment"

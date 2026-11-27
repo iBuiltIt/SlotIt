@@ -75,21 +75,19 @@ public struct ScheduledDropInVisit: Equatable, Identifiable, Sendable {
 }
 
 package struct ScheduledDropInProjection {
+    private struct PositionedVisit {
+        let cycle: Int
+        let visit: ScheduledDropInVisit
+    }
+
     private let slots: [StandingSlot]
-    private let bookingsByWeek: [Date: BookingState]
+    private let bookings: [BookingState]
     private let calendar: Calendar
 
     package init(slots: [StandingSlot], bookings: [BookingState], timeZone: TimeZone) {
         calendar = StandingSlot.weekCalendar(in: timeZone)
         self.slots = slots.reversed()
-        let calendar = self.calendar
-        var weeks: [Date: BookingState] = [:]
-        for booking in bookings {
-            guard let date = booking.heads.first?.occurrenceDate,
-                  let day = Self.day(date, in: calendar) else { continue }
-            weeks[StandingSlot.date(for: 2, inWeekOf: day, calendar: calendar)] = booking
-        }
-        bookingsByWeek = weeks
+        self.bookings = bookings
     }
 
     package func visits(for schedule: ScheduledDropIn, skipping skippedIDs: Set<UUID> = []) -> [ScheduledDropInVisit] {
@@ -113,9 +111,9 @@ package struct ScheduledDropInProjection {
             min($0.endsBefore ?? lastSupported, $0.deletedOn ?? lastSupported,
                 schedule.soloHostID == nil ? lastSupported : ($0.groupStartsOn ?? lastSupported))
         }.max()
-        let lastBookingDate = bookingsByWeek.values.compactMap { $0.heads.first?.occurrenceDate }.max()
+        let lastBookingDate = bookings.compactMap { $0.heads.first?.occurrenceDate }.max()
         let stopHorizon = schedule.stoppedBefore.map { stop in
-            let movedEarlier = bookingsByWeek.values.compactMap { booking in
+            let movedEarlier = bookings.compactMap { booking in
                 booking.time.map({ $0.civilDate < stop }) == true ? booking.heads.first?.occurrenceDate : nil
             }.max()
             return max(stop, movedEarlier ?? stop)
@@ -124,47 +122,78 @@ package struct ScheduledDropInProjection {
               let end = Self.day(min(last, scheduledThrough, stopHorizon ?? lastSupported), in: calendar)
         else { return [] }
 
-        var week = StandingSlot.date(for: 2, inWeekOf: start, calendar: calendar)
-        if let first = groupSlots.map(\.firstTime.start).min() {
-            let firstWeek = StandingSlot.date(for: 2, inWeekOf: calendar.startOfDay(for: first), calendar: calendar)
-            week = max(week, min(firstWeek, bookingsByWeek.keys.min() ?? firstWeek))
-        }
+        let materializedIDs = Set(bookings.map(\.id))
+        let slotsByID = Dictionary(uniqueKeysWithValues: slots.map { ($0.id, $0) })
+        let booked = bookings.compactMap { booking -> PositionedVisit? in
+            guard let head = booking.heads.first, let date = head.occurrenceDate,
+                  let slot = head.standingSlotID.flatMap({ slotsByID[$0] }),
+                  date >= schedule.startDate, date <= scheduledThrough,
+                  let day = Self.day(date, in: calendar), day <= end,
+                  let time = booking.time, matches(booking.group?.id, clientID: booking.clientID, schedule: schedule)
+            else { return nil }
+            let visit = ScheduledDropInVisit(id: booking.id, occurrenceDate: date, time: time,
+                                             participantIDs: booking.group?.members.map(\.id) ?? [booking.clientID])
+            return PositionedVisit(cycle: slot.cycleIndex(on: day), visit: visit)
+        }.sorted { ($0.cycle, $0.visit.id.uuidString) < ($1.cycle, $1.visit.id.uuidString) }
+
+        var bookedIndex = 0
+        var proposal = nextProposal(onOrAfter: start, through: end, schedule: schedule,
+                                    slots: groupSlots, excluding: materializedIDs)
         var visits: [ScheduledDropInVisit] = []
         var matchedCount = 0
-        while week <= end && matchedCount < count {
-            if let visit = visit(inWeekOf: week, schedule: schedule, slots: groupSlots),
-               visit.occurrenceDate >= schedule.startDate, visit.occurrenceDate <= scheduledThrough,
-               !skippedIDs.contains(visit.id) {
-                matchedCount += 1
-                if schedule.stoppedBefore.map({ visit.time.civilDate < $0 }) != false {
-                    visits.append(visit)
+        while matchedCount < count {
+            let saved = booked.indices.contains(bookedIndex) ? booked[bookedIndex] : nil
+            let visit: ScheduledDropInVisit
+            if let saved, proposal.map({ saved.cycle <= $0.cycle }) ?? true {
+                visit = saved.visit
+                bookedIndex += 1
+            } else if let current = proposal {
+                visit = current.visit
+                let nextDay = calendar.date(byAdding: .day, value: 1, to: visit.time.start)
+                proposal = nextDay.flatMap {
+                    nextProposal(onOrAfter: $0, through: end, schedule: schedule,
+                                 slots: groupSlots, excluding: materializedIDs)
                 }
+            } else {
+                break
             }
-            guard let next = calendar.date(byAdding: .day, value: 7, to: week) else { break }
-            week = next
+            if skippedIDs.contains(visit.id) { continue }
+            matchedCount += 1
+            if schedule.stoppedBefore.map({ visit.time.civilDate < $0 }) != false {
+                visits.append(visit)
+            }
         }
         return visits
     }
 
-    private func visit(inWeekOf week: Date, schedule: ScheduledDropIn, slots: [StandingSlot]) -> ScheduledDropInVisit? {
-        func matches(_ groupID: UUID?, clientID: UUID) -> Bool {
-            if let host = schedule.soloHostID { return groupID == nil && clientID == host }
-            return groupID == schedule.groupID
-        }
-        if let booking = bookingsByWeek[week] {
-            guard matches(booking.group?.id, clientID: booking.clientID), let time = booking.time,
-                  let date = booking.heads.first?.occurrenceDate else { return nil }
-            return ScheduledDropInVisit(id: booking.id, occurrenceDate: date, time: time,
-                                        participantIDs: booking.group?.members.map(\.id) ?? [booking.clientID])
-        }
+    private func nextProposal(onOrAfter start: Date, through end: Date, schedule: ScheduledDropIn,
+                              slots: [StandingSlot], excluding materializedIDs: Set<UUID>) -> PositionedVisit? {
+        var earliest: PositionedVisit?
         for slot in slots {
-            let day = slot.occurrenceDay(inWeekOf: week)
-            guard let visit = slot.visit(on: day), matches(visit.slot.group?.id, clientID: visit.slot.client.id),
-                  let time = visit.time else { continue }
-            return ScheduledDropInVisit(id: visit.id, occurrenceDate: visit.civilDate, time: time,
-                                        participantIDs: visit.slot.participantIDs)
+            let transfer = slot.groupStartsOn.flatMap { Self.day($0, in: calendar) }
+            var day = schedule.soloHostID == nil ? max(start, transfer ?? start) : start
+            while let occurrence = slot.nextOccurrence(onOrAfter: day),
+                  occurrence <= end,
+                  schedule.soloHostID == nil || transfer.map({ occurrence < $0 }) != false,
+                  earliest.map({ occurrence < calendar.startOfDay(for: $0.visit.time.start) }) != false {
+                if let visit = slot.visit(on: occurrence), let time = visit.time,
+                   !materializedIDs.contains(visit.id),
+                   matches(visit.slot.group?.id, clientID: visit.slot.client.id, schedule: schedule) {
+                    let candidate = ScheduledDropInVisit(id: visit.id, occurrenceDate: visit.civilDate, time: time,
+                                                         participantIDs: visit.slot.participantIDs)
+                    earliest = PositionedVisit(cycle: slot.cycleIndex(on: occurrence), visit: candidate)
+                    break
+                }
+                guard let next = calendar.date(byAdding: .day, value: 1, to: occurrence) else { break }
+                day = next
+            }
         }
-        return nil
+        return earliest
+    }
+
+    private func matches(_ groupID: UUID?, clientID: UUID, schedule: ScheduledDropIn) -> Bool {
+        if let host = schedule.soloHostID { return groupID == nil && clientID == host }
+        return groupID == schedule.groupID
     }
 
     private static func day(_ date: String, in calendar: Calendar) -> Date? {

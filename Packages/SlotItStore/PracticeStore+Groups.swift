@@ -9,6 +9,25 @@ public struct GroupScheduleHandover: Equatable, Sendable {
     public let effectiveDate: String
 }
 
+public struct GroupEditReceipt: Equatable, Sendable {
+    public struct Revision: Equatable, Sendable {
+        public let groupID: UUID
+        public let revisionID: UUID
+        public let defaults: GroupDefaults
+        public let memberIDs: [UUID]
+
+        init(_ group: ClientGroup) {
+            groupID = group.id
+            revisionID = group.revisionID
+            defaults = group.defaults
+            memberIDs = group.members.map(\.id)
+        }
+    }
+
+    public var before: Revision
+    public var after: Revision
+}
+
 enum GroupRecords {
     static let migration = "client-groups"
     static let membershipMigration = "client-group-membership-history"
@@ -100,11 +119,14 @@ enum GroupRecords {
     }
 
     static func appendRevision(_ defaults: GroupDefaults, groupID: UUID, predecessor: UUID?,
-                               adding memberIDs: [UUID], removing memberID: UUID? = nil, in db: Database) throws {
+                               adding memberIDs: [UUID], removing memberID: UUID? = nil,
+                               replacingRoster: Bool = false, in db: Database) throws {
         let id = UUID()
         try db.execute(sql: "INSERT INTO client_group_revision VALUES (?, ?, ?, ?)",
                        arguments: [id, groupID, predecessor, try JSONEncoder().encode(defaults)])
-        if let memberID {
+        if replacingRoster {
+            try db.execute(sql: "DELETE FROM client_group_member WHERE group_id = ?", arguments: [groupID])
+        } else if let memberID {
             try db.execute(sql: "DELETE FROM client_group_member WHERE group_id = ? AND client_id = ?",
                            arguments: [groupID, memberID])
         }
@@ -164,7 +186,7 @@ extension PracticeStore {
                       handover == (try groupScheduleHandover(for: handover.clientID, in: db))
                 else { throw ClientGroupError.scheduleHandoverChanged }
             }
-            try validateNewMembers(memberIDs, handingOverFor: handover?.clientID, in: db)
+            try validateNewMembers(memberIDs, in: db)
             let id = UUID()
             try db.execute(sql: "INSERT INTO client_group VALUES (?)", arguments: [id])
             try GroupRecords.appendRevision(defaults, groupID: id, predecessor: nil,
@@ -197,13 +219,14 @@ extension PracticeStore {
 
     @discardableResult
     public func updateGroupDefaults(groupID: UUID, expectedRevisionID: UUID, defaults: GroupDefaults,
-                                    adding memberIDs: [UUID] = [], removing memberID: UUID? = nil) throws -> ClientGroup {
-        try db.write { db in
+                                    adding memberIDs: [UUID] = [], removing memberID: UUID? = nil,
+                                    recording: ((GroupEditReceipt) -> Void)? = nil) throws -> ClientGroup {
+        let (saved, receipt): (ClientGroup, GroupEditReceipt?) = try db.write { db in
             let current = try clientGroup(groupID, in: db)
             if current.defaults == defaults {
-                if memberIDs.isEmpty, memberID == nil { return current }
+                if memberIDs.isEmpty, memberID == nil { return (current, nil) }
                 if try GroupRecords.isRepeatChange(adding: memberIDs, removing: memberID, current: current,
-                                                   after: expectedRevisionID, in: db) { return current }
+                                                   after: expectedRevisionID, in: db) { return (current, nil) }
             }
             guard current.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
             guard Set(memberIDs).count == memberIDs.count else { throw ClientGroupError.selectMembers }
@@ -217,25 +240,37 @@ extension PracticeStore {
             try validateNewMembers(memberIDs, in: db)
             try GroupRecords.appendRevision(defaults, groupID: groupID, predecessor: current.revisionID,
                                             adding: memberIDs, removing: memberID, in: db)
-            return try clientGroup(groupID, in: db)
+            let saved = try clientGroup(groupID, in: db)
+            return (saved, .init(before: .init(current), after: .init(saved)))
+        }
+        if let receipt { recording?(receipt) }
+        return saved
+    }
+
+    public func restoreGroupEdit(_ target: GroupEditReceipt.Revision, ifCurrent expected: GroupEditReceipt.Revision)
+        throws -> (group: ClientGroup, revision: GroupEditReceipt.Revision) {
+        guard target.groupID == expected.groupID else { throw ClientGroupError.groupChanged }
+        return try db.write { db in
+            let current = try clientGroup(expected.groupID, in: db)
+            guard GroupEditReceipt.Revision(current) == expected else { throw ClientGroupError.groupChanged }
+            let memberIDs = Set(expected.memberIDs)
+            try validateNewMembers(target.memberIDs.filter { !memberIDs.contains($0) }, in: db)
+            try target.defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: target.memberIDs.count)
+            try GroupRecords.appendRevision(target.defaults, groupID: current.id, predecessor: current.revisionID,
+                                            adding: target.memberIDs, replacingRoster: true, in: db)
+            let saved = try clientGroup(current.id, in: db)
+            return (saved, .init(saved))
         }
     }
 
-    private func validateNewMembers(_ memberIDs: [UUID], handingOverFor soloClientID: UUID? = nil,
-                                    in db: Database) throws {
+    private func validateNewMembers(_ memberIDs: [UUID], in db: Database) throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        let current = now()
-        let today = AppointmentTime.dayKey(current, in: calendar)
-        guard let tomorrow = calendar.dateInterval(of: .day, for: current)?.end else { throw ScheduleError.invalidTime }
+        let today = AppointmentTime.dayKey(now(), in: calendar)
         for id in memberIDs {
             let client = try Self.client(withID: id, in: db)
             guard client.isActive(on: today) else { throw ClientGroupError.memberUnavailable }
             guard try !Self.hasClientGroup(id, in: db) else { throw ClientGroupError.memberAlreadyGrouped }
-            if id != soloClientID {
-                guard try soloSlotsForFutureSchedule(clientID: id, from: tomorrow, in: db).isEmpty
-                else { throw ClientGroupError.memberHasStandingAppointments }
-            }
         }
     }
 
@@ -244,25 +279,31 @@ extension PracticeStore {
     }
 
     @discardableResult
-    public func addGroupStandingSlot(groupID: UUID, expectedRevisionID: UUID, startingAt time: AppointmentTime) throws -> StandingSlot {
+    public func addGroupStandingSlot(groupID: UUID, expectedRevisionID: UUID, startingAt time: AppointmentTime,
+                                     recurrence: StandingRecurrence = .weekly,
+                                     capture: ((StandingEditReceipt) -> Void)? = nil) throws -> StandingSlot {
         guard time.zone == timeZone else { throw ScheduleError.invalidTime }
-        return try db.write { db in
+        return try writeStandingEdit(capture) { db, capture in
             let group = try clientGroup(groupID, in: db)
             guard group.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
             guard let first = group.members.first, group.members.allSatisfy({ $0.isActive(on: time.civilDate) })
             else { throw ClientGroupError.memberUnavailable }
             if let existing = try standingSlots(in: db, for: first.id).first(where: {
-                $0.group?.id == group.id && $0.firstTime == time && $0.hasVisits(onOrAfter: time.start)
+                $0.group?.id == group.id && $0.firstTime == time && $0.recurrence == recurrence &&
+                    $0.hasVisits(onOrAfter: time.start)
             }) {
                 return existing
             }
             // Legacy booking rows retain a required client link. The group owns this slot.
-            let slot = StandingSlot(id: UUID(), client: first, firstTime: time, group: group)
+            let slot = StandingSlot(id: UUID(), client: first, firstTime: time, group: group, recurrence: recurrence)
+            let before = try standingEditBefore(seriesID: slot.id, capture: capture, in: db)
             try db.execute(sql: """
-                INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """, arguments: [slot.id, first.id, time.civilDate, time.minuteOfDay, time.duration, groupID])
+                INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [slot.id, first.id, time.civilDate, time.minuteOfDay, time.duration, groupID,
+                                  recurrence.rawValue])
             try db.execute(sql: "INSERT INTO client_group_outbox (standing_id) VALUES (?)", arguments: [slot.id])
+            try captureStandingEdit(seriesID: slot.id, effects: [slot.id], before: before, capture: capture, in: db)
             return slot
         }
     }

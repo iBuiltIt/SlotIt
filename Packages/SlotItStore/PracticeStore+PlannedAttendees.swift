@@ -53,6 +53,21 @@ public struct PlannedAttendeesReview: Equatable, Identifiable, Sendable {
     fileprivate let bookingHeads: Set<UUID>
 }
 
+public struct PlannedAttendeesHistoryState: Equatable, Sendable {
+    fileprivate let review: PlannedAttendeesReview
+    fileprivate let originalRevisionID: UUID?
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.review
+        let b = rhs.review
+        return lhs.originalRevisionID == rhs.originalRevisionID &&
+            a.target == b.target && a.group == b.group && a.time == b.time &&
+            a.storedAway == b.storedAway &&
+            a.oneTimeDropIns == b.oneTimeDropIns && a.removedRecurring == b.removedRecurring &&
+            a.recurringPlans == b.recurringPlans && a.standingStart == b.standingStart
+    }
+}
+
 enum PlannedAttendeeRecords {
     static let migration = "planned-attendees"
     static let dropInMigration = "one-time-planned-drop-ins"
@@ -96,6 +111,22 @@ enum PlannedAttendeeRecords {
             """)
     }
 
+    static func originalRevisionID(_ id: UUID?, in db: Database) throws -> UUID? {
+        guard let id, let restored = try Row.fetchOne(db, sql: """
+            SELECT restored_id FROM planned_attendees_restoration WHERE id = ?
+            """, arguments: [id]) else { return id }
+        return restored["restored_id"]
+    }
+
+    static func append(id: UUID, visitID: UUID, after previous: UUID?, away: Set<PlannedAttendeeID>,
+                       dropIns: [PlannedDropIn], removed: Set<UUID>, in db: Database) throws {
+        let encoded = try dropIns.isEmpty ? nil : JSONEncoder().encode(dropIns)
+        let encodedRemovals = try removed.isEmpty ? nil : JSONEncoder().encode(removed)
+        try db.execute(sql: "INSERT INTO planned_attendees_revision VALUES (?, ?, ?, ?, ?, ?)",
+                       arguments: [id, visitID, previous, try JSONEncoder().encode(away), encoded, encodedRemovals])
+        try db.execute(sql: "INSERT INTO planned_attendees_outbox VALUES (?)", arguments: [id])
+    }
+
     static func decodeAway(_ row: Row) throws -> Set<PlannedAttendeeID> {
         try JSONDecoder().decode(Set<PlannedAttendeeID>.self, from: row["away"])
     }
@@ -125,9 +156,11 @@ extension PracticeStore {
         try db.read { try plannedAttendeesReview(for: target, in: $0) }
     }
 
+    @discardableResult
     public func savePlannedAttendees(_ away: Set<PlannedAttendeeID>, oneTimeDropIns: [PlannedDropIn]? = nil,
                                      recurringChanges: [ScheduledDropInPlan] = [], removedRecurring: Set<UUID>? = nil,
-                                     endingRecurring: Set<UUID> = [], review: PlannedAttendeesReview, id: UUID) throws {
+                                     endingRecurring: Set<UUID> = [], review: PlannedAttendeesReview, id: UUID)
+        throws -> (before: PlannedAttendeesHistoryState, after: PlannedAttendeesHistoryState)? {
         let dropIns = oneTimeDropIns ?? review.oneTimeDropIns
         let removed = removedRecurring ?? review.removedRecurring
         let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
@@ -150,7 +183,7 @@ extension PracticeStore {
                   plan.visits.contains(where: { $0.id == review.id && $0.occurrenceDate == plan.draftStartDate })
               }) else { throw PlannedAttendeesError.invalidAttendee }
         let desired = away.union(review.storedAway.subtracting(review.attendeeIDs.union(attendeeIDs)))
-        try db.write { db in
+        return try db.write { db in
             if let saved = try Row.fetchOne(db, sql: "SELECT * FROM planned_attendees_revision WHERE id = ?", arguments: [id]) {
                 guard saved["visit_id"] as UUID == review.id, saved["predecessor_id"] as UUID? == review.revisionID,
                       try PlannedAttendeeRecords.decodeAway(saved) == desired,
@@ -160,11 +193,12 @@ extension PracticeStore {
                 }
                 for plan in recurringChanges { try saveScheduledDropIn(plan, in: db, requireExisting: true) }
                 for plan in endingPlans { try endScheduledDropIn(plan.schedule, in: db, requireExisting: true) }
-                return
+                return nil
             }
             guard try plannedAttendeesReview(for: review.target, in: db) == review else {
                 throw PlannedAttendeesError.visitChanged
             }
+            let originalRevision = try PlannedAttendeeRecords.originalRevisionID(review.revisionID, in: db)
             for dropIn in dropIns where !review.oneTimeDropIns.contains(where: { $0.id == dropIn.id && $0.person == dropIn.person }) {
                 guard !regulars.contains(dropIn.attendeeID), !recurring.contains(where: { $0.attendeeID == dropIn.attendeeID }) else {
                     throw PlannedAttendeesError.invalidAttendee
@@ -184,12 +218,38 @@ extension PracticeStore {
             }
             for plan in endingPlans { try endScheduledDropIn(plan.schedule, in: db) }
             guard desired != review.storedAway || dropIns != review.oneTimeDropIns || removed != review.removedRecurring ||
-                    !recurringChanges.isEmpty || !endingPlans.isEmpty else { return }
-            let encoded = try dropIns.isEmpty ? nil : JSONEncoder().encode(dropIns)
-            let encodedRemovals = try removed.isEmpty ? nil : JSONEncoder().encode(removed)
-            try db.execute(sql: "INSERT INTO planned_attendees_revision VALUES (?, ?, ?, ?, ?, ?)",
-                           arguments: [id, review.id, review.revisionID, try JSONEncoder().encode(desired), encoded, encodedRemovals])
-            try db.execute(sql: "INSERT INTO planned_attendees_outbox VALUES (?)", arguments: [id])
+                    !recurringChanges.isEmpty || !endingPlans.isEmpty else { return nil }
+            try PlannedAttendeeRecords.append(id: id, visitID: review.id, after: review.revisionID,
+                                              away: desired, dropIns: dropIns, removed: removed, in: db)
+            let saved = try plannedAttendeesReview(for: review.target, in: db)
+            return (.init(review: review, originalRevisionID: originalRevision),
+                    .init(review: saved, originalRevisionID: id))
+        }
+    }
+
+    public func restorePlannedAttendees(_ target: PlannedAttendeesHistoryState,
+                                        ifCurrent expected: PlannedAttendeesHistoryState) throws -> PlannedAttendeesHistoryState {
+        try db.write { db in
+            let ledger = try ledgerSnapshot(db)
+            let current = try plannedAttendeesReview(for: expected.review.target, ledger: ledger, in: db)
+            let currentOrigin = try PlannedAttendeeRecords.originalRevisionID(current.revisionID, in: db)
+            guard target.review.id == expected.review.id,
+                  PlannedAttendeesHistoryState(review: current, originalRevisionID: currentOrigin) == expected
+            else { throw PlannedAttendeesError.visitChanged }
+
+            let desired = target.review
+            try checkRecurringAttendeesHistory(desired.recurringPlans, from: current.recurringPlans, ledger: ledger)
+            try restoreRecurringAttendees(desired.recurringPlans, from: current.recurringPlans, in: db)
+            let id = UUID()
+            try PlannedAttendeeRecords.append(id: id, visitID: current.id, after: current.revisionID,
+                                              away: desired.storedAway, dropIns: desired.oneTimeDropIns,
+                                              removed: desired.removedRecurring, in: db)
+            try db.execute(sql: "INSERT INTO planned_attendees_restoration VALUES (?, ?)",
+                           arguments: [id, target.originalRevisionID])
+            let saved = try plannedAttendeesReview(for: current.target, ledger: ledger, in: db)
+            let restored = PlannedAttendeesHistoryState(review: saved, originalRevisionID: target.originalRevisionID)
+            guard restored == target else { throw PlannedAttendeesError.visitChanged }
+            return restored
         }
     }
 

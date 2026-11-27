@@ -160,20 +160,94 @@ public struct TrainerBlock: Identifiable, Equatable, Sendable {
     }
 }
 
+public enum StandingRecurrence: String, CaseIterable, Sendable {
+    case weekly
+    case everyOtherWeek
+    case monthlyDate
+    case monthlyWeekday
+
+    public func label(for firstDate: Date, calendar: Calendar) -> String {
+        let weekday = firstDate.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
+        let day = calendar.component(.day, from: firstDate)
+        switch self {
+        case .weekly: return "Every \(weekday)"
+        case .everyOtherWeek: return "Every 2 weeks on \(weekday)"
+        case .monthlyDate:
+            let suffix: String
+            switch day {
+            case 1, 21, 31: suffix = "st"
+            case 2, 22: suffix = "nd"
+            case 3, 23: suffix = "rd"
+            default: suffix = "th"
+            }
+            return "Monthly on the \(day)\(suffix)"
+        case .monthlyWeekday:
+            let ordinal = ["first", "second", "third", "fourth", "fifth"][(day - 1) / 7]
+            return "Monthly on the \(ordinal) \(weekday)"
+        }
+    }
+
+    fileprivate func offset(from first: Date, to day: Date, calendar: Calendar) -> Int {
+        switch self {
+        case .weekly, .everyOtherWeek:
+            let anchor = calendar.startOfDay(for: StandingSlot.date(for: 2, inWeekOf: first, calendar: calendar))
+            let current = calendar.startOfDay(for: StandingSlot.date(for: 2, inWeekOf: day, calendar: calendar))
+            let days = calendar.dateComponents([.day], from: anchor, to: current).day ?? 0
+            let period = self == .weekly ? 7 : 14
+            return days >= 0 ? days / period : (days - period + 1) / period
+        case .monthlyDate, .monthlyWeekday:
+            let anchor = calendar.dateComponents([.year, .month], from: first)
+            let current = calendar.dateComponents([.year, .month], from: day)
+            return ((current.year ?? 0) - (anchor.year ?? 0)) * 12 +
+                (current.month ?? 0) - (anchor.month ?? 0)
+        }
+    }
+
+    fileprivate func date(at offset: Int, from first: Date, calendar: Calendar) -> Date? {
+        let anchor = calendar.startOfDay(for: first)
+        switch self {
+        case .weekly, .everyOtherWeek:
+            let days = self == .weekly ? 7 : 14
+            return calendar.date(byAdding: .day, value: offset * days, to: anchor)
+        case .monthlyDate, .monthlyWeekday:
+            guard let anchorMonth = calendar.dateInterval(of: .month, for: anchor)?.start,
+                  let month = calendar.date(byAdding: .month, value: offset, to: anchorMonth),
+                  let monthDays = calendar.range(of: .day, in: .month, for: month) else { return nil }
+            let anchorDay = calendar.component(.day, from: anchor)
+            let day: Int
+            if self == .monthlyDate {
+                day = anchorDay
+            } else {
+                let weekday = calendar.component(.weekday, from: anchor)
+                let firstWeekday = calendar.component(.weekday, from: month)
+                day = 1 + (weekday - firstWeekday + 7) % 7 + (anchorDay - 1) / 7 * 7
+            }
+            guard monthDays.contains(day) else { return nil }
+            return calendar.date(byAdding: .day, value: day - 1, to: month)
+        }
+    }
+}
+
 public struct StandingSlot: Identifiable, Equatable, Sendable {
     public struct Series: Equatable, Sendable {
         public let id: UUID
-        public let weekday: Int
+        public let firstDate: String
+        public let recurrence: StandingRecurrence
+        public let firstCycleIndex: Int?
 
-        public init(id: UUID, weekday: Int) {
+        public init(id: UUID, firstDate: String, recurrence: StandingRecurrence,
+                    firstCycleIndex: Int? = nil) {
             self.id = id
-            self.weekday = weekday
+            self.firstDate = firstDate
+            self.recurrence = recurrence
+            self.firstCycleIndex = firstCycleIndex
         }
     }
 
     public let id: UUID
     public let client: Client
     public let firstTime: AppointmentTime
+    public let recurrence: StandingRecurrence
 
     public let group: ClientGroup?
     public let groupStartsOn: String?
@@ -190,7 +264,8 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     }
 
     public init(id: UUID, client: Client, firstTime: AppointmentTime, group: ClientGroup? = nil,
-                groupStartsOn: String? = nil, endsBefore: String? = nil, series: Series? = nil, deletedOn: String? = nil) {
+                groupStartsOn: String? = nil, endsBefore: String? = nil, series: Series? = nil,
+                deletedOn: String? = nil, recurrence: StandingRecurrence = .weekly) {
         self.id = id
         self.client = client
         self.firstTime = firstTime
@@ -199,6 +274,7 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
         self.endsBefore = endsBefore
         self.series = series
         self.deletedOn = deletedOn
+        self.recurrence = recurrence
     }
 
     public func visit(on day: Date) -> StandingVisit? {
@@ -208,22 +284,116 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     public func occurrenceDay(inWeekOf day: Date) -> Date {
         let calendar = Self.weekCalendar(in: firstTime.zone)
         let weekday = calendar.component(.weekday, from: firstTime.start)
-        return Self.date(for: weekday, inWeekOf: calendar.startOfDay(for: day), calendar: calendar)
+        if recurrence == .weekly {
+            return Self.date(for: weekday, inWeekOf: calendar.startOfDay(for: day), calendar: calendar)
+        }
+        let start = calendar.startOfDay(for: Self.date(for: 2, inWeekOf: day, calendar: calendar))
+        let first = max(start, calendar.startOfDay(for: firstTime.start))
+        guard let end = calendar.date(byAdding: .day, value: 7, to: start),
+              let occurrence = nextOccurrence(onOrAfter: first, includingEnded: true),
+              occurrence < end else { return day }
+        return occurrence
+    }
+
+    public func cycleIndex(on day: Date) -> Int {
+        let calendar = Self.weekCalendar(in: firstTime.zone)
+        return firstCycleIndex(in: calendar) + recurrence.offset(from: firstTime.start, to: day, calendar: calendar)
+    }
+
+    public func occurrence(inCycle index: Int) -> Date? {
+        let calendar = Self.weekCalendar(in: firstTime.zone)
+        let offset = index - firstCycleIndex(in: calendar)
+        // Bound date arithmetic to the four-digit civil dates that the store accepts.
+        let maximum = recurrence == .weekly || recurrence == .everyOtherWeek ? 522_000 : 120_000
+        guard (0...maximum).contains(offset),
+              let date = recurrence.date(at: offset, from: firstTime.start, calendar: calendar),
+              (1...9999).contains(calendar.component(.year, from: date)) else { return nil }
+        return date
+    }
+
+    public func seriesForRevision(from day: Date) -> Series {
+        Series(id: seriesID, firstDate: series?.firstDate ?? firstTime.civilDate,
+               recurrence: series?.recurrence ?? recurrence, firstCycleIndex: cycleIndex(on: day))
+    }
+
+    public func nextOccurrence(onOrAfter day: Date) -> Date? {
+        nextOccurrence(onOrAfter: day, includingEnded: false)
+    }
+
+    private func nextOccurrence(onOrAfter day: Date, includingEnded: Bool) -> Date? {
+        let calendar = Self.weekCalendar(in: firstTime.zone)
+        let start = max(calendar.startOfDay(for: day), calendar.startOfDay(for: firstTime.start))
+        let cycle = cycleIndex(on: start)
+        // Every supported rule repeats within eight calendar periods.
+        for candidate in cycle...(cycle + 8) {
+            if let occurrence = occurrence(inCycle: candidate), occurrence >= start {
+                return includingEnded || permits(occurrence, in: calendar) ? occurrence : nil
+            }
+        }
+        return nil
+    }
+
+    public func previousOccurrence(before day: Date) -> Date? {
+        let calendar = Self.weekCalendar(in: firstTime.zone)
+        let cutoff = [endsBefore, deletedOn].compactMap { $0 }.min().flatMap(civilDay)
+        let boundary = calendar.startOfDay(for: day)
+        let end = min(boundary, cutoff.map { calendar.startOfDay(for: $0) } ?? boundary)
+        let cycle = cycleIndex(on: end)
+        for candidate in (0...8).map({ cycle - $0 }) {
+            if let occurrence = occurrence(inCycle: candidate), occurrence < end {
+                return occurrence
+            }
+        }
+        return nil
+    }
+
+    private func firstCycleIndex(in calendar: Calendar) -> Int {
+        guard let series else { return 0 }
+        if let index = series.firstCycleIndex { return index }
+        guard let anchor = civilDay(series.firstDate) else { return 0 }
+        return recurrence.offset(from: anchor, to: firstTime.start, calendar: calendar)
+    }
+
+    private func civilDay(_ date: String) -> Date? {
+        (try? AppointmentTime(civilDate: date, minuteOfDay: 720, zone: firstTime.zone, duration: 1))?.start
+    }
+
+    private func permits(_ day: Date, in calendar: Calendar) -> Bool {
+        let date = AppointmentTime.dayKey(day, in: calendar)
+        return endsBefore.map { date < $0 } != false && deletedOn.map { date < $0 } != false
+    }
+
+    fileprivate func identityKey(for civilDate: String) -> String {
+        if series == nil, recurrence == .weekly { return "date:\(civilDate)" }
+        guard let day = civilDay(civilDate) else { return "date:\(civilDate)" }
+        let index = cycleIndex(on: day)
+        if (series?.recurrence ?? recurrence) == .weekly {
+            let calendar = Self.weekCalendar(in: firstTime.zone)
+            let root = series.flatMap { civilDay($0.firstDate) } ?? firstTime.start
+            if let original = StandingRecurrence.weekly.date(at: index, from: root, calendar: calendar) {
+                return "date:\(AppointmentTime.dayKey(original, in: calendar))"
+            }
+        }
+        return "cycle:\(index)"
     }
 
     package func visit(on day: Date, includingEnded: Bool) -> StandingVisit? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = firstTime.zone
         let civilDate = AppointmentTime.dayKey(day, in: calendar)
-        guard civilDate >= firstTime.civilDate,
-              includingEnded || endsBefore.map({ civilDate < $0 }) != false,
-              includingEnded || deletedOn.map({ civilDate < $0 }) != false,
-              calendar.component(.weekday, from: day) == calendar.component(.weekday, from: firstTime.start)
-        else { return nil }
+        guard civilDate >= firstTime.civilDate, includingEnded || permits(day, in: calendar) else { return nil }
+        if recurrence == .weekly {
+            guard calendar.component(.weekday, from: day) == calendar.component(.weekday, from: firstTime.start)
+            else { return nil }
+        } else {
+            guard let occurrence = occurrence(inCycle: cycleIndex(on: day)), calendar.isDate(occurrence, inSameDayAs: day)
+            else { return nil }
+        }
         let time = try? AppointmentTime(day: day, minuteOfDay: firstTime.minuteOfDay,
                                         zone: firstTime.zone, duration: firstTime.duration)
         let slot = groupStartsOn.map { civilDate < $0 } == true
-            ? StandingSlot(id: id, client: client, firstTime: firstTime, endsBefore: endsBefore, series: series, deletedOn: deletedOn)
+            ? StandingSlot(id: id, client: client, firstTime: firstTime, endsBefore: endsBefore,
+                           series: series, deletedOn: deletedOn, recurrence: recurrence)
             : self
         return StandingVisit(slot: slot, civilDate: civilDate, time: time)
     }
@@ -241,15 +411,7 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     }
 
     public func hasVisits(onOrAfter day: Date) -> Bool {
-        if deletedOn == nil, endsBefore == nil { return true }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = firstTime.zone
-        let firstDay = max(calendar.startOfDay(for: day), calendar.startOfDay(for: firstTime.start))
-        let occurrence = occurrenceDay(inWeekOf: firstDay)
-        guard let next = occurrence < firstDay ? calendar.date(byAdding: .day, value: 7, to: occurrence) : occurrence
-        else { return false }
-        let date = AppointmentTime.dayKey(next, in: calendar)
-        return endsBefore.map { date < $0 } != false && deletedOn.map { date < $0 } != false
+        nextOccurrence(onOrAfter: day) != nil
     }
 }
 
@@ -260,16 +422,7 @@ public struct StandingVisit: Identifiable, Equatable, Sendable {
     public let time: AppointmentTime?
 
     public var id: UUID {
-        // A revised weekday still represents the same weekly occurrence for bookings and skips.
-        var identityDate = civilDate
-        if let series = slot.series,
-           let day = try? AppointmentTime(civilDate: civilDate, minuteOfDay: 720,
-                                          zone: slot.firstTime.zone, duration: 1) {
-            let calendar = StandingSlot.weekCalendar(in: slot.firstTime.zone)
-            let rootDay = StandingSlot.date(for: series.weekday, inWeekOf: day.start, calendar: calendar)
-            identityDate = AppointmentTime.dayKey(rootDay, in: calendar)
-        }
-        let key = "pattern:\(slot.seriesID.uuidString):date:\(identityDate)"
+        let key = "pattern:\(slot.seriesID.uuidString):\(slot.identityKey(for: civilDate))"
         let namespace = UUID(uuidString: "6F1C2A40-9C3E-5B17-8D44-0E5A7C91B2D6")!
         return ScheduleIdentity.version5(namespace: namespace, name: key)
     }

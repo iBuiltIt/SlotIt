@@ -23,12 +23,41 @@ enum PlannedAttendeesSheet: Identifiable {
         }
     }
 
+    @MainActor
+    func makeDraft() -> PlannedAttendeesDraft? {
+        if case .visit(let review) = self { return PlannedAttendeesDraft(review: review) }
+        return nil
+    }
+
     @MainActor @ViewBuilder
-    func content(practice: CalendarPractice) -> some View {
+    func content(practice: CalendarPractice, draft: PlannedAttendeesDraft?,
+                 viewPerson: @escaping (UUID) -> Void, viewGroup: @escaping (UUID) -> Void) -> some View {
         switch self {
-        case .visit(let review): PlannedAttendeesEditor(practice: practice, review: review)
+        case .visit(let review):
+            if let draft {
+                PlannedAttendeesEditor(practice: practice, review: review, draft: draft,
+                                       viewPerson: viewPerson, viewGroup: viewGroup)
+            }
         case .recurring(let slot): RecurringAttendeesEditor(practice: practice, slot: slot)
         }
+    }
+}
+
+@Observable @MainActor
+final class PlannedAttendeesDraft {
+    var away: Set<PlannedAttendeeID>
+    var oneTime: [PlannedDropIn]
+    var recurringChanges: [ScheduledDropInPlan] = []
+    var removedRecurring: Set<UUID>
+    var endingRecurring: Set<UUID> = []
+    var addedAttendeeIDs: [UUID] = []
+    let requestID = UUID()
+    var needsReload = false
+
+    init(review: PlannedAttendeesReview) {
+        away = review.away
+        oneTime = review.oneTimeDropIns
+        removedRecurring = review.removedRecurring
     }
 }
 
@@ -43,65 +72,52 @@ private struct PlannedAttendeesEditor: View {
 
     let practice: CalendarPractice
     let review: PlannedAttendeesReview
+    @Bindable var draft: PlannedAttendeesDraft
+    let viewPerson: (UUID) -> Void
+    let viewGroup: (UUID) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var away: Set<PlannedAttendeeID>
-    @State private var oneTime: [PlannedDropIn]
-    @State private var recurringChanges: [ScheduledDropInPlan] = []
-    @State private var removedRecurring: Set<UUID>
-    @State private var endingRecurring: Set<UUID> = []
     @State private var addMode = AddMode.once
     @State private var pickerFocusRequest = 0
-    @State private var addedAttendeeIDs: [UUID] = []
     @State private var newestAttendeeID: UUID?
     @State private var scheduleDraft: ScheduleDraft?
     @State private var showsRecurring = false
-    @State private var requestID = UUID()
-    @State private var needsReload = false
     @State private var error: String?
-
-    init(practice: CalendarPractice, review: PlannedAttendeesReview) {
-        self.practice = practice
-        self.review = review
-        _away = State(initialValue: review.away)
-        _oneTime = State(initialValue: review.oneTimeDropIns)
-        _removedRecurring = State(initialValue: review.removedRecurring)
-    }
 
     private var recurring: [PlannedDropIn] {
         let today = AppointmentTime.dayKey(.now, in: practice.calendar)
-        let endedHere = review.time.civilDate >= today ? endingRecurring : []
-        return review.recurringDropIns(staging: activeRecurringChanges, removing: removedRecurring.union(endedHere))
+        let endedHere = review.time.civilDate >= today ? draft.endingRecurring : []
+        return review.recurringDropIns(staging: activeRecurringChanges, removing: draft.removedRecurring.union(endedHere))
     }
 
     private var activeRecurringChanges: [ScheduledDropInPlan] {
-        recurringChanges.filter { !endingRecurring.contains($0.id) }
+        draft.recurringChanges.filter { !draft.endingRecurring.contains($0.id) }
     }
 
     private var savedPlansToEnd: Set<UUID> {
-        endingRecurring.intersection(review.recurringPlans.map(\.id))
+        draft.endingRecurring.intersection(review.recurringPlans.map(\.id))
     }
 
     private var occurrenceRemovals: Set<UUID> {
-        let discardedPlans = endingRecurring.subtracting(savedPlansToEnd)
-        return removedRecurring.subtracting(discardedPlans)
+        let discardedPlans = draft.endingRecurring.subtracting(savedPlansToEnd)
+        return draft.removedRecurring.subtracting(discardedPlans)
     }
 
     private var draftPlans: [ScheduledDropInPlan] {
-        let editedIDs = Set(recurringChanges.map(\.id))
-        return review.recurringPlans.filter { !editedIDs.contains($0.id) } + recurringChanges
+        let editedIDs = Set(draft.recurringChanges.map(\.id))
+        return review.recurringPlans.filter { !editedIDs.contains($0.id) } + draft.recurringChanges
     }
 
     private var otherAttendees: [PlannedDropIn] {
-        let people = PlannedDropIn.attendees(oneTime: oneTime, recurring: recurring, roster: review.group)
-            .filter { !away.contains($0.attendeeID) }
-        let added = Set(addedAttendeeIDs)
+        let people = PlannedDropIn.attendees(oneTime: draft.oneTime, recurring: recurring, roster: review.group)
+            .filter { !draft.away.contains($0.attendeeID) }
+        let added = Set(draft.addedAttendeeIDs)
         let byID = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
-        return people.filter { !added.contains($0.id) } + addedAttendeeIDs.compactMap { byID[$0] }
+        return people.filter { !added.contains($0.id) } + draft.addedAttendeeIDs.compactMap { byID[$0] }
     }
 
     private var hasChanges: Bool {
-        away != review.away || oneTime != review.oneTimeDropIns ||
+        draft.away != review.away || draft.oneTime != review.oneTimeDropIns ||
             occurrenceRemovals != review.removedRecurring || !activeRecurringChanges.isEmpty || !savedPlansToEnd.isEmpty
     }
 
@@ -114,9 +130,15 @@ private struct PlannedAttendeesEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Planned Attendees").font(.headline).accessibilityAddTraits(.isHeader)
-                Text(review.group.name)
-                    .lineLimit(1)
-                    .foregroundStyle(.secondary)
+                if isSoloVisit {
+                    Text(review.group.name).lineLimit(1).foregroundStyle(.secondary)
+                } else {
+                    Button(review.group.name) { viewGroup(review.group.id) }
+                        .buttonStyle(.link)
+                        .contextMenu {
+                            Button("View Group") { viewGroup(review.group.id) }
+                        }
+                }
                 Text(review.time.start.formatted(dateFormat))
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.secondary)
@@ -132,7 +154,7 @@ private struct PlannedAttendeesEditor: View {
                 Button("Save Planned Attendees", action: save)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(needsReload || !hasChanges)
+                    .disabled(draft.needsReload || !hasChanges)
             }
         }
         .padding(22)
@@ -140,21 +162,21 @@ private struct PlannedAttendeesEditor: View {
         .sheet(isPresented: $showsRecurring, onDismiss: { pickerFocusRequest += 1 }) {
             if let start = review.standingStart {
                 RecurringAttendeesEditor(practice: practice, slot: start.slot,
-                    draft: .init(plans: draftPlans, ending: $endingRecurring))
+                    draft: .init(plans: draftPlans, ending: $draft.endingRecurring))
             }
         }
-        .sheet(item: $scheduleDraft, onDismiss: { pickerFocusRequest += 1 }) { draft in
+        .sheet(item: $scheduleDraft, onDismiss: { pickerFocusRequest += 1 }) { schedule in
             if let start = review.standingStart {
                 ScheduledDropInEditor(practice: practice, slot: start.slot, start: start.date,
-                                      person: draft.person, draft: draft.plan,
-                                      original: review.recurringPlans.first { $0.id == draft.plan?.id }) { plan in
+                                      person: schedule.person, draft: schedule.plan,
+                                      original: review.recurringPlans.first { $0.id == schedule.plan?.id }) { plan in
                     let wasVisible = otherAttendees.contains { $0.id == plan.id }
-                    recurringChanges.removeAll { $0.id == plan.id }
-                    recurringChanges.append(plan)
-                    removedRecurring.remove(plan.id)
+                    draft.recurringChanges.removeAll { $0.id == plan.id }
+                    draft.recurringChanges.append(plan)
+                    draft.removedRecurring.remove(plan.id)
                     let attendee = PlannedDropIn(id: plan.id, person: plan.schedule.person).attendeeID
-                    if away.remove(attendee) != nil {
-                        oneTime.removeAll { $0.attendeeID == attendee }
+                    if draft.away.remove(attendee) != nil {
+                        draft.oneTime.removeAll { $0.attendeeID == attendee }
                     }
                     if !wasVisible, otherAttendees.contains(where: { $0.id == plan.id }) {
                         showAddedAttendee(plan.id)
@@ -190,6 +212,8 @@ private struct PlannedAttendeesEditor: View {
                                     .frame(width: 76)
                             }
                             .frame(height: 30)
+                            .contextMenu { viewPersonAction(member.id) }
+                            .accessibilityAction(named: Text("View \(name)")) { viewPerson(member.id) }
                             .overlay(alignment: .bottom) {
                                 if member.id != review.group.members.last?.id { Divider() }
                             }
@@ -296,8 +320,8 @@ private struct PlannedAttendeesEditor: View {
                         Text("No Charge").font(.caption).foregroundStyle(.secondary)
                     } else if plan == nil {
                         Toggle("Use Own Sessions", isOn: Binding(get: { person.usesOwnSessions }, set: { enabled in
-                            guard let index = oneTime.firstIndex(where: { $0.id == person.id }) else { return }
-                            oneTime[index] = PlannedDropIn(id: person.id, person: person.person, usesOwnSessions: enabled)
+                            guard let index = draft.oneTime.firstIndex(where: { $0.id == person.id }) else { return }
+                            draft.oneTime[index] = PlannedDropIn(id: person.id, person: person.person, usesOwnSessions: enabled)
                         }))
                         .toggleStyle(.checkbox)
                         .accessibilityLabel("Use Own Sessions for \(name)")
@@ -310,7 +334,7 @@ private struct PlannedAttendeesEditor: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
-            if let plan, plan.schedule.stoppedBefore == nil, !endingRecurring.contains(plan.id), review.standingStart != nil {
+            if let plan, plan.schedule.stoppedBefore == nil, !draft.endingRecurring.contains(plan.id), review.standingStart != nil {
                 Button { scheduleDraft = ScheduleDraft(person: person.person, plan: plan) } label: {
                     Label("Edit schedule for \(name)", systemImage: "calendar.badge.clock").labelStyle(.iconOnly)
                 }
@@ -324,6 +348,13 @@ private struct PlannedAttendeesEditor: View {
             .help("Remove from this visit")
         }
         .controlSize(.small)
+        .contextMenu {
+            if case .client(let id) = person.person { viewPersonAction(id) }
+        }
+    }
+
+    private func viewPersonAction(_ id: UUID) -> some View {
+        Button("View") { viewPerson(id) }
     }
 
     private func personalShortage(for person: PlannedDropIn, plan: ScheduledDropInPlan?) -> Int? {
@@ -353,7 +384,7 @@ private struct PlannedAttendeesEditor: View {
     }
 
     private func recurringPlan(for id: UUID) -> ScheduledDropInPlan? {
-        recurringChanges.first { $0.id == id } ?? review.recurringPlans.first { $0.id == id }
+        draft.recurringChanges.first { $0.id == id } ?? review.recurringPlans.first { $0.id == id }
     }
 
     private func scheduleSummary(_ plan: ScheduledDropInPlan) -> String {
@@ -363,8 +394,8 @@ private struct PlannedAttendeesEditor: View {
     }
 
     private func expected(_ id: PlannedAttendeeID) -> Binding<Bool> {
-        Binding { !away.contains(id) } set: { expected in
-            if expected { away.remove(id) } else { away.insert(id) }
+        Binding { !draft.away.contains(id) } set: { expected in
+            if expected { draft.away.remove(id) } else { draft.away.insert(id) }
         }
     }
 
@@ -374,52 +405,64 @@ private struct PlannedAttendeesEditor: View {
             if case .client = person {
                 existing = draftPlans.first {
                     $0.schedule.person == person && $0.schedule.stoppedBefore == nil &&
-                        !endingRecurring.contains($0.id) && $0.visits.contains { $0.id == review.id }
+                        !draft.endingRecurring.contains($0.id) && $0.visits.contains { $0.id == review.id }
                 }
             } else { existing = nil }
             scheduleDraft = ScheduleDraft(person: person, plan: existing)
         } else if case .client(let id) = person,
-                  let existing = (oneTime + recurring).first(where: { $0.person == person }) {
-            away.remove(.client(id))
+                  let existing = (draft.oneTime + recurring).first(where: { $0.person == person }) {
+            draft.away.remove(.client(id))
             showAddedAttendee(existing.id)
         } else {
             let attendee = PlannedDropIn(person: person)
-            oneTime.append(attendee)
+            draft.oneTime.append(attendee)
             showAddedAttendee(attendee.id)
         }
     }
 
     private func showAddedAttendee(_ id: UUID) {
-        addedAttendeeIDs.removeAll { $0 == id }
-        addedAttendeeIDs.append(id)
+        draft.addedAttendeeIDs.removeAll { $0 == id }
+        draft.addedAttendeeIDs.append(id)
         newestAttendeeID = id
     }
 
     private func remove(_ person: PlannedDropIn) {
-        oneTime.removeAll { $0.attendeeID == person.attendeeID }
-        removedRecurring.formUnion(recurring.filter { $0.attendeeID == person.attendeeID }.map(\.id))
-        away.remove(person.attendeeID)
-        addedAttendeeIDs.removeAll { $0 == person.id }
+        draft.oneTime.removeAll { $0.attendeeID == person.attendeeID }
+        draft.removedRecurring.formUnion(recurring.filter { $0.attendeeID == person.attendeeID }.map(\.id))
+        draft.away.remove(person.attendeeID)
+        draft.addedAttendeeIDs.removeAll { $0 == person.id }
         if newestAttendeeID == person.id { newestAttendeeID = nil }
     }
 
     private func save() {
         do {
-            let storedAttendees = PlannedDropIn.attendees(oneTime: oneTime, recurring: recurring, roster: review.group)
+            let storedAttendees = PlannedDropIn.attendees(oneTime: draft.oneTime, recurring: recurring, roster: review.group)
             let validIDs = Set(review.group.members.map { PlannedAttendeeID.client($0.id) } + storedAttendees.map(\.attendeeID))
-            try practice.store.savePlannedAttendees(away.intersection(validIDs), oneTimeDropIns: oneTime,
+            let history = try practice.store.savePlannedAttendees(draft.away.intersection(validIDs), oneTimeDropIns: draft.oneTime,
                 recurringChanges: activeRecurringChanges, removedRecurring: occurrenceRemovals,
-                endingRecurring: savedPlansToEnd, review: review, id: requestID)
+                endingRecurring: savedPlansToEnd, review: review, id: draft.requestID)
+            if let history {
+                practice.registerSessionEdit("Edit Planned Attendees", resource: .attendees(review.id),
+                    before: history.before, after: history.after) { practice, target, expected in
+                    do {
+                        let restored = try practice.store.restorePlannedAttendees(target, ifCurrent: expected)
+                        practice.visitPlanningChanged()
+                        return restored
+                    } catch PlannedAttendeesError.visitChanged {
+                        throw SavedBookingEditError.changed
+                    }
+                }
+            }
             practice.visitPlanningChanged()
             dismiss()
         } catch PlannedAttendeesError.visitChanged {
-            needsReload = true
+            draft.needsReload = true
             error = "The visit or its attendees changed. Reopen Planned Attendees to see the latest list."
         } catch ScheduledDropInError.scheduleChanged {
-            needsReload = true
+            draft.needsReload = true
             error = "The weekly schedule changed. Reopen Planned Attendees to review the dates."
         } catch BookingError.visitHasRecordedOutcome {
-            needsReload = true
+            draft.needsReload = true
             error = "Attendance has already been recorded for this visit."
         } catch {
             self.error = "SlotIt couldn’t save the planned attendees. Review the list and try again."
@@ -776,7 +819,17 @@ private struct RecurringAttendeesEditor: View {
             return
         }
         do {
-            try practice.store.endScheduledDropIn(plan)
+            let ended = try practice.store.endScheduledDropIn(plan)
+            practice.registerSessionEdit("End Recurring Attendee", resource: .attendees(plan.id),
+                before: plan, after: ended) { practice, target, expected in
+                do {
+                    let restored = try practice.store.restoreScheduledDropIn(target, ifCurrent: expected)
+                    practice.visitPlanningChanged()
+                    return restored
+                } catch ScheduledDropInError.scheduleChanged {
+                    throw SavedBookingEditError.changed
+                }
+            }
             practice.visitPlanningChanged()
             reload()
         } catch ScheduledDropInError.scheduleChanged {

@@ -1,0 +1,240 @@
+import Foundation
+import GRDB
+import SlotItDomain
+import SlotItStore
+import Testing
+
+@Test func reschedulingRepeatsMovesBookedOccurrencesAtomicallyAcrossWeeks() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let peer = try fixture.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try fixture.time("2026-12-07")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    let dates = ["2026-12-07", "2026-12-14", "2026-12-21"]
+    let bookings = try dates.map { try store.bookStandingVisit(slotID: slot.id, on: fixture.time($0).start) }
+    try store.confirm(appointmentID: bookings[1].id)
+    let selected = try #require(try store.editableStandingOccurrence(for: bookings[1]))
+    let proposedFirst = try fixture.time("2026-12-22", minute: 660)
+    let laterDate = try fixture.time("2026-12-29", minute: 660)
+    let stale = try store.previewStandingRevision(from: selected, startingAt: proposedFirst, movingBookedVisits: true)
+    #expect(stale.bookedChanges.map(\.id) == [bookings[1].id, bookings[2].id])
+    #expect(stale.bookedChanges.map(\.appointment.time) == [proposedFirst, laterDate])
+    #expect(stale.bookedChanges.map(\.wasLocked) == [true, false])
+
+    try peer.confirm(appointmentID: bookings[2].id)
+    let request = UUID()
+    #expect(throws: BookingError.appointmentChanged) { try store.saveStandingRevision(stale, id: request) }
+    let preview = try store.previewStandingRevision(from: selected, startingAt: proposedFirst, movingBookedVisits: true)
+    let db = try DatabaseQueue(path: fixture.database.path)
+    try db.write {
+        try $0.execute(sql: """
+            CREATE TRIGGER reject_series_revision BEFORE INSERT ON standing_slot_revision_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try store.saveStandingRevision(preview, id: request) }
+    #expect(try peer.standingSlots() == [slot])
+    #expect(try peer.appointments() == bookings)
+    try db.write { try $0.execute(sql: "DROP TRIGGER reject_series_revision") }
+
+    var receipt: StandingEditReceipt?
+    let saved = try store.saveStandingRevision(preview, id: request, capture: { receipt = $0 })
+    #expect(try peer.saveStandingRevision(preview, id: request) == saved)
+    #expect(try peer.appointments().map(\.time) == [first, proposedFirst, laterDate])
+    #expect(try peer.projectedStandingVisits(on: laterDate.start).isEmpty)
+    #expect(try peer.bookingStates().filter { $0.id != bookings[0].id }.allSatisfy { $0.phase == .scheduled })
+    for booking in bookings.dropFirst() {
+        let history = try peer.bookingHistory(appointmentID: booking.id)
+        #expect(history.filter { $0.kind == .move }.count == 1)
+        #expect(history.filter { $0.kind == .confirm }.count == 1)
+        #expect(history.allSatisfy { $0.occurrenceDate == booking.time.civilDate && $0.standingSlotID == slot.id })
+    }
+    let moved = try #require(try peer.appointments().last)
+    let currentOccurrence = try #require(try peer.editableStandingOccurrence(for: moved))
+    #expect(currentOccurrence.id == bookings[2].id)
+    #expect(currentOccurrence.time == laterDate)
+
+    let undone = try store.restoreStandingEdit(#require(receipt), undo: true)
+    #expect(try peer.standingSlots() == [slot])
+    #expect(try peer.appointments() == bookings)
+    #expect(try peer.bookingStates().filter { $0.id != bookings[0].id }.allSatisfy { $0.phase == .confirmed })
+    _ = try store.restoreStandingEdit(undone, undo: false)
+    #expect(try peer.standingSlots() == saved)
+    #expect(try peer.appointments().map(\.time) == [first, proposedFirst, laterDate])
+}
+
+@Test func endingRepeatsUsesTheSelectedCutoffAndKeepsEarlierBookings() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let peer = try fixture.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try fixture.time("2026-11-16")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    let past = try store.bookStandingVisit(slotID: slot.id, on: first.start)
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: past.id)
+    let ledger = try store.sessionLog(for: client.id)
+    let earlier = try store.bookStandingVisit(slotID: slot.id, on: fixture.time("2026-12-14").start)
+    let cutoff = try fixture.time("2026-12-21")
+    let locked = try store.bookStandingVisit(slotID: slot.id, on: cutoff.start)
+    try store.confirm(appointmentID: locked.id)
+    let moved = try store.bookStandingVisit(slotID: slot.id, on: fixture.time("2026-12-28").start)
+    let keepMoved = try store.move(appointmentID: moved.id, to: fixture.time("2026-12-16"))
+    let later = try fixture.time("2027-01-04")
+    let future = try store.bookStandingVisit(slotID: slot.id, on: later.start)
+
+    let review = try store.previewStandingSeriesEnd(slotID: slot.id, from: cutoff.start)
+    #expect(review.cancelledIDs == [locked.id, future.id])
+    #expect(review.visits.first?.isConfirmed == true)
+    let db = try DatabaseQueue(path: fixture.database.path)
+    try db.write {
+        try $0.execute(sql: """
+            CREATE TRIGGER reject_series_end BEFORE INSERT ON standing_slot_end_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    let request = UUID()
+    #expect(throws: DatabaseError.self) { try store.saveStandingDeletion(review, id: request) }
+    #expect(try peer.previewStandingSeriesEnd(slotID: slot.id, from: cutoff.start) == review)
+    try db.write { try $0.execute(sql: "DROP TRIGGER reject_series_end") }
+
+    var receipt: StandingEditReceipt?
+    let saved = try store.saveStandingDeletion(review, id: request, capture: { receipt = $0 })
+    #expect(saved.first?.endsBefore == cutoff.civilDate)
+    #expect(saved.first?.deletedOn == nil)
+    #expect(try peer.saveStandingDeletion(review, id: request) == saved)
+    #expect(try peer.appointments() == [past, earlier, keepMoved])
+    #expect(try peer.sessionLog(for: client.id) == ledger)
+    #expect(try peer.projectedStandingVisits(on: fixture.time("2026-12-07").start).count == 1)
+    #expect(try peer.projectedStandingVisits(on: fixture.time("2027-01-11").start).isEmpty)
+    guard case .noCancellation = try peer.previewStandingReinstatement(slotID: slot.id, inWeekOf: cutoff.start) else {
+        Issue.record("An ended series offered to restore a cancelled visit")
+        return
+    }
+    let action = try #require(receipt)
+    let other = try peer.addClient(name: "Robin Example")
+    let reserved = try peer.book(clientID: other.id, at: locked.time)
+    #expect(throws: ScheduleError.overlap(client: other.name)) { try store.restoreStandingEdit(action, undo: true) }
+    #expect(try peer.standingSlots() == saved)
+    #expect(try peer.bookingStates().first { $0.id == locked.id }?.phase == .cancelled)
+    try peer.cancel(appointmentID: reserved.id, reason: "Test reservation")
+    let undone = try store.restoreStandingEdit(action, undo: true)
+    #expect(try peer.appointments() == [past, earlier, keepMoved, locked, future])
+    #expect(try peer.bookingStates().first { $0.id == locked.id }?.phase == .confirmed)
+    _ = try store.restoreStandingEdit(undone, undo: false)
+    #expect(try peer.appointments() == [past, earlier, keepMoved])
+}
+
+@Test func endingRevisedFortnightAtCutoverKeepsBothEditsReversible() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try fixture.time("2026-11-27", minute: 19 * 60 + 15)
+    var creation: StandingEditReceipt?
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: first, recurrence: .everyOtherWeek,
+                                        capture: { creation = $0 })
+    let added = try #require(creation)
+    let undone = try store.restoreStandingEdit(added, undo: true)
+    #expect(try store.standingSlots().isEmpty)
+    _ = try store.restoreStandingEdit(undone, undo: false)
+    #expect(try store.standingSlots() == [slot])
+
+    let booked = try store.lockStandingVisit(#require(slot.visit(on: first.start)))
+    #expect(throws: SavedBookingEditError.changed) { try store.restoreStandingEdit(added, undo: true) }
+    let selected = try #require(try store.editableStandingOccurrence(for: booked))
+    let target = try fixture.time(first.civilDate, minute: 19 * 60 + 30)
+    let revision = try store.previewStandingRevision(from: selected, startingAt: target, movingBookedVisits: true)
+    _ = try store.saveStandingRevision(revision, id: UUID())
+    #expect(try store.appointments().map(\.time) == [target])
+
+    let end = try store.previewStandingSeriesEnd(slotID: slot.id, from: target.start)
+    #expect(end.cancelledIDs == [booked.id])
+    var ending: StandingEditReceipt?
+    _ = try store.saveStandingDeletion(end, id: UUID(), capture: { ending = $0 })
+    #expect(try store.appointments().isEmpty)
+    let nextRepeat = try fixture.time("2026-12-11")
+    #expect(try store.projectedStandingVisits(on: nextRepeat.start).isEmpty)
+
+    let restored = try store.restoreStandingEdit(#require(ending), undo: true)
+    #expect(try store.appointments().map(\.time) == [target])
+    #expect(try store.projectedStandingVisits(on: nextRepeat.start).count == 1)
+    _ = try store.restoreStandingEdit(restored, undo: false)
+    #expect(try store.appointments().isEmpty)
+    #expect(try store.projectedStandingVisits(on: nextRepeat.start).isEmpty)
+}
+
+@Test(arguments: [false, true])
+func editingRepeatsFromAnElapsedBookingMovesFutureBookingsOnly(recordedAttendance: Bool) throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let dayBefore = try fixture.time("2026-11-26")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: dayBefore)
+    let elapsed = try store.bookStandingVisit(slotID: slot.id, on: dayBefore.start)
+    if recordedAttendance { try store.recordAttendance(AttendanceInput(.attended), appointmentID: elapsed.id) }
+    let history = try store.bookingHistory(appointmentID: elapsed.id)
+    let log = try store.sessionLog(for: client.id)
+    let next = try fixture.time("2026-12-03")
+    let upcoming = try store.bookStandingVisit(slotID: slot.id, on: next.start)
+    try store.confirm(appointmentID: upcoming.id)
+
+    let selected = try #require(try store.editableStandingOccurrence(for: elapsed))
+    let first = try fixture.time(dayBefore.civilDate, minute: 660)
+    let target = try fixture.time(next.civilDate, minute: 660)
+    let review = try store.previewStandingRevision(from: selected, startingAt: first, movingBookedVisits: true)
+    #expect(review.bookedChanges.map(\.id) == [upcoming.id])
+    _ = try store.saveStandingRevision(review, id: UUID())
+
+    #expect(try store.appointments().map(\.time) == [elapsed.time, target])
+    #expect(try store.bookingHistory(appointmentID: elapsed.id) == history)
+    #expect(try store.sessionLog(for: client.id) == log)
+}
+
+@Test func editingRepeatsRechecksRecordedAttendanceOnlyForVisitsThatMove() throws {
+    let fixture = try SeriesChangeFixture()
+    let laterClock = try fixture.open(asOf: fixture.time("2026-12-08").start)
+    let client = try laterClock.addClient(name: "Jamie Example")
+    let first = try fixture.time("2026-12-07")
+    let slot = try laterClock.addStandingSlot(clientID: client.id, startingAt: first)
+    let attended = try laterClock.bookStandingVisit(slotID: slot.id, on: first.start)
+    try laterClock.recordAttendance(AttendanceInput(.attended), appointmentID: attended.id)
+    let laterDate = try fixture.time("2026-12-14")
+    let later = try laterClock.bookStandingVisit(slotID: slot.id, on: laterDate.start)
+    _ = try laterClock.move(appointmentID: later.id, to: fixture.time("2026-12-15"))
+    let originalLog = try laterClock.sessionLog(for: client.id)
+    let originalHistory = try laterClock.bookingHistory(appointmentID: attended.id)
+
+    // An installation with a clock set earlier may see the recorded outcome before the booked date.
+    let store = try fixture.open()
+    let selected = try #require(try store.editableStandingOccurrence(for: attended))
+    let changed = try fixture.time(first.civilDate, minute: 660)
+    #expect(throws: BookingError.visitHasRecordedOutcome) {
+        try store.previewStandingRevision(from: selected, startingAt: changed, movingBookedVisits: true)
+    }
+    let review = try store.previewStandingRevision(from: selected, startingAt: first, movingBookedVisits: true)
+    _ = try store.saveStandingRevision(review, id: UUID())
+    #expect(try store.appointments().map(\.time) == [first, laterDate])
+    #expect(try store.bookingHistory(appointmentID: attended.id) == originalHistory)
+    #expect(try store.sessionLog(for: client.id) == originalLog)
+}
+
+private final class SeriesChangeFixture {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let now: Date
+    var database: URL { directory.appending(path: "Practice.sqlite") }
+
+    init() throws {
+        now = try AppointmentTime(civilDate: "2026-11-27", minuteOfDay: 720, zone: .gmt, duration: 1).start
+    }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    func open(asOf time: Date? = nil) throws -> PracticeStore {
+        let clock = time ?? now
+        return try PracticeStore(url: database, initialTimeZone: .gmt, now: { clock })
+    }
+
+    func time(_ date: String, minute: Int = 540) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: date, minuteOfDay: minute, zone: .gmt, duration: 60)
+    }
+}

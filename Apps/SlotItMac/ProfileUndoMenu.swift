@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import SlotItDomain
+import SlotItStore
 
 struct ProfileUndoContext {
     let practice: CalendarPractice
@@ -60,11 +61,11 @@ final class ProfileUndoMenu: NSObject, NSApplicationDelegate {
         if let manager = textUndoManager {
             return redo ? (manager.redoMenuItemTitle, manager.canRedo) : (manager.undoMenuItemTitle, manager.canUndo)
         }
-        let enabled = savedHistoryAvailable(redo: redo, context: context)
-        if redo {
-            return (enabled ? "Redo Edit Profile" : "Redo", enabled)
+        let command = redo ? "Redo" : "Undo"
+        guard savedHistoryAvailable(context: context), let title = context?.practice.sessionEditTitle(redo: redo) else {
+            return (command, false)
         }
-        return (enabled ? "Undo Edit Profile" : "Undo", enabled)
+        return ("\(command) \(title)", true)
     }
 
     private var textUndoManager: UndoManager? {
@@ -75,10 +76,10 @@ final class ProfileUndoMenu: NSObject, NSApplicationDelegate {
         return manager.canUndo || manager.canRedo ? manager : nil
     }
 
-    private func savedHistoryAvailable(redo: Bool, context: ProfileUndoContext?) -> Bool {
+    private func savedHistoryAvailable(context: ProfileUndoContext?) -> Bool {
         guard let context, !context.editingProfile, let window = NSApp.keyWindow,
               window.sheetParent == nil, window.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
-        return redo ? context.practice.canRedoProfileEdit : context.practice.canUndoProfileEdit
+        return true
     }
 
     func perform(redo: Bool, context: ProfileUndoContext?) {
@@ -87,21 +88,21 @@ final class ProfileUndoMenu: NSObject, NSApplicationDelegate {
             if !redo && manager.canUndo { manager.undo() }
             return
         }
-        guard savedHistoryAvailable(redo: redo, context: context),
-              let practice = context?.practice, let window = NSApp.keyWindow else { return }
+        guard savedHistoryAvailable(context: context), let practice = context?.practice,
+              practice.sessionEditTitle(redo: redo) != nil, let window = NSApp.keyWindow else { return }
         do {
-            if redo {
-                try practice.redoProfileEdit()
-            } else {
-                try practice.undoProfileEdit()
-            }
+            try practice.performSessionEdit(redo: redo)
         } catch {
             let alert = NSAlert()
-            alert.messageText = redo ? "Couldn’t redo profile edit" : "Couldn’t undo profile edit"
-            if (error as? ScheduleError) == .clientProfileChanged {
-                alert.informativeText = "This profile changed after your edit. The latest version is still saved."
+            alert.messageText = redo ? "Couldn’t redo this change" : "Couldn’t undo this change"
+            if error as? ScheduleError == .clientProfileChanged || error as? SavedBookingEditError == .changed {
+                alert.informativeText = "The saved information changed after your edit. The latest version is still saved."
+            } else if error as? BookingError == .visitHasRecordedOutcome {
+                alert.informativeText = "This visit has recorded attendance. Review its attendance before changing it."
+            } else if case .recordedAttendance = error as? SavedBookingEditError {
+                alert.informativeText = "This visit has recorded attendance. Review its attendance before changing it."
             } else {
-                alert.informativeText = "Your profile stayed as it was. Try again."
+                alert.informativeText = saveMessage(error)
             }
             alert.addButton(withTitle: "OK")
             alert.beginSheetModal(for: window)

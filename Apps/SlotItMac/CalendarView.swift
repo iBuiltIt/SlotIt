@@ -41,6 +41,9 @@ struct BookingDraft: Identifiable {
     var standingRevision: StandingVisit?
     var standingMove: StandingMoveSelection?
     var occurrenceToMove: StandingVisit?
+    var seriesEdit: StandingVisit?
+    var isLocked = false
+    var recurrence: StandingRecurrence = .weekly
 
     var isNew: Bool { appointmentID == nil && standingRevision == nil && occurrenceToMove == nil }
 
@@ -48,25 +51,46 @@ struct BookingDraft: Identifiable {
         Self(day: day, clockTime: Date(timeIntervalSinceReferenceDate: 9 * 60 * 60), duration: "",
              isStanding: weekly, participant: participant)
     }
+
+    static func edit(_ appointment: Appointment, standing: StandingVisit? = nil, locked: Bool = false) -> Self {
+        Self(appointmentID: appointment.id, clientID: appointment.client.id, day: appointment.time.start,
+             clockTime: clock(appointment.time), duration: String(appointment.time.duration),
+             originalTime: appointment.time, groupName: appointment.group?.name, seriesEdit: standing, isLocked: locked)
+    }
+
+    static func edit(_ occurrence: StandingVisit) -> Self? {
+        guard let time = occurrence.time else { return nil }
+        return Self(clientID: occurrence.slot.client.id, day: time.start, clockTime: clock(time),
+                    duration: String(time.duration), originalTime: time, groupName: occurrence.slot.group?.roster.name,
+                    occurrenceToMove: occurrence, seriesEdit: occurrence)
+    }
+
+    private static func clock(_ time: AppointmentTime) -> Date {
+        Date(timeIntervalSinceReferenceDate: TimeInterval(time.minuteOfDay * 60))
+    }
 }
 
 struct CalendarView: View {
     private struct GroupAttendanceSheet: Identifiable {
         let session: GroupAttendanceSession
         let mode: GroupAttendanceEditor.Mode
+        let recordSolo: ((AttendanceKind) throws -> Void)?
         var id: UUID { session.id }
     }
 
     let practice: CalendarPractice
     @Binding var day: Date
     let createClient: () -> Void
+    let openClients: () -> Void
+    let openPlanning: (PlannedAttendeesSheet) -> Void
     @State private var draft: BookingDraft?
     @State private var error: String?
     @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
     @State private var groupAttendance: GroupAttendanceSheet?
     @State private var paymentAppointment: Appointment?
-    @State private var plannedAttendees: PlannedAttendeesSheet?
+    @State private var seriesEnd: StandingDeletionPreview?
+    @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
     @State private var weekToBook: Date?
     @State private var plannedDropIns: [UUID: [PlannedDropIn]] = [:]
@@ -87,41 +111,13 @@ struct CalendarView: View {
     }
 
     var body: some View {
-        let standingVisits = practice.standingVisits(on: day)
         let dayAppointments = appointments
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 28)
                 .padding(.vertical, 22)
             Divider()
-            if dayAppointments.isEmpty && standingVisits.isEmpty && practice.clients.isEmpty {
-                ContentUnavailableView {
-                    Label("No appointments", systemImage: "calendar")
-                } actions: {
-                    Button("Create your first client", action: createClient)
-                }
-            } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
-                DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
-                            appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
-                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
-                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
-                            plannedVisitIDs: Set(plannedDropIns.keys).union(plannedAway.keys), remainingSoloSessions: practice.soloSessionsRemaining,
-                            dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
-                            bookedStandingStarts: bookedStandingStarts,
-                            proposals: standingVisits, clientReferences: practice.clientReferences,
-                            openReference: { reference, clientID in
-                                referenceError = practice.openReference(reference, clientID: clientID)
-                            },
-                            edit: edit, editStanding: editStanding, editOccurrence: editOccurrence,
-                            move: move, moveOccurrence: move, setConfirmation: setConfirmation, lockOccurrence: lockOccurrence,
-                            recordAttendance: recordAttendance, openGroupAttendance: openGroupAttendance,
-                            recordOccurrenceAttendance: recordAttendance, openOccurrenceAttendance: openGroupAttendance,
-                            attendanceCorrections: practice.attendanceCorrections,
-                            correctAttendance: correctAttendance,
-                            reviewPayment: { paymentAppointment = $0 },
-                            deleteBooking: requestDeletion, deleteProposal: requestDeletion)
-                .id(interval.start)
-            }
+            calendarContent(dayAppointments)
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -146,11 +142,13 @@ struct CalendarView: View {
         }
         .task(id: dayAppointments) { loadBookedStandingStarts(for: dayAppointments) }
         .onChange(of: practice.standingSlots) { loadBookedStandingStarts(for: dayAppointments) }
-        .sheet(item: $plannedAttendees) { sheet in
-            sheet.content(practice: practice)
-        }
         .sheet(item: $groupAttendance) { sheet in
-            GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
+            GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode, recordSolo: sheet.recordSolo)
+        }
+        .sheet(item: $seriesEnd) { preview in
+            StandingSeriesEndReview(preview: preview) {
+                try practice.deleteStandingSchedule(preview, id: seriesEndID)
+            }
         }
         .sheet(item: $paymentAppointment) { appointment in
             VisitPaymentReview(practice: practice, appointment: appointment)
@@ -177,6 +175,51 @@ struct CalendarView: View {
         .saveError($error)
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
+    }
+
+    @ViewBuilder
+    private func calendarContent(_ dayAppointments: [Appointment]) -> some View {
+        let standingVisits = practice.standingVisits(on: day)
+        if dayAppointments.isEmpty && standingVisits.isEmpty && practice.clients.isEmpty {
+            ContentUnavailableView {
+                Label("No appointments", systemImage: "calendar")
+            } actions: {
+                Button("Create your first client", action: createClient)
+            }
+            .contextMenu { backgroundActions }
+        } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
+            timeline(interval, appointments: dayAppointments, proposals: standingVisits).id(interval.start)
+        }
+    }
+
+    private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingVisit]) -> DayTimeline {
+        let addAppointment: (() -> Void)? = practice.activeClients.isEmpty ? nil : { newAppointment() }
+        return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
+                           appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
+                           attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
+                           legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
+                           plannedVisitIDs: Set(plannedDropIns.keys).union(plannedAway.keys),
+                           remainingSoloSessions: practice.soloSessionsRemaining,
+                           dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
+                           bookedStandingStarts: bookedStandingStarts,
+                           proposals: proposals, clientReferences: practice.clientReferences,
+                           openReference: { reference, clientID in
+                               referenceError = practice.openReference(reference, clientID: clientID)
+                           },
+                           edit: edit, editOccurrence: editOccurrence,
+                           move: move, moveOccurrence: move, setConfirmation: setConfirmation, lockOccurrence: lockOccurrence,
+                           recordAttendance: recordAttendance, openGroupAttendance: openGroupAttendance,
+                           recordOccurrenceAttendance: recordAttendance, openOccurrenceAttendance: openGroupAttendance,
+                           attendanceCorrections: practice.attendanceCorrections,
+                           correctAttendance: correctAttendance, reviewPayment: { paymentAppointment = $0 },
+                           deleteBooking: requestDeletion, deleteProposal: requestDeletion,
+                           newAppointment: addAppointment, openClients: openClients)
+    }
+
+    @ViewBuilder
+    private var backgroundActions: some View {
+        Button("New Appointment…", action: newAppointment).disabled(practice.activeClients.isEmpty)
+        Button("Clients", action: openClients)
     }
 
     private var header: some View {
@@ -213,14 +256,16 @@ struct CalendarView: View {
 
     private func requestDeletion(_ appointment: Appointment) {
         do {
-            guard practice.visitAttendance[appointment.id] == nil else {
+            let slot = bookedStandingStarts[appointment.id]?.slot
+            let canDeleteVisit = practice.visitAttendance[appointment.id] == nil
+            guard canDeleteVisit || slot.map({ $0.deletedOn == nil }) == true else {
                 throw BookingError.visitHasRecordedOutcome
             }
             guard let booking = try practice.store.bookingStates().first(where: { $0.id == appointment.id }),
                   booking.canEdit, booking.time == appointment.time, booking.clientID == appointment.client.id else {
                 throw BookingError.appointmentChanged
             }
-            confirmDeletion(for: appointment.displayName, at: appointment.time, skipping: bookedStandingStarts[appointment.id] != nil) {
+            confirmDeletion(for: appointment.displayName, at: appointment.time, slot: slot, canDeleteVisit: canDeleteVisit) {
                 try practice.deleteBooking(appointment, expectedRevisionIDs: booking.headIDs.union(booking.confirmationIDs))
             }
         } catch {
@@ -231,16 +276,13 @@ struct CalendarView: View {
     private func requestDeletion(_ proposal: StandingVisit) {
         guard let time = proposal.time else { return }
         let selectedDay = time.start
-        let endSchedule: (() throws -> Void)? = proposal.slot.deletedOn == nil
-            ? { try practice.endStandingSlot(from: proposal) }
-            : nil
-        confirmDeletion(for: proposal.slot.displayName, at: time, skipping: true, endWeeklyAppointments: endSchedule) {
+        confirmDeletion(for: proposal.slot.displayName, at: time, slot: proposal.slot) {
             try practice.deleteStandingVisit(proposal, on: selectedDay)
         }
     }
 
-    private func confirmDeletion(for name: String, at time: AppointmentTime, skipping: Bool,
-                                 endWeeklyAppointments: (() throws -> Void)? = nil,
+    private func confirmDeletion(for name: String, at time: AppointmentTime, slot: StandingSlot?,
+                                 canDeleteVisit: Bool = true,
                                  save: @escaping () throws -> Void) {
         guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         let date = time.start.formatted(dateFormat.year())
@@ -248,24 +290,16 @@ struct CalendarView: View {
             .hour().minute())
         let alert = NSAlert()
         alert.alertStyle = .warning
-        if endWeeklyAppointments != nil {
-            alert.messageText = "Skip this visit or end weekly appointments?"
-            alert.informativeText = "\(name) · \(date) at \(clock)\n\nEnding weekly appointments removes unbooked visits from this date onward. Visits you’ve already booked stay on the calendar."
-        } else if skipping {
-            alert.messageText = "Skip this visit?"
-            alert.informativeText = "Skip \(name)’s visit on \(date) at \(clock)?"
-        } else {
-            alert.messageText = "Delete appointment?"
-            alert.informativeText = "Remove \(name)’s appointment on \(date) at \(clock)?"
-        }
-        alert.addButton(withTitle: "Keep Appointment")
-        let deleteButton = alert.addButton(withTitle: skipping ? "Skip This Visit" : "Delete Appointment")
+        let canEndSeries = slot.map { $0.deletedOn == nil } == true
+        alert.messageText = canEndSeries ? "Delete this visit or end the series?" : "Delete this visit?"
+        alert.informativeText = "\(name) · \(date) at \(clock)"
+        alert.addButton(withTitle: "Cancel")
+        let deleteButton = alert.addButton(withTitle: "Delete This Visit")
         deleteButton.hasDestructiveAction = true
         deleteButton.keyEquivalent = ""
-        if endWeeklyAppointments != nil {
-            let endButton = alert.addButton(withTitle: "End Weekly Appointments From This Date")
-            endButton.hasDestructiveAction = true
-            endButton.keyEquivalent = ""
+        deleteButton.isEnabled = canDeleteVisit
+        if canEndSeries {
+            alert.addButton(withTitle: "End Series From This Date…").keyEquivalent = ""
         }
 
         let escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak sheet = alert.window] event in
@@ -276,14 +310,16 @@ struct CalendarView: View {
         }
         alert.beginSheetModal(for: window) { response in
             if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
-            let action: (() throws -> Void)?
-            switch response {
-            case .alertSecondButtonReturn: action = save
-            case .alertThirdButtonReturn: action = endWeeklyAppointments
-            default: return
-            }
             do {
-                try action?()
+                switch response {
+                case .alertSecondButtonReturn: if canDeleteVisit { try save() }
+                case .alertThirdButtonReturn:
+                    if let slot {
+                        seriesEndID = UUID()
+                        seriesEnd = try practice.store.previewStandingSeriesEnd(slotID: slot.id, from: time.start)
+                    }
+                default: break
+                }
             } catch {
                 self.error = deletionError(error)
             }
@@ -308,7 +344,8 @@ struct CalendarView: View {
     private func openGroupAttendance(_ appointment: Appointment, mode: GroupAttendanceEditor.Mode) {
         do {
             let session = try practice.store.groupAttendanceSession(for: appointment)
-            groupAttendance = GroupAttendanceSheet(session: session, mode: mode)
+            groupAttendance = GroupAttendanceSheet(session: session, mode: mode,
+                recordSolo: { kind in try practice.recordAttendance(kind, for: appointment) })
         } catch {
             self.error = saveMessage(error)
         }
@@ -317,7 +354,8 @@ struct CalendarView: View {
     private func openGroupAttendance(_ visit: StandingVisit, mode: GroupAttendanceEditor.Mode) {
         do {
             let session = try practice.store.groupAttendanceSession(for: visit)
-            groupAttendance = GroupAttendanceSheet(session: session, mode: mode)
+            groupAttendance = GroupAttendanceSheet(session: session, mode: mode,
+                recordSolo: { kind in try practice.recordAttendance(kind, for: visit) })
         } catch {
             self.error = saveMessage(error)
         }
@@ -384,26 +422,18 @@ struct CalendarView: View {
     private func newAppointment() { draft = .new(day: day) }
 
     private func edit(_ appointment: Appointment) {
-        draft = BookingDraft(appointmentID: appointment.id, clientID: appointment.client.id,
-                             day: appointment.time.start, clockTime: clockTime(appointment.time.minuteOfDay),
-                             duration: String(appointment.time.duration), originalTime: appointment.time, groupName: appointment.group?.name)
-    }
-
-    private func editStanding(_ visit: StandingVisit) {
-        guard let time = visit.time else { return }
-        draft = BookingDraft(day: time.start, clockTime: clockTime(time.minuteOfDay),
-                             duration: String(time.duration), isStanding: true, standingRevision: visit)
+        do {
+            let standing = try practice.store.editableStandingOccurrence(for: appointment)
+            let locked = practice.confirmedBookingIDs.contains(appointment.id)
+            guard !locked || standing != nil else { throw BookingError.confirmedVisitLocked }
+            draft = .edit(appointment, standing: standing, locked: locked)
+        } catch {
+            self.error = bookedVisitMoveMessage(error)
+        }
     }
 
     private func editOccurrence(_ visit: StandingVisit) {
-        guard let time = visit.time else { return }
-        draft = BookingDraft(clientID: visit.slot.client.id, day: time.start, clockTime: clockTime(time.minuteOfDay),
-                             duration: String(time.duration), originalTime: time,
-                             groupName: visit.slot.group?.roster.name, occurrenceToMove: visit)
-    }
-
-    private func clockTime(_ minute: Int) -> Date {
-        Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
+        draft = .edit(visit)
     }
 
     private func loadBookedStandingStarts(for appointments: [Appointment]) {
@@ -439,7 +469,7 @@ struct CalendarView: View {
 
     private func openPlannedAttendees(_ target: PlannedAttendeesTarget, recurringSlot: StandingSlot?) {
         do {
-            plannedAttendees = try PlannedAttendeesSheet.open(target, recurringSlot: recurringSlot, practice: practice)
+            openPlanning(try PlannedAttendeesSheet.open(target, recurringSlot: recurringSlot, practice: practice))
         } catch BookingError.visitHasRecordedOutcome {
             error = "Attendance has already been recorded for this visit."
         } catch {
@@ -467,7 +497,6 @@ private struct DayTimeline: View {
     let clientReferences: [UUID: [ClientReference]]
     let openReference: (ClientReference, UUID) -> Void
     let edit: (Appointment) -> Void
-    let editStanding: (StandingVisit) -> Void
     let editOccurrence: (StandingVisit) -> Void
     let move: (Appointment, AppointmentTime) -> Void
     let moveOccurrence: (StandingVisit, AppointmentTime) -> Void
@@ -482,6 +511,8 @@ private struct DayTimeline: View {
     let reviewPayment: (Appointment) -> Void
     let deleteBooking: (Appointment) -> Void
     let deleteProposal: (StandingVisit) -> Void
+    let newAppointment: (() -> Void)?
+    let openClients: () -> Void
 
     @GestureState private var dragGestureActive = false
     @State private var drag: AppointmentDrag?
@@ -544,6 +575,10 @@ private struct DayTimeline: View {
                         Color.clear
                             .contentShape(Rectangle())
                             .onTapGesture { selectedID = nil }
+                            .contextMenu {
+                                Button("New Appointment…") { newAppointment?() }.disabled(newAppointment == nil)
+                                Button("Clients", action: openClients)
+                            }
                             .accessibilityHidden(true)
                         ForEach(hourTicks(in: bounds), id: \.self) { tick in
                             hourLine(tick)
@@ -722,6 +757,9 @@ private struct DayTimeline: View {
         let outcome = attendance[card.id]
         let confirmed = confirmedIDs.contains(card.id)
         let canEdit = !confirmed && outcome == nil
+        let repeats = card.proposal != nil || bookedStandingStarts[card.id].map { $0.slot.deletedOn == nil } == true
+        let canOpenEditor = outcome == nil && (canEdit || repeats)
+        let canDelete = outcome == nil || repeats
         let editDate = {
             selectedID = card.id
             if let visit = card.proposal { editOccurrence(visit) }
@@ -732,7 +770,6 @@ private struct DayTimeline: View {
             if let visit = card.proposal { deleteProposal(visit) }
             else { deleteBooking(appointment) }
         }
-        let weekly = card.proposal != nil || bookedStandingStarts[card.id] != nil
         selectableFace(card, deletion: remove) {
             let face = bookedFace(card: card, compact: compact,
                                   confirmed: confirmed, outcome: outcome)
@@ -751,7 +788,7 @@ private struct DayTimeline: View {
             }
         }
         .onKeyPress(.return) {
-            guard canEdit else { return .ignored }
+            guard canOpenEditor else { return .ignored }
             editDate()
             return .handled
         }
@@ -760,16 +797,16 @@ private struct DayTimeline: View {
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
         .accessibilityAction { selectedID = card.id }
         .accessibilityActions {
-            if canEdit { Button("Edit Date & Time", action: editDate) }
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if outcome == nil { Button(weekly ? "Skip This Visit" : "Delete Appointment", action: remove) }
+            if canOpenEditor { Button("Edit Date & Time", action: editDate) }
+            if canDelete { Button("Delete…", action: remove) }
         }
         .contextMenu {
-            if canEdit { Button("Edit Date & Time…", action: editDate) }
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
+            if canOpenEditor { Button("Edit Date & Time…", action: editDate) }
             Divider()
-            Button(weekly ? "Skip This Visit…" : "Delete Appointment…", role: .destructive, action: remove)
-                .disabled(outcome != nil)
+            Button("Delete…", role: .destructive, action: remove)
+                .disabled(!canDelete)
         }
         .help(canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select.")
     }
@@ -778,27 +815,22 @@ private struct DayTimeline: View {
     private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
         if let visit = card.proposal {
             if card.blockingClient == nil {
-                Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
+                visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
+                                       corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
+                                       openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance,
+                                       prefersEditor: true)
             }
             Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
             if card.blockingClient == nil {
-                visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
-                                       corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
-                                       openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance)
-            }
-            if visit.slot.deletedOn == nil {
-                Button("Edit This and Future Weekly Visits…") {
-                    selectedID = card.id
-                    editStanding(visit)
-                }
+                Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
             }
         } else {
-            confirmationAction(for: appointment, confirm: !confirmed)
+            attendanceActions(for: appointment)
             let recurringSlot = bookedStandingStarts[appointment.id]?.slot
             if outcome == nil || recurringSlot.map({ $0.deletedOn == nil }) == true {
                 Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
             }
-            attendanceActions(for: appointment)
+            confirmationAction(for: appointment, confirm: !confirmed)
         }
     }
 
@@ -845,7 +877,7 @@ private struct DayTimeline: View {
                                corrections: { attendanceCorrections(appointment) },
                                record: { recordAttendance($0, appointment) },
                                openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance,
-                               reviewPayment: { reviewPayment(appointment) })
+                               reviewPayment: { reviewPayment(appointment) }, prefersEditor: true)
     }
 
     private func withDropIns(_ status: String, for card: Card) -> String {
@@ -1059,24 +1091,22 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
                             record: @escaping (AttendanceKind) -> Void,
                             openGroup: @escaping (GroupAttendanceEditor.Mode) -> Void,
                             correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void,
-                            reviewPayment: (() -> Void)? = nil) -> some View {
-    if let reviewPayment, appointment.time.end <= .now, outcome?.hasPaymentIssue == true {
-        Button("Review Payment…", action: reviewPayment)
-    }
-    if appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasAttendeePlan)) {
+                            reviewPayment: (() -> Void)? = nil, prefersEditor: Bool = false) -> some View {
+    if appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasAttendeePlan || (prefersEditor && outcome == nil))) {
         if appointment.time.end <= .now {
             Button(outcome == nil ? "Record Attendance…" : "Edit Attendance…") { openGroup(.attendance) }
-            Button("Add Drop-in…") { openGroup(.addDropIn) }
         }
     } else if outcome == nil && appointment.time.end <= .now {
         Button(VisitAttendance.attended.rawValue) { record(.attended) }
         Button(VisitAttendance.noShow.rawValue) { record(.noShow) }
-        Button("Add Drop-in…") { openGroup(.addDropIn) }
     } else {
         ForEach(corrections(), id: \.replacement?.kind) { preview in
             let id = UUID()
             Button(attendanceCorrectionLabel(preview)) { correct(preview, id) }
         }
+    }
+    if let reviewPayment, appointment.time.end <= .now, outcome?.hasPaymentIssue == true {
+        Button("Review Payment…", action: reviewPayment)
     }
 }
 
@@ -1100,6 +1130,10 @@ private struct TimelineScrollProbe: NSViewRepresentable {
 }
 
 struct BookingEditor: View {
+    private enum EditScope: Hashable {
+        case thisVisit, repeats
+    }
+
     let practice: CalendarPractice
     @State var draft: BookingDraft
     var didSave: (Date) -> Void
@@ -1112,30 +1146,42 @@ struct BookingEditor: View {
     @State private var participantQuery = ""
     @State private var highlightedParticipant: BookingParticipant.ID?
     @State private var durationEdited = false
+    @State private var scope = EditScope.thisVisit
     @FocusState private var focusExactTime: Bool
     @FocusState private var focusParticipantSearch: Bool
 
     private var title: String {
-        if draft.standingRevision != nil { return "Edit This and Future Weekly Visits" }
+        if draft.seriesEdit != nil { return "Edit Date & Time" }
+        if draft.standingRevision != nil { return "Edit Repeating Schedule" }
         if draft.standingMove != nil { return "Move Booked Visit" }
         if draft.occurrenceToMove != nil { return "Move This Visit" }
         return draft.isNew ? "New Appointment" : "Move Appointment"
     }
 
     private var saveTitle: String {
-        if draft.standingRevision != nil { return "Review Changes" }
+        if revisionTarget != nil { return "Review Changes" }
         if draft.standingMove != nil { return "Move This Visit" }
-        if draft.isNew { return draft.isStanding ? "Save Weekly Appointment" : "Book Appointment" }
+        if draft.isNew { return draft.isStanding ? "Save Repeating Appointment" : "Book Appointment" }
+        if draft.seriesEdit != nil { return "Move This Visit" }
         return title
     }
 
     private var isChoosingParticipant: Bool { choosesParticipant || draft.participant == nil }
 
-    private var needsGroupForWeekly: Bool {
-        if draft.isStanding, case .client(let client) = draft.participant {
-            return practice.group(for: client.id) != nil
-        }
-        return false
+    private var revisionTarget: StandingVisit? {
+        draft.standingRevision ?? (scope == .repeats ? draft.seriesEdit : nil)
+    }
+
+    private var selectedRecurrence: StandingRecurrence? {
+        if let revisionTarget { return revisionTarget.slot.recurrence }
+        return draft.isNew && draft.isStanding ? draft.recurrence : nil
+    }
+
+    private var recurrenceSelection: Binding<StandingRecurrence?> {
+        Binding(get: { draft.isStanding ? draft.recurrence : nil }, set: { recurrence in
+            draft.isStanding = recurrence != nil
+            if let recurrence { draft.recurrence = recurrence }
+        })
     }
 
     var body: some View {
@@ -1161,17 +1207,29 @@ struct BookingEditor: View {
             if draft.isNew { participantPicker }
             Form {
                 if draft.isNew {
-                    Picker("Repeats", selection: $draft.isStanding) {
-                        Text("Once").tag(false)
-                        Text("Weekly").tag(true)
+                    Picker("Repeats", selection: recurrenceSelection) {
+                        Text("Once").tag(StandingRecurrence?.none)
+                        Text("Every Week").tag(Optional(StandingRecurrence.weekly))
+                        Text("Every 2 Weeks").tag(Optional(StandingRecurrence.everyOtherWeek))
+                        Text("Monthly on This Date").tag(Optional(StandingRecurrence.monthlyDate))
+                        Text("Monthly on This Weekday").tag(Optional(StandingRecurrence.monthlyWeekday))
                     }
-                    .pickerStyle(.segmented)
-                } else if let visit = draft.standingRevision {
+                } else if let visit = revisionTarget {
                     LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
                 } else if let name = draft.groupName {
                     LabeledContent("Group", value: name)
                 } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
                     LabeledContent("Client", value: client.name)
+                }
+                if draft.seriesEdit != nil {
+                    Picker("Apply Changes To", selection: $scope) {
+                        Text("This Visit").tag(EditScope.thisVisit)
+                        Text("This and Future Repeats").tag(EditScope.repeats)
+                    }
+                    if draft.isLocked && scope == .thisVisit {
+                        Text("Unlock this visit in Calendar before moving it on its own.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 if let id = soloBalanceClientID,
                    let remaining = practice.soloSessionsRemaining(for: id, duration: Int(draft.duration)) {
@@ -1182,7 +1240,7 @@ struct BookingEditor: View {
                     LabeledContent("Currently booked for",
                                    value: current.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute()))
                 }
-                DatePicker(draft.standingMove != nil ? "New date" : (draft.isStanding ? "First date" : "Date"),
+                DatePicker(draft.standingMove != nil ? "New date" : (selectedRecurrence != nil ? "First date" : "Date"),
                            selection: $draft.day, displayedComponents: .date)
                 TextField("Start time (24-hour)", text: $exactStartTime, prompt: Text("HH:MM"))
                     .monospacedDigit()
@@ -1200,9 +1258,15 @@ struct BookingEditor: View {
                     }
                 }
             }
-            if draft.isStanding {
-                Text("Repeats every \(draft.day.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone).weekday(.wide)))")
+            if let selectedRecurrence {
+                Text(selectedRecurrence.label(for: draft.day, calendar: practice.calendar))
                     .foregroundStyle(.secondary)
+                let monthDay = practice.calendar.component(.day, from: draft.day)
+                if selectedRecurrence == .monthlyDate && monthDay >= 29 {
+                    Text("Skips months without this date.").foregroundStyle(.secondary)
+                } else if selectedRecurrence == .monthlyWeekday && monthDay >= 29 {
+                    Text("Skips months without a fifth occurrence of this weekday.").foregroundStyle(.secondary)
+                }
             }
             HStack {
                 Spacer()
@@ -1220,21 +1284,18 @@ struct BookingEditor: View {
                         if draft.standingMove != nil {
                             self.error = bookedVisitMoveMessage(error)
                         } else {
-                            self.error = draft.standingRevision == nil ? saveMessage(error) : weeklyScheduleSaveMessage(error)
+                            self.error = revisionTarget == nil ? saveMessage(error) : weeklyScheduleSaveMessage(error)
                         }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft.isNew && (isChoosingParticipant || needsGroupForWeekly))
+                .disabled((draft.isNew && isChoosingParticipant) || (draft.isLocked && scope == .thisVisit))
             }
         }
         .padding(22)
         .frame(width: draft.isNew ? 470 : 410)
         .onChange(of: draft.isStanding) {
             guard draft.isNew else { return }
-            if needsGroupForWeekly, let participant = draft.participant {
-                beginParticipantSearch(query: participant.name)
-            }
             suggestDuration()
         }
         .onAppear {
@@ -1263,10 +1324,9 @@ struct BookingEditor: View {
 
     private var participantMatches: [BookingParticipant] {
         let active = practice.activeClients
-        let people = draft.isStanding ? practice.soloClients : active
         let activeIDs = Set(active.map(\.id))
         let groups = practice.groups.filter { $0.members.allSatisfy { activeIDs.contains($0.id) } }
-        let participants = people.map(BookingParticipant.client) + groups.map(BookingParticipant.group)
+        let participants = active.map(BookingParticipant.client) + groups.map(BookingParticipant.group)
         let query = participantQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let details = practice.clientSidebarDetails
         return participants.filter { participant in
@@ -1296,10 +1356,6 @@ struct BookingEditor: View {
         } else {
             let matches = participantMatches
             VStack(alignment: .leading, spacing: 6) {
-                if needsGroupForWeekly {
-                    Text("Choose the group for weekly visits, or choose Once to book the individual.")
-                        .foregroundStyle(.secondary)
-                }
                 TextField("Search people or groups", text: $participantQuery)
                     .textFieldStyle(.roundedBorder)
                     .focused($focusParticipantSearch)
@@ -1392,11 +1448,12 @@ struct BookingEditor: View {
         let savedDate: Date
         if let selection = draft.standingMove {
             savedDate = try practice.saveStandingMove(selection, draft: draft)
-        } else if let visit = draft.standingRevision, let duration = Int(draft.duration) {
+        } else if let visit = revisionTarget {
             let clock = CalendarView.clock.dateComponents([.hour, .minute], from: draft.clockTime)
             let time = try AppointmentTime(day: draft.day, minuteOfDay: (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
-                                           zone: practice.store.timeZone, duration: duration)
-            standingPreview = try practice.store.previewStandingRevision(from: visit, startingAt: time)
+                                           zone: practice.store.timeZone, duration: Int(draft.duration) ?? 0)
+            standingPreview = try practice.store.previewStandingRevision(from: visit, startingAt: time,
+                                                                       movingBookedVisits: draft.seriesEdit != nil)
             return
         } else if draft.appointmentID != nil || draft.occurrenceToMove != nil {
             let preview = try practice.previewMove(draft)
@@ -1425,18 +1482,25 @@ private struct StandingRevisionReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Review Weekly Schedule").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Review Repeating Schedule").font(.headline).accessibilityAddTraits(.isHeader)
             Text(preview.name)
             if let previous = preview.previousTime {
-                LabeledContent("Last earlier weekly slot", value: formatted(previous))
+                LabeledContent("Previous repeat", value: formatted(previous))
             }
             if let time = preview.selected.time {
                 LabeledContent("Changing from", value: formatted(time))
             }
-            LabeledContent("New weekly time starts", value: formatted(preview.firstTime))
-            Text("Booked visits keep their dates and times.")
-            if preview.firstWeekAlreadyHandled {
-                Text("The first week already has a saved or skipped visit on this schedule.")
+            LabeledContent("New schedule starts", value: formatted(preview.firstTime))
+            if preview.movesBookedVisits {
+                bookedChanges
+                if preview.firstTime.end <= .now {
+                    Text("Visits that have already ended keep their booked times.").foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Booked visits keep their dates and times.")
+            }
+            if !preview.movesBookedVisits && preview.firstWeekAlreadyHandled {
+                Text("The first repeat already has a saved or skipped visit.")
                     .foregroundStyle(.secondary)
             }
             if !preview.savedVisits.isEmpty {
@@ -1453,7 +1517,7 @@ private struct StandingRevisionReview: View {
             HStack {
                 Spacer()
                 Button("Back", action: back).keyboardShortcut(.cancelAction)
-                Button("Save Weekly Schedule") {
+                Button(preview.movesBookedVisits ? "Save Changes" : "Save Schedule") {
                     do { try save() }
                     catch { self.error = weeklyScheduleSaveMessage(error) }
                 }
@@ -1461,8 +1525,32 @@ private struct StandingRevisionReview: View {
             }
         }
         .padding(22)
-        .frame(width: 480)
+        .frame(width: 510)
         .saveError($error)
+    }
+
+    @ViewBuilder
+    private var bookedChanges: some View {
+        let moves = preview.bookedChanges.filter { $0.originalTime != $0.appointment.time }
+        if !moves.isEmpty {
+            Text("Booked Visits to Move").font(.subheadline.weight(.semibold))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(moves) { move in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(formatted(move.originalTime))
+                            Text("Moves to \(formatted(move.appointment.time))").fontWeight(.semibold)
+                            if move.wasLocked {
+                                Text("The time will unlock.").foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: min(CGFloat(moves.count) * 74, 205))
+        }
     }
 
     private func formatted(_ time: AppointmentTime) -> String {
@@ -1471,11 +1559,84 @@ private struct StandingRevisionReview: View {
     }
 }
 
-func weeklyScheduleSaveMessage(_ error: Error) -> String {
-    if error as? BookingError == .appointmentChanged {
-        return "The weekly schedule or its bookings changed. Open the schedule again to review the latest visits."
+struct StandingSeriesEndReview: View {
+    let preview: StandingDeletionPreview
+    let save: () throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("End Repeating Schedule").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(preview.slot.displayName)
+            Text("End repeats from \(cutoff).")
+            if !preview.visits.isEmpty {
+                Text("Booked Visits").font(.subheadline.weight(.semibold))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(preview.visits) { visit in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(visit.times.map(formatted).joined(separator: " or "))
+                                switch visit.disposition {
+                                case .cancel:
+                                    Text(visit.isConfirmed ? "Cancel locked visit" : "Cancel visit")
+                                case .keepAttendance:
+                                    Text("Keep visit with recorded attendance")
+                                case .needsReview:
+                                    Text("Review this visit before ending the series.")
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: min(CGFloat(preview.visits.count) * 55, 200))
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("End Series", role: .destructive) {
+                    do {
+                        try save()
+                        dismiss()
+                    } catch { self.error = weeklyScheduleSaveMessage(error) }
+                }
+                .disabled(!preview.canDelete)
+            }
+        }
+        .padding(22)
+        .frame(width: 450)
+        .saveError($error)
     }
-    return saveMessage(error)
+
+    private var cutoff: String {
+        guard let day = try? AppointmentTime(civilDate: preview.effectiveDate, minuteOfDay: 720,
+                                            zone: timeZone, duration: 1) else { return preview.effectiveDate }
+        return day.start.formatted(Date.FormatStyle(calendar: calendar, timeZone: timeZone).month(.wide).day().year())
+    }
+
+    private func formatted(_ time: AppointmentTime) -> String {
+        time.start.formatted(Date.FormatStyle(calendar: calendar, timeZone: time.zone)
+            .weekday(.abbreviated).month(.abbreviated).day().year().hour().minute())
+    }
+}
+
+func weeklyScheduleSaveMessage(_ error: Error) -> String {
+    switch error as? BookingError {
+    case .appointmentChanged:
+        return "The repeating schedule or its bookings changed. Open the schedule again to review the latest visits."
+    case .unresolvedConflict:
+        return "Resolve the booking conflict before changing this schedule."
+    case .standingRevisionMissingDate:
+        return "The new schedule has no date for a booked visit. Choose a different first date."
+    case .standingRevisionDate:
+        return "Choose a first date for this repeat or later, before the schedule ends."
+    default:
+        return saveMessage(error)
+    }
 }
 
 func bookedVisitMoveMessage(_ error: Error) -> String {

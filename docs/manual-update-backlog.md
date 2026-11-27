@@ -15,6 +15,18 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-032 — Mac Calendar, Sessions, and purchase follow-up
+
+2026-11-27 · [Behavior contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
+
+Update the Calendar menus and the one-visit and series edit and delete
+walkthroughs. Show attendance with an unplanned drop-in, repeat choices,
+and the review of booked or locked dates. Replace Visits with personal and
+group Sessions, including the last visit of an ending schedule, attendance
+history, and restoring a skipped visit. Show View and Back in Planned
+Attendees. Update Purchase History navigation, price and discount overrides,
+and saved Undo and Redo. Refresh screenshots in these topics with fake data.
+
 ### MAN-031 — Mac visit payment review
 
 2026-11-27 · [Visit payment review](status.md#mac-visit-payment-review)

@@ -1,0 +1,93 @@
+import Foundation
+import GRDB
+import SlotItDomain
+import SlotItStore
+import Testing
+
+@Test func purchaseOverridesKeepExactAmountAndRecheckTaxBeforeRecording() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "Practice.sqlite")
+    let store = try PracticeStore(url: database, initialTimeZone: .gmt)
+    let peer = try PracticeStore(url: database)
+    let date = "2026-11-27"
+    let package = GroupPackage(duration: 60, people: 1)
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 10_000)])
+    let discounts: [SessionPricing.DiscountBand] = [.init(maximumSessions: nil, basisPoints: 1_500)]
+    let originalPricing = SessionPricing(durations: [60], plans: [plan], discounts: discounts)
+    let revision = try store.saveSessionPricing(originalPricing, expectedRevisionID: nil)
+    let client = try store.addClient(name: "Jamie Example")
+    let account = PackagePurchaseAccount.personal(client.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let override = PackagePurchaseOverrides(sessionPrice: 9_000, discount: .amount(minorUnits: 1_600))
+    let original = try #require(offer.quote(package, sessions: 10, date: date, overrides: override))
+    #expect(original.sessionPrice == 9_000)
+    #expect(original.subtotal == 90_000)
+    #expect(original.discountBasisPoints == 178)
+    #expect(original.discount == 1_600)
+    #expect(original.charge == 88_400)
+    #expect(original.hasValidTerms)
+    #expect(offer.suggestedSessionPrice(for: package) == 10_000)
+    #expect(offer.quote(package, sessions: 10, date: date)?.discountBasisPoints == 1_500)
+    #expect(offer.quote(package, sessions: 0, date: date, overrides: override) == nil)
+
+    let taxablePricing = SessionPricing(durations: [60], plans: [plan], discounts: discounts, taxBasisPoints: 1_200,
+                                         taxIncludedInPrice: false)
+    try peer.saveSessionPricing(taxablePricing, expectedRevisionID: revision)
+    let requestID = UUID()
+    guard case .review(let updated) = try store.recordPackagePurchase(original, for: account, id: requestID) else {
+        Issue.record("The edited purchase used a stale tax rate.")
+        return
+    }
+    #expect(try peer.soloPackages(clientID: client.id).history.isEmpty)
+    let confirmed = try #require(updated.quote(package, sessions: 10, date: date, overrides: override))
+    #expect(confirmed.beforeTax == 88_400)
+    #expect(confirmed.includedTax == 10_608)
+    #expect(confirmed.charge == 99_008)
+
+    let db = try DatabaseQueue(path: database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER interrupt_manual_purchase BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.recordPackagePurchase(confirmed, for: account, id: requestID)
+    }
+    #expect(try peer.soloPackages(clientID: client.id).history.isEmpty)
+    try db.write { try $0.execute(sql: "DROP TRIGGER interrupt_manual_purchase") }
+    #expect(try store.recordPackagePurchase(confirmed, for: account, id: requestID) == .recorded)
+    let reopened = try PracticeStore(url: database)
+    #expect(try reopened.recordPackagePurchase(confirmed, for: account, id: requestID) == .recorded)
+    let history = try reopened.soloPackages(clientID: client.id)
+    #expect(history.history.map(\.id) == [requestID])
+    #expect(history.history.map(\.purchase) == [confirmed])
+    #expect(history.balances == [package: 10])
+    #expect(try reopened.sessionPricing().settings == taxablePricing)
+    #expect(try db.read {
+        try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM ledger_outbox WHERE op_id = ?", arguments: [requestID])
+    } == 1)
+}
+
+@Test func purchaseOverridesReplaceDiscountsAndRespectCurrencyPrecisionAndLimits() throws {
+    let currency = try #require(BillingCurrency(code: "BHD"))
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 90_000)])
+    let pricing = SessionPricing(durations: [60], plans: [plan],
+                                 discounts: [.init(maximumSessions: nil, basisPoints: 800)], currency: currency)
+    let offer = GroupPurchaseOffer(soloClient: Client(id: UUID(), name: "Jamie Example"), pricing: pricing)
+    let package = GroupPackage(duration: 60, people: 1)
+    let date = "2026-11-27"
+    let rate = try #require(offer.quote(package, sessions: 2, date: date,
+                                       overrides: .init(sessionPrice: 80_001, discount: .percentage(basisPoints: 1_500))))
+    #expect(rate.discount == 24_000)
+    #expect(rate.charge == 136_002)
+    #expect(rate.currency == currency)
+    #expect(rate.hasValidTerms)
+    #expect(offer.quote(package, sessions: 1, date: date, overrides: .init(sessionPrice: -1)) == nil)
+    #expect(offer.quote(package, sessions: 1, date: date, overrides: .init(discount: .amount(minorUnits: 90_001))) == nil)
+    #expect(offer.quote(package, sessions: 1, date: date, overrides: .init(discount: .percentage(basisPoints: 10_001))) == nil)
+    let free = try #require(offer.quote(package, sessions: 1, date: date, overrides: .init(sessionPrice: 0,
+                                                                                         discount: .amount(minorUnits: 0))))
+    #expect(free.charge == 0)
+    #expect(free.discountBasisPoints == 0)
+    #expect(free.hasValidTerms)
+}

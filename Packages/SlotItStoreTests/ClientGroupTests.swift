@@ -868,10 +868,6 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(throws: ClientGroupError.capacityExceeded) {
         try store.createClientGroup(memberIDs: [first.id, second.id, third.id], defaults: practice.defaults)
     }
-    try peer.addStandingSlot(clientID: third.id, startingAt: time)
-    #expect(throws: ClientGroupError.memberHasStandingAppointments) {
-        try store.createClientGroup(memberIDs: [first.id, third.id], defaults: practice.defaults)
-    }
     let db = try DatabaseQueue(path: practice.database.path)
     try db.write { try $0.execute(sql: """
         CREATE TRIGGER fail_group_outbox BEFORE INSERT ON client_group_outbox
@@ -886,9 +882,6 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     let group = try store.createClientGroup(memberIDs: [first.id, second.id], defaults: practice.defaults)
     #expect(throws: ClientGroupError.memberAlreadyGrouped) {
         try peer.createClientGroup(memberIDs: [other.id, second.id], defaults: practice.defaults)
-    }
-    #expect(throws: ClientGroupError.memberAlreadyGrouped) {
-        try peer.addStandingSlot(clientID: second.id, startingAt: time)
     }
     let revised = GroupDefaults(planID: practice.plan.id, duration: 60)
     let newer = try peer.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID, defaults: revised)
@@ -910,6 +903,65 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     try db.write { try $0.execute(sql: "DROP TRIGGER fail_group_slot_outbox") }
     let saved = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: newer.revisionID, startingAt: time)
     #expect(try peer.standingSlots(for: second.id) == [saved])
+}
+
+@Test func groupMembersCanKeepAndAddPersonalRepeats() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    try practice.setPricing(in: store)
+    let jack = try store.addClient(name: "Jack Example")
+    let karen = try store.addClient(name: "Karen Example")
+    let personalTime = try practice.time("2026-11-30", minute: 600)
+    let groupTime = try practice.time("2026-11-30", minute: 720)
+    let personal = try store.addStandingSlot(clientID: jack.id, startingAt: personalTime)
+    let group = try store.createClientGroup(memberIDs: [jack.id, karen.id], defaults: practice.defaults)
+    let shared = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: groupTime)
+    let karenPersonal = try store.addStandingSlot(clientID: karen.id, startingAt: try practice.time("2026-12-01"))
+
+    let reopened = try practice.open()
+    #expect(Set(try reopened.standingSlots(for: jack.id).map(\.id)) == [personal.id, shared.id])
+    #expect(Set(try reopened.standingSlots(for: karen.id).map(\.id)) == [karenPersonal.id, shared.id])
+    let personalBooking = try reopened.bookStandingVisit(slotID: personal.id, on: personalTime.start)
+    let groupBooking = try reopened.bookStandingVisit(slotID: shared.id, on: groupTime.start)
+    #expect(personalBooking.group == nil)
+    #expect(personalBooking.participantIDs == [jack.id])
+    #expect(groupBooking.group?.id == group.id)
+    #expect(groupBooking.participantIDs == [jack.id, karen.id])
+}
+
+@Test func reversingAGroupEditRestoresMemberOrderAndRejectsAStaleRevision() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    try practice.setPricing(in: store)
+    let first = try store.addClient(name: "Jack Example")
+    let second = try store.addClient(name: "Karen Example")
+    let third = try store.addClient(name: "Jamie Example")
+    let group = try store.createClientGroup(memberIDs: [first.id, second.id], defaults: practice.defaults)
+    var captured: GroupEditReceipt?
+    let saved = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                              defaults: group.defaults, adding: [third.id], removing: first.id) {
+        captured = $0
+    }
+    let edit = try #require(captured)
+    #expect(saved.members == [second, third])
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_group_undo_outbox BEFORE INSERT ON client_group_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) { try store.restoreGroupEdit(edit.before, ifCurrent: edit.after) }
+    #expect(try peer.clientGroups() == [saved])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_group_undo_outbox") }
+
+    let undone = try store.restoreGroupEdit(edit.before, ifCurrent: edit.after)
+    #expect(undone.group.members == [first, second])
+    #expect(undone.group.revisionID != group.revisionID)
+    #expect(throws: ClientGroupError.groupChanged) { try peer.restoreGroupEdit(edit.before, ifCurrent: edit.after) }
+    let redone = try peer.restoreGroupEdit(edit.after, ifCurrent: undone.revision)
+    #expect(redone.group.members == saved.members)
+    #expect(try practice.open().clientGroups() == [redone.group])
 }
 
 @Test func groupVisitRechecksTheOtherMembersAbsenceAndBookingConflicts() throws {
@@ -1529,9 +1581,6 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     try store.cancelStandingVisit(slotID: slot.id, on: skippedDay.start, reason: "Skipped for testing")
     let previousProposal = try #require(slot.visit(on: later.start))
 
-    #expect(throws: ClientGroupError.memberHasStandingAppointments) {
-        try store.createClientGroup(memberIDs: members, defaults: practice.defaults)
-    }
     let stale = try #require(try store.groupScheduleHandover(for: solo.id))
     let nextDay = try practice.time("2026-11-27", minute: 600)
     let secondSlot = try peer.addStandingSlot(clientID: solo.id, startingAt: nextDay)
@@ -1705,6 +1754,13 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(try reopened.groupPackages(groupID: group.id).balances == [singles: 2, doubles: 2])
     #expect(try reopened.sessionLog(for: jack.id).isEmpty)
     #expect(try reopened.sessionLog(for: karen.id).count == 1)
+
+    let groupChange = try reopened.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                        defaults: group.defaults, removing: karen.id)
+    #expect(groupChange.members == [jack])
+    let groupHistory = try reopened.groupSessionLog(for: group.id)
+    #expect(groupHistory.map(\.activity) == [.groupVisit(uncoveredPreview.operation)])
+    #expect(try reopened.groupSessionLog(for: karen.id).isEmpty)
 }
 
 @Test func applyingPrepaidSessionKeepsTheAttendanceAndDebitsOnce() throws {
