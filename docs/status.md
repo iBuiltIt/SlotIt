@@ -484,8 +484,19 @@ sole search match with Return, and removed an attendee with minus. The
 picker held its position from the empty list through the fifth addition,
 and the fifth attendee scrolled into view. The walkthrough also opened
 the add and edit schedule sheets from the same dialog. The owner accepted
-the updated layout after trying the regular Mac build. A large scheduled
-roster has yet to be exercised in the native app.
+the updated layout after trying the regular Mac build.
+
+A follow-up in the isolated Mac build used a booked group visit with 30
+fake members. Scrolling the roster to members 27–30 left the drop-in list
+in place. Scrolling the drop-in list back to the top left the roster on
+members 27–30. Adding eight named drop-ins and a Guest by click and
+search kept the picker in place with search focused and scrolled each
+new drop-in into view. The long group name truncated the visit date and
+time in the dialog subtitle. The November 27 Mac verification build
+put the date and time on their own line. The native walkthrough with
+the same group showed the full date and time before and after adding a
+Guest, with focus returning to search. Both walkthroughs used the
+verification database and discarded their drop-in drafts.
 [Behavior contract](Phase-B-design.md#planned-attendees)
 
 The November 26 Calendar follow-up added a fake client and a guest to one

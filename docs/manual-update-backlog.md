@@ -66,7 +66,8 @@ practice.
 2026-11-26 · [Planned attendees](status.md#mac-planned-attendees)
 
 Show the scheduled roster and **Other attendees** lists in **Planned
-Attendees…**, including the four-row scrolling lists. Capture adding
+Attendees…**, including the date and time below the client or group name
+and the four-row scrolling lists. Capture adding
 several people in succession with the persistent searchable picker and
 **Guest** first. Also cover adding and editing a recurring attendee and
 removing an attendee from a single date. Show **Record Attendance** with

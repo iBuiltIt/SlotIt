@@ -62,7 +62,11 @@ struct PlannedAttendeesEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Planned Attendees").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("\(review.group.name) · \(review.time.start.formatted(dateFormat))")
+                Text(review.group.name)
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                Text(review.time.start.formatted(dateFormat))
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.secondary)
             }
             groupBox

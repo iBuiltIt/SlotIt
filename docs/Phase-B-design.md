@@ -842,7 +842,8 @@ operations each commit with their local outbox entry.
 
 #### Planned attendees
 
-Open **Planned Attendees…** on a solo or group Calendar visit. **Group members**
+Open **Planned Attendees…** on a solo or group Calendar visit. The date
+and time appear on their own line below the client or group name. **Group members**
 lists the regular roster with an **Attending** checkbox for each person.
 The roster and **Other attendees** each show up to four rows and scroll
 independently. The searchable picker stays open under **Other attendees**,
