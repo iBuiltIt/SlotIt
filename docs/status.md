@@ -389,8 +389,22 @@ used personal credit after the client joined a group. Repeating the
 purchase and shared settlement requests kept one of each, and all three
 visits reopened as **Attended** at their original times.
 
-The Mac session locked before the payment sheet walkthrough. That
-walkthrough, VoiceOver speech, and signed sync remain pending.
+The November 27 native walkthrough in `dev.slotit.KeyboardVerification`
+opened the same unpaid visit from Calendar and **Visits…**. Cancelling
+the host purchase left both shortfalls open. The purchase forms opened
+on the host's 15-minute doubles and the attendee's 15-minute singles.
+Recording credit left the visit unpaid until it was applied. Applying the
+host's credit left the personal shortfall open. After both were applied,
+all three attendees were still checked and the named attendee's Session
+Log showed one personal session used.
+
+On a group visit, applying a 15-minute doubles session returned the
+singles session. A second visit used that singles session, and waiving
+the overage kept the charge. Both adjustments appeared in **Overage
+History** after relaunch. An earlier solo visit opened its client's
+personal purchase form after the client joined a group. The group's
+packages stayed empty. After relaunch, all four visits were **Attended**
+at their original times. VoiceOver speech and signed sync remain unverified.
 
 ## Mac drop-ins and overage
 

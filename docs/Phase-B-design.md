@@ -883,7 +883,12 @@ session already used. Packages continues to offer batch group overage
 review. Applying credit preserves booked times, recorded attendance,
 and earlier charges on the other balances. Review again if the visit or
 available credit changes before saving. Retrying a save debits once.
-[Mac verification](status.md#mac-visit-payment-review)
+
+In the native acceptance case, open the same unpaid visit from Calendar
+and Clients. Cancel a purchase and check that both shortfalls remain.
+Record credit, apply it to each balance separately, and relaunch to check
+attendance and package history.
+[Mac walkthrough and store verification](status.md#mac-visit-payment-review)
 
 ### First-pass scheduling and manual changes
 
