@@ -9,7 +9,7 @@ struct ClientGroupSection: View {
     let edits: InlineGroupEdits
     let pricing: SessionPricing?
 
-    @State private var standingDraft: BookingDraft?
+    @State private var newAppointment: BookingDraft?
     @State private var error: String?
 
     private var group: ClientGroup? { practice.group(for: client.id) }
@@ -24,7 +24,7 @@ struct ClientGroupSection: View {
                 savedGroup
             }
         }
-        .sheet(item: $standingDraft) { draft in
+        .sheet(item: $newAppointment) { draft in
             BookingEditor(practice: practice, draft: draft) { _ in }
         }
         .saveError($error)
@@ -51,10 +51,7 @@ struct ClientGroupSection: View {
                 ClientWeeklyAppointments(practice: practice, archived: archived, slots: practice.standingSlots.filter {
                     $0.group == nil && $0.client.id == client.id
                 }) {
-                    standingDraft = BookingDraft(clientID: client.id, day: .now,
-                                                 clockTime: Date(timeIntervalSinceReferenceDate: 9 * 60 * 60),
-                                                 duration: practice.soloWeeklyDuration(for: client.id),
-                                                 isStanding: true, fixedStandingClient: true)
+                    newAppointment = .new(day: .now, participant: .client(client), weekly: true)
                 }
             }
         }
@@ -72,20 +69,8 @@ struct ClientGroupSection: View {
             GroupPackagesView(practice: practice, group: group, memberID: client.id, archived: archived)
             ClientWeeklyAppointments(practice: practice, archived: archived,
                                      slots: practice.standingSlots.filter { $0.group?.id == group.id }) {
-                openWeeklyAppointment(for: group)
+                newAppointment = .new(day: .now, participant: .group(group), weekly: true)
             }
-        }
-    }
-
-    private func openWeeklyAppointment(for group: ClientGroup) {
-        do {
-            let balances = try practice.store.groupPackages(groupID: group.id).balances
-            let minutes = GroupPackage.preferredWeeklyDuration(defaultMinutes: group.defaults.duration,
-                                                               headcount: group.members.count, balances: balances)
-            standingDraft = BookingDraft(day: .now, clockTime: .now, duration: String(minutes),
-                                         isStanding: true, standingGroup: group)
-        } catch {
-            self.error = "SlotIt couldn’t load the package balances. Try opening the appointment again."
         }
     }
 
@@ -118,7 +103,7 @@ private struct ClientWeeklyAppointments: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if let add, !archived {
-                    Button("Add Weekly Appointment…", action: add)
+                    Button("New Appointment…", action: add)
                 }
             }
             if visibleSlots.isEmpty {

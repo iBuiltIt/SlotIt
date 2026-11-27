@@ -15,6 +15,16 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-030 — Mac New Appointment
+
+2026-11-27 · [New Appointment](status.md#mac-new-appointment)
+
+Replace the dated and weekly creation steps with **New Appointment…**.
+Show searching for a person or existing group, **Once** and **Weekly**,
+the 24-hour time field, and the prefilled client-card route. Show how to
+choose an individual group member for a one-time visit and how to add
+guests afterward in **Planned Attendees…**.
+
 ### MAN-029 — Solo and group drop-ins
 
 2026-11-26 · [Solo and group drop-ins](status.md#mac-solo-and-group-drop-ins)

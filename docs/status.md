@@ -26,6 +26,8 @@ and the [inline new-client card](#mac-create-client) are ready for the owner to 
 [Delete Weekly Appointment](#mac-delete-weekly-appointment) is ready for
 the owner to try.
 The owner accepted [Book a Week](#mac-book-a-week) on November 26.
+The Mac [New Appointment](#mac-new-appointment) form now handles one-time
+and weekly bookings for a client or existing group.
 
 The owner approved [keyboard driving and Undo / Redo](Phase-B-design.md#mac-keyboard-driving-and-undo--redo)
 in that order. Both are available in the Mac Debug build and passed
@@ -55,7 +57,7 @@ The picker uses Apple's offline names and symbols. A pause longer than
 0.6 seconds starts a new prefix. Older purchases retain their original
 currency and amount. Session price fields and group purchase detail buttons
 leave room for their keyboard focus rings. Workspace navigation stays at
-the top on empty logs. **Add Weekly Appointment…** starts with the group’s
+the top on empty logs. **New Appointment…** with **Weekly** starts with the group’s
 default when covered by prepaid credit, the nearest eligible length when
 one is available, or the default when none are covered.
 
@@ -117,7 +119,7 @@ the named destination above it, with an action to add the viewed client.
 Same-name clients show distinguishing details in search and on the card.
 Save the draft to apply its members, pricing plan, and purchase length. New
 members share the schedule and packages. Booked visits keep their rosters.
-Under **Weekly Appointments**, choose **Add Weekly Appointment…**
+Under **Weekly Appointments**, choose **New Appointment…**
 and enter the first date, time, and duration. The group’s weekly visits
 appear on the Calendar with their current roster. A solo client can bring
 their existing weekly schedule when creating a group.
@@ -678,6 +680,34 @@ and 42 prototype tests. The store checks covered solo and group series,
 revised schedules, visits moved across the cutoff, stale reviews,
 retries, rollback on an interrupted outbox write, and booking conflicts.
 VoiceOver speech and signed sync remain unverified.
+
+## Mac New Appointment
+
+From Calendar, choose **New Appointment…** or press **⌘N** to start on
+the date you are viewing. Search by a client’s name or a group member’s
+name. Choose **Once** or **Weekly**, then enter the date, 24-hour start
+time, and length. A group member can be booked individually with **Once**.
+Choose the group to use its shared weekly schedule. From a client card,
+**New Appointment…** under **Weekly Appointments** opens the same form
+with the card’s client or group and **Weekly** selected. Changing the
+selection keeps an explicitly entered time or length.
+
+A one-time group appointment keeps its group and booked roster when the
+group changes later. **Planned Attendees…** adds people to the visit.
+The November 27 Mac verification build and the full Swift suite passed
+with 114 product and 42 prototype tests. Store checks covered a group
+member’s absence, a stale roster, an interrupted outbox write, retry,
+and reopening a booking after its group membership changed.
+
+In the November 27 native walkthrough, **⌘N** kept the displayed date.
+The search offered both a fake member and their group for **Once**.
+Arrow keys and Return chose the group, and the dated booking showed both
+members on Calendar. The same form opened from the member’s card with
+the group and **Weekly** selected. It retained an entered 14:10 start
+and 20-minute length when the selection changed. Saving the group again
+added the Monday weekly row. VoiceOver speech and signed sync remain
+unverified.
+[Behavior contract](Phase-B-design.md#first-pass-scheduling-and-manual-changes)
 
 ## Mac weekly schedules on client cards
 

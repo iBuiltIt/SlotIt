@@ -3,6 +3,30 @@ import SwiftUI
 import SlotItDomain
 import SlotItStore
 
+enum BookingParticipant: Identifiable, Equatable {
+    enum ID: Hashable {
+        case client(UUID)
+        case group(UUID)
+    }
+
+    case client(Client)
+    case group(ClientGroup)
+
+    var id: ID {
+        switch self {
+        case .client(let client): .client(client.id)
+        case .group(let group): .group(group.id)
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .client(let client): client.name
+        case .group(let group): group.roster.name
+        }
+    }
+}
+
 struct BookingDraft: Identifiable {
     let id = UUID()
     var appointmentID: UUID?
@@ -12,12 +36,18 @@ struct BookingDraft: Identifiable {
     var duration: String
     var isStanding = false
     var originalTime: AppointmentTime?
-    var standingGroup: ClientGroup?
+    var participant: BookingParticipant?
     var groupName: String?
     var standingRevision: StandingVisit?
-    var fixedStandingClient = false
     var standingMove: StandingMoveSelection?
     var occurrenceToMove: StandingVisit?
+
+    var isNew: Bool { appointmentID == nil && standingRevision == nil && occurrenceToMove == nil }
+
+    static func new(day: Date, participant: BookingParticipant? = nil, weekly: Bool = false) -> Self {
+        Self(day: day, clockTime: Date(timeIntervalSinceReferenceDate: 9 * 60 * 60), duration: "",
+             isStanding: weekly, participant: participant)
+    }
 }
 
 struct CalendarView: View {
@@ -105,13 +135,8 @@ struct CalendarView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: createClient) { Label("Create client", systemImage: "person.badge.plus") }
                     .help("Create client (⇧⌘N)")
-                Button { book(isStanding: true) } label: {
-                    Label("Add standing appointment", systemImage: "repeat")
-                }
-                .help("Add a solo standing appointment")
-                .disabled(practice.soloClients.isEmpty)
-                Button { book() } label: { Label("Book appointment", systemImage: "plus") }
-                    .help("Book appointment (⌘N)")
+                Button { newAppointment() } label: { Label("New Appointment…", systemImage: "plus") }
+                    .help("New Appointment (⌘N)")
                     .disabled(practice.activeClients.isEmpty)
                 Button { weekToBook = day } label: {
                     Label("Book a Week…", systemImage: "calendar.badge.checkmark")
@@ -120,7 +145,7 @@ struct CalendarView: View {
             }
         }
         .focusedSceneValue(\.calendarActions, CalendarActions(
-            bookAppointment: practice.activeClients.isEmpty ? nil : { book() },
+            newAppointment: practice.activeClients.isEmpty ? nil : { newAppointment() },
             addClient: createClient
         ))
         .task(id: practice.visitPlanningRevision) {
@@ -368,13 +393,7 @@ struct CalendarView: View {
         if let next = practice.calendar.date(byAdding: .day, value: offset, to: day) { day = next }
     }
 
-    private func book(isStanding: Bool = false) {
-        let available = isStanding ? practice.soloClients : practice.activeClients
-        let clientID = available.first?.id
-        let duration = isStanding ? practice.soloWeeklyDuration(for: clientID) : "60"
-        draft = BookingDraft(clientID: clientID, day: day,
-                             clockTime: clockTime(9 * 60), duration: duration, isStanding: isStanding)
-    }
+    private func newAppointment() { draft = .new(day: day) }
 
     private func edit(_ appointment: Appointment) {
         draft = BookingDraft(appointmentID: appointment.id, clientID: appointment.client.id,
@@ -1111,20 +1130,34 @@ struct BookingEditor: View {
     @State private var exactStartTime = ""
     @State private var movePreview: BookingMovePreview?
     @State private var standingPreview: StandingRevisionPreview?
+    @State private var choosesParticipant = false
+    @State private var participantQuery = ""
+    @State private var highlightedParticipant: BookingParticipant.ID?
+    @State private var durationEdited = false
     @FocusState private var focusExactTime: Bool
-
-    private var usesExactTime: Bool {
-        draft.appointmentID != nil || draft.standingGroup != nil || draft.standingRevision != nil ||
-            draft.fixedStandingClient || draft.occurrenceToMove != nil
-    }
+    @FocusState private var focusParticipantSearch: Bool
 
     private var title: String {
         if draft.standingRevision != nil { return "Edit This and Future Weekly Visits" }
         if draft.standingMove != nil { return "Move Booked Visit" }
         if draft.occurrenceToMove != nil { return "Move This Visit" }
-        if draft.standingGroup != nil || draft.fixedStandingClient { return "Add Weekly Appointment" }
-        if draft.isStanding { return "Add standing appointment" }
-        return draft.appointmentID == nil ? "Book appointment" : "Move appointment"
+        return draft.isNew ? "New Appointment" : "Move Appointment"
+    }
+
+    private var saveTitle: String {
+        if draft.standingRevision != nil { return "Review Changes" }
+        if draft.standingMove != nil { return "Move This Visit" }
+        if draft.isNew { return draft.isStanding ? "Save Weekly Appointment" : "Book Appointment" }
+        return title
+    }
+
+    private var isChoosingParticipant: Bool { choosesParticipant || draft.participant == nil }
+
+    private var needsGroupForWeekly: Bool {
+        if draft.isStanding, case .client(let client) = draft.participant {
+            return practice.group(for: client.id) != nil
+        }
+        return false
     }
 
     var body: some View {
@@ -1146,22 +1179,23 @@ struct BookingEditor: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            if draft.isNew { participantPicker }
             Form {
-                if let visit = draft.standingRevision {
-                    LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
-                } else if let name = draft.standingGroup?.roster.name ?? draft.groupName {
-                    LabeledContent("Group", value: name)
-                } else if draft.appointmentID == nil, !draft.fixedStandingClient, draft.occurrenceToMove == nil {
-                    Picker("Client", selection: $draft.clientID) {
-                        ForEach(draft.isStanding ? practice.soloClients : practice.activeClients) { client in
-                            Text(client.name).tag(Optional(client.id))
-                        }
+                if draft.isNew {
+                    Picker("Repeats", selection: $draft.isStanding) {
+                        Text("Once").tag(false)
+                        Text("Weekly").tag(true)
                     }
+                    .pickerStyle(.segmented)
+                } else if let visit = draft.standingRevision {
+                    LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
+                } else if let name = draft.groupName {
+                    LabeledContent("Group", value: name)
                 } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
                     LabeledContent("Client", value: client.name)
                 }
-                if draft.standingRevision == nil, draft.groupName == nil, draft.standingGroup == nil, let id = draft.clientID,
+                if let id = soloBalanceClientID,
                    let remaining = practice.soloSessionsRemaining(for: id, duration: Int(draft.duration)) {
                     LabeledContent("Sessions remaining", value: sessionCountText(remaining))
                 }
@@ -1172,20 +1206,17 @@ struct BookingEditor: View {
                 }
                 DatePicker(draft.standingMove != nil ? "New date" : (draft.isStanding ? "First date" : "Date"),
                            selection: $draft.day, displayedComponents: .date)
-                if usesExactTime {
-                    TextField("Start time (24-hour)", text: $exactStartTime, prompt: Text("HH:MM"))
-                        .monospacedDigit()
-                        .focused($focusExactTime)
-                } else {
-                    DatePicker("Start time", selection: $draft.clockTime, displayedComponents: .hourAndMinute)
-                        .environment(\.calendar, CalendarView.clock)
-                        .environment(\.timeZone, .gmt)
-                }
+                TextField("Start time (24-hour)", text: $exactStartTime, prompt: Text("HH:MM"))
+                    .monospacedDigit()
+                    .focused($focusExactTime)
                 LabeledContent("Duration in minutes") {
                     if draft.standingRevision != nil || draft.standingMove != nil {
                         Text(draft.duration)
                     } else {
-                        TextField("Duration in minutes", text: $draft.duration, prompt: Text("Minutes"))
+                        TextField("Duration in minutes", text: Binding(get: { draft.duration }, set: { value in
+                            durationEdited = true
+                            draft.duration = value
+                        }), prompt: Text("Minutes"))
                             .labelsHidden()
                             .frame(width: 70)
                     }
@@ -1199,14 +1230,12 @@ struct BookingEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(draft.standingMove != nil ? "Move This Visit" : (draft.standingRevision == nil ? title : "Review Changes")) {
-                    if usesExactTime {
-                        guard let minute = localClockMinute(exactStartTime) else {
-                            error = "Enter a 24-hour time such as 09:00 or 15:30."
-                            return
-                        }
-                        draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
+                Button(saveTitle) {
+                    guard let minute = localClockMinute(exactStartTime) else {
+                        error = "Enter a 24-hour time such as 09:00 or 15:30."
+                        return
                     }
+                    draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
                     do {
                         try save()
                     } catch {
@@ -1218,26 +1247,167 @@ struct BookingEditor: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
+                .disabled(draft.isNew && (isChoosingParticipant || needsGroupForWeekly))
             }
         }
         .padding(22)
-        .frame(width: 410)
-        .onChange(of: draft.clientID) { oldClientID, newClientID in
-            if draft.isStanding, !draft.fixedStandingClient, draft.standingGroup == nil, draft.standingRevision == nil,
-               draft.duration == practice.soloWeeklyDuration(for: oldClientID) {
-                draft.duration = practice.soloWeeklyDuration(for: newClientID)
+        .frame(width: draft.isNew ? 470 : 410)
+        .onChange(of: draft.isStanding) {
+            guard draft.isNew else { return }
+            if needsGroupForWeekly, let participant = draft.participant {
+                beginParticipantSearch(query: participant.name)
             }
+            suggestDuration()
         }
         .onAppear {
-            guard draft.appointmentID != nil || draft.standingRevision != nil || draft.fixedStandingClient ||
-                    draft.occurrenceToMove != nil else { return }
             if exactStartTime.isEmpty {
                 let clock = CalendarView.clock.dateComponents([.hour, .minute], from: draft.clockTime)
                 exactStartTime = String(format: "%02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
             }
-            focusExactTime = true
+            if draft.isNew {
+                suggestDuration()
+                if isChoosingParticipant { focusParticipantSearch = true }
+                else { focusExactTime = true }
+            } else {
+                focusExactTime = true
+            }
         }
         .saveError($error)
+    }
+
+    private var soloBalanceClientID: UUID? {
+        if draft.isNew {
+            if case .client(let client) = draft.participant, !isChoosingParticipant { return client.id }
+            return nil
+        }
+        return draft.standingRevision == nil && draft.groupName == nil ? draft.clientID : nil
+    }
+
+    private var participantMatches: [BookingParticipant] {
+        let active = practice.activeClients
+        let people = draft.isStanding ? practice.soloClients : active
+        let activeIDs = Set(active.map(\.id))
+        let groups = practice.groups.filter { $0.members.allSatisfy { activeIDs.contains($0.id) } }
+        let participants = people.map(BookingParticipant.client) + groups.map(BookingParticipant.group)
+        let query = participantQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let details = practice.clientSidebarDetails
+        return participants.filter { participant in
+            guard !query.isEmpty else { return true }
+            let clients: [Client]
+            switch participant {
+            case .client(let client): clients = [client]
+            case .group(let group): clients = group.members
+            }
+            return participant.name.localizedStandardContains(query) || clients.contains {
+                $0.matchesName(query) || details[$0.id]?.localizedStandardContains(query) == true
+            }
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    @ViewBuilder
+    private var participantPicker: some View {
+        let details = practice.clientSidebarDetails
+        if !isChoosingParticipant, let participant = draft.participant {
+            LabeledContent("Who") {
+                HStack {
+                    participantName(participant, details: details)
+                    Spacer()
+                    Button("Change") { beginParticipantSearch() }.accessibilityLabel("Change person or group")
+                }
+            }
+        } else {
+            let matches = participantMatches
+            VStack(alignment: .leading, spacing: 6) {
+                if needsGroupForWeekly {
+                    Text("Choose the group for weekly visits, or choose Once to book the individual.")
+                        .foregroundStyle(.secondary)
+                }
+                TextField("Search people or groups", text: $participantQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focusParticipantSearch)
+                    .onChange(of: participantQuery) { highlightedParticipant = nil }
+                    .onKeyPress(.downArrow) { stepParticipant(1, matches: matches) }
+                    .onKeyPress(.upArrow) { stepParticipant(-1, matches: matches) }
+                    .onSubmit {
+                        if let match = matches.first(where: { $0.id == highlightedParticipant }) ??
+                            (matches.count == 1 ? matches.first : nil) {
+                            selectParticipant(match)
+                        }
+                    }
+                if matches.isEmpty {
+                    Text("No matching people or groups").foregroundStyle(.secondary)
+                } else {
+                    ScrollViewReader { scroll in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(matches) { participant in
+                                    Button { selectParticipant(participant) } label: {
+                                        participantName(participant, details: details)
+                                            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                                            .padding(.horizontal, 6)
+                                            .contentShape(Rectangle())
+                                            .background(participant.id == highlightedParticipant ? Color.accentColor.opacity(0.18) : Color.clear)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(participant.id)
+                                    .accessibilityAddTraits(participant.id == highlightedParticipant ? .isSelected : [])
+                                }
+                            }
+                        }
+                        .frame(height: CGFloat(min(5, matches.count)) * 26)
+                        .onChange(of: highlightedParticipant) {
+                            if let highlightedParticipant { scroll.scrollTo(highlightedParticipant) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func participantName(_ participant: BookingParticipant, details: [UUID: String]) -> some View {
+        let detail: String?
+        switch participant {
+        case .client(let client):
+            detail = details[client.id]
+        case .group(let group):
+            let members = group.members.compactMap { details[$0.id] }
+            detail = (["Group"] + members).joined(separator: " · ")
+        }
+        return HStack(spacing: 6) {
+            Text(participant.name).lineLimit(1)
+            if let detail {
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func beginParticipantSearch(query: String = "") {
+        participantQuery = query
+        highlightedParticipant = nil
+        choosesParticipant = true
+        focusParticipantSearch = true
+    }
+
+    private func selectParticipant(_ participant: BookingParticipant) {
+        draft.participant = participant
+        choosesParticipant = false
+        suggestDuration()
+        focusExactTime = true
+    }
+
+    private func stepParticipant(_ direction: Int, matches: [BookingParticipant]) -> KeyPress.Result {
+        guard !matches.isEmpty else { return .ignored }
+        let index = matches.firstIndex { $0.id == highlightedParticipant }
+        let next = index.map { min(matches.count - 1, max(0, $0 + direction)) }
+            ?? (direction > 0 ? 0 : matches.count - 1)
+        highlightedParticipant = matches[next].id
+        return .handled
+    }
+
+    private func suggestDuration() {
+        guard !durationEdited, let participant = draft.participant else { return }
+        draft.duration = practice.appointmentDuration(for: participant, weekly: draft.isStanding)
     }
 
     private func save() throws {

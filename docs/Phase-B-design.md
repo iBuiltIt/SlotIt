@@ -91,8 +91,8 @@ The change applies to Calendar and **Book a Week**.
 
 On a solo client’s card or either member’s group card, **Weekly
 Appointments** shows each weekly time, its duration, start date, and any
-cutoff. **Add Weekly Appointment…** starts with the client or group from
-that card. **Visits…** opens next to a weekly time. Pick any date in the
+cutoff. **New Appointment…** starts with the client or group from
+that card and selects **Weekly**. **Visits…** opens next to a weekly time. Pick any date in the
 Monday–Sunday week or step through adjacent weeks. The review shows the
 visit’s date, time, status, and available actions. It makes no changes
 when you open it or switch weeks.
@@ -863,6 +863,21 @@ operation. Competing claims are preserved for review.
 
 ### First-pass scheduling and manual changes
 
+- Choose **New Appointment…** in Calendar or press **⌘N**. The form starts on
+  the calendar date. Search for a client or an existing group, then choose
+  **Once** or **Weekly**. Group members can have one-time appointments on
+  their own. Choose their group explicitly for a shared weekly appointment.
+  A client card opens the same editor with its client or group already chosen
+  and **Weekly** selected. Both ways in use a typed 24-hour start time.
+  Start with the chosen client’s session length, the group's default for a
+  one-time booking, or the eligible package length for a weekly group.
+  Preserve a start time or duration entered explicitly when changing the
+  person, group, or repeat choice.
+- A one-time group appointment checks the current group revision and each
+  member’s availability, then saves the group ID and roster with the dated
+  booking and pending sync operation. Future roster changes leave that
+  booked roster in place. Use **Planned Attendees…** on the visit to add
+  guests. [Mac verification](status.md#mac-new-appointment)
 - Define how the first pass places flexible visits using weekday preferences,
   availability, durations, standing reservations, and working hours. Try a
   day with fixed visits, several flexible windows, and a trainer blackout.

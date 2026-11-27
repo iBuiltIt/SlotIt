@@ -615,11 +615,38 @@ public final class PracticeStore {
                      overridingAvailability: Bool = false) throws -> Appointment {
         try db.write { db in
             let client = try Self.client(withID: clientID, in: db)
-            let appointment = Appointment(id: UUID(), client: client, time: time)
-            try validateDestination(appointment, overridingAvailability: overridingAvailability, in: db)
-            try appendBooking(appointment, kind: .create, in: db)
-            return appointment
+            return try createDatedBooking(Appointment(id: UUID(), client: client, time: time),
+                                          overridingAvailability: overridingAvailability, in: db)
         }
+    }
+
+    @discardableResult
+    public func book(groupID: UUID, expectedRevisionID: UUID, at time: AppointmentTime,
+                     id: UUID = UUID()) throws -> Appointment {
+        try db.write { db in
+            let operations = try BookingRecords.operations(in: db, appointmentID: id)
+            if !operations.isEmpty {
+                guard let created = operations.first(where: { $0.kind == .create && $0.predecessors.isEmpty }),
+                      created.standingSlotID == nil, created.group?.id == groupID, created.time == time,
+                      let booking = try bookingStates(in: db).first(where: { $0.id == id }),
+                      booking.canEdit, booking.time == time, booking.group == created.group,
+                      booking.overlappingBookingIDs.isEmpty
+                else { throw BookingError.appointmentChanged }
+                let client = try Self.client(withID: booking.clientID, in: db)
+                return Appointment(id: id, client: client, time: time, group: booking.group)
+            }
+            let group = try clientGroup(groupID, in: db)
+            guard group.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
+            guard let client = group.members.first else { throw ClientGroupError.memberUnavailable }
+            return try createDatedBooking(Appointment(id: id, client: client, time: time, group: group.roster), in: db)
+        }
+    }
+
+    private func createDatedBooking(_ appointment: Appointment, overridingAvailability: Bool = false,
+                                    in db: Database) throws -> Appointment {
+        try validateDestination(appointment, overridingAvailability: overridingAvailability, in: db)
+        try appendBooking(appointment, kind: .create, in: db)
+        return appointment
     }
 
     func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {

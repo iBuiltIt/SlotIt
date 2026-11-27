@@ -955,6 +955,68 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(try reopened.appointments() == [booked])
 }
 
+@Test func datedGroupBookingUsesTheReviewedRosterAndSavesOnce() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    try practice.setPricing(in: store, capacity: 3)
+    let first = try store.addClient(name: "Jamie Example")
+    let second = try store.addClient(name: "Robin Example")
+    let third = try store.addClient(name: "Pat Example")
+    let group = try store.createClientGroup(memberIDs: [first.id, second.id], defaults: practice.defaults)
+    let time = try practice.time("2026-11-30")
+    let id = UUID()
+    let personal = try store.book(clientID: second.id, at: practice.time(time.civilDate, minute: 840))
+    #expect(personal.group == nil)
+
+    let absence = try peer.saveClientAbsence(clientID: second.id, firstDate: time.civilDate, lastDate: time.civilDate)
+    #expect(throws: ScheduleError.outsideClientAvailability) {
+        try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time, id: id)
+    }
+    #expect(try peer.bookingHistory(appointmentID: id).isEmpty)
+    try peer.withdrawClientAbsence(id: absence.id)
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_dated_group_outbox BEFORE INSERT ON appointment_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    #expect(throws: DatabaseError.self) {
+        try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time, id: id)
+    }
+    #expect(try peer.bookingHistory(appointmentID: id).isEmpty)
+    #expect(try peer.appointments() == [personal])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_dated_group_outbox") }
+
+    let updated = try peer.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                               defaults: group.defaults, adding: [third.id])
+    #expect(throws: ClientGroupError.groupChanged) {
+        try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time, id: id)
+    }
+    let booked = try store.book(groupID: group.id, expectedRevisionID: updated.revisionID, at: time, id: id)
+    #expect(booked.group == updated.roster)
+    #expect(try peer.standingSlots().isEmpty)
+    #expect(throws: ScheduleError.overlap(client: updated.roster.name)) {
+        try peer.book(clientID: second.id, at: time)
+    }
+
+    _ = try peer.updateGroupDefaults(groupID: group.id, expectedRevisionID: updated.revisionID,
+                                     defaults: group.defaults, removing: third.id)
+    let reopened = try practice.open()
+    #expect(try reopened.book(groupID: group.id, expectedRevisionID: updated.revisionID, at: time, id: id) == booked)
+    #expect(try reopened.appointments(for: third.id) == [booked])
+    let history = try reopened.bookingHistory(appointmentID: id)
+    #expect(history.count == 1)
+    #expect(history.first?.group == updated.roster)
+    #expect(history.first?.standingSlotID == nil)
+    #expect(try db.read {
+        try Int.fetchOne($0, sql: """
+            SELECT COUNT(*) FROM appointment_outbox JOIN appointment_op ON op_id = appointment_op.id
+            WHERE appointment_id = ?
+            """, arguments: [id])
+    } == 1)
+}
+
 @Test func groupPackagesUseSharedOwnershipAndKeepTheirTaxInclusiveTerms() throws {
     let practice = GroupPractice()
     let store = try practice.open()

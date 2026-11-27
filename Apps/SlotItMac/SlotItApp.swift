@@ -43,7 +43,7 @@ struct WorkspaceNavigation {
 }
 
 struct CalendarActions {
-    let bookAppointment: (() -> Void)?
+    let newAppointment: (() -> Void)?
     let addClient: () -> Void
 }
 
@@ -87,9 +87,9 @@ private struct WorkspaceCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             if let calendar {
-                Button("Book Appointment…") { calendar.bookAppointment?() }
+                Button("New Appointment…") { calendar.newAppointment?() }
                     .keyboardShortcut("n")
-                    .disabled(calendar.bookAppointment == nil)
+                    .disabled(calendar.newAppointment == nil)
                 Button("Create Client", action: calendar.addClient)
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             } else {
@@ -555,9 +555,18 @@ final class CalendarPractice {
 
     var soloClients: [Client] { activeClients.filter { group(for: $0.id) == nil } }
 
-    func soloWeeklyDuration(for clientID: UUID?) -> String {
-        let profile = clientID.flatMap { try? store.clientProfile(id: $0) }
-        return String(profile?.details.soloSessionLength ?? 60)
+    func appointmentDuration(for participant: BookingParticipant, weekly: Bool) -> String {
+        switch participant {
+        case .client(let client):
+            let profile = try? store.clientProfile(id: client.id)
+            return String(profile?.details.soloSessionLength ?? 60)
+        case .group(let group):
+            guard weekly, let balances = try? store.groupPackages(groupID: group.id).balances else {
+                return String(group.defaults.duration)
+            }
+            return String(GroupPackage.preferredWeeklyDuration(defaultMinutes: group.defaults.duration,
+                                                              headcount: group.members.count, balances: balances))
+        }
     }
 
     func group(for clientID: UUID) -> ClientGroup? {
@@ -780,13 +789,15 @@ final class CalendarPractice {
     func addStandingSlot(_ draft: BookingDraft) throws -> StandingSlot {
         let time = try appointmentTime(for: draft)
         let slot: StandingSlot
-        if let group = draft.standingGroup {
+        switch draft.participant {
+        case .group(let group):
             slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: time)
-        } else {
-            guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
-            slot = try store.addStandingSlot(clientID: id, startingAt: time)
+        case .client(let client):
+            slot = try store.addStandingSlot(clientID: client.id, startingAt: time)
+        case nil:
+            throw ScheduleError.clientUnavailable
         }
-        standingSlots.append(slot)
+        if !standingSlots.contains(where: { $0.id == slot.id }) { standingSlots.append(slot) }
         return slot
     }
 
@@ -967,8 +978,15 @@ final class CalendarPractice {
 
     func save(_ draft: BookingDraft) throws -> Appointment {
         let time = try appointmentTime(for: draft)
-        guard let id = draft.clientID else { throw ScheduleError.clientUnavailable }
-        let appointment = try store.book(clientID: id, at: time)
+        let appointment: Appointment
+        switch draft.participant {
+        case .client(let client):
+            appointment = try store.book(clientID: client.id, at: time)
+        case .group(let group):
+            appointment = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time, id: draft.id)
+        case nil:
+            throw ScheduleError.clientUnavailable
+        }
         update(appointment)
         return appointment
     }
@@ -1050,12 +1068,12 @@ func saveMessage(_ error: Error) -> String {
         case .selectMembers: "Choose at least one other client for the group."
         case .keepGroupMember: "Keep at least one existing member in the group."
         case .memberUnavailable: "Choose clients who are active on that date."
-        case .memberAlreadyGrouped: "This client already belongs to a group. Add a standing appointment from the group on their client card."
+        case .memberAlreadyGrouped: "Choose the group for a weekly appointment, or choose Once for the individual."
         case .memberHasStandingAppointments: "Choose clients who don’t have solo standing appointments."
         case .capacityExceeded: "The group is larger than the maximum people per session in Settings."
         case .selectPlan: "Choose a pricing plan from Settings."
         case .selectDuration: "Choose a session duration from Settings."
-        case .groupChanged: "The group has changed. Open it again from the client card."
+        case .groupChanged: "The group has changed. Reopen the form to review the current group."
         case .scheduleHandoverChanged: "The weekly schedule or start date changed. Reopen Create Group to review it."
         }
     }
