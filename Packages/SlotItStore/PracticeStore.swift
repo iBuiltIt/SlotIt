@@ -108,6 +108,8 @@ public final class PracticeStore {
         migrator.registerMigration(PlannedAttendeeRecords.dropInMigration, migrate: PlannedAttendeeRecords.migrateDropIns)
         migrator.registerMigration(ScheduledDropIns.editMigration, migrate: ScheduledDropIns.migrateEdits)
         migrator.registerMigration(PlannedAttendeeRecords.removalMigration, migrate: PlannedAttendeeRecords.migrateRemovals)
+        migrator.registerMigration(ScheduledDropIns.billingMigration, migrate: ScheduledDropIns.migrateBilling)
+        migrator.registerMigration(ScheduledDropIns.soloMigration, foreignKeyChecks: .deferred, migrate: ScheduledDropIns.migrateSolo)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -127,7 +129,9 @@ public final class PracticeStore {
             if !applied.contains(PlannedAttendeeRecords.migration) { return PlannedAttendeeRecords.migration }
             if !applied.contains(PlannedAttendeeRecords.dropInMigration) { return PlannedAttendeeRecords.dropInMigration }
             if !applied.contains(ScheduledDropIns.editMigration) { return ScheduledDropIns.editMigration }
-            return applied.contains(PlannedAttendeeRecords.removalMigration) ? nil : PlannedAttendeeRecords.removalMigration
+            if !applied.contains(PlannedAttendeeRecords.removalMigration) { return PlannedAttendeeRecords.removalMigration }
+            if !applied.contains(ScheduledDropIns.billingMigration) { return ScheduledDropIns.billingMigration }
+            return applied.contains(ScheduledDropIns.soloMigration) ? nil : ScheduledDropIns.soloMigration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)

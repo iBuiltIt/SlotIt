@@ -8,8 +8,8 @@ public enum GroupPurchaseSaveResult: Equatable, Sendable {
 }
 
 extension PracticeStore {
-    public func groupPurchaseOffer(for memberID: UUID) throws -> GroupPurchaseOffer {
-        try db.read { try groupPurchaseOffer(for: memberID, in: $0) }
+    public func groupPurchaseOffer(for memberID: UUID, personal: Bool = false) throws -> GroupPurchaseOffer {
+        try db.read { try groupPurchaseOffer(for: memberID, personal: personal, in: $0) }
     }
 
     public func groupPurchaseHistory(groupID: UUID) throws -> [GroupPurchaseRecord] {
@@ -58,7 +58,7 @@ extension PracticeStore {
 
     @discardableResult
     public func recordGroupPurchase(_ purchase: GroupPackagePurchase, for memberID: UUID,
-                                    id: UUID = UUID()) throws -> GroupPurchaseSaveResult {
+                                    id: UUID = UUID(), personal: Bool = false) throws -> GroupPurchaseSaveResult {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
             let fact = LedgerEntry.Fact.groupPurchase(purchase)
@@ -67,7 +67,7 @@ extension PracticeStore {
                 else { throw AttendanceError.invalidEntry }
                 return .recorded
             }
-            let offer = try groupPurchaseOffer(for: memberID, snapshot: snapshot, in: db)
+            let offer = try groupPurchaseOffer(for: memberID, personal: personal, snapshot: snapshot, in: db)
             guard (offer.group?.id ?? offer.soloClient?.id) == purchase.groupID else { throw ClientGroupError.groupChanged }
             guard purchase == offer.quote(purchase.package, sessions: purchase.sessions, date: purchase.date,
                                           planID: offer.soloClient == nil ? nil : purchase.planID)
@@ -79,10 +79,10 @@ extension PracticeStore {
         }
     }
 
-    private func groupPurchaseOffer(for memberID: UUID, snapshot: LedgerSnapshot? = nil,
+    private func groupPurchaseOffer(for memberID: UUID, personal: Bool, snapshot: LedgerSnapshot? = nil,
                                     in db: Database) throws -> GroupPurchaseOffer {
         let pricing = try sessionPricing(from: snapshot ?? ledgerSnapshot(db)).settings
-        if let groupID = try UUID.fetchOne(db, sql: "SELECT group_id FROM client_group_member WHERE client_id = ?",
+        if !personal, let groupID = try UUID.fetchOne(db, sql: "SELECT group_id FROM client_group_member WHERE client_id = ?",
                                           arguments: [memberID]) {
             return GroupPurchaseOffer(group: try clientGroup(groupID, in: db), pricing: pricing)
         }

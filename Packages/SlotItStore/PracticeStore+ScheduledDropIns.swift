@@ -21,6 +21,16 @@ public struct ScheduledDropInPlan: Equatable, Identifiable, Sendable {
     }
 
     var draftStartDate: String { edit?.fromDate ?? schedule.startDate }
+
+    public func usesOwnSessions(on date: String) -> Bool {
+        if let edit, edit.fromDate <= date, let own = edit.usesOwnSessions { return own }
+        return revisions.last(where: { $0.fromDate <= date && $0.usesOwnSessions != nil })?.usesOwnSessions
+            ?? schedule.usesOwnSessions
+    }
+
+    func attendee(on visit: ScheduledDropInVisit) -> PlannedDropIn {
+        PlannedDropIn(id: id, person: schedule.person, usesOwnSessions: usesOwnSessions(on: visit.occurrenceDate))
+    }
 }
 
 fileprivate struct ScheduledDropInRevision: Equatable, Sendable {
@@ -28,6 +38,7 @@ fileprivate struct ScheduledDropInRevision: Equatable, Sendable {
     let previousID: UUID?
     let fromDate: String
     let ending: ScheduledDropIn.Ending
+    let usesOwnSessions: Bool?
 }
 
 public struct StandingBookingStart: Equatable, Sendable {
@@ -39,6 +50,8 @@ enum ScheduledDropIns {
     static let migration = "scheduled-drop-ins"
     static let skipMigration = "scheduled-drop-in-skips"
     static let editMigration = "scheduled-drop-in-edits"
+    static let billingMigration = "scheduled-drop-in-own-sessions"
+    static let soloMigration = "solo-scheduled-drop-ins"
 
     static func migrate(_ db: Database) throws {
         try db.execute(sql: """
@@ -98,6 +111,36 @@ enum ScheduledDropIns {
             """)
     }
 
+    static func migrateBilling(_ db: Database) throws {
+        try db.execute(sql: """
+            ALTER TABLE scheduled_drop_in ADD COLUMN own_sessions INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE scheduled_drop_in_revision ADD COLUMN own_sessions INTEGER;
+            """)
+    }
+
+    static func migrateSolo(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE new_scheduled_drop_in (
+                id TEXT PRIMARY KEY NOT NULL,
+                series_id TEXT NOT NULL REFERENCES standing_slot(id),
+                group_id TEXT REFERENCES client_group(id),
+                client_id TEXT REFERENCES client_revision(client_id),
+                start_date TEXT NOT NULL,
+                visit_count INTEGER CHECK (visit_count > 0),
+                end_date TEXT,
+                own_sessions INTEGER NOT NULL DEFAULT 0,
+                solo_host_id TEXT REFERENCES client_revision(client_id),
+                CHECK ((visit_count IS NULL) != (end_date IS NULL)),
+                CHECK ((group_id IS NULL) != (solo_host_id IS NULL))
+            );
+            INSERT INTO new_scheduled_drop_in (id, series_id, group_id, client_id, start_date, visit_count, end_date, own_sessions)
+            SELECT id, series_id, group_id, client_id, start_date, visit_count, end_date, own_sessions FROM scheduled_drop_in;
+            DROP TABLE scheduled_drop_in;
+            ALTER TABLE new_scheduled_drop_in RENAME TO scheduled_drop_in;
+            CREATE INDEX scheduled_drop_in_series ON scheduled_drop_in(series_id);
+            """)
+    }
+
     // Keep previously saved exceptions in the projection so an upgrade preserves the planned dates.
     static func savedSkips(in db: Database, seriesID: UUID?) throws -> [UUID: Set<UUID>] {
         let rows = try Row.fetchAll(db, sql: """
@@ -121,9 +164,11 @@ enum ScheduledDropIns {
                 let client: UUID? = row["client_id"]
                 let count: Int? = row["visit_count"]
                 let ending = count.map(ScheduledDropIn.Ending.visits) ?? .through(row["end_date"])
-                return ScheduledDropIn(id: row["id"], seriesID: row["series_id"], groupID: row["group_id"],
+                let soloHost: UUID? = row["solo_host_id"]
+                return ScheduledDropIn(id: row["id"], seriesID: row["series_id"], groupID: soloHost ?? row["group_id"],
                                        person: client.map(DropInPerson.client) ?? .guest, startDate: row["start_date"],
-                                       ending: ending, stoppedBefore: row["effective_date"])
+                                       ending: ending, stoppedBefore: row["effective_date"], usesOwnSessions: row["own_sessions"],
+                                       soloHostID: soloHost)
             }
     }
 
@@ -136,20 +181,23 @@ enum ScheduledDropIns {
                 let count: Int? = row["visit_count"]
                 let ending = count.map(ScheduledDropIn.Ending.visits) ?? .through(row["end_date"])
                 result[row["schedule_id"], default: []].append(.init(id: row["id"], previousID: row["previous_id"],
-                                                                    fromDate: row["from_date"], ending: ending))
+                                                                    fromDate: row["from_date"], ending: ending,
+                                                                    usesOwnSessions: row["own_sessions"]))
             }
     }
 }
 
 extension PracticeStore {
     public func previewScheduledDropIn(slotID: UUID, person: DropInPerson, startDate: String,
-                                       ending: ScheduledDropIn.Ending, id: UUID) throws -> ScheduledDropInPlan {
+                                       ending: ScheduledDropIn.Ending, id: UUID, usesOwnSessions: Bool = false) throws -> ScheduledDropInPlan {
         try db.read { db in
             let slots = try standingSlots(in: db)
-            guard let slot = slots.first(where: { $0.id == slotID }), let group = slot.group, slot.deletedOn == nil
+            guard let slot = slots.first(where: { $0.id == slotID }), slot.deletedOn == nil
             else { throw ScheduledDropInError.groupChanged }
-            let schedule = ScheduledDropIn(id: id, seriesID: slot.seriesID, groupID: group.id,
-                                           person: person, startDate: startDate, ending: ending)
+            let solo = slot.group == nil || slot.groupStartsOn.map { startDate < $0 } == true
+            let schedule = ScheduledDropIn(id: id, seriesID: slot.seriesID, groupID: solo ? slot.client.id : (slot.group?.id ?? slot.client.id),
+                                           person: person, startDate: startDate, ending: ending, usesOwnSessions: usesOwnSessions,
+                                           soloHostID: solo ? slot.client.id : nil)
             return try previewScheduledDropIn(schedule, slots: slots, in: db)
         }
     }
@@ -166,7 +214,8 @@ extension PracticeStore {
             if let saved = try ScheduledDropIns.schedules(in: db, seriesID: schedule.seriesID)
                 .first(where: { $0.id == schedule.id }) {
                 guard saved.id == schedule.id, saved.person == schedule.person, saved.startDate == schedule.startDate,
-                      saved.ending == schedule.ending, saved.groupID == schedule.groupID
+                      saved.ending == schedule.ending, saved.groupID == schedule.groupID,
+                      saved.usesOwnSessions == schedule.usesOwnSessions, saved.soloHostID == schedule.soloHostID
                 else { throw ScheduledDropInError.scheduleChanged }
                 return
             }
@@ -181,16 +230,18 @@ extension PracticeStore {
             }
             let client: UUID?
             if case .client(let id) = schedule.person { client = id } else { client = nil }
-            try db.execute(sql: "INSERT INTO scheduled_drop_in VALUES (?, ?, ?, ?, ?, ?, ?)",
-                           arguments: [schedule.id, schedule.seriesID, schedule.groupID, client, schedule.startDate, count, end])
+            try db.execute(sql: "INSERT INTO scheduled_drop_in VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           arguments: [schedule.id, schedule.seriesID, schedule.soloHostID == nil ? schedule.groupID : nil,
+                                       client, schedule.startDate, count, end, schedule.usesOwnSessions, schedule.soloHostID])
             try db.execute(sql: "INSERT INTO scheduled_drop_in_outbox VALUES (?)", arguments: [schedule.id])
         }
     }
 
     public func previewScheduledDropInEdit(_ plan: ScheduledDropInPlan, from date: String,
-                                           ending: ScheduledDropIn.Ending, id: UUID) throws -> ScheduledDropInPlan {
+                                           ending: ScheduledDropIn.Ending, id: UUID, usesOwnSessions: Bool? = nil) throws -> ScheduledDropInPlan {
         try db.read { db in
-            let edit = ScheduledDropInRevision(id: id, previousID: plan.revisions.last?.id, fromDate: date, ending: ending)
+            let edit = ScheduledDropInRevision(id: id, previousID: plan.revisions.last?.id, fromDate: date, ending: ending,
+                                               usesOwnSessions: usesOwnSessions ?? plan.usesOwnSessions(on: date))
             return try previewScheduledDropInEdit(plan.schedule, edit: edit, in: db)
         }
     }
@@ -204,7 +255,9 @@ extension PracticeStore {
             throw ScheduledDropInError.scheduleChanged
         }
         let replacement = ScheduledDropIn(id: schedule.id, seriesID: schedule.seriesID, groupID: schedule.groupID,
-                                          person: schedule.person, startDate: edit.fromDate, ending: edit.ending)
+                                          person: schedule.person, startDate: edit.fromDate, ending: edit.ending,
+                                          usesOwnSessions: edit.usesOwnSessions ?? schedule.usesOwnSessions,
+                                          soloHostID: schedule.soloHostID)
         let slots = try standingSlots(in: db)
         let reviewed = try previewScheduledDropIn(replacement, slots: slots, in: db,
             skipping: ScheduledDropIns.savedSkips(in: db, seriesID: schedule.seriesID)[schedule.id, default: []])
@@ -228,8 +281,8 @@ extension PracticeStore {
         case .visits(let visits): (count, end) = (visits, nil)
         case .through(let date): (count, end) = (nil, date)
         }
-        try db.execute(sql: "INSERT INTO scheduled_drop_in_revision VALUES (?, ?, ?, ?, ?, ?)",
-                       arguments: [edit.id, schedule.id, edit.previousID, edit.fromDate, count, end])
+        try db.execute(sql: "INSERT INTO scheduled_drop_in_revision VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       arguments: [edit.id, schedule.id, edit.previousID, edit.fromDate, count, end, edit.usesOwnSessions])
         try db.execute(sql: "INSERT INTO scheduled_drop_in_revision_outbox VALUES (?)", arguments: [edit.id])
     }
 
@@ -292,7 +345,7 @@ extension PracticeStore {
                 if case .client(let id) = plan.schedule.person {
                     guard !visit.participantIDs.contains(id) else { continue }
                 }
-                result[visit.id, default: []].append(PlannedDropIn(id: plan.schedule.id, person: plan.schedule.person))
+                result[visit.id, default: []].append(plan.attendee(on: visit))
             }
         }
         return result
@@ -302,12 +355,16 @@ extension PracticeStore {
                                         skipping skipped: Set<UUID> = []) throws
         -> ScheduledDropInPlan {
         let series = slots.filter { $0.seriesID == schedule.seriesID }
-        guard let group = series.first(where: { $0.group?.id == schedule.groupID && $0.deletedOn == nil })?.group
-        else { throw ScheduledDropInError.groupChanged }
+        guard let slot = series.first(where: { slot in
+            guard slot.deletedOn == nil else { return false }
+            if let host = schedule.soloHostID { return slot.client.id == host && (slot.group == nil || slot.groupStartsOn != nil) }
+            return slot.group?.id == schedule.groupID
+        }) else { throw ScheduledDropInError.groupChanged }
         if case .client(let id) = schedule.person {
             _ = try Self.client(withID: id, in: db)
-            guard !group.members.contains(where: { $0.id == id }) else { throw ScheduledDropInError.alreadyRegular }
-        }
+            let regulars = schedule.soloHostID.map { [$0] } ?? slot.participantIDs
+            guard !regulars.contains(id) else { throw ScheduledDropInError.alreadyRegular }
+        } else if schedule.usesOwnSessions { throw AttendanceError.invalidEntry }
         func validate(_ date: String) throws {
             guard (try? AppointmentTime(civilDate: date, minuteOfDay: 720, zone: timeZone, duration: 1)) != nil
             else { throw ScheduledDropInError.invalidDates }
@@ -345,7 +402,7 @@ extension PracticeStore {
             for change in changes {
                 let replacement = ScheduledDropIn(id: schedule.id, seriesID: schedule.seriesID, groupID: schedule.groupID,
                                                   person: schedule.person, startDate: change.fromDate, ending: change.ending,
-                                                  stoppedBefore: schedule.stoppedBefore)
+                                                  stoppedBefore: schedule.stoppedBefore, soloHostID: schedule.soloHostID)
                 visits.removeAll { $0.occurrenceDate >= change.fromDate }
                 visits.append(contentsOf: projection.visits(for: replacement, skipping: exceptions))
             }

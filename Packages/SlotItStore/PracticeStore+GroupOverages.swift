@@ -111,13 +111,14 @@ extension PracticeStore {
                 selection.insert(id)
                 let nextPurchase = resolution == .applyPrepaidSession
                     ? GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: groupID, duration: charged.duration,
-                                                           headcount: decision.headcount) { remaining[$0.id, default: 0] }
+                                                           headcount: decision.billedHeadcount) { remaining[$0.id, default: 0] }
                     : nil
                 if resolution == .waive || nextPurchase != nil {
                     let revised = GroupAttendanceDecision(
                         attendeeIDs: decision.attendeeIDs, purchaseID: nextPurchase?.id ?? decision.purchaseID,
                         guestCount: decision.guestCount ?? 0,
-                        overage: resolution == .waive ? .waived(coveredPeople: covered) : nil
+                        overage: resolution == .waive ? .waived(coveredPeople: covered) : nil,
+                        attendeePayments: decision.attendeePayments
                     )
                     let operation = GroupAttendanceOperation(appointmentID: id, roster: previous.roster,
                                                              scheduled: previous.scheduled, bookingHeads: booking.headIDs,
@@ -133,7 +134,7 @@ extension PracticeStore {
                     balanceChanges[package, default: 0] -= 1
                 }
             }
-            visits.append(GroupOverageVisit(id: id, time: previous.scheduled, headcount: decision.headcount,
+            visits.append(GroupOverageVisit(id: id, time: previous.scheduled, headcount: decision.billedHeadcount,
                                             chargedPackage: charged, needsReview: !canResolve, replacement: replacement))
         }
 

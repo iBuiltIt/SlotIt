@@ -23,9 +23,11 @@ public struct ScheduledDropIn: Equatable, Identifiable, Sendable {
     public let startDate: String
     public let ending: Ending
     public let stoppedBefore: String?
+    public let usesOwnSessions: Bool
+    public let soloHostID: UUID?
 
     package init(id: UUID, seriesID: UUID, groupID: UUID, person: DropInPerson, startDate: String,
-                 ending: Ending, stoppedBefore: String? = nil) {
+                 ending: Ending, stoppedBefore: String? = nil, usesOwnSessions: Bool = false, soloHostID: UUID? = nil) {
         self.id = id
         self.seriesID = seriesID
         self.groupID = groupID
@@ -33,12 +35,17 @@ public struct ScheduledDropIn: Equatable, Identifiable, Sendable {
         self.startDate = startDate
         self.ending = ending
         self.stoppedBefore = stoppedBefore
+        self.usesOwnSessions = usesOwnSessions
+        self.soloHostID = soloHostID
     }
 }
 
 public struct PlannedDropIn: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let person: DropInPerson
+    private let personalBilling: Bool?
+
+    public var usesOwnSessions: Bool { personalBilling == true }
 
     public var attendeeID: PlannedAttendeeID {
         switch person {
@@ -47,9 +54,11 @@ public struct PlannedDropIn: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    public init(id: UUID = UUID(), person: DropInPerson) {
+    public init(id: UUID = UUID(), person: DropInPerson, usesOwnSessions: Bool = false) {
         self.id = id
         self.person = person
+        if case .client = person, usesOwnSessions { personalBilling = true }
+        else { personalBilling = nil }
     }
 
     public static func attendees(oneTime: [Self], recurring: [Self], roster: GroupRoster) -> [Self] {
@@ -96,8 +105,14 @@ package struct ScheduledDropInProjection {
             count = .max
             scheduledThrough = date
         }
-        let groupSlots = slots.filter { $0.group?.id == schedule.groupID }
-        let lastSlotDate = groupSlots.map { min($0.endsBefore ?? lastSupported, $0.deletedOn ?? lastSupported) }.max()
+        let groupSlots = slots.filter { slot in
+            if let host = schedule.soloHostID { return slot.client.id == host && (slot.group == nil || slot.groupStartsOn != nil) }
+            return slot.group?.id == schedule.groupID
+        }
+        let lastSlotDate = groupSlots.map {
+            min($0.endsBefore ?? lastSupported, $0.deletedOn ?? lastSupported,
+                schedule.soloHostID == nil ? lastSupported : ($0.groupStartsOn ?? lastSupported))
+        }.max()
         let lastBookingDate = bookingsByWeek.values.compactMap { $0.heads.first?.occurrenceDate }.max()
         let stopHorizon = schedule.stoppedBefore.map { stop in
             let movedEarlier = bookingsByWeek.values.compactMap { booking in
@@ -117,7 +132,7 @@ package struct ScheduledDropInProjection {
         var visits: [ScheduledDropInVisit] = []
         var matchedCount = 0
         while week <= end && matchedCount < count {
-            if let visit = visit(inWeekOf: week, groupID: schedule.groupID),
+            if let visit = visit(inWeekOf: week, schedule: schedule, slots: groupSlots),
                visit.occurrenceDate >= schedule.startDate, visit.occurrenceDate <= scheduledThrough,
                !skippedIDs.contains(visit.id) {
                 matchedCount += 1
@@ -131,16 +146,21 @@ package struct ScheduledDropInProjection {
         return visits
     }
 
-    private func visit(inWeekOf week: Date, groupID: UUID) -> ScheduledDropInVisit? {
+    private func visit(inWeekOf week: Date, schedule: ScheduledDropIn, slots: [StandingSlot]) -> ScheduledDropInVisit? {
+        func matches(_ groupID: UUID?, clientID: UUID) -> Bool {
+            if let host = schedule.soloHostID { return groupID == nil && clientID == host }
+            return groupID == schedule.groupID
+        }
         if let booking = bookingsByWeek[week] {
-            guard let group = booking.group, group.id == groupID, let time = booking.time,
+            guard matches(booking.group?.id, clientID: booking.clientID), let time = booking.time,
                   let date = booking.heads.first?.occurrenceDate else { return nil }
             return ScheduledDropInVisit(id: booking.id, occurrenceDate: date, time: time,
-                                        participantIDs: group.members.map(\.id))
+                                        participantIDs: booking.group?.members.map(\.id) ?? [booking.clientID])
         }
-        for slot in slots where slot.group?.id == groupID {
+        for slot in slots {
             let day = slot.occurrenceDay(inWeekOf: week)
-            guard let visit = slot.visit(on: day), visit.slot.group?.id == groupID, let time = visit.time else { continue }
+            guard let visit = slot.visit(on: day), matches(visit.slot.group?.id, clientID: visit.slot.client.id),
+                  let time = visit.time else { continue }
             return ScheduledDropInVisit(id: visit.id, occurrenceDate: visit.civilDate, time: time,
                                         participantIDs: visit.slot.participantIDs)
         }

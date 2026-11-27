@@ -7,7 +7,7 @@ struct GroupPackagesView: View {
     let group: ClientGroup?
     let memberID: UUID
     let archived: Bool
-    var personalHistoryOnly = false
+    var personal = false
 
     @State private var history: [GroupPurchaseRecord]?
     @State private var balances: [GroupPackage: Int]?
@@ -20,10 +20,10 @@ struct GroupPackagesView: View {
 
     var body: some View {
         Group {
-            if !personalHistoryOnly || balances?.isEmpty == false {
+            if !personal || !archived || balances?.isEmpty == false {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(personalHistoryOnly ? "Personal Packages" : "Packages")
+                        Text(personal ? "Personal Packages" : "Packages")
                             .font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                         Spacer()
                         if group != nil {
@@ -32,8 +32,8 @@ struct GroupPackagesView: View {
                                 showsHistory = history != nil
                             }
                         }
-                        if !archived && !personalHistoryOnly {
-                            Button("Buy Sessions…", action: openPurchase)
+                        if !archived {
+                            Button(personal ? "Buy Personal Sessions…" : "Buy Sessions…", action: openPurchase)
                         }
                     }
                     if let balances, !balances.isEmpty {
@@ -60,7 +60,7 @@ struct GroupPackagesView: View {
         .task(id: group?.id ?? memberID) { reloadHistory() }
         .onChange(of: practice.packageBalanceRevision) { reloadHistory() }
         .sheet(item: $request) { request in
-            GroupPurchaseEditor(practice: practice, memberID: memberID, offer: request.offer, onSave: reloadHistory)
+            GroupPurchaseEditor(practice: practice, memberID: memberID, offer: request.offer, personal: personal, onSave: reloadHistory)
         }
         .sheet(isPresented: $showsHistory) {
             if let group {
@@ -77,7 +77,7 @@ struct GroupPackagesView: View {
 
     private func openPurchase() {
         do {
-            request = GroupPurchaseRequest(offer: try practice.store.groupPurchaseOffer(for: memberID))
+            request = GroupPurchaseRequest(offer: try practice.store.groupPurchaseOffer(for: memberID, personal: personal))
         } catch {
             self.error = "SlotIt couldn’t load pricing. Try opening the form again."
         }
@@ -194,7 +194,7 @@ private struct GroupOverageReviewView: View {
             ))
             .toggleStyle(.checkbox)
             .disabled(visit.needsReview)
-            Text("\(visit.time.duration) min · \(visit.headcount) attended · \(covered) covered · \(visit.headcount - covered) extra")
+            Text("\(visit.time.duration) min · \(visit.headcount) group-paid · \(covered) covered · \(visit.headcount - covered) extra")
                 .foregroundStyle(.secondary)
             if visit.needsReview {
                 Text("Review attendance on the calendar before settling this visit.").foregroundStyle(.secondary)
@@ -252,6 +252,7 @@ private struct GroupPurchaseRequest: Identifiable {
 private struct GroupPurchaseEditor: View {
     let practice: CalendarPractice
     let memberID: UUID
+    let personal: Bool
     let onSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -265,9 +266,10 @@ private struct GroupPurchaseEditor: View {
     @State private var priceChanged = false
     @State private var error: String?
 
-    init(practice: CalendarPractice, memberID: UUID, offer: GroupPurchaseOffer, onSave: @escaping () -> Void) {
+    init(practice: CalendarPractice, memberID: UUID, offer: GroupPurchaseOffer, personal: Bool, onSave: @escaping () -> Void) {
         self.practice = practice
         self.memberID = memberID
+        self.personal = personal
         self.onSave = onSave
         _offer = State(initialValue: offer)
         _duration = State(initialValue: offer.defaultDuration)
@@ -304,7 +306,7 @@ private struct GroupPurchaseEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Buy Sessions").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(personal ? "Buy Personal Sessions" : "Buy Sessions").font(.headline).accessibilityAddTraits(.isHeader)
             Text(offer.name).foregroundStyle(.secondary)
             Form {
                 DatePicker("Purchase date", selection: $date, displayedComponents: .date)
@@ -366,7 +368,7 @@ private struct GroupPurchaseEditor: View {
     private func save() {
         guard let quote else { return }
         do {
-            switch try practice.store.recordGroupPurchase(quote, for: memberID, id: requestID) {
+            switch try practice.store.recordGroupPurchase(quote, for: memberID, id: requestID, personal: personal) {
             case .recorded:
                 practice.refreshPackageBalances()
                 onSave()

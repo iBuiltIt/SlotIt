@@ -37,9 +37,10 @@ public struct PlannedAttendeesReview: Equatable, Identifiable, Sendable {
 
     public func recurringDropIns(staging plans: [ScheduledDropInPlan], removing removed: Set<UUID>) -> [PlannedDropIn] {
         let edited = Set(plans.map(\.id))
-        return (recurringPlans.filter { !edited.contains($0.id) } + plans)
-            .filter { !removed.contains($0.id) && $0.visits.contains(where: { $0.id == id }) }
-            .map { PlannedDropIn(id: $0.id, person: $0.schedule.person) }
+        return (recurringPlans.filter { !edited.contains($0.id) } + plans).compactMap { plan in
+            guard !removed.contains(plan.id), let visit = plan.visits.first(where: { $0.id == id }) else { return nil }
+            return plan.attendee(on: visit)
+        }
     }
 
     fileprivate var attendeeIDs: Set<PlannedAttendeeID> { attendeeIDs(including: oneTimeDropIns) }
@@ -157,7 +158,7 @@ extension PracticeStore {
             guard try plannedAttendeesReview(for: review.target, in: db) == review else {
                 throw PlannedAttendeesError.visitChanged
             }
-            for dropIn in dropIns where !review.oneTimeDropIns.contains(dropIn) {
+            for dropIn in dropIns where !review.oneTimeDropIns.contains(where: { $0.id == dropIn.id && $0.person == dropIn.person }) {
                 guard !regulars.contains(dropIn.attendeeID), !recurring.contains(where: { $0.attendeeID == dropIn.attendeeID }) else {
                     throw PlannedAttendeesError.invalidAttendee
                 }
@@ -195,21 +196,21 @@ extension PracticeStore {
         switch target {
         case .booking(let appointment):
             guard let booking, booking.canEdit,
-                  booking.time == appointment.time, booking.group == appointment.group, let roster = booking.group
+                  booking.time == appointment.time, booking.group == appointment.group, booking.clientID == appointment.client.id
             else { throw PlannedAttendeesError.visitChanged }
-            group = roster
+            group = booking.group ?? .solo(appointment.client)
             time = appointment.time
             seriesID = try standingSeriesID(for: booking, in: db)
             if let head = booking.heads.first, let slotID = head.standingSlotID, let date = head.occurrenceDate,
-               let slot = try standingSlots(in: db).first(where: { $0.id == slotID && $0.group?.id == roster.id && $0.deletedOn == nil }) {
+               let slot = try standingSlots(in: db).first(where: { $0.id == slotID && $0.deletedOn == nil }) {
                 start = StandingBookingStart(slot: slot, date: try AppointmentTime(civilDate: date, minuteOfDay: 720,
                                                                                  zone: timeZone, duration: 1).start)
             } else { start = nil }
         case .proposal(let visit):
             guard booking == nil, let slot = try standingSlots(in: db).first(where: { $0.id == visit.slot.id }),
-                  let scheduled = visit.time, slot.visit(on: scheduled.start) == visit, let roster = visit.slot.group?.roster
+                  let scheduled = visit.time, slot.visit(on: scheduled.start) == visit
             else { throw PlannedAttendeesError.visitChanged }
-            group = roster
+            group = visit.slot.group?.roster ?? .solo(visit.slot.client)
             time = scheduled
             seriesID = slot.seriesID
             start = slot.deletedOn == nil ? StandingBookingStart(slot: slot, date: scheduled.start) : nil

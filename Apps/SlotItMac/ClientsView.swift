@@ -663,7 +663,7 @@ private struct ClientProfileView: View {
                     GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived)
                 } else {
                     GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived,
-                                      personalHistoryOnly: true)
+                                      personal: true)
                 }
                 Divider()
                 if draft == nil || groupEdits.destinationID == groupEdits.key(for: client, in: practice) {
@@ -779,6 +779,7 @@ private struct ClientProfileView: View {
                     })
                     detail("Default session length", details.soloSessionLength.map { "\($0) minutes" })
                 }
+                if details.noCharge == true { detail("Billing", "No Charge") }
                 detail("Address", formattedAddress(details))
                 detail("Phone", details.phone)
                 detail("Email", details.email)
@@ -878,7 +879,7 @@ private struct ClientProfileView: View {
 private struct ClientProfileFields: View {
     private enum Field: Hashable {
         case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, notes
-        case pricingPlan, sessionLength
+        case pricingPlan, sessionLength, noCharge
         case addFile, addURL, referenceName(UUID), webAddress(UUID), removeReference(UUID)
     }
 
@@ -901,6 +902,10 @@ private struct ClientProfileFields: View {
                 if showsSoloDefaults {
                     soloDefaultsEditors
                 }
+                focus(.noCharge, Toggle("No Charge", isOn: Binding(
+                    get: { fields.details.noCharge == true },
+                    set: { fields.details.noCharge = $0 ? true : nil }
+                )).toggleStyle(.checkbox))
                 focus(.phone, TextField("Phone", text: text($fields.details.phone)))
                 focus(.email, TextField("Email", text: text($fields.details.email)))
 
@@ -1303,8 +1308,16 @@ struct ClientLogView: View {
             guard let decision = visit.decision else { return ("Attended", detail) }
             let guests = decision.guestCount ?? 0
             let guestDetail = guests == 0 ? "" : (guests == 1 ? " · 1 guest" : " · \(guests) guests")
+            if let own = decision.attendeePayments[clientID] {
+                let payment = switch own {
+                case .prepaid: "1 personal session used"
+                case .needsPayment: "Needs Payment"
+                case .noCharge: "No Charge"
+                }
+                return ("Attended", "\(detail) · \(payment)")
+            }
             if case .open(let covered) = decision.overage {
-                return ("Attended · Overage", "\(detail) · \(decision.headcount) attended · \(covered) covered · \(decision.headcount - covered) extra\(guestDetail)")
+                return ("Attended · Overage", "\(detail) · \(decision.billedHeadcount) host-paid · \(covered) covered · \(decision.billedHeadcount - covered) extra\(guestDetail)")
             }
             let payment = decision.needsPayment ? " · Needs Payment" : (decision.overage == nil ? "" : " · Overage waived")
             return ("Attended", detail + guestDetail + payment)
@@ -1320,7 +1333,9 @@ struct ClientLogView: View {
             case .lateCancellation: "Late cancellation"
             case .professionalCancellation: "Cancelled by trainer"
             }
-            let payment = decision.packagePayment == .needsPayment ? "Needs Payment" : "\(sessionLabel(decision.quarterUnits)) used"
+            let payment = if decision.noCharge == true { "No Charge" }
+                else if decision.packagePayment == .needsPayment { "Needs Payment" }
+                else { "\(sessionLabel(decision.quarterUnits)) used" }
             return (title, "\(start) · \(time.duration) min · \(payment)")
         }
     }

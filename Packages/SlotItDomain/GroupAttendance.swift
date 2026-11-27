@@ -15,21 +15,37 @@ public enum GroupOverageResolution: String, CaseIterable, Hashable, Codable, Sen
     case applyPrepaidSession, waive
 }
 
+public enum GroupAttendeePayment: Equatable, Codable, Sendable {
+    case prepaid(UUID)
+    case needsPayment
+    case noCharge
+
+    public var purchaseID: UUID? {
+        if case .prepaid(let id) = self { return id }
+        return nil
+    }
+}
+
 public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
     public let attendeeIDs: Set<UUID>
     public let purchaseID: UUID?
     public let guestCount: Int?
     public let overage: GroupAttendanceOverage?
+    private let individualPayments: [UUID: GroupAttendeePayment]?
 
     public var headcount: Int { attendeeIDs.count + (guestCount ?? 0) }
-    public var needsPayment: Bool { headcount > 0 && purchaseID == nil }
+    public var attendeePayments: [UUID: GroupAttendeePayment] { individualPayments ?? [:] }
+    public var billedHeadcount: Int { headcount - attendeePayments.count }
+    public var needsPayment: Bool { billedHeadcount > 0 && purchaseID == nil }
+    public var attendeesNeedingPayment: Set<UUID> { Set(attendeePayments.filter { $0.value == .needsPayment }.keys) }
 
     public init(attendeeIDs: Set<UUID>, purchaseID: UUID?, guestCount: Int = 0,
-                overage: GroupAttendanceOverage? = nil) {
+                overage: GroupAttendanceOverage? = nil, attendeePayments: [UUID: GroupAttendeePayment] = [:]) {
         self.attendeeIDs = attendeeIDs
         self.purchaseID = purchaseID
         self.guestCount = guestCount == 0 ? nil : guestCount
         self.overage = overage
+        individualPayments = attendeePayments.isEmpty ? nil : attendeePayments
     }
 }
 
@@ -41,10 +57,11 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
     public let predecessors: Set<UUID>
     public let decision: GroupAttendanceDecision?
     public let overageResolution: GroupOverageResolution?
+    public let soloHostID: UUID?
 
     public init(appointmentID: UUID, roster: GroupRoster, scheduled: AppointmentTime, bookingHeads: Set<UUID>,
                 predecessors: Set<UUID> = [], decision: GroupAttendanceDecision?,
-                overageResolution: GroupOverageResolution? = nil) {
+                overageResolution: GroupOverageResolution? = nil, soloHostID: UUID? = nil) {
         self.appointmentID = appointmentID
         self.roster = roster
         self.scheduled = scheduled
@@ -52,23 +69,30 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         self.predecessors = predecessors
         self.decision = decision
         self.overageResolution = overageResolution
+        self.soloHostID = soloHostID
     }
 
     public func matchesBooking(_ revision: BookingOperation) -> Bool {
-        revision.appointmentID == appointmentID && revision.group == roster && revision.time == scheduled &&
+        let sameOwner = soloHostID.map { revision.group == nil && revision.clientID == $0 } ?? (revision.group == roster)
+        return revision.appointmentID == appointmentID && sameOwner && revision.time == scheduled &&
             !revision.isCancelled && !revision.kind.isConfirmationChange && revision.kind != .restoreProposal
     }
 
     public func matchesPurchase(_ purchase: GroupPackagePurchase) -> Bool {
         guard let decision, purchase.groupID == roster.id, purchase.package.duration == scheduled.duration else { return false }
         if let overage = decision.overage { return purchase.package.people == overage.coveredPeople }
-        return purchase.package.people >= decision.headcount
+        return purchase.package.people >= decision.billedHeadcount
+    }
+
+    public func matchesPersonalPurchase(_ purchase: GroupPackagePurchase, clientID: UUID) -> Bool {
+        purchase.groupID == clientID && purchase.package.duration == scheduled.duration && purchase.package.people >= 1
     }
 
     public func resolvesOverage(from prior: GroupAttendanceOperation) -> Bool {
         guard let overageResolution, let decision, let previous = prior.decision,
               case .open(let covered) = previous.overage,
               decision.attendeeIDs == previous.attendeeIDs, decision.guestCount == previous.guestCount,
+              decision.attendeePayments == previous.attendeePayments,
               roster == prior.roster, scheduled == prior.scheduled else { return false }
         switch overageResolution {
         case .applyPrepaidSession:
@@ -93,12 +117,16 @@ public struct GroupAttendanceReview: Equatable, Sendable {
 }
 
 public struct GroupAttendanceProjection: Sendable {
-    public let reviews: [UUID: GroupAttendanceReview]
+    public private(set) var reviews: [UUID: GroupAttendanceReview]
     public let settledOverageResolutions: [UUID: [UUID]]
     private let claims: [UUID: Int]
 
-    public init(entries: [LedgerEntry], purchases: [GroupPurchaseRecord], bookingRevisions: [UUID: BookingOperation]) {
+    public init(entries: [LedgerEntry], purchases: [GroupPurchaseRecord], bookingRevisions: [UUID: BookingOperation],
+                personalPurchases: [UUID: [GroupPurchaseRecord]] = [:], existingSoloOutcomes: Set<UUID> = []) {
         let purchasesByID = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, $0.purchase) })
+        let personalByID = Dictionary(uniqueKeysWithValues: personalPurchases.flatMap { owner, records in
+            records.map { ($0.id, (owner, $0.purchase)) }
+        })
         let operations = entries.compactMap { entry -> (id: UUID, operation: GroupAttendanceOperation)? in
             guard case .groupAttendance(let operation) = entry.fact else { return nil }
             return (entry.id, operation)
@@ -107,10 +135,18 @@ public struct GroupAttendanceProjection: Sendable {
         var projected = Dictionary(grouping: operations, by: { $0.operation.appointmentID }).mapValues { stream in
             let ready = stream.filter { item in
                 let operation = item.operation
+                guard !existingSoloOutcomes.contains(operation.appointmentID) else { return false }
                 return operation.bookingHeads.allSatisfy { id in
                     bookingRevisions[id].map(operation.matchesBooking) == true
                 } && (operation.decision?.purchaseID.map { id in
-                    purchasesByID[id].map(operation.matchesPurchase) == true
+                    if let host = operation.soloHostID {
+                        return personalByID[id].map { $0.0 == host && operation.matchesPurchase($0.1) } == true
+                    }
+                    return purchasesByID[id].map(operation.matchesPurchase) == true
+                } ?? true) && (operation.decision?.attendeePayments.allSatisfy { clientID, payment in
+                    guard let id = payment.purchaseID else { return true }
+                    guard let (owner, purchase) = personalByID[id], owner == clientID else { return false }
+                    return operation.matchesPersonalPurchase(purchase, clientID: clientID)
                 } ?? true)
             }
             let graph = LedgerAncestry(Dictionary(uniqueKeysWithValues: ready.map { ($0.id, $0.operation.predecessors) }))
@@ -149,7 +185,7 @@ public struct GroupAttendanceProjection: Sendable {
             return review
         }
         settledOverageResolutions = resolutions
-        let claims = projected.values.compactMap { $0.decision?.purchaseID }.reduce(into: [UUID: Int]()) {
+        let claims = projected.values.compactMap { $0.settled?.soloHostID == nil ? $0.decision?.purchaseID : nil }.reduce(into: [UUID: Int]()) {
             $0[$1, default: 0] += 1
         }
         self.claims = claims
@@ -159,6 +195,14 @@ public struct GroupAttendanceProjection: Sendable {
             projected[id]?.hasPackageConflict = true
         }
         reviews = projected
+    }
+
+    package mutating func markPersonalPackageConflicts(_ purchaseIDs: Set<UUID>) {
+        for id in reviews.keys where reviews[id]?.decision?.attendeePayments.values.contains(where: {
+            $0.purchaseID.map(purchaseIDs.contains) == true
+        }) == true || (reviews[id]?.settled?.soloHostID != nil && reviews[id]?.decision?.purchaseID.map(purchaseIDs.contains) == true) {
+            reviews[id]?.hasPackageConflict = true
+        }
     }
 
     public func remaining(in record: GroupPurchaseRecord, excluding appointmentID: UUID? = nil) -> Int {

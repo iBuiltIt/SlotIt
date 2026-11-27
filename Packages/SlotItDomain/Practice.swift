@@ -55,6 +55,7 @@ public struct ClientDetails: Equatable, Sendable, Codable {
     public var phone: String?
     public var birthday: String?
     public var soloPricingPlanID: UUID?
+    public var noCharge: Bool?
     public var soloSessionLength: Int?
     public var notes: String?
     public var activeFrom: String?
@@ -65,7 +66,8 @@ public struct ClientDetails: Equatable, Sendable, Codable {
     public init(nickname: String? = nil, address: String? = nil, email: String? = nil, phone: String? = nil, notes: String? = nil,
                 activeFrom: String? = nil, inactiveFrom: String? = nil, references: [ClientReference] = [],
                 firstName: String? = nil, lastName: String? = nil, postalAddress: ClientAddress? = nil,
-                birthday: String? = nil, soloPricingPlanID: UUID? = nil, soloSessionLength: Int? = nil) {
+                birthday: String? = nil, soloPricingPlanID: UUID? = nil, soloSessionLength: Int? = nil,
+                noCharge: Bool? = nil) {
         self.firstName = firstName
         self.lastName = lastName
         self.nickname = nickname
@@ -75,6 +77,7 @@ public struct ClientDetails: Equatable, Sendable, Codable {
         self.phone = phone
         self.birthday = birthday
         self.soloPricingPlanID = soloPricingPlanID
+        self.noCharge = noCharge
         self.soloSessionLength = soloSessionLength
         self.notes = notes
         self.activeFrom = activeFrom

@@ -587,6 +587,8 @@ private struct WeeklyScheduleChangeEditor: View {
         return VStack(alignment: .leading, spacing: 8) {
             LabeledContent("Attendance", value: outcome?.rawValue ?? "Not recorded")
             bookedVisitAttendanceActions(for: appointment, outcome: outcome,
+                                         usesSharedAttendance: practice.sharedAttendanceIDs.contains(appointment.id) &&
+                                            !practice.legacySoloAttendanceIDs.contains(appointment.id),
                                          corrections: { practice.attendanceCorrections(for: appointment) },
                                          record: { kind in
                                              do { try practice.recordAttendance(kind, for: appointment) }

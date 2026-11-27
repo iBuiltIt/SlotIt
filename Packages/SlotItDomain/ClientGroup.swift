@@ -42,6 +42,9 @@ public struct ClientGroup: Identifiable, Equatable, Sendable {
 }
 
 public struct GroupRoster: Identifiable, Equatable, Codable, Sendable {
+    public static func solo(_ client: Client) -> Self {
+        Self(id: client.id, members: [.init(id: client.id, name: client.nickname ?? client.name)])
+    }
     public struct Member: Identifiable, Equatable, Codable, Sendable {
         public let id: UUID
         public let name: String

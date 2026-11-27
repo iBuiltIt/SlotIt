@@ -436,6 +436,7 @@ enum VisitAttendance: String {
     case noShow = "No Show"
     case needsReview = "Attendance needs review"
     case needsPayment = "Needs Payment"
+    case attendeeNeedsPayment = "Attendee needs payment"
     case overage = "Overage"
 
     init?(review: AttendanceReview) {
@@ -457,7 +458,8 @@ enum VisitAttendance: String {
         } else if let decision = groupReview.decision {
             if case .open = decision.overage { self = .overage }
             else if decision.headcount == 0 { self = .noShow }
-            else { self = decision.needsPayment ? .needsPayment : .attended }
+            else if decision.needsPayment { self = .needsPayment }
+            else { self = decision.attendeesNeedingPayment.isEmpty ? .attended : .attendeeNeedsPayment }
         } else {
             return nil
         }
@@ -477,8 +479,11 @@ final class CalendarPractice {
     private(set) var groups: [ClientGroup]
     private(set) var confirmedBookingIDs: Set<UUID>
     private(set) var visitAttendance: [UUID: VisitAttendance]
+    private(set) var sharedAttendanceIDs: Set<UUID>
+    private(set) var legacySoloAttendanceIDs: Set<UUID>
     private(set) var sessionBalances: [UUID: SessionBalance]
     private(set) var soloPackageBalances: [UUID: [GroupPackage: Int]]
+    private(set) var noChargeClientIDs: Set<UUID>
     private(set) var packageBalanceRevision = 0
     private(set) var visitPlanningRevision = 0
     private(set) var clientProfileRevisions: [UUID: UUID] = [:]
@@ -493,14 +498,19 @@ final class CalendarPractice {
         clients = profiles.map(\.client)
         clientIdentityDetails = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, Self.identityDetail(for: $0)) })
         clientReferences = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, $0.details.references) })
+        noChargeClientIDs = Set(profiles.filter { $0.details.noCharge == true }.map(\.client.id))
         appointments = try store.appointments()
         standingSlots = try store.standingSlots()
         groups = try store.clientGroups()
         let bookings = try store.bookingStates()
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
-        var attendance = try store.attendanceReviews().compactMapValues(VisitAttendance.init(review:))
-        for (id, review) in try store.groupAttendanceReviews() {
+        let legacyReviews = try store.attendanceReviews()
+        legacySoloAttendanceIDs = Set(legacyReviews.filter { $0.value.decision != nil }.keys)
+        var attendance = legacyReviews.compactMapValues(VisitAttendance.init(review:))
+        let sharedReviews = try store.groupAttendanceReviews()
+        sharedAttendanceIDs = Set(sharedReviews.filter { $0.value.blocksBookingEdit }.keys)
+        for (id, review) in sharedReviews where review.blocksBookingEdit {
             attendance[id] = VisitAttendance(groupReview: review)
         }
         visitAttendance = attendance
@@ -674,6 +684,8 @@ final class CalendarPractice {
 
     private func updateClient(_ profile: ClientProfile) {
         let client = profile.client
+        if profile.details.noCharge == true { noChargeClientIDs.insert(client.id) }
+        else { noChargeClientIDs.remove(client.id) }
         clientProfileRevisions[client.id] = profile.revisionID
         clientReferences[client.id] = profile.details.references
         clientIdentityDetails[client.id] = Self.identityDetail(for: profile)
@@ -737,6 +749,14 @@ final class CalendarPractice {
     func refreshPackageBalances() {
         if let balances = try? store.soloPackageBalances() { soloPackageBalances = balances }
         packageBalanceRevision += 1
+    }
+
+    func personalSessionShortfall(clientID: UUID, durations: [Int]) -> Int {
+        let balances = soloPackageBalances[clientID, default: [:]]
+        return Dictionary(grouping: durations, by: { $0 }).reduce(0) { shortage, item in
+            let available = balances.filter { $0.key.duration == item.key }.values.reduce(0, +)
+            return shortage + max(0, item.value.count - available)
+        }
     }
 
     func soloSessionsRemaining(for clientID: UUID, duration: Int?) -> Int? {
@@ -876,9 +896,13 @@ final class CalendarPractice {
     }
 
     private func refreshGroupAttendance() {
-        packageBalanceRevision += 1
+        refreshPackageBalances()
+        refreshSoloAttendance()
         if let reviews = try? store.groupAttendanceReviews() {
-            for (id, review) in reviews { visitAttendance[id] = VisitAttendance(groupReview: review) }
+            sharedAttendanceIDs = Set(reviews.filter { $0.value.blocksBookingEdit }.keys)
+            for (id, review) in reviews where review.blocksBookingEdit || !legacySoloAttendanceIDs.contains(id) {
+                visitAttendance[id] = VisitAttendance(groupReview: review)
+            }
         }
     }
 
@@ -910,11 +934,12 @@ final class CalendarPractice {
         } ?? []
     }
 
-    private func refreshSoloAttendance(for appointmentID: UUID) {
-        if let review = try? store.attendanceReview(appointmentID: appointmentID) {
+    private func refreshSoloAttendance(for appointmentID: UUID? = nil) {
+        if let appointmentID, let review = try? store.attendanceReview(appointmentID: appointmentID) {
             visitAttendance[appointmentID] = VisitAttendance(review: review)
         }
         if let reviews = try? store.attendanceReviews() {
+            legacySoloAttendanceIDs = Set(reviews.filter { $0.value.decision != nil }.keys)
             for (id, review) in reviews { visitAttendance[id] = VisitAttendance(review: review) }
         }
     }
@@ -929,8 +954,7 @@ final class CalendarPractice {
         let note = preview.impact.previous?.packagePayment == .needsPayment && outcome == .attended
             ? "Applied prepaid session" : (outcome.map { "Changed attendance to \($0.rawValue)" } ?? "Cleared attendance")
         defer {
-            refreshSoloAttendance(for: preview.appointmentID)
-            refreshPackageBalances()
+            refreshGroupAttendance()
             if let clientID = appointments.first(where: { $0.id == preview.appointmentID })?.client.id {
                 refreshBalance(for: clientID)
             }

@@ -842,12 +842,15 @@ operations each commit with their local outbox entry.
 
 #### Planned attendees
 
-Open **Planned Attendees…** on a group's Calendar visit. **Group members**
+Open **Planned Attendees…** on a solo or group Calendar visit. **Group members**
 lists the regular roster with an **Attending** checkbox for each person.
-**Other attendees** has **Add Attendee** and, for a weekly visit,
-**Add Recurring Attendee**. Both open the same searchable picker, with
-**Guest** first. Choose a person for a one-time visit or review the dates
-for a recurring plan by number of visits or end date.
+The roster and **Other attendees** each show up to four rows and scroll
+independently. The searchable picker stays open under **Other attendees**,
+with **Guest** at the top. Selecting someone adds them at the bottom of
+the list, scrolls them into view, and readies search for the next add.
+For a weekly visit, **Add Recurring Attendee** uses the same picker and
+opens the schedule editor after selection. Choose a number of visits or
+an end date.
 
 Choose **Edit Schedule…** beside a recurring attendee to change the plan
 from the selected occurrence onward. Earlier dates retain the same plan
@@ -858,12 +861,39 @@ their outbox operations together. Cancel discards the draft. Calendar names
 planned drop-ins and group members marked away. The plan follows the dated
 occurrence through booking, time locks, and moves.
 
+Solo and group visits use the same drop-in controls, including **Add
+Drop-in…** when someone arrives for a finished visit. The original booked
+host stays in place. The host's own package covers the host-paid attendees,
+including guests, using the existing duration, headcount, and overage
+rules. Named attendees with **Use Own Sessions** use their own packages or
+carry their own shortfall. Existing solo attendance stays in its original
+history. Clear it before recording the visit again with drop-ins.
+
 The change saves the planned attendees and pending sync operation
 together. A stale review must be reopened. Calendar shows the planning
 action until attendance is recorded. **Record Attendance** starts all
 planned drop-ins and regular members marked away unchecked. The trainer
 can check anyone who came. Package charges use the saved attendance.
 [Mac verification](status.md#mac-planned-attendees)
+
+#### Personal sessions and no-charge clients
+
+Choose **Use Own Sessions** on a named one-time attendee or in their
+recurring schedule. Show the forecast shortfall using current personal
+package credit at each visit's duration. Attendance checks the credit
+again and records a personal debit or **Needs Payment** for that attendee.
+The group package covers only the group-paid attendees. Apply a later
+personal purchase from **Edit Attendance…**. Group members can buy
+personal sessions from their own client cards.
+
+**No Charge** in the client profile takes precedence for solo visits,
+regular group members, and named drop-ins. Count the person as attended
+and give them a Session Log entry. The saved outcome records zero usage
+for them. Changes to the profile apply to newly recorded attendance.
+Corrections keep existing payment terms for attendees who remain on the
+saved visit and return credit for an attendee removed from attendance.
+The group and personal debits commit with attendance and the pending sync
+operation. Competing claims are preserved for review.
 
 ### First-pass scheduling and manual changes
 

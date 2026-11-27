@@ -166,7 +166,10 @@ extension PracticeStore {
             let client = try Self.client(withID: current.clientID, in: db)
             let appointment = Appointment(id: current.id, client: client, time: time, group: current.group)
             if current.time != time {
-                if current.group != nil { try requireUnrecordedOutcome(current.id, ledger: ledgerSnapshot(db)) }
+                let ledger = try ledgerSnapshot(db)
+                if current.group != nil || ledger.groupAttendance.reviews[current.id]?.blocksBookingEdit == true {
+                    try requireUnrecordedOutcome(current.id, ledger: ledger)
+                }
                 try validateDestination(appointment, overridingAvailability: overridingAvailability, in: db)
                 try checkCrossDateMove(current, to: time, accepted: acceptSameDayVisit, in: db)
                 try appendBooking(appointment, kind: .move, after: current.headIDs,
@@ -939,7 +942,10 @@ extension PracticeStore {
 
     func cancel(_ current: BookingState, reason: String, checkedLedger: LedgerSnapshot? = nil, in db: Database) throws {
         if current.phase == .cancelled { return }
-        if current.group != nil { try requireUnrecordedOutcome(current.id, ledger: checkedLedger ?? ledgerSnapshot(db)) }
+        let ledger = try checkedLedger ?? ledgerSnapshot(db)
+        if current.group != nil || ledger.groupAttendance.reviews[current.id]?.blocksBookingEdit == true {
+            try requireUnrecordedOutcome(current.id, ledger: ledger)
+        }
         guard let time = current.time else { throw BookingError.unresolvedConflict }
         let client = try Self.client(withID: current.clientID, in: db)
         try appendBooking(Appointment(id: current.id, client: client, time: time, group: current.group), kind: .cancel,

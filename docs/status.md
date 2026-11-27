@@ -458,13 +458,14 @@ remain unverified.
 
 ## Mac planned attendees
 
-Right-click a group visit in Calendar and choose **Planned Attendees…**.
-**Group members** lists the regulars with **Attending** checkboxes. In
-**Other attendees**, use **Add Attendee** or **Add Recurring Attendee**
-to open a searchable picker with **Guest** first. Recurring rows show
-their schedule and open **Edit Schedule…** to change it from this visit
-onward. The remove button applies to the selected date. Choose **Save
-Planned Attendees** to apply the draft. The charge uses actual attendance.
+Right-click a solo or group visit in Calendar and choose **Planned
+Attendees…**. The scheduled roster and **Other attendees** each show up
+to four rows and scroll independently. The searchable picker stays open
+with **Guest** first. Each add scrolls the new row into view and readies
+search for the next person. Recurring rows show their schedule and offer
+**Edit Schedule** to change it from this visit onward. The remove button
+applies to the selected date. Choose **Save Planned Attendees** to apply
+the draft. The charge uses actual attendance.
 
 The November 26 native Mac walkthrough checked the two boxes, the
 separate accessible add buttons, and keyboard search with Guest first.
@@ -477,7 +478,14 @@ build and 107 product and 42 prototype
 tests passed. The store test checked an interrupted save, retry, stale
 edits, a moved occurrence, stable guest identity, and reopening SQLite.
 VoiceOver speech and signed sync remain unverified.
-The owner accepted the redesigned dialog in the regular Mac build.
+The follow-up Mac verification build passed. With fake data, the native
+walkthrough added named attendees and a Guest in succession, added a
+sole search match with Return, and removed an attendee with minus. The
+picker held its position from the empty list through the fifth addition,
+and the fifth attendee scrolled into view. The walkthrough also opened
+the add and edit schedule sheets from the same dialog. The owner accepted
+the updated layout after trying the regular Mac build. A large scheduled
+roster has yet to be exercised in the native app.
 [Behavior contract](Phase-B-design.md#planned-attendees)
 
 The November 26 Calendar follow-up added a fake client and a guest to one
@@ -504,6 +512,50 @@ and 42 prototype tests. The store checks covered stale planning and
 attendance, retry, outbox rollback, and preserving an away choice when
 a proposal is booked and moved. Other drop-in dates stayed scheduled.
 VoiceOver speech and signed sync remain unverified.
+
+## Mac personal sessions and no-charge clients
+
+Turn on **Use Own Sessions** for a named one-time attendee in **Planned
+Attendees…** or for a recurring attendee in the schedule editor. A short
+balance shows a warning beside their name. When they attend, their personal
+package covers the visit or their Session Log shows **Needs Payment**.
+**Apply Personal Session…** in **Edit Attendance…** can use a later purchase.
+**No Charge** in **Edit Profile** records attendance without using prepaid
+sessions or adding the attendee to the group's billed headcount.
+
+The November 26 native Mac walkthrough in `dev.slotit.KeyboardVerification`
+showed one-visit and three-visit shortfalls for fake drop-ins. A group visit
+recorded one group-paid attendee, one no-charge member, and two attendees
+who needed personal payment. One personal purchase settled one shortfall,
+and the attendance preview retained the group’s one-person session and
+the other shortfall after relaunch. Correcting attendance returned the
+personal credit and kept the group session used. The regular member’s
+client card displayed No Charge.
+
+The Mac verification build and Swift suite passed with 110 product and 42
+prototype tests. Store checks covered solo and group no-charge attendance,
+later purchases, corrections, rollback and retry, stale credit, competing
+solo and group claims after ledger replay, and reopening SQLite. VoiceOver
+speech and signed sync remain unverified.
+
+## Mac solo and group drop-ins
+
+Solo and group Calendar visits offer **Planned Attendees…** and **Add
+Drop-in…**, including solo appointments already on the Calendar. Weekly
+solo visits also offer recurring drop-in planning. The host's package
+covers guests. A named attendee who uses their own sessions keeps their
+own payment status. The original appointment and weekly schedule keep
+their identities.
+
+The November 26 isolated Mac build reopened an existing fake practice and
+showed the planning and drop-in controls on a previously scheduled solo
+visit. The attendance editor saved a guest and a named attendee who used
+their own sessions. The Mac walkthrough tool timed out before the host's
+later package could be applied in the UI. Store tests verified the matching
+two-person debit on the solo host, the named attendee’s separate shortfall,
+returning the host credit on correction, and recurring guests through a move
+and overage settlement. The Mac build and 112 product and 42 prototype
+tests passed. VoiceOver speech and signed sync remain unverified.
 
 ## Mac calendar selection and deletion
 

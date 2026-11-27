@@ -80,7 +80,9 @@ struct CalendarView: View {
             } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
                 DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
                             appointments: dayAppointments, confirmedIDs: practice.confirmedBookingIDs,
-                            attendance: practice.visitAttendance, remainingSoloSessions: practice.soloSessionsRemaining,
+                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
+                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
+                            plannedVisitIDs: Set(plannedDropIns.keys).union(plannedAway.keys), remainingSoloSessions: practice.soloSessionsRemaining,
                             dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
                             bookedStandingStarts: bookedStandingStarts, openRecurringDropIn: { slot, start, managing in
                                 recurringDropIn = RecurringDropInSheet(slot: slot, start: start, managing: managing)
@@ -299,10 +301,10 @@ struct CalendarView: View {
         }
     }
 
-    private func openGroupAttendance(_ visit: StandingVisit) {
+    private func openGroupAttendance(_ visit: StandingVisit, mode: GroupAttendanceEditor.Mode) {
         do {
             let session = try practice.store.groupAttendanceSession(for: visit)
-            groupAttendance = GroupAttendanceSheet(session: session, mode: .attendance)
+            groupAttendance = GroupAttendanceSheet(session: session, mode: mode)
         } catch {
             self.error = saveMessage(error)
         }
@@ -442,6 +444,9 @@ private struct DayTimeline: View {
     let appointments: [Appointment]
     let confirmedIDs: Set<UUID>
     let attendance: [UUID: VisitAttendance]
+    let sharedAttendanceIDs: Set<UUID>
+    let legacySoloAttendanceIDs: Set<UUID>
+    let plannedVisitIDs: Set<UUID>
     let remainingSoloSessions: (UUID, Int?) -> Int?
     let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
@@ -461,7 +466,7 @@ private struct DayTimeline: View {
     let recordAttendance: (AttendanceKind, Appointment) -> Void
     let openGroupAttendance: (Appointment, GroupAttendanceEditor.Mode) -> Void
     let recordOccurrenceAttendance: (AttendanceKind, StandingVisit) -> Void
-    let openOccurrenceAttendance: (StandingVisit) -> Void
+    let openOccurrenceAttendance: (StandingVisit, GroupAttendanceEditor.Mode) -> Void
     let attendanceCorrections: (Appointment) -> [AttendanceCorrectionPreview]
     let correctAttendance: (AttendanceCorrectionPreview, UUID) -> Void
     let deleteBooking: (Appointment) -> Void
@@ -498,7 +503,7 @@ private struct DayTimeline: View {
         var proposal: StandingVisit?
         var blockingClient: String?
         var name: String { appointment?.displayName ?? proposal?.slot.displayName ?? client.name }
-        var roster: GroupRoster? { appointment?.group ?? proposal?.slot.group?.roster }
+        var roster: GroupRoster { appointment?.group ?? proposal?.slot.group?.roster ?? .solo(client) }
         var balanceClientID: UUID? {
             appointment?.group == nil && proposal?.slot.group == nil ? client.id : nil
         }
@@ -682,7 +687,7 @@ private struct DayTimeline: View {
         return bookingSurface(remaining: remaining(for: card)) {
             HStack(spacing: 0) {
                 bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds)
-                if card.roster == nil { referenceButtons(for: card.client.id) }
+                if appointment.group == nil { referenceButtons(for: card.client.id) }
             }
         }
     }
@@ -764,15 +769,16 @@ private struct DayTimeline: View {
             if card.blockingClient == nil {
                 Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
             }
-            if card.roster != nil {
-                Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit)) }
-                if visit.slot.deletedOn == nil { recurringDropInActions(slot: visit.slot, start: card.time.start) }
-                if card.blockingClient == nil, card.time.end <= .now {
-                    Button("Record Attendance…") { openOccurrenceAttendance(visit) }
+            Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit)) }
+            if visit.slot.deletedOn == nil { recurringDropInActions(slot: visit.slot, start: card.time.start) }
+            if card.blockingClient == nil, card.time.end <= .now {
+                if appointment.group != nil || plannedVisitIDs.contains(visit.id) {
+                    Button("Record Attendance…") { openOccurrenceAttendance(visit, .attendance) }
+                } else {
+                    Button(VisitAttendance.attended.rawValue) { recordOccurrenceAttendance(.attended, visit) }
+                    Button(VisitAttendance.noShow.rawValue) { recordOccurrenceAttendance(.noShow, visit) }
                 }
-            } else if card.blockingClient == nil, card.time.end <= .now {
-                Button(VisitAttendance.attended.rawValue) { recordOccurrenceAttendance(.attended, visit) }
-                Button(VisitAttendance.noShow.rawValue) { recordOccurrenceAttendance(.noShow, visit) }
+                Button("Add Drop-in…") { openOccurrenceAttendance(visit, .addDropIn) }
             }
             if visit.slot.deletedOn == nil {
                 Button("Edit This and Future Weekly Visits…") {
@@ -782,11 +788,10 @@ private struct DayTimeline: View {
             }
         } else {
             confirmationAction(for: appointment, confirm: !confirmed)
-            if outcome == nil, appointment.group != nil {
+            if outcome == nil {
                 Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment)) }
             }
-            if let start = bookedStandingStarts[appointment.id], let group = appointment.group,
-               start.slot.group?.id == group.id, start.slot.deletedOn == nil {
+            if let start = bookedStandingStarts[appointment.id], start.slot.deletedOn == nil {
                 recurringDropInActions(slot: start.slot, start: start.date)
             }
             attendanceActions(for: appointment)
@@ -830,6 +835,8 @@ private struct DayTimeline: View {
 
     private func attendanceActions(for appointment: Appointment) -> some View {
         bookedVisitAttendanceActions(for: appointment, outcome: attendance[appointment.id],
+                                     usesSharedAttendance: !legacySoloAttendanceIDs.contains(appointment.id) &&
+                                        (sharedAttendanceIDs.contains(appointment.id) || plannedVisitIDs.contains(appointment.id)),
                                      corrections: { attendanceCorrections(appointment) },
                                      record: { recordAttendance($0, appointment) },
                                      openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance)
@@ -1046,14 +1053,14 @@ private final class TimelineScroll {
 }
 
 @MainActor @ViewBuilder
-func bookedVisitAttendanceActions(for appointment: Appointment, outcome: VisitAttendance?,
+func bookedVisitAttendanceActions(for appointment: Appointment, outcome: VisitAttendance?, usesSharedAttendance: Bool = false,
                                   corrections: () -> [AttendanceCorrectionPreview],
                                   record: @escaping (AttendanceKind) -> Void,
                                   openGroup: @escaping (GroupAttendanceEditor.Mode) -> Void,
                                   correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void) -> some View {
-    if appointment.group != nil {
+    if appointment.group != nil || usesSharedAttendance {
         if appointment.time.end <= .now {
-            if outcome == .needsPayment {
+            if outcome == .needsPayment || (outcome == .overage && appointment.group == nil) {
                 Button("Apply Prepaid Session…") { openGroup(.applyPrepaidSession) }
             }
             Button(outcome == nil ? "Record Attendance…" : "Edit Attendance…") { openGroup(.attendance) }
@@ -1062,6 +1069,7 @@ func bookedVisitAttendanceActions(for appointment: Appointment, outcome: VisitAt
     } else if outcome == nil && appointment.time.end <= .now {
         Button(VisitAttendance.attended.rawValue) { record(.attended) }
         Button(VisitAttendance.noShow.rawValue) { record(.noShow) }
+        Button("Add Drop-in…") { openGroup(.addDropIn) }
     } else {
         ForEach(corrections(), id: \.replacement?.kind) { preview in
             let id = UUID()

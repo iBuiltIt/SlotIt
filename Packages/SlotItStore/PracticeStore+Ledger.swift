@@ -162,7 +162,8 @@ extension PracticeStore {
                 guard booking.group == nil, let time = booking.time, time.civilDate == date, time.end <= cutoff,
                       booking.overlappingBookingIDs.isEmpty else { return false }
                 let outcome = snapshot.outcomes[booking.id]
-                return outcome?.decision == nil && outcome?.needsResolution != true && !snapshot.hasPendingOutcome(booking.id)
+                return outcome?.decision == nil && outcome?.needsResolution != true && !snapshot.hasPendingOutcome(booking.id) &&
+                    snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true
             }.map(\.id)
         }
     }
@@ -176,6 +177,8 @@ extension PracticeStore {
             let projected = try bookingStates(in: db).reduce(into: 0) { total, booking in
                 let outcome = snapshot.outcomes[booking.id]
                 guard booking.group == nil, booking.time?.civilDate == date, booking.overlappingBookingIDs.isEmpty,
+                      !snapshot.noChargeClientIDs.contains(booking.clientID),
+                      snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true,
                       outcome?.decision == nil, outcome?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id)
                 else { return }
                 let terms = try snapshot.terms(for: booking)
@@ -491,7 +494,8 @@ extension PracticeStore {
     private func newDecision(_ input: AttendanceInput, booking: BookingState, cancellingBooking: Bool = false,
                              snapshot: LedgerSnapshot) throws -> AttendanceDecision {
         let current = snapshot.outcomes[booking.id]
-        guard current?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id),
+        guard snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true,
+              current?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id),
               !activeCancellation(booking, outcome: current)
         else { throw AttendanceError.outcomeNeedsReview }
         guard current?.decision == nil else { throw AttendanceError.outcomeChanged }
@@ -529,6 +533,14 @@ extension PracticeStore {
             guard let time = booking.time, time.end <= cutoff, booking.overlappingBookingIDs.isEmpty
             else { throw AttendanceError.appointmentNotEligible }
             observed = time
+        }
+        let noCharge = historical.map { $0.noCharge == true } ?? snapshot.noChargeClientIDs.contains(booking.clientID)
+        if noCharge {
+            let (policy, revision) = try snapshot.practiceBilling()
+            guard !input.chargeMissedVisit || policy.permitsCharge(for: input.kind) else { throw AttendanceError.invalidEntry }
+            return AttendanceDecision(input: input, scheduled: observed, regularValue: 0, guestValue: 0,
+                                      guestUsage: .none, policyRevision: input.chargeMissedVisit ? revision : nil,
+                                      noCharge: true)
         }
         if let historical {
             let (policy, revision) = try snapshot.practiceBilling()
@@ -602,9 +614,17 @@ extension PracticeStore {
         for row in rows { clients[row["appointment_id"]] = row["client_id"] }
         let entries = try LedgerRecords.entries(in: db)
         let hasGroupAttendance = entries.contains { if case .groupAttendance = $0.fact { true } else { false } }
-        let groupRevisions = hasGroupAttendance ? try BookingRecords.operations(in: db, groupOnly: true) : []
+        let includesSolo = entries.contains { entry in
+            if case .groupAttendance(let operation) = entry.fact { return operation.soloHostID != nil }
+            return false
+        }
+        let groupRevisions = hasGroupAttendance ? try BookingRecords.operations(in: db, groupOnly: !includesSolo) : []
+        let noCharge = try UUID.fetchAll(db, sql: """
+            SELECT client_id FROM current_client WHERE json_extract(CAST(details AS TEXT), '$.noCharge') = 1
+            """)
         return LedgerSnapshot(entries, bookingClients: clients,
-                              groupBookingRevisions: Dictionary(uniqueKeysWithValues: groupRevisions.map { ($0.id, $0) }))
+                              groupBookingRevisions: Dictionary(uniqueKeysWithValues: groupRevisions.map { ($0.id, $0) }),
+                              noChargeClientIDs: Set(noCharge))
     }
 
     private func writeBilling(_ change: BillingChange, clientID: UUID?, in db: Database) throws {

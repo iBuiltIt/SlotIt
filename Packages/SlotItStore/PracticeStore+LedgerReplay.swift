@@ -57,6 +57,8 @@ extension PracticeStore {
                 try validateAmounts(decision.regularValue, decision.guestValue)
                 guard decision.scheduled.zone == timeZone,
                       decision.packagePayment == nil || decision.kind == .attended,
+                      decision.noCharge != true || (decision.packagePayment == nil && decision.regularValue == 0 &&
+                          decision.guestValue == 0 && decision.guestUsage.rawValue == 0),
                       decision.actual == nil || (decision.kind == .attended && decision.actual?.zone == timeZone),
                       decision.reportedCancellation == nil || decision.kind.isCancellation,
                       !decision.chargedMissedVisit || (decision.policyRevision != nil &&
@@ -75,16 +77,24 @@ extension PracticeStore {
             guard entry.clientID == nil, operation.scheduled.zone == timeZone,
                   operation.scheduled.end <= entry.recordedAt, !operation.bookingHeads.isEmpty,
                   !members.isEmpty, (0...1_000_000).contains(guests),
-                  decision?.purchaseID == nil || (decision?.headcount ?? 0) > 0,
+                  decision?.purchaseID == nil || (decision?.billedHeadcount ?? 0) > 0,
                   decision != nil || !operation.predecessors.isEmpty,
-                  operation.overageResolution == nil || !operation.predecessors.isEmpty,
-                  try GroupRecords.hasRecordedRoster(operation.roster, in: db)
+                  operation.overageResolution == nil || !operation.predecessors.isEmpty
             else { throw AttendanceError.invalidEntry }
+            if let host = operation.soloHostID {
+                guard operation.roster.id == host, members == [host] else { throw AttendanceError.invalidEntry }
+                _ = try Self.client(withID: host, in: db)
+            } else if try !GroupRecords.hasRecordedRoster(operation.roster, in: db) {
+                throw AttendanceError.invalidEntry
+            }
             if let decision {
+                guard Set(decision.attendeePayments.keys).isSubset(of: decision.attendeeIDs) else {
+                    throw AttendanceError.invalidEntry
+                }
                 if let overage = decision.overage {
-                    guard decision.purchaseID != nil, overage.coveredPeople > 0, overage.coveredPeople < decision.headcount
+                    guard decision.purchaseID != nil, overage.coveredPeople > 0, overage.coveredPeople < decision.billedHeadcount
                     else { throw AttendanceError.invalidEntry }
-                    if case .waived = overage, operation.overageResolution != .waive {
+                    if case .waived = overage, operation.overageResolution != .waive, operation.predecessors.isEmpty {
                         throw AttendanceError.invalidEntry
                     }
                 }
@@ -146,14 +156,28 @@ extension PracticeStore {
             }
         case .groupAttendance(let operation):
             if let id = operation.decision?.purchaseID, let entry = entries[id] {
-                guard entry.clientID == nil, case .groupPurchase(let purchase) = entry.fact, operation.matchesPurchase(purchase)
+                guard entry.clientID == operation.soloHostID, case .groupPurchase(let purchase) = entry.fact,
+                      operation.matchesPurchase(purchase)
                 else { throw AttendanceError.invalidEntry }
+            }
+            for (clientID, payment) in operation.decision?.attendeePayments ?? [:] {
+                if let id = payment.purchaseID, let entry = entries[id] {
+                    guard entry.clientID == clientID, case .groupPurchase(let purchase) = entry.fact,
+                          operation.matchesPersonalPurchase(purchase, clientID: clientID) else { throw AttendanceError.invalidEntry }
+                }
             }
             if operation.overageResolution != nil {
                 for id in predecessors {
                     guard let prior = entries[id] else { continue }
                     guard case .groupAttendance(let original) = prior.fact, operation.resolvesOverage(from: original)
                     else { throw AttendanceError.invalidEntry }
+                }
+            } else if case .waived = operation.decision?.overage {
+                for id in predecessors {
+                    guard let prior = entries[id] else { continue }
+                    guard case .groupAttendance(let saved) = prior.fact,
+                          saved.decision?.overage == operation.decision?.overage,
+                          saved.decision?.purchaseID == operation.decision?.purchaseID else { throw AttendanceError.invalidEntry }
                 }
             }
         case .refund(let refund):
@@ -208,7 +232,7 @@ extension PracticeStore {
         case (.outcome(let lhs), .outcome(let rhs)):
             return lhs.appointmentID == rhs.appointmentID
         case (.groupAttendance(let lhs), .groupAttendance(let rhs)):
-            return lhs.appointmentID == rhs.appointmentID && lhs.roster.id == rhs.roster.id
+            return lhs.appointmentID == rhs.appointmentID && lhs.roster.id == rhs.roster.id && lhs.soloHostID == rhs.soloHostID
         case (.refund(let lhs), .refund(let rhs)):
             return lhs.purchaseID == rhs.purchaseID
         case (.refund(let lhs), .resolveRefunds(let rhs)):

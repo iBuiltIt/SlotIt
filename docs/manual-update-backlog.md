@@ -15,6 +15,24 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-029 — Solo and group drop-ins
+
+2026-11-26 · [Solo and group drop-ins](status.md#mac-solo-and-group-drop-ins)
+
+Show **Planned Attendees…** and **Add Drop-in…** on a solo visit. Include
+a guest covered by the host’s package, a named attendee with a personal
+shortfall, and a recurring drop-in on a solo weekly schedule.
+
+### MAN-028 — Personal sessions and no-charge clients
+
+2026-11-26 · [Personal sessions and no-charge clients](status.md#mac-personal-sessions-and-no-charge-clients)
+
+Show **Use Own Sessions** for a named one-time and recurring attendee,
+the personal shortfall warning, and settlement from **Edit Attendance…**.
+Show personal purchases on a group member’s card and the **No Charge**
+profile setting. Update the Session Log and attendance examples to show
+personal payment and group-paid headcount.
+
 ### MAN-027 — Direct weekly Calendar visits
 
 2026-11-26 · [Weekly Calendar actions](status.md#mac-calendar-selection-and-deletion)
@@ -47,11 +65,12 @@ practice.
 
 2026-11-26 · [Planned attendees](status.md#mac-planned-attendees)
 
-Show the **Group members** and **Other attendees** lists in **Planned
-Attendees…**. Capture the searchable picker with **Guest** first, adding
-a recurring attendee and editing their schedule, and removing an attendee
-from a single date. Show **Record Attendance** with the planned drop-ins
-and a charge based on who attended.
+Show the scheduled roster and **Other attendees** lists in **Planned
+Attendees…**, including the four-row scrolling lists. Capture adding
+several people in succession with the persistent searchable picker and
+**Guest** first. Also cover adding and editing a recurring attendee and
+removing an attendee from a single date. Show **Record Attendance** with
+the planned drop-ins and a charge based on who attended.
 
 ### MAN-023 — Mac scheduled drop-ins
 
