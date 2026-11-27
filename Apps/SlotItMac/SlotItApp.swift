@@ -7,11 +7,13 @@ import SlotItStore
 struct SlotItApp: App {
     @NSApplicationDelegateAdaptor(ProfileUndoMenu.self) private var profileUndoMenu
     @State private var checkedStartupSettings = false
+    @State private var pricingSettingsRevision = 0
 
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
             CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
                            checkedStartupSettings: $checkedStartupSettings)
+                .environment(\.pricingSettingsRevision, pricingSettingsRevision)
                 .frame(minWidth: 640, minHeight: 420)
         }
         .defaultSize(width: 760, height: 540)
@@ -28,7 +30,7 @@ struct SlotItApp: App {
         .defaultSize(width: 560, height: 500)
 
         Settings {
-            PricingSettingsView()
+            PricingSettingsView { pricingSettingsRevision += 1 }
         }
     }
 }
@@ -65,6 +67,10 @@ extension FocusedValues {
     @Entry var clientListActions: ClientListActions?
     @Entry var clientProfileActions: ClientProfileActions?
     @Entry var settingsSaveAction: SettingsSaveAction?
+}
+
+extension EnvironmentValues {
+    @Entry var pricingSettingsRevision: Int = 0
 }
 
 struct SettingsSaveAction {
@@ -538,6 +544,11 @@ final class CalendarPractice {
     var activeClients: [Client] { clients.filter { !isArchived($0) } }
 
     var soloClients: [Client] { activeClients.filter { group(for: $0.id) == nil } }
+
+    func soloWeeklyDuration(for clientID: UUID?) -> String {
+        let profile = clientID.flatMap { try? store.clientProfile(id: $0) }
+        return String(profile?.details.soloSessionLength ?? 60)
+    }
 
     func group(for clientID: UUID) -> ClientGroup? {
         groups.first { $0.members.contains { $0.id == clientID } }

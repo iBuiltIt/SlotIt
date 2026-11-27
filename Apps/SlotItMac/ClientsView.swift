@@ -170,6 +170,8 @@ struct ClientsView: View {
     let selectClient: (UUID?) -> Void
     let profileDraft: (UUID) -> Binding<ClientProfileDraft?>
     let openLog: (UUID, ClientLogKind) -> Void
+    @Environment(\.pricingSettingsRevision) private var pricingSettingsRevision
+    @State private var pricing: SessionPricing?
     @State private var highlightedClientID: UUID? = nil
     @State private var searchFocused = false
     @State private var searchFocusRequest = 0
@@ -222,6 +224,7 @@ struct ClientsView: View {
             }
         }
         .onAppear { if newClientID == nil { focusSearch() } }
+        .task(id: pricingSettingsRevision) { pricing = try? practice.store.sessionPricing().settings }
         .onChange(of: searchRequest) { focusSearch() }
         .onChange(of: search) { highlightedClientID = nil }
         .onChange(of: list) { highlightedClientID = nil }
@@ -245,11 +248,11 @@ struct ClientsView: View {
                 destinationBanner(destination, id: destinationID, viewedClient: viewedClient)
             }
             if let id = newClientID, let newClientProfile {
-                NewClientCard(draft: newClientProfile,
+                NewClientCard(draft: newClientProfile, pricing: pricing,
                               saveDraft: { try saveNewClient(id) }, cancel: { cancelNewClient(id) })
                     .id(id)
             } else if let client = viewedClient {
-                ClientProfileView(practice: practice, client: client, archived: list == .archived, groupEdits: groupEdits,
+                ClientProfileView(practice: practice, client: client, archived: list == .archived, pricing: pricing, groupEdits: groupEdits,
                                   canEditUsingShortcut: matchingClients.contains { $0.id == client.id },
                                   draft: profileDraft(client.id), openLog: { openLog(client.id, $0) },
                                   didChangeArchive: { archived in
@@ -584,6 +587,7 @@ private struct ClientProfileView: View {
     let practice: CalendarPractice
     let client: Client
     let archived: Bool
+    let pricing: SessionPricing?
     let groupEdits: InlineGroupEdits
     let canEditUsingShortcut: Bool
     @Binding var draft: ClientProfileDraft?
@@ -595,6 +599,8 @@ private struct ClientProfileView: View {
     @State private var confirmingDiscard = false
     @State private var error: String?
     @State private var referenceError: String?
+
+    private var isSolo: Bool { practice.group(for: client.id) == nil }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -653,7 +659,7 @@ private struct ClientProfileView: View {
                     VStack(alignment: .leading) { profileActions }
                 }
                 balance
-                if practice.group(for: client.id) == nil {
+                if isSolo {
                     GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived)
                 } else {
                     GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived,
@@ -661,7 +667,7 @@ private struct ClientProfileView: View {
                 }
                 Divider()
                 if draft == nil || groupEdits.destinationID == groupEdits.key(for: client, in: practice) {
-                    ClientGroupSection(practice: practice, client: client, archived: archived, edits: groupEdits)
+                    ClientGroupSection(practice: practice, client: client, archived: archived, edits: groupEdits, pricing: pricing)
                     Divider()
                 }
                 if let profile {
@@ -675,16 +681,20 @@ private struct ClientProfileView: View {
                                 .help("Edit Profile (⌘E)")
                         }
                     }
-                    if !archived, let fields = Binding($draft) {
-                        ClientProfileFields(fields: fields, scroll: scroll)
+                    if !archived, let fields = draft {
+                        // Native picker menus can finish their callbacks after the draft is closed.
+                        ClientProfileFields(fields: Binding(
+                            get: { draft ?? fields },
+                            set: { if draft != nil { draft = $0 } }
+                        ), scroll: scroll, showsSoloDefaults: isSolo, pricing: pricing)
                         HStack {
                             Spacer()
                             Button("Cancel", action: cancelEdit)
                                 .keyboardShortcut(.cancelAction)
                                 .help("Cancel edit (Esc)")
-                            Button("Save Profile") { save(fields.wrappedValue) }
+                            Button("Save Profile") { if let draft { save(draft) } }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(!fields.wrappedValue.canSave)
+                                .disabled(!fields.canSave)
                         }
                         Divider()
                         Button("Archive…") { confirmingArchive = true }
@@ -718,7 +728,7 @@ private struct ClientProfileView: View {
     @ViewBuilder
     private var profileActions: some View {
         Button("Session Log") { openLog(.sessions) }
-        if practice.group(for: client.id) != nil {
+        if !isSolo {
             Button("Personal Purchase Log") { openLog(.purchases) }
         } else {
             Button("Purchase Log") { openLog(.purchases) }
@@ -763,6 +773,12 @@ private struct ClientProfileView: View {
         VStack(alignment: .leading, spacing: 16) {
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
                 detail("Nickname", details.greetingName ?? client.name.split(whereSeparator: \.isWhitespace).first.map(String.init))
+                if isSolo {
+                    detail("Pricing plan", details.soloPricingPlanID.map { id in
+                        pricing?.plans.first { $0.id == id }?.name ?? "Unavailable"
+                    })
+                    detail("Default session length", details.soloSessionLength.map { "\($0) minutes" })
+                }
                 detail("Address", formattedAddress(details))
                 detail("Phone", details.phone)
                 detail("Email", details.email)
@@ -862,11 +878,14 @@ private struct ClientProfileView: View {
 private struct ClientProfileFields: View {
     private enum Field: Hashable {
         case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, notes
+        case pricingPlan, sessionLength
         case addFile, addURL, referenceName(UUID), webAddress(UUID), removeReference(UUID)
     }
 
     @Binding var fields: ClientProfileDraft
     let scroll: ScrollViewProxy
+    let showsSoloDefaults: Bool
+    let pricing: SessionPricing?
     @State private var pickingFiles = false
     @State private var importError: String?
     @State private var pickingBirthday = false
@@ -879,6 +898,9 @@ private struct ClientProfileFields: View {
                 focus(.firstName, TextField("First name", text: $fields.firstName))
                 focus(.lastName, TextField("Last name", text: $fields.lastName))
                 focus(.nickname, TextField("Nickname", text: $fields.nickname))
+                if showsSoloDefaults {
+                    soloDefaultsEditors
+                }
                 focus(.phone, TextField("Phone", text: text($fields.details.phone)))
                 focus(.email, TextField("Email", text: text($fields.details.email)))
 
@@ -915,6 +937,31 @@ private struct ClientProfileFields: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(importError ?? "")
+        }
+    }
+
+    private var soloDefaultsEditors: some View {
+        let plans = pricing?.plans ?? []
+        let durations = pricing?.durations ?? []
+        return Group {
+            focus(.pricingPlan, Picker("Pricing plan", selection: $fields.details.soloPricingPlanID) {
+                Text("None").tag(nil as UUID?)
+                if let saved = fields.details.soloPricingPlanID, !plans.contains(where: { $0.id == saved }) {
+                    Text("Unavailable").tag(Optional(saved))
+                }
+                ForEach(plans) { Text($0.name).tag(Optional($0.id)) }
+            })
+            focus(.sessionLength, Picker("Default session length", selection: $fields.details.soloSessionLength) {
+                Text("None").tag(nil as Int?)
+                if let saved = fields.details.soloSessionLength, !durations.contains(saved) {
+                    Text("\(saved) minutes (unavailable in pricing)").tag(Optional(saved))
+                }
+                ForEach(durations, id: \.self) { Text("\($0) minutes").tag(Optional($0)) }
+            })
+            if plans.isEmpty || durations.isEmpty {
+                Text("Add pricing plans and session lengths in SlotIt Settings.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -1066,6 +1113,7 @@ private struct ClientProfileFields: View {
 
 private struct NewClientCard: View {
     @Binding var draft: ClientProfileDraft
+    let pricing: SessionPricing?
     let saveDraft: () throws -> Void
     let cancel: () -> Void
     @State private var error: String?
@@ -1079,7 +1127,7 @@ private struct NewClientCard: View {
                         Text("New Client")
                             .font(.title2.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
-                        ClientProfileFields(fields: $draft, scroll: scroll)
+                        ClientProfileFields(fields: $draft, scroll: scroll, showsSoloDefaults: true, pricing: pricing)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(22)

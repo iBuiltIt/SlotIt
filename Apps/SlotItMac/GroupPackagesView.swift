@@ -339,6 +339,9 @@ private struct GroupPurchaseEditor: View {
                 Text(offer.group == nil ? "Choose a pricing plan. Add plans in Settings."
                      : "Choose an available pricing plan in Edit Group.")
                     .foregroundStyle(.secondary)
+            } else if duration == nil {
+                Text("Choose a duration. Add session lengths in Settings.")
+                    .foregroundStyle(.secondary)
             } else if sessionCount == nil {
                 Text("Enter a whole number from 1 to 1,000,000.")
                     .foregroundStyle(.secondary)

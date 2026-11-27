@@ -20,26 +20,29 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
     public let group: ClientGroup?
     public let soloClient: Client?
     public let pricing: SessionPricing
+    public let defaultDuration: Int?
+    public let plan: SessionPricing.Plan?
 
     public init(group: ClientGroup, pricing: SessionPricing) {
         self.group = group
         soloClient = nil
         self.pricing = pricing
+        defaultDuration = group.defaults.duration
+        plan = pricing.plans.first { $0.id == group.defaults.planID }
     }
 
-    public init(soloClient: Client, pricing: SessionPricing) {
+    public init(soloClient: Client, pricing: SessionPricing, soloPricingPlanID: UUID? = nil, soloSessionLength: Int? = nil) {
         group = nil
         self.soloClient = soloClient
         self.pricing = pricing
+        let planID = soloPricingPlanID ?? pricing.plans.first?.id
+        plan = pricing.plans.first { $0.id == planID }
+        let sessionLength = soloSessionLength ?? pricing.durations.first
+        defaultDuration = pricing.durations.first { $0 == sessionLength }
     }
 
     public var name: String { group?.roster.name ?? soloClient?.name ?? "" }
     public var defaultPeople: Int { group?.members.count ?? 1 }
-    public var defaultDuration: Int? { group?.defaults.duration ?? pricing.durations.first }
-    public var plan: SessionPricing.Plan? {
-        if let group { return pricing.plans.first { $0.id == group.defaults.planID } }
-        return pricing.plans.first
-    }
 
     public func quote(_ package: GroupPackage, sessions: Int, date: String, planID: UUID? = nil) -> GroupPackagePurchase? {
         let plan = planID.flatMap { id in pricing.plans.first { $0.id == id } } ?? (planID == nil ? self.plan : nil)

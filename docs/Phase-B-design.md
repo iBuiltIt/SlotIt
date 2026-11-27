@@ -640,6 +640,23 @@ Edit the defaults and add members from any member's card. Add the group's weekly
 appointments and book one occurrence from the day calendar under the
 members' names. Keep each booked date and its roster stable.
 
+On a solo client card, set or clear the pricing plan and default session
+length independently in **Edit Profile** or **New Client**. Both fields
+follow the name fields and come before contact details. Use those values to prefill **Buy
+Sessions…** and the length to prefill new solo weekly appointments from
+the client card or Calendar. **Create
+Group…** starts with the founding client's defaults and lets the trainer
+review them before saving. With no saved value, purchase and group forms
+start with the first configured option and the solo weekly form starts at
+60 minutes. If a saved option is removed from pricing, choose an available
+option when creating a group or buying sessions. The saved duration can
+still prefill a weekly appointment.
+
+Every member's card shows the group's pricing plan and default session
+length. Personal defaults stay saved and hidden during membership. Leaving
+a group restores the member's own defaults, including any blank fields.
+[Mac verification](status.md#mac-solo-and-group-defaults)
+
 The owner approved creation from clients without solo standing slots on
 November 26. The existing individual dated bookings stay on the calendar.
 The owner approved inline **Create Group…** and **Edit Group…** with the

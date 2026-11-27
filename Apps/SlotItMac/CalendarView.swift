@@ -308,8 +308,10 @@ struct CalendarView: View {
 
     private func book(isStanding: Bool = false) {
         let available = isStanding ? practice.soloClients : practice.activeClients
-        draft = BookingDraft(clientID: available.first?.id, day: day,
-                             clockTime: clockTime(9 * 60), duration: "60", isStanding: isStanding)
+        let clientID = available.first?.id
+        let duration = isStanding ? practice.soloWeeklyDuration(for: clientID) : "60"
+        draft = BookingDraft(clientID: clientID, day: day,
+                             clockTime: clockTime(9 * 60), duration: duration, isStanding: isStanding)
     }
 
     private func edit(_ appointment: Appointment) {
@@ -1159,6 +1161,12 @@ struct BookingEditor: View {
         }
         .padding(22)
         .frame(width: 410)
+        .onChange(of: draft.clientID) { oldClientID, newClientID in
+            if draft.isStanding, !draft.fixedStandingClient, draft.standingGroup == nil, draft.standingRevision == nil,
+               draft.duration == practice.soloWeeklyDuration(for: oldClientID) {
+                draft.duration = practice.soloWeeklyDuration(for: newClientID)
+            }
+        }
         .onAppear {
             guard draft.appointmentID != nil || draft.standingRevision != nil || draft.fixedStandingClient else { return }
             if exactStartTime.isEmpty {

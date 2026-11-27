@@ -715,6 +715,65 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(try reopened.appointments().map(\.id) == [concurrentBooking.id, booked.id, stale.id])
 }
 
+@Test(arguments: [false, true]) func groupDefaultsFollowTheFoundingClientAndSoloDefaultsReturn(karenHasDefaults: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let day = "2026-11-26"
+    let originals = SessionPricing.Plan(name: "Originals", prices: [.init(duration: 90, people: 1, cents: 9_000)])
+    let grandfathered = SessionPricing.Plan(name: "Grandfathered")
+    try practice.setPricing(in: store, plans: [grandfathered, originals])
+    let jack = try store.addClient(name: "Jack Example")
+    let jackProfile = try store.clientProfile(id: jack.id)
+    #expect(jackProfile.details.soloPricingPlanID == nil)
+    #expect(jackProfile.details.soloSessionLength == nil)
+    let jackDetails = ClientDetails(soloPricingPlanID: originals.id, soloSessionLength: 90)
+    let savedJack = try store.updateClientProfile(clientID: jack.id, expectedRevisionID: jackProfile.revisionID,
+                                                  name: jack.name, details: jackDetails)
+    let karenDetails = karenHasDefaults ? ClientDetails(soloPricingPlanID: grandfathered.id, soloSessionLength: 60)
+        : ClientDetails()
+    let karen = try store.addClientProfile(name: "Karen Example", details: karenDetails).client
+
+    let soloOffer = try store.groupPurchaseOffer(for: jack.id)
+    #expect(soloOffer.plan == originals)
+    #expect(soloOffer.defaultDuration == 90)
+    let package = GroupPackage(duration: 90, people: 1)
+    let purchase = try #require(soloOffer.quote(package, sessions: 2, date: day))
+    try store.recordGroupPurchase(purchase, for: jack.id)
+    let booking = try store.book(clientID: jack.id, at: practice.time(day, duration: 90))
+
+    let founder = karenHasDefaults ? karen : jack
+    let joiner = karenHasDefaults ? jack : karen
+    let founderOffer = try store.groupPurchaseOffer(for: founder.id)
+    let defaults = try GroupDefaults(planID: #require(founderOffer.plan?.id), duration: #require(founderOffer.defaultDuration))
+    #expect(defaults == (karenHasDefaults ? GroupDefaults(planID: grandfathered.id, duration: 60)
+        : GroupDefaults(planID: originals.id, duration: 90)))
+    let group = try store.createClientGroup(memberIDs: [founder.id, joiner.id], defaults: defaults)
+
+    let reopened = try practice.open()
+    for member in [founder, joiner] {
+        let offer = try reopened.groupPurchaseOffer(for: member.id)
+        #expect(offer.group == group)
+        #expect(offer.plan?.id == defaults.planID)
+        #expect(offer.defaultDuration == defaults.duration)
+    }
+    let revisedDefaults = GroupDefaults(planID: originals.id, duration: 60)
+    let revisedGroup = try reopened.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                        defaults: revisedDefaults)
+    let current = try reopened.updateGroupDefaults(groupID: group.id, expectedRevisionID: revisedGroup.revisionID,
+                                                    defaults: revisedDefaults, removing: joiner.id)
+
+    let final = try practice.open()
+    let restored = try final.groupPurchaseOffer(for: joiner.id)
+    #expect(restored.group == nil)
+    #expect(restored.plan == (karenHasDefaults ? originals : grandfathered))
+    #expect(restored.defaultDuration == (karenHasDefaults ? 90 : 60))
+    #expect(try final.groupPurchaseOffer(for: founder.id).group == current)
+    #expect(try final.clientProfile(id: jack.id) == savedJack)
+    #expect(try final.clientProfile(id: karen.id).details == karenDetails)
+    #expect(try final.appointments() == [booking])
+    #expect(try final.soloPackages(clientID: jack.id).history.map(\.purchase) == [purchase])
+}
+
 @Test func groupSharesDefaultsAndBooksOnlyTheSelectedStandingVisit() throws {
     let practice = GroupPractice()
     let store = try practice.open()

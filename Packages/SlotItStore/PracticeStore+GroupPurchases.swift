@@ -86,7 +86,9 @@ extension PracticeStore {
                                           arguments: [memberID]) {
             return GroupPurchaseOffer(group: try clientGroup(groupID, in: db), pricing: pricing)
         }
-        let client = try Self.client(withID: memberID, in: db)
-        return GroupPurchaseOffer(soloClient: client, pricing: pricing)
+        let profile = try PracticeDataRecords.profile(for: memberID, in: db)
+        return GroupPurchaseOffer(soloClient: profile.client, pricing: pricing,
+                                  soloPricingPlanID: profile.details.soloPricingPlanID,
+                                  soloSessionLength: profile.details.soloSessionLength)
     }
 }

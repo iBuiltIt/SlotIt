@@ -87,8 +87,8 @@ import Testing
     let original = try store.addClientProfile(name: "Jamie Example", details: ClientDetails(references: [file]),
                                               fileLocations: [file.id: location])
     let id = original.client.id
-    let edit = try store.editClientProfile(clientID: id, expectedRevisionID: original.revisionID,
-                                           name: "Jamie Edited", details: ClientDetails(), fileLocations: [:])
+    let edit = try store.editClientProfile(clientID: id, expectedRevisionID: original.revisionID, name: "Jamie Edited",
+                                           details: ClientDetails(soloPricingPlanID: UUID(), soloSessionLength: 90), fileLocations: [:])
     let db = try DatabaseQueue(path: practice.database.path)
     try db.write { try $0.execute(sql: """
         CREATE TRIGGER fail_practice_outbox BEFORE INSERT ON practice_data_outbox

@@ -7,9 +7,9 @@ struct ClientGroupSection: View {
     let client: Client
     let archived: Bool
     let edits: InlineGroupEdits
+    let pricing: SessionPricing?
 
     @State private var standingDraft: BookingDraft?
-    @State private var pricing: SessionPricing?
     @State private var error: String?
 
     private var group: ClientGroup? { practice.group(for: client.id) }
@@ -23,9 +23,6 @@ struct ClientGroupSection: View {
             } else {
                 savedGroup
             }
-        }
-        .task(id: group?.revisionID) {
-            if group != nil { pricing = try? practice.store.sessionPricing().settings }
         }
         .sheet(item: $standingDraft) { draft in
             BookingEditor(practice: practice, draft: draft) { _ in }
@@ -56,7 +53,8 @@ struct ClientGroupSection: View {
                 }) {
                     standingDraft = BookingDraft(clientID: client.id, day: .now,
                                                  clockTime: Date(timeIntervalSinceReferenceDate: 9 * 60 * 60),
-                                                 duration: "60", isStanding: true, fixedStandingClient: true)
+                                                 duration: practice.soloWeeklyDuration(for: client.id),
+                                                 isStanding: true, fixedStandingClient: true)
                 }
             }
         }
@@ -790,15 +788,13 @@ struct InlineGroupDraft {
     var useWeeklySchedule = false
     var message: String?
 
-    init(client: Client, group: ClientGroup?, pricing: SessionPricing, scheduleHandover: GroupScheduleHandover?) {
+    init(client: Client, offer: GroupPurchaseOffer, scheduleHandover: GroupScheduleHandover?) {
         self.client = client
-        self.group = group
-        self.pricing = pricing
+        group = offer.group
+        pricing = offer.pricing
         self.scheduleHandover = scheduleHandover
-        let storedPlan = group?.defaults.planID ?? pricing.plans.first?.id
-        let storedDuration = group?.defaults.duration ?? pricing.durations.first
-        originalPlanID = pricing.plans.first { $0.id == storedPlan }?.id
-        originalDuration = pricing.durations.first { $0 == storedDuration }
+        originalPlanID = offer.plan?.id
+        originalDuration = offer.pricing.durations.first { $0 == offer.defaultDuration }
         planID = originalPlanID
         duration = originalDuration
     }
@@ -831,9 +827,10 @@ final class InlineGroupEdits {
         let group = practice.group(for: client.id)
         let id = group?.id ?? client.id
         if drafts[id] == nil {
-            let pricing = try practice.store.sessionPricing().settings
+            let offer = try practice.store.groupPurchaseOffer(for: client.id)
+            guard offer.group?.id == group?.id else { throw ClientGroupError.groupChanged }
             let handover = group == nil ? try practice.store.groupScheduleHandover(for: client.id) : nil
-            drafts[id] = InlineGroupDraft(client: client, group: group, pricing: pricing, scheduleHandover: handover)
+            drafts[id] = InlineGroupDraft(client: client, offer: offer, scheduleHandover: handover)
         }
         destinationID = id
     }

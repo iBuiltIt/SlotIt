@@ -145,6 +145,37 @@ visible. Dragging into **Members** staged the second Pam, and saving showed
 both in the group. Quit detected a group draft from Calendar and offered to
 review it. The Swift suite passed 70 product and 42 prototype tests.
 
+### Mac solo and group defaults
+
+Set a solo client's **Pricing plan** and **Default session length** in
+**Edit Profile** or when adding a client. Both defaults appear directly
+below the name fields and above contact details. **Buy Sessions…** and **Add
+Weekly Appointment…** start with the relevant solo defaults. **Create
+Group…** starts with the values from the card where you open it. Once
+saved, all members' cards show the group values. A member who leaves sees
+their saved solo defaults again.
+
+The November 26 native walkthrough in `dev.slotit.KeyboardVerification`
+checked blank defaults, purchase and weekly form prefills, and both group
+creation cases with fake clients. A member with different solo defaults
+showed only the group's values in the saved card and had no solo pickers in
+**Edit Profile**. The group values survived relaunch. After removal and
+another relaunch, the member's original solo values returned. A member who
+joined with blank defaults returned to blank. The walkthrough also checked
+saving an edited picker value with **⌘S**. In Calendar, selecting a solo
+client filled their 90-minute default, and changing clients preserved an
+explicitly entered 75 minutes.
+
+A follow-up Mac walkthrough confirmed that both defaults appear below
+the names and above contact details in New Client, Edit Profile, and the
+saved solo card. The owner accepted the field order in the regular Mac
+build on November 26.
+
+The Mac verification build and full Swift suite passed. The store checks
+covered both group creation cases, persistence after leaving, earlier
+bookings and purchases, and interrupted profile outbox writes. VoiceOver
+speech and signed sync remain unverified.
+
 ### Remove a group member
 
 In **Edit Group…**, choose **Remove** beside one member. Review the effect

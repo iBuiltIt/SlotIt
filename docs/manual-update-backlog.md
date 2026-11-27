@@ -15,6 +15,16 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-026 — Mac solo and group defaults
+
+2026-11-26 · [Solo and group defaults](status.md#mac-solo-and-group-defaults)
+
+Update the client, group setup, and package purchase topics. Show the solo
+profile pickers below the names and before contact details, a group draft
+prefilled from the founding client, the group
+values on a member's card, and that member's solo values after they leave.
+Capture the starting values for a solo purchase and weekly appointment.
+
 ### MAN-025 — Mac Settings on first launch
 
 2026-11-26 · [Mac pricing settings](status.md#mac-pricing-settings)

@@ -3,6 +3,7 @@ import SlotItDomain
 import SlotItStore
 
 struct PricingSettingsView: View {
+    let didSave: () -> Void
     @Environment(\.locale) private var locale
     @State private var store: PracticeStore?
     @State private var saved: PricingDraft?
@@ -330,6 +331,7 @@ struct PricingSettingsView: View {
             draft.keepSavedValues(settings, locale: locale)
             saved = draft
             message = "Pricing saved."
+            didSave()
         } catch SessionPricingError.settingsChanged {
             needsReload = true
             message = "Pricing changed while you were editing. Reload the saved settings to continue."

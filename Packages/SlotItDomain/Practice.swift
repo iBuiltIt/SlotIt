@@ -54,6 +54,8 @@ public struct ClientDetails: Equatable, Sendable, Codable {
     public var email: String?
     public var phone: String?
     public var birthday: String?
+    public var soloPricingPlanID: UUID?
+    public var soloSessionLength: Int?
     public var notes: String?
     public var activeFrom: String?
     public var inactiveFrom: String?
@@ -63,7 +65,7 @@ public struct ClientDetails: Equatable, Sendable, Codable {
     public init(nickname: String? = nil, address: String? = nil, email: String? = nil, phone: String? = nil, notes: String? = nil,
                 activeFrom: String? = nil, inactiveFrom: String? = nil, references: [ClientReference] = [],
                 firstName: String? = nil, lastName: String? = nil, postalAddress: ClientAddress? = nil,
-                birthday: String? = nil) {
+                birthday: String? = nil, soloPricingPlanID: UUID? = nil, soloSessionLength: Int? = nil) {
         self.firstName = firstName
         self.lastName = lastName
         self.nickname = nickname
@@ -72,6 +74,8 @@ public struct ClientDetails: Equatable, Sendable, Codable {
         self.email = email
         self.phone = phone
         self.birthday = birthday
+        self.soloPricingPlanID = soloPricingPlanID
+        self.soloSessionLength = soloSessionLength
         self.notes = notes
         self.activeFrom = activeFrom
         self.inactiveFrom = inactiveFrom
@@ -103,6 +107,9 @@ public struct ClientDetails: Equatable, Sendable, Codable {
     }
 
     public func validate(in zone: TimeZone) throws {
+        if let soloSessionLength, !(1...1440).contains(soloSessionLength) {
+            throw SessionPricingError.invalidDuration
+        }
         if let birthday {
             _ = try AppointmentTime(civilDate: birthday, minuteOfDay: 720, zone: .gmt, duration: 1)
         }
