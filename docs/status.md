@@ -28,6 +28,8 @@ the owner to try.
 The owner accepted [Book a Week](#mac-book-a-week) on November 26.
 The Mac [New Appointment](#mac-new-appointment) form now handles one-time
 and weekly bookings for a client or existing group.
+[Review Payment](#mac-visit-payment-review) handles unpaid balances and
+overages from a finished visit.
 
 The owner approved [keyboard driving and Undo / Redo](Phase-B-design.md#mac-keyboard-driving-and-undo--redo)
 in that order. Both are available in the Mac Debug build and passed
@@ -41,9 +43,10 @@ verification, is deferred until the owner has tried the Mac app and says it
 meets the practice's needs.
 
 The [roadmap workflows](Phase-B-design.md#9-roadmap-workflows) capture the
-open work on fitting flexible visits
-into a day, schedule and renewal follow-up, and calendar views. The first
-Mac daily-use scope remains open beyond the first day calendar slice.
+open work on flexible visits, renewal follow-up, and calendar views. The
+planned Mac review for client absences and trainer blocks uses the same
+dated visit actions as Calendar and Clients.
+[Schedule follow-up design](Phase-B-design.md#schedule-and-renewal-follow-up)
 
 ## Mac Clients and Settings follow-up
 
@@ -284,8 +287,7 @@ the old purchase form.
 When marking a solo visit attended, SlotIt uses a matching package first
 and can still use earlier credit. Once solo package pricing is set, an
 attended visit without enough eligible credit shows **Needs Payment**.
-After buying a qualifying package, right-click the visit and choose
-**Apply Prepaid Session**.
+Choose **Review Payment…** to record or apply a qualifying purchase.
 
 Under **Settings > Sales Tax**, check **Included in price** to extract tax
 from the discounted price. Clear the box to add tax to the discounted price.
@@ -342,11 +344,8 @@ sync remain unverified.
 
 ### Apply Prepaid Session
 
-After recording a qualifying purchase, right-click a visit marked **Needs
-Payment** and choose **Apply Prepaid Session…**. Review the recorded
-attendees and the package, then choose **Apply Prepaid Session**. The
-calendar shows **Attended** after applying one session. If there is no
-eligible session, the sheet directs you to **Packages**.
+This November 26 walkthrough uses the earlier visit menu.
+The current route opens [Review Payment](#mac-visit-payment-review).
 
 On November 26, the Mac verification build succeeded and the native
 walkthrough reopened the three-person unpaid visit from the earlier check.
@@ -361,6 +360,37 @@ test checked that a changed purchase requires a fresh review and a retry
 after reopening keeps a single debit and a single outbox operation. It
 also checked that a second request against the stale unpaid outcome is
 rejected and that each attendee keeps the same log row and visit date.
+
+## Mac visit payment review
+
+Open **Review Payment…** from a finished Calendar visit or a dated visit
+under **Visits…**. The review shows the length, billed headcount, and
+separate balances for the host and personal-session attendees. An overage
+shows the smaller session already used. **Record Purchase…** opens the
+purchase form with the account, length, and headcount filled in. After
+recording the purchase, choose **Apply Prepaid Session** to use it on this
+visit. **Waive Overage…** keeps the original session.
+[Behavior contract](Phase-B-design.md#review-payment)
+
+The November 27 isolated Mac build succeeded. The full Swift suite
+passed 116 product and 42 prototype tests. Store checks covered a group
+purchase after roster changes, a separate personal shortfall on the same
+visit, stale overage review after a personal payment, repeated settlement,
+and applying or waiving a solo host overage. A legacy solo payment kept
+the recorded actual time and used the client’s own credit after the client
+joined a group.
+
+The November 27 walkthrough used the Mac app model with a checked copy
+of the fake practice. Buying 15-minute credit kept the solo host and
+personal shortfalls open until each was applied. Both payments preserved
+the three-person attendance. Settling the group overage returned one
+singles session and used one doubles session. The earlier solo visit
+used personal credit after the client joined a group. Repeating the
+purchase and shared settlement requests kept one of each, and all three
+visits reopened as **Attended** at their original times.
+
+The Mac session locked before the payment sheet walkthrough. That
+walkthrough, VoiceOver speech, and signed sync remain pending.
 
 ## Mac drop-ins and overage
 
@@ -552,7 +582,7 @@ Turn on **Use Own Sessions** for a named one-time attendee in **Planned
 Attendees…** or for a recurring attendee in the schedule editor. A short
 balance shows a warning beside their name. When they attend, their personal
 package covers the visit or their Session Log shows **Needs Payment**.
-**Apply Personal Session…** in **Edit Attendance…** can use a later purchase.
+**Review Payment…** can apply a later purchase.
 **No Charge** in **Edit Profile** records attendance without using prepaid
 sessions or adding the attendee to the group's billed headcount.
 

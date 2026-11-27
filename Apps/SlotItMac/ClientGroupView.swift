@@ -246,6 +246,7 @@ private struct WeeklyVisitsEditor: View {
     @State private var review: (day: Date, week: StandingWeekReview)?
     @State private var draft: BookingDraft?
     @State private var groupAttendance: AttendanceSheet?
+    @State private var paymentAppointment: Appointment?
     @State private var plannedAttendees: PlannedAttendeesSheet?
     @State private var deletion: StandingDeletionPreview?
     @State private var removedSchedule = false
@@ -324,6 +325,9 @@ private struct WeeklyVisitsEditor: View {
         }
         .sheet(item: $groupAttendance, onDismiss: reload) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
+        }
+        .sheet(item: $paymentAppointment, onDismiss: reload) { appointment in
+            VisitPaymentReview(practice: practice, appointment: appointment)
         }
         .sheet(item: $plannedAttendees, onDismiss: reload) { sheet in
             sheet.content(practice: practice)
@@ -475,7 +479,8 @@ private struct WeeklyVisitsEditor: View {
                                        corrections: { practice.attendanceCorrections(for: appointment) },
                                        record: { kind in record(kind, target: .booking(appointment)) },
                                        openGroup: { mode in openAttendance(.booking(appointment), mode: mode) },
-                                       correct: { preview, id in save { try practice.correctAttendance(preview, id: id) } })
+                                       correct: { preview, id in save { try practice.correctAttendance(preview, id: id) } },
+                                       reviewPayment: { paymentAppointment = appointment })
             }
         }
     }

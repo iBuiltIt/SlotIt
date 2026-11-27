@@ -6,7 +6,6 @@ struct GroupAttendanceEditor: View {
     enum Mode {
         case attendance
         case addDropIn
-        case applyPrepaidSession
     }
 
     let practice: CalendarPractice
@@ -21,7 +20,6 @@ struct GroupAttendanceEditor: View {
     @State private var useSmallerPackage: Bool?
     @State private var clearing = false
     @State private var ownSessions: Set<UUID> = []
-    @State private var applyingPersonalSessionFor: UUID?
     @State private var preview: GroupAttendancePreview?
     @State private var notice: String?
     @State private var error: String?
@@ -41,7 +39,6 @@ struct GroupAttendanceEditor: View {
     }
 
     private var isCorrection: Bool { session.review?.blocksBookingEdit == true }
-    private var applyingPrepaidSession: Bool { mode == .applyPrepaidSession }
     private var selection: Set<UUID>? { clearing ? nil : attendees }
     private var memberIDs: Set<UUID> { Set(session.roster.members.map(\.id)) }
     private var scheduledClientIDs: Set<UUID> {
@@ -57,8 +54,6 @@ struct GroupAttendanceEditor: View {
     }
     private var canSave: Bool {
         guard let preview else { return false }
-        if applyingPersonalSessionFor != nil { return preview.appliesAvailablePersonalSession }
-        if applyingPrepaidSession { return preview.selectedPackage != nil }
         return preview.operation.decision?.attendeeIDs == selection &&
             (preview.operation.decision?.guestCount ?? 0) == (clearing ? 0 : attendingGuestCount)
     }
@@ -73,52 +68,33 @@ struct GroupAttendanceEditor: View {
             let format = Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone)
             Text("\(time.start.formatted(format.month(.abbreviated).day().hour().minute())) · \(time.duration) minutes")
                 .foregroundStyle(.secondary)
-            if let clientID = applyingPersonalSessionFor {
-                LabeledContent("Attendee", value: name(for: clientID))
-            } else if applyingPrepaidSession {
-                let names = attendees.map(name(for:)).sorted()
-                let guests = attendingGuestCount > 0 ? [guestLabel(attendingGuestCount)] : []
-                LabeledContent("Attended", value: (names + guests).joined(separator: ", "))
-            } else {
-                if session.review?.needsReview == true {
-                    Text("Attendance needs review. Check who attended before saving.")
-                        .foregroundStyle(.secondary)
-                }
-                attendeeControls
-                if !clearing {
-                    dropInControls
-                }
-                if isCorrection {
-                    Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
-                }
+            if session.review?.needsReview == true {
+                Text("Attendance needs review. Check who attended before saving.")
+                    .foregroundStyle(.secondary)
+            }
+            attendeeControls
+            if !clearing {
+                dropInControls
+            }
+            if isCorrection {
+                Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
             }
             Divider()
-            if let smaller = preview?.smallerPackage, !clearing, applyingPersonalSessionFor == nil {
+            if let smaller = preview?.smallerPackage, !clearing {
                 Toggle("Use 1 session from \(smaller.label) and record overage", isOn: smallerPackageSelection)
                     .toggleStyle(.checkbox)
             }
             if let preview {
-                if let clientID = applyingPersonalSessionFor {
-                    Text(preview.appliesAvailablePersonalSession
-                         ? "Use 1 personal session for \(name(for: clientID))."
-                         : "\(name(for: clientID)) has no eligible personal sessions for this visit.")
-                        .font(.callout.weight(.medium))
-                } else {
-                    Text(effectText(preview)).font(.callout.weight(.medium))
-                    personalPaymentRows(preview)
-                }
+                Text(effectText(preview)).font(.callout.weight(.medium))
+                personalPaymentRows(preview)
             }
             if let notice {
                 Text(notice).font(.callout).foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
-                Button(applyingPersonalSessionFor == nil ? "Cancel" : "Back", role: .cancel) {
-                    if applyingPersonalSessionFor != nil { applyingPersonalSessionFor = nil; reload() }
-                    else { dismiss() }
-                }.keyboardShortcut(.cancelAction)
-                Button(applyingPersonalSessionFor != nil ? "Apply Personal Session" :
-                        (applyingPrepaidSession ? "Apply Prepaid Session" : "Save Attendance"), action: save)
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save Attendance", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }
@@ -135,8 +111,6 @@ struct GroupAttendanceEditor: View {
     }
 
     private var title: String {
-        if applyingPersonalSessionFor != nil { return "Apply Personal Session" }
-        if applyingPrepaidSession { return "Apply Prepaid Session" }
         if mode == .addDropIn { return "Add Drop-in" }
         return isCorrection ? "Edit Attendance" : "Record Attendance"
     }
@@ -146,27 +120,15 @@ struct GroupAttendanceEditor: View {
         if let payments = preview.operation.decision?.attendeePayments, !payments.isEmpty {
             ForEach(payments.keys.sorted { name(for: $0) < name(for: $1) }, id: \.self) { id in
                 if let payment = payments[id] {
-                    HStack {
-                        let detail = switch payment {
-                        case .noCharge: "No Charge"
-                        case .needsPayment: "Needs Payment"
-                        case .prepaid: session.review?.decision?.attendeePayments[id] == payment
-                            ? "Personal session used" : "Use 1 personal session"
-                        }
-                        Text("\(name(for: id)) · \(detail)")
-                            .foregroundStyle(payment == .needsPayment ? Color.orange : Color.secondary)
-                        Spacer()
-                        if payment == .needsPayment, !applyingPrepaidSession, sameAttendees,
-                           session.review?.needsReview == false,
-                           session.review?.decision?.attendeePayments[id] == .needsPayment {
-                            Button("Apply Personal Session…") {
-                                applyingPersonalSessionFor = id
-                                reload()
-                            }
-                            .accessibilityLabel("Apply Personal Session for \(name(for: id))")
-                        }
+                    let detail = switch payment {
+                    case .noCharge: "No Charge"
+                    case .needsPayment: "Needs Payment"
+                    case .prepaid: session.review?.decision?.attendeePayments[id] == payment
+                        ? "Personal session used" : "Use 1 personal session"
                     }
-                    .font(.callout)
+                    Text("\(name(for: id)) · \(detail)")
+                        .foregroundStyle(payment == .needsPayment ? Color.orange : Color.secondary)
+                        .font(.callout)
                 }
             }
         }
@@ -284,9 +246,6 @@ struct GroupAttendanceEditor: View {
     }
 
     private func effectText(_ preview: GroupAttendancePreview) -> String {
-        if applyingPrepaidSession && preview.selectedPackage == nil {
-            return "No eligible prepaid sessions are available. Record a qualifying purchase in Packages first."
-        }
         let returning = preview.previousPackage.map { package in
             session.review?.hasPackageConflict == true
                 ? "Release this visit’s claim on \(package.label)"
@@ -326,15 +285,9 @@ struct GroupAttendanceEditor: View {
 
     private func reload() {
         do {
-            if let clientID = applyingPersonalSessionFor {
-                preview = try practice.store.previewGroupPersonalSession(for: clientID, in: session)
-            } else if applyingPrepaidSession {
-                preview = try practice.store.previewGroupPrepaidSession(in: session)
-            } else {
-                preview = try practice.store.previewGroupAttendance(selection, guestCount: clearing ? 0 : attendingGuestCount,
-                                                        useSmallerPackage: clearing ? nil : useSmallerPackage,
-                                                        additionalOwnSessions: clearing ? [] : ownSessions.intersection(attendees), in: session)
-            }
+            preview = try practice.store.previewGroupAttendance(selection, guestCount: clearing ? 0 : attendingGuestCount,
+                useSmallerPackage: clearing ? nil : useSmallerPackage,
+                additionalOwnSessions: clearing ? [] : ownSessions.intersection(attendees), in: session)
             notice = nil
         } catch {
             preview = nil
@@ -350,8 +303,7 @@ struct GroupAttendanceEditor: View {
                 dismiss()
             case .review(let updated):
                 self.preview = updated
-                notice = applyingPrepaidSession && updated.selectedPackage == nil
-                    ? nil : "The available sessions changed. Review the updated charge before saving."
+                notice = "The available sessions changed. Review the updated charge before saving."
             }
         } catch AttendanceError.outcomeChanged {
             self.preview = nil

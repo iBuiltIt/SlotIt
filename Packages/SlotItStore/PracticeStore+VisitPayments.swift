@@ -1,0 +1,159 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+public struct VisitPaymentLine: Identifiable, Sendable {
+    public struct ID: Hashable, Sendable {
+        let account: PackagePurchaseAccount
+        let isHost: Bool
+    }
+
+    public enum Status: Equatable, Sendable {
+        case needsPayment, overage, covered, waived, noCharge
+    }
+
+    public enum Settlement: Sendable {
+        case solo(AttendanceCorrectionPreview)
+        case shared(GroupAttendanceSession, GroupAttendancePreview)
+        case overage(GroupOveragePreview)
+    }
+
+    public let account: PackagePurchaseAccount
+    public let name: String
+    public let isHost: Bool
+    public let required: GroupPackage
+    public let status: Status
+    public let used: GroupPackage?
+    public let available: GroupPackage?
+    public let settlement: Settlement?
+    public let waiver: GroupOveragePreview?
+    public var id: ID { ID(account: account, isHost: isHost) }
+}
+
+extension PracticeStore {
+    public func reviewVisitPayment(for appointment: Appointment) throws -> [VisitPaymentLine] {
+        try db.read { db in
+            let bookings = try bookingStates(in: db)
+            guard let booking = bookings.first(where: { $0.id == appointment.id }),
+                  booking.canEdit, booking.overlappingBookingIDs.isEmpty, appointment.time.end <= now()
+            else { throw AttendanceError.appointmentNotEligible }
+            guard booking.time == appointment.time, booking.clientID == appointment.client.id,
+                  booking.group == appointment.group else { throw AttendanceError.outcomeChanged }
+            let snapshot = try ledgerSnapshot(db)
+            if let review = snapshot.groupAttendance.reviews[appointment.id], review.blocksBookingEdit {
+                guard !review.needsReview, let decision = review.decision else { throw AttendanceError.outcomeNeedsReview }
+                let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, bookings: bookings, in: db)
+                return try sharedPaymentLines(decision, in: session, snapshot: snapshot, bookings: bookings, db: db)
+            }
+            return try soloPaymentLines(for: appointment, booking: booking, snapshot: snapshot)
+        }
+    }
+
+    private func soloPaymentLines(for appointment: Appointment, booking: BookingState,
+                                  snapshot: LedgerSnapshot) throws -> [VisitPaymentLine] {
+        guard let review = snapshot.outcomes[booking.id], let decision = review.decision,
+              let payment = decision.packagePayment else { return [] }
+        guard !review.needsResolution, !snapshot.hasPendingOutcome(booking.id), decision.kind == .attended
+        else { throw AttendanceError.outcomeNeedsReview }
+        let headcount = try snapshot.visitGuest(booking.id).attending ? 2 : 1
+        let required = GroupPackage(duration: decision.scheduled.duration, people: headcount)
+        let settlement: VisitPaymentLine.Settlement?
+        let available: GroupPackage?
+        if payment == .needsPayment {
+            let input = AttendanceInput(decision.kind, actual: decision.actual,
+                                        reportedCancellation: decision.reportedCancellation,
+                                        chargeMissedVisit: decision.chargedMissedVisit)
+            let impact = try correctionImpact(booking: booking, expectedHeads: review.headIDs, replacement: input,
+                                              snapshot: snapshot)
+            available = paymentPackage(impact.proposed?.packagePayment?.purchaseID, snapshot: snapshot)
+            settlement = available.map { _ in
+                .solo(.init(appointmentID: appointment.id, bookingHeads: booking.headIDs,
+                            outcomeHeads: review.headIDs, replacement: input, impact: impact))
+            }
+        } else {
+            available = nil
+            settlement = nil
+        }
+        return [.init(account: .personal(booking.clientID), name: appointment.client.name, isHost: true,
+                      required: required, status: payment == .needsPayment ? .needsPayment : .covered,
+                      used: paymentPackage(payment.purchaseID, snapshot: snapshot), available: available,
+                      settlement: settlement, waiver: nil)]
+    }
+
+    private func sharedPaymentLines(_ decision: GroupAttendanceDecision, in session: GroupAttendanceSession,
+                                    snapshot: LedgerSnapshot, bookings: [BookingState], db: Database)
+        throws -> [VisitPaymentLine] {
+        var lines: [VisitPaymentLine] = []
+        let length = session.appointment.time.duration
+        if decision.billedHeadcount > 0 {
+            let account = session.appointment.group.map { PackagePurchaseAccount.group($0.id) }
+                ?? .personal(session.appointment.client.id)
+            let required = GroupPackage(duration: length, people: decision.billedHeadcount)
+            let used = paymentPackage(decision.purchaseID, snapshot: snapshot)
+            let status: VisitPaymentLine.Status
+            let available: GroupPackage?
+            let settlement: VisitPaymentLine.Settlement?
+            var waiver: GroupOveragePreview?
+            switch decision.overage {
+            case .open:
+                status = .overage
+                let apply = try groupOveragePreview(account: account, resolution: .applyPrepaidSession,
+                                                    selecting: [session.id], snapshot: snapshot, bookings: bookings, in: db)
+                available = apply.visits.first { $0.id == session.id }?.replacement
+                settlement = apply.resolvedIDs.contains(session.id) ? .overage(apply) : nil
+                let waive = try groupOveragePreview(account: account, resolution: .waive, selecting: [session.id],
+                                                    snapshot: snapshot, bookings: bookings, in: db)
+                waiver = waive.resolvedIDs.contains(session.id) ? waive : nil
+            case .waived:
+                status = .waived
+                available = nil
+                settlement = nil
+            case nil:
+                status = decision.needsPayment ? .needsPayment : .covered
+                if decision.needsPayment {
+                    let apply = try groupAttendancePreview(decision.attendeeIDs, guestCount: decision.guestCount ?? 0,
+                        useSmallerPackage: nil, in: session, snapshot: snapshot, appliesPrepaidSession: true,
+                        additionalOwnSessions: [], db: db)
+                    available = apply.selectedPackage
+                    settlement = available.map { _ in .shared(session, apply) }
+                } else {
+                    available = nil
+                    settlement = nil
+                }
+            }
+            lines.append(.init(account: account, name: session.appointment.displayName, isHost: true,
+                               required: required, status: status, used: used, available: available,
+                               settlement: settlement, waiver: waiver))
+        }
+        let personalLines = try decision.attendeePayments.map { id, payment -> VisitPaymentLine in
+            let client = try Self.client(withID: id, in: db)
+            let required = GroupPackage(duration: length, people: 1)
+            let status: VisitPaymentLine.Status
+            var available: GroupPackage?
+            var settlement: VisitPaymentLine.Settlement?
+            switch payment {
+            case .needsPayment:
+                status = .needsPayment
+                let apply = try groupAttendancePreview(decision.attendeeIDs, guestCount: decision.guestCount ?? 0,
+                    useSmallerPackage: nil, in: session, snapshot: snapshot, appliesPrepaidSession: false,
+                    appliesPersonalSessionFor: id, additionalOwnSessions: [], db: db)
+                available = paymentPackage(apply.operation.decision?.attendeePayments[id]?.purchaseID, snapshot: snapshot)
+                settlement = available.map { _ in .shared(session, apply) }
+            case .prepaid: status = .covered
+            case .noCharge: status = .noCharge
+            }
+            return .init(account: .personal(id), name: client.name, isHost: false, required: required, status: status,
+                         used: paymentPackage(payment.purchaseID, snapshot: snapshot), available: available,
+                         settlement: settlement, waiver: nil)
+        }
+        lines.append(contentsOf: personalLines.sorted {
+            ($0.name, $0.account.id.uuidString) < ($1.name, $1.account.id.uuidString)
+        })
+        return lines
+    }
+
+    private func paymentPackage(_ id: UUID?, snapshot: LedgerSnapshot) -> GroupPackage? {
+        guard let id, case .groupPurchase(let purchase) = snapshot.byID[id]?.fact else { return nil }
+        return purchase.package
+    }
+}

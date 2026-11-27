@@ -1226,26 +1226,41 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     try practice.setPricing(in: store, plans: [plan])
     try store.recordAttendance(AttendanceInput(.attended), appointmentID: first.id)
     #expect(try store.sessionBalance(for: solo.id).remainingQuarterUnits == 0)
-    try store.recordAttendance(AttendanceInput(.attended), appointmentID: second.id)
+    let actual = try practice.time("2026-11-25", minute: 915)
+    try store.recordAttendance(AttendanceInput(.attended, actual: actual), appointmentID: second.id)
     let unpaid = try store.attendanceReview(appointmentID: second.id)
     #expect(unpaid.decision?.packagePayment == .needsPayment)
 
     let package = GroupPackage(duration: 60, people: 1)
-    let quote = try #require(try store.groupPurchaseOffer(for: solo.id).quote(package, sessions: 1, date: "2026-11-26"))
+    let guest = try store.addClient(name: "Robin Example")
+    let group = try store.createClientGroup(memberIDs: [solo.id, guest.id],
+                                            defaults: GroupDefaults(planID: plan.id, duration: 60))
+    let line = try #require(try store.reviewVisitPayment(for: second).first)
+    #expect(line.account == .personal(solo.id))
+    #expect(line.required == package)
+    #expect(line.status == .needsPayment && line.settlement == nil)
+    let offer = try store.packagePurchaseOffer(for: line.account)
+    let quote = try #require(offer.quote(package, sessions: 1, date: "2026-11-26"))
     let purchaseID = UUID()
-    try store.recordGroupPurchase(quote, for: solo.id, id: purchaseID)
-    let replacement = AttendanceInput(.attended)
-    let impact = try store.previewAttendanceCorrection(appointmentID: second.id, expectedHeads: unpaid.headIDs,
-                                                        replacement: replacement)
+    try store.recordPackagePurchase(quote, for: line.account, id: purchaseID)
+    #expect(try store.attendanceReview(appointmentID: second.id) == unpaid)
+    let available = try #require(try store.reviewVisitPayment(for: second).first)
+    #expect(available.available == package)
+    guard case .solo(let preview) = available.settlement else {
+        Issue.record("Expected an explicit payment for the saved solo attendance.")
+        return
+    }
     let requestID = UUID()
     for connection in [store, try practice.open()] {
-        try connection.correctAttendance(appointmentID: second.id, expectedHeads: unpaid.headIDs,
-                                         replacement: replacement, note: "Applied prepaid session",
-                                         expectedImpact: impact, id: requestID)
+        try connection.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
+                                         replacement: preview.replacement, note: "Applied prepaid session",
+                                         expectedBookingHeads: preview.bookingHeads, expectedImpact: preview.impact, id: requestID)
     }
     #expect(try store.soloPackages(clientID: solo.id).balances == [package: 0])
+    #expect(try store.groupPackages(groupID: group.id).balances.isEmpty)
     #expect(try store.sessionBalance(for: solo.id).remainingQuarterUnits == 0)
     #expect(try store.attendanceReview(appointmentID: second.id).decision?.packagePayment == .prepaid(purchaseID))
+    #expect(try store.attendanceReview(appointmentID: second.id).decision?.actual == actual)
     #expect(try store.sessionLog(for: solo.id).filter { $0.id == .visit(second.id) }.count == 1)
 }
 
@@ -2955,7 +2970,8 @@ func quickSoloAttendanceRechecksThePlannedRosterBeforeCharging(booked: Bool) thr
     #expect(try store.soloPackages(clientID: host.id).balances == [single: 1, double: 0])
 }
 
-@Test func soloRecurringGuestsFollowOccurrencesAndCanUseTheHostsSmallerPackage() throws {
+@Test(arguments: [false, true])
+func soloRecurringGuestsFollowOccurrencesAndCanUseTheHostsSmallerPackage(waive: Bool) throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-31")
     let pricing = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name,
@@ -2988,10 +3004,94 @@ func quickSoloAttendanceRechecksThePlannedRosterBeforeCharging(booked: Bool) thr
     let double = GroupPackage(duration: 60, people: 2)
     try peer.recordGroupPurchase(#require(offer.quote(double, sessions: 1, date: "2026-12-01")), for: host.id)
     let firstBooking = try #require(try peer.appointments().first { $0.id == first.id })
-    let settledVisit = try peer.groupAttendanceSession(for: firstBooking)
-    let settle = try peer.previewGroupPrepaidSession(in: settledVisit)
-    _ = try peer.saveGroupAttendance(settle, in: settledVisit)
-    #expect(try peer.soloPackages(clientID: host.id).balances == [package: 1, double: 0])
+    let payment = try #require(try peer.reviewVisitPayment(for: firstBooking).first)
+    #expect(payment.account == .personal(host.id) && payment.used == package && payment.available == double)
+    if waive {
+        try peer.saveGroupOverages(#require(payment.waiver))
+        #expect(try peer.soloPackages(clientID: host.id).balances == [package: 0, double: 1])
+        #expect(try peer.reviewVisitPayment(for: firstBooking).first?.status == .waived)
+    } else {
+        guard case .overage(let settle) = payment.settlement else {
+            Issue.record("Expected eligible credit on the solo host balance.")
+            return
+        }
+        try peer.saveGroupOverages(settle)
+        #expect(try peer.soloPackages(clientID: host.id).balances == [package: 1, double: 0])
+        #expect(try peer.reviewVisitPayment(for: firstBooking).first?.status == .covered)
+    }
+}
+
+@Test func visitPaymentSettlesHistoricalGroupAndPersonalBalancesIndependently() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name, prices: [
+        .init(duration: 60, people: 1, cents: 7_500), .init(duration: 60, people: 2, cents: 10_000),
+    ])
+    try practice.setPricing(in: store, plans: [plan])
+    let former = try store.addClient(name: "Jamie Example")
+    let remaining = try store.addClient(name: "Robin Example")
+    let attendee = try store.addClient(name: "Sam Example")
+    let group = try store.createClientGroup(memberIDs: [former.id, remaining.id], defaults: practice.defaults)
+    let time = try practice.time("2026-11-25")
+    let appointment = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+    let single = GroupPackage(duration: 60, people: 1)
+    let double = GroupPackage(duration: 60, people: 2)
+    let account = PackagePurchaseAccount.group(group.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    try store.recordPackagePurchase(#require(offer.quote(single, sessions: 1, date: time.civilDate)), for: account)
+    let session = try store.groupAttendanceSession(for: appointment)
+    let names: Set<UUID> = [former.id, remaining.id, attendee.id]
+    let overage = try store.previewGroupAttendance(names, useSmallerPackage: true,
+                                                   additionalOwnSessions: [attendee.id], in: session)
+    _ = try store.saveGroupAttendance(overage, in: session)
+
+    _ = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                      defaults: group.defaults, removing: former.id)
+    let otherGroup = try store.createClientGroup(memberIDs: [former.id, attendee.id], defaults: practice.defaults)
+    let peer = try practice.open()
+    let initial = try peer.reviewVisitPayment(for: appointment)
+    let host = try #require(initial.first { $0.isHost })
+    let personal = try #require(initial.first { !$0.isHost })
+    #expect(host.account == account && host.required == double && host.used == single)
+    #expect(host.status == .overage && host.settlement == nil && host.waiver != nil)
+    #expect(personal.account == .personal(attendee.id) && personal.required == single)
+    #expect(personal.status == .needsPayment && personal.settlement == nil)
+
+    let groupQuote = try #require(try peer.packagePurchaseOffer(for: host.account).quote(double, sessions: 1, date: time.civilDate))
+    #expect(throws: ClientGroupError.groupChanged) {
+        try peer.recordPackagePurchase(groupQuote, for: .group(otherGroup.id))
+    }
+    try peer.recordPackagePurchase(groupQuote, for: host.account)
+    let personalQuote = try #require(try peer.packagePurchaseOffer(for: personal.account).quote(single, sessions: 1,
+                                                                                                date: time.civilDate))
+    try peer.recordPackagePurchase(personalQuote, for: personal.account)
+    #expect(try store.groupAttendanceReviews()[appointment.id]?.decision == overage.operation.decision)
+
+    let ready = try store.reviewVisitPayment(for: appointment)
+    guard case .overage(let staleGroup) = ready.first(where: \.isHost)?.settlement,
+          case .shared(let personalSession, let personalCredit) = ready.first(where: { !$0.isHost })?.settlement
+    else {
+        Issue.record("Expected both balances to have eligible credit.")
+        return
+    }
+    let paymentID = UUID()
+    _ = try peer.saveGroupAttendance(personalCredit, in: personalSession, id: paymentID)
+    _ = try store.saveGroupAttendance(personalCredit, in: personalSession, id: paymentID)
+    #expect(throws: AttendanceError.outcomeChanged) { try store.saveGroupOverages(staleGroup) }
+    let refreshed = try store.reviewVisitPayment(for: appointment)
+    guard case .overage(let groupCredit) = refreshed.first(where: \.isHost)?.settlement else {
+        Issue.record("Expected group credit to remain available.")
+        return
+    }
+    try store.saveGroupOverages(groupCredit)
+    try peer.saveGroupOverages(groupCredit)
+    #expect(try peer.groupPackages(groupID: group.id).balances == [single: 1, double: 0])
+    #expect(try peer.groupPackages(groupID: otherGroup.id).balances.isEmpty)
+    #expect(try peer.soloPackages(clientID: attendee.id).balances == [single: 0])
+    let completed = try #require(try peer.groupAttendanceReviews()[appointment.id]?.settled)
+    #expect(completed.roster == appointment.group)
+    #expect(completed.decision?.attendeeIDs == names && completed.decision?.overage == nil)
+    #expect(try peer.reviewVisitPayment(for: appointment).map(\.status) == [.covered, .covered])
 }
 
 private final class GroupPractice {

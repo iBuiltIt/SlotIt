@@ -20,7 +20,8 @@ public struct GroupOverageAdjustment: Equatable, Identifiable, Sendable {
 }
 
 public struct GroupOveragePreview: Equatable, Sendable {
-    public let groupID: UUID
+    fileprivate let account: PackagePurchaseAccount
+    public var groupID: UUID { account.id }
     public let resolution: GroupOverageResolution
     public let selectedIDs: Set<UUID>
     public let visits: [GroupOverageVisit]
@@ -46,14 +47,14 @@ extension PracticeStore {
                     return snapshot.overageAdjustment(id)
                 }
             }.sorted { ($0.recordedAt, $0.visitTime.start, $0.id.uuidString) > ($1.recordedAt, $1.visitTime.start, $1.id.uuidString) }
-            return (snapshot.openGroupOverages(groupID: groupID).count, history)
+            return (snapshot.openOverages(for: .group(groupID)).count, history)
         }
     }
 
     public func previewGroupOverages(groupID: UUID, resolution: GroupOverageResolution,
                                      selecting selectedIDs: Set<UUID>? = nil) throws -> GroupOveragePreview {
         try db.read { db in
-            try groupOveragePreview(groupID: groupID, resolution: resolution, selecting: selectedIDs,
+            try groupOveragePreview(account: .group(groupID), resolution: resolution, selecting: selectedIDs,
                                      snapshot: ledgerSnapshot(db), in: db)
         }
     }
@@ -72,7 +73,7 @@ extension PracticeStore {
             }
 
             let requestIDs = Dictionary(uniqueKeysWithValues: preview.changes.map { ($0.operation.appointmentID, $0.id) })
-            let current = try groupOveragePreview(groupID: preview.groupID, resolution: preview.resolution,
+            let current = try groupOveragePreview(account: preview.account, resolution: preview.resolution,
                                                   selecting: preview.selectedIDs, requestIDs: requestIDs,
                                                   snapshot: snapshot, in: db)
             guard current == preview else { throw AttendanceError.outcomeChanged }
@@ -87,13 +88,24 @@ extension PracticeStore {
         }
     }
 
-    private func groupOveragePreview(groupID: UUID, resolution: GroupOverageResolution,
-                                     selecting selectedIDs: Set<UUID>?, requestIDs: [UUID: UUID] = [:],
-                                     snapshot: LedgerSnapshot, in db: Database) throws -> GroupOveragePreview {
-        let open = snapshot.openGroupOverages(groupID: groupID)
-        let bookings = open.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
-        let purchases = snapshot.groupPurchases.filter { $0.purchase.groupID == groupID }
-        var remaining = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, snapshot.groupAttendance.remaining(in: $0)) })
+    func groupOveragePreview(account: PackagePurchaseAccount, resolution: GroupOverageResolution,
+                             selecting selectedIDs: Set<UUID>?, requestIDs: [UUID: UUID] = [:],
+                             snapshot: LedgerSnapshot, bookings: [BookingState]? = nil,
+                             in db: Database) throws -> GroupOveragePreview {
+        let open = snapshot.openOverages(for: account)
+        let bookings = open.isEmpty ? [:] : Dictionary(uniqueKeysWithValues:
+            try (bookings ?? bookingStates(in: db)).map { ($0.id, $0) })
+        let purchases: [GroupPurchaseRecord]
+        let balance: (GroupPurchaseRecord) -> Int
+        switch account {
+        case .group(let id):
+            purchases = snapshot.groupPurchases.filter { $0.purchase.groupID == id }
+            balance = { snapshot.groupAttendance.remaining(in: $0) }
+        case .personal(let id):
+            purchases = snapshot.soloPurchases[id, default: []]
+            balance = { snapshot.remainingSoloSessions(in: $0) }
+        }
+        var remaining = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, balance($0)) })
         var visits: [GroupOverageVisit] = []
         var changes: [GroupOveragePreview.Change] = []
         var selection: Set<UUID> = []
@@ -103,14 +115,16 @@ extension PracticeStore {
             guard let decision = previous.decision, case .open(let covered) = decision.overage else { continue }
             let id = previous.appointmentID
             let booking = bookings[id]
+            let sameOwner = previous.soloHostID.map { booking?.group == nil && booking?.clientID == $0 }
+                ?? (booking?.group == previous.roster)
             let canResolve = !review.needsReview && booking?.canEdit == true && booking?.overlappingBookingIDs.isEmpty == true &&
-                booking?.time == previous.scheduled && booking?.group == previous.roster && previous.scheduled.end <= cutoff
+                booking?.time == previous.scheduled && sameOwner && previous.scheduled.end <= cutoff
             let charged = GroupPackage(duration: previous.scheduled.duration, people: covered)
             var replacement: GroupPackage?
             if canResolve, selectedIDs?.contains(id) != false, let booking {
                 selection.insert(id)
                 let nextPurchase = resolution == .applyPrepaidSession
-                    ? GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: groupID, duration: charged.duration,
+                    ? GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: account.id, duration: charged.duration,
                                                            headcount: decision.billedHeadcount) { remaining[$0.id, default: 0] }
                     : nil
                 if resolution == .waive || nextPurchase != nil {
@@ -123,7 +137,7 @@ extension PracticeStore {
                     let operation = GroupAttendanceOperation(appointmentID: id, roster: previous.roster,
                                                              scheduled: previous.scheduled, bookingHeads: booking.headIDs,
                                                              predecessors: review.headIDs, decision: revised,
-                                                             overageResolution: resolution)
+                                                             overageResolution: resolution, soloHostID: previous.soloHostID)
                     changes.append(.init(id: requestIDs[id] ?? UUID(), operation: operation))
                 }
                 if let nextPurchase {
@@ -140,9 +154,9 @@ extension PracticeStore {
 
         let balancesAfter = purchases.reduce(into: balanceChanges) { balances, record in
             let package = record.purchase.package
-            if balances[package] != nil { balances[package, default: 0] += snapshot.groupAttendance.remaining(in: record) }
+            if balances[package] != nil { balances[package, default: 0] += balance(record) }
         }
-        return GroupOveragePreview(groupID: groupID, resolution: resolution, selectedIDs: selection,
+        return GroupOveragePreview(account: account, resolution: resolution, selectedIDs: selection,
                                     visits: visits, balancesAfter: balancesAfter, changes: changes)
     }
 }
@@ -166,9 +180,10 @@ extension LedgerSnapshot {
                                       chargedPackage: charged, replacement: replacement)
     }
 
-    fileprivate func openGroupOverages(groupID: UUID) -> [(GroupAttendanceOperation, GroupAttendanceReview)] {
+    fileprivate func openOverages(for account: PackagePurchaseAccount) -> [(GroupAttendanceOperation, GroupAttendanceReview)] {
         groupAttendance.reviews.values.compactMap { review in
-            guard let visit = review.settled, visit.roster.id == groupID, case .open = visit.decision?.overage
+            guard let visit = review.settled, visit.roster.id == account.id, case .open = visit.decision?.overage,
+                  account == (visit.soloHostID.map(PackagePurchaseAccount.personal) ?? .group(visit.roster.id))
             else { return nil }
             return (visit, review)
         }.sorted {

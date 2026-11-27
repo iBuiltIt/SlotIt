@@ -65,6 +65,7 @@ struct CalendarView: View {
     @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
     @State private var groupAttendance: GroupAttendanceSheet?
+    @State private var paymentAppointment: Appointment?
     @State private var plannedAttendees: PlannedAttendeesSheet?
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
     @State private var weekToBook: Date?
@@ -117,6 +118,7 @@ struct CalendarView: View {
                             recordOccurrenceAttendance: recordAttendance, openOccurrenceAttendance: openGroupAttendance,
                             attendanceCorrections: practice.attendanceCorrections,
                             correctAttendance: correctAttendance,
+                            reviewPayment: { paymentAppointment = $0 },
                             deleteBooking: requestDeletion, deleteProposal: requestDeletion)
                 .id(interval.start)
             }
@@ -149,6 +151,9 @@ struct CalendarView: View {
         }
         .sheet(item: $groupAttendance) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
+        }
+        .sheet(item: $paymentAppointment) { appointment in
+            VisitPaymentReview(practice: practice, appointment: appointment)
         }
         .sheet(item: $draft) { initial in
             BookingEditor(practice: practice, draft: initial) { savedDate in
@@ -474,6 +479,7 @@ private struct DayTimeline: View {
     let openOccurrenceAttendance: (StandingVisit, GroupAttendanceEditor.Mode) -> Void
     let attendanceCorrections: (Appointment) -> [AttendanceCorrectionPreview]
     let correctAttendance: (AttendanceCorrectionPreview, UUID) -> Void
+    let reviewPayment: (Appointment) -> Void
     let deleteBooking: (Appointment) -> Void
     let deleteProposal: (StandingVisit) -> Void
 
@@ -838,7 +844,8 @@ private struct DayTimeline: View {
                                hasSoloOutcome: legacySoloAttendanceIDs.contains(appointment.id),
                                corrections: { attendanceCorrections(appointment) },
                                record: { recordAttendance($0, appointment) },
-                               openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance)
+                               openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance,
+                               reviewPayment: { reviewPayment(appointment) })
     }
 
     private func withDropIns(_ status: String, for card: Card) -> String {
@@ -1051,12 +1058,13 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
                             corrections: () -> [AttendanceCorrectionPreview],
                             record: @escaping (AttendanceKind) -> Void,
                             openGroup: @escaping (GroupAttendanceEditor.Mode) -> Void,
-                            correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void) -> some View {
+                            correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void,
+                            reviewPayment: (() -> Void)? = nil) -> some View {
+    if let reviewPayment, appointment.time.end <= .now, outcome?.hasPaymentIssue == true {
+        Button("Review Payment…", action: reviewPayment)
+    }
     if appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasAttendeePlan)) {
         if appointment.time.end <= .now {
-            if outcome == .needsPayment || (outcome == .overage && appointment.group == nil) {
-                Button("Apply Prepaid Session…") { openGroup(.applyPrepaidSession) }
-            }
             Button(outcome == nil ? "Record Attendance…" : "Edit Attendance…") { openGroup(.attendance) }
             Button("Add Drop-in…") { openGroup(.addDropIn) }
         }
@@ -1073,9 +1081,6 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
 }
 
 private func attendanceCorrectionLabel(_ preview: AttendanceCorrectionPreview) -> String {
-    if preview.impact.previous?.packagePayment == .needsPayment, preview.replacement != nil {
-        return "Apply Prepaid Session"
-    }
     let action = preview.replacement == nil ? "Clear attendance" : "Change to Attended"
     let change = preview.impact.balanceChangeInQuarterUnits
     guard change != 0 else { return "\(action) (no session change)" }

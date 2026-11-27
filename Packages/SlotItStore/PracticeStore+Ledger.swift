@@ -507,8 +507,8 @@ extension PracticeStore {
         return try makeDecision(input, booking: booking, cancellingBooking: cancellingBooking, snapshot: snapshot)
     }
 
-    private func correctionImpact(booking: BookingState, expectedHeads: Set<UUID>, replacement: AttendanceInput?,
-                                  snapshot: LedgerSnapshot) throws -> AttendanceImpact {
+    func correctionImpact(booking: BookingState, expectedHeads: Set<UUID>, replacement: AttendanceInput?,
+                          snapshot: LedgerSnapshot) throws -> AttendanceImpact {
         guard let current = snapshot.outcomes[booking.id], current.headIDs == expectedHeads
         else { throw AttendanceError.outcomeChanged }
         guard !current.needsResolution, !snapshot.hasPendingOutcome(booking.id), let previous = current.decision

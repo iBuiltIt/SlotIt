@@ -744,13 +744,8 @@ package exists and leaving prepaid balances alone.
 The native Mac walkthrough passed the covered visit, **Needs Payment**, and
 attendance correction cases. [Mac verification](status.md#mac-group-attendance)
 
-The owner approved **Apply Prepaid Session…** for an unpaid group visit
-after a qualifying purchase. Preview the package using the recorded
-attendee count and the existing selection order. Confirming applies one
-session, clears **Needs Payment**, and preserves the attendees and their
-Session Log entries. If availability changes, review the new preview
-before applying. A retry uses the same request and debits once.
-[Mac verification](status.md#apply-prepaid-session)
+From an unpaid visit, open [Review Payment](#review-payment) to preview
+and apply a qualifying session using the recorded attendees.
 
 #### One-off drop-ins and group overage
 
@@ -855,7 +850,7 @@ recurring schedule. Show the forecast shortfall using current personal
 package credit at each visit's duration. Attendance checks the credit
 again and records a personal debit or **Needs Payment** for that attendee.
 The group package covers only the group-paid attendees. Apply a later
-personal purchase from **Edit Attendance…**. Group members can buy
+personal purchase from **Review Payment…**. Group members can also buy
 personal sessions from their own client cards.
 
 **No Charge** in the client profile takes precedence for solo visits,
@@ -866,6 +861,29 @@ Corrections keep existing payment terms for attendees who remain on the
 saved visit and return credit for an attendee removed from attendance.
 The group and personal debits commit with attendance and the pending sync
 operation. Competing claims are preserved for review.
+
+#### Review Payment
+
+Open **Review Payment…** from a finished Calendar visit or from a dated
+visit in **Visits…** when a host package, personal session, or overage
+still needs attention. Review the booked length, billed headcount for each
+balance, the session already used, and any credit available to apply.
+
+**Record Purchase…** opens the usual purchase form with the visit’s length
+and the number of people billed to that account. The purchase goes to the
+booked group, the solo host’s own balance, or the named attendee’s own
+balance. A later group membership change leaves the account attached to
+the original visit. Recording a purchase adds credit to that account.
+Choose **Apply Prepaid Session** to use credit on the visit after reviewing
+the result. Each balance can be settled separately.
+
+For an overage, applying credit returns the smaller session and uses one
+session that covers the full billed headcount. **Waive Overage…** keeps the
+session already used. Packages continues to offer batch group overage
+review. Applying credit preserves booked times, recorded attendance,
+and earlier charges on the other balances. Review again if the visit or
+available credit changes before saving. Retrying a save debits once.
+[Mac verification](status.md#mac-visit-payment-review)
 
 ### First-pass scheduling and manual changes
 
@@ -916,6 +934,15 @@ operation. Competing claims are preserved for review.
 
 ### Schedule and renewal follow-up
 
+- Show affected visits in one review for client absences and trainer
+  blocks. Show who is unavailable, the dates and times, and why each
+  visit needs attention. A client absence can open a standing slot for
+  another client. A trainer block makes overlapping time unavailable.
+  Open the selected visit with the same dated actions used in Calendar
+  and Clients. Keep booked visits visible and occupied until the trainer
+  moves or cancels them. Save each explicit visit change separately from
+  the exception so withdrawing it clears the review flags and preserves
+  the trainer’s changes. Mac exception entry and review are future work.
 - Give the trainer a way to find visits that need a new time and clients
   below a configurable practice-wide renewal threshold. In an example with
   a threshold of five, a client with four sessions remaining needs follow-up.

@@ -159,9 +159,10 @@ extension PracticeStore {
                                       scheduledDropIns: plan.dropIns, plannedAway: plan.away, standingVisit: selected)
     }
 
-    private func groupAttendanceSession(for appointment: Appointment, snapshot: LedgerSnapshot, in db: Database) throws
+    func groupAttendanceSession(for appointment: Appointment, snapshot: LedgerSnapshot,
+                                bookings: [BookingState]? = nil, in db: Database) throws
         -> GroupAttendanceSession {
-        let bookings = try bookingStates(in: db)
+        let bookings = try bookings ?? bookingStates(in: db)
         guard let booking = bookings.first(where: { $0.id == appointment.id }),
               booking.canEdit, booking.overlappingBookingIDs.isEmpty,
               let time = booking.time, time.end <= now() else { throw AttendanceError.appointmentNotEligible }
@@ -192,10 +193,10 @@ extension PracticeStore {
         return (dropIns, saved.away.intersection(attendees))
     }
 
-    private func groupAttendancePreview(_ attendees: Set<UUID>?, guestCount: Int, useSmallerPackage: Bool?,
-                                        in session: GroupAttendanceSession, snapshot: LedgerSnapshot,
-                                        appliesPrepaidSession: Bool, appliesPersonalSessionFor: UUID?,
-                                        additionalOwnSessions: Set<UUID>, db: Database) throws
+    func groupAttendancePreview(_ attendees: Set<UUID>?, guestCount: Int, useSmallerPackage: Bool?,
+                                in session: GroupAttendanceSession, snapshot: LedgerSnapshot,
+                                appliesPrepaidSession: Bool, appliesPersonalSessionFor: UUID? = nil,
+                                additionalOwnSessions: Set<UUID>, db: Database) throws
         -> GroupAttendancePreview {
         let roster = session.roster
         let soloHost = session.appointment.group == nil ? session.appointment.client.id : nil

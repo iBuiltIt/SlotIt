@@ -439,6 +439,10 @@ enum VisitAttendance: String {
     case attendeeNeedsPayment = "Attendee needs payment"
     case overage = "Overage"
 
+    var hasPaymentIssue: Bool {
+        self == .needsPayment || self == .attendeeNeedsPayment || self == .overage
+    }
+
     init?(review: AttendanceReview) {
         if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
             self = .needsReview
@@ -932,17 +936,12 @@ final class CalendarPractice {
         let current: AttendanceKind
         let replacements: [AttendanceInput?]
         switch visitAttendance[appointment.id] {
-        case .attended, .needsReview: (current, replacements) = (.attended, [nil])
-        case .needsPayment: (current, replacements) = (.attended, [AttendanceInput(.attended), nil])
+        case .attended, .needsReview, .needsPayment: (current, replacements) = (.attended, [nil])
         case .noShow: (current, replacements) = (.noShow, [AttendanceInput(.attended), nil])
         default: return []
         }
         let previews = try? store.previewAttendanceCorrections(for: appointment, replacements: replacements)
-        return previews?.filter {
-            $0.impact.previous?.kind == current &&
-                ($0.replacement == nil || $0.impact.proposed?.packagePayment != .needsPayment ||
-                    $0.impact.previous?.packagePayment != .needsPayment)
-        } ?? []
+        return previews?.filter { $0.impact.previous?.kind == current } ?? []
     }
 
     private func refreshSoloAttendance(for appointmentID: UUID? = nil) {

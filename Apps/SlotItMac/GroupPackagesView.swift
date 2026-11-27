@@ -249,11 +249,15 @@ private struct GroupPurchaseRequest: Identifiable {
     let offer: GroupPurchaseOffer
 }
 
-private struct GroupPurchaseEditor: View {
+struct GroupPurchaseEditor: View {
+    private enum Target {
+        case member(UUID, personal: Bool)
+        case account(PackagePurchaseAccount)
+    }
+
     let practice: CalendarPractice
-    let memberID: UUID
-    let personal: Bool
-    let onSave: () -> Void
+    private let target: Target
+    private let onSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var offer: GroupPurchaseOffer
@@ -267,14 +271,31 @@ private struct GroupPurchaseEditor: View {
     @State private var error: String?
 
     init(practice: CalendarPractice, memberID: UUID, offer: GroupPurchaseOffer, personal: Bool, onSave: @escaping () -> Void) {
+        self.init(practice: practice, target: .member(memberID, personal: personal), offer: offer, onSave: onSave)
+    }
+
+    init(practice: CalendarPractice, account: PackagePurchaseAccount, offer: GroupPurchaseOffer,
+         package: GroupPackage, onSave: @escaping () -> Void) {
+        self.init(practice: practice, target: .account(account), offer: offer, package: package, onSave: onSave)
+    }
+
+    private init(practice: CalendarPractice, target: Target, offer: GroupPurchaseOffer,
+                 package: GroupPackage? = nil, onSave: @escaping () -> Void) {
         self.practice = practice
-        self.memberID = memberID
-        self.personal = personal
+        self.target = target
         self.onSave = onSave
         _offer = State(initialValue: offer)
-        _duration = State(initialValue: offer.defaultDuration)
+        _duration = State(initialValue: package?.duration ?? offer.defaultDuration)
         _planID = State(initialValue: offer.plan?.id)
-        _people = State(initialValue: offer.defaultPeople)
+        _people = State(initialValue: package?.people ?? offer.defaultPeople)
+    }
+
+    private var title: String {
+        switch target {
+        case .member(_, let personal): personal ? "Buy Personal Sessions" : "Buy Sessions"
+        case .account(.personal): "Buy Personal Sessions"
+        case .account(.group): "Buy Sessions"
+        }
     }
 
     private var durationOptions: [Int] {
@@ -306,7 +327,7 @@ private struct GroupPurchaseEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(personal ? "Buy Personal Sessions" : "Buy Sessions").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             Text(offer.name).foregroundStyle(.secondary)
             Form {
                 DatePicker("Purchase date", selection: $date, displayedComponents: .date)
@@ -368,7 +389,13 @@ private struct GroupPurchaseEditor: View {
     private func save() {
         guard let quote else { return }
         do {
-            switch try practice.store.recordGroupPurchase(quote, for: memberID, id: requestID, personal: personal) {
+            let result = switch target {
+            case .member(let memberID, let personal):
+                try practice.store.recordGroupPurchase(quote, for: memberID, id: requestID, personal: personal)
+            case .account(let account):
+                try practice.store.recordPackagePurchase(quote, for: account, id: requestID)
+            }
+            switch result {
             case .recorded:
                 practice.refreshPackageBalances()
                 onSave()

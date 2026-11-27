@@ -15,6 +15,17 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-031 — Mac visit payment review
+
+2026-11-27 · [Visit payment review](status.md#mac-visit-payment-review)
+
+Show **Review Payment…** from Calendar and **Visits…**. Use a fake visit
+with a host charge and a personal shortfall to show which balance each
+charge uses. Capture the prefilled purchase form, the refreshed review
+after recording, and **Apply Prepaid Session**. Show the option to waive
+an overage and keep the original session. Keep the batch overage example
+under Packages.
+
 ### MAN-030 — Mac New Appointment
 
 2026-11-27 · [New Appointment](status.md#mac-new-appointment)
@@ -38,7 +49,7 @@ shortfall, and a recurring drop-in on a solo weekly schedule.
 2026-11-26 · [Personal sessions and no-charge clients](status.md#mac-personal-sessions-and-no-charge-clients)
 
 Show **Use Own Sessions** for a named one-time and recurring attendee,
-the personal shortfall warning, and settlement from **Edit Attendance…**.
+the personal shortfall warning, and settlement from **Review Payment…**.
 Show personal purchases on a group member’s card and the **No Charge**
 profile setting. Update the Session Log and attendance examples to show
 personal payment and group-paid headcount.
@@ -179,10 +190,10 @@ fake member. Use 90-minute singles and doubles to illustrate the package
 preview and the fallback when singles run out. Show **Needs Payment** for
 an uncovered visit and the personal Session Log for an attendee. Explain
 how editing or clearing attendance updates the shared package balance.
-Show how to record a qualifying purchase and choose **Apply Prepaid
-Session…** from the unpaid visit. Capture the package preview and the
+Show how to open **Review Payment…**, record a qualifying purchase, and
+choose **Apply Prepaid Session**. Capture the package preview and the
 calendar card after the payment flag clears. The attendee logs keep the
-same visit. [Mac verification](status.md#apply-prepaid-session)
+same visit. [Mac verification](status.md#mac-visit-payment-review)
 
 ### MAN-013 — Inline Create Client
 
