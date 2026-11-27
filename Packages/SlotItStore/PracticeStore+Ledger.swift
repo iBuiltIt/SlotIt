@@ -486,6 +486,11 @@ extension PracticeStore {
         if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
            let decision = current?.decision, matches(decision, input: input) { return }
         let decision = try newDecision(input, booking: booking, snapshot: snapshot)
+        if booking.group == nil, !input.kind.isCancellation {
+            let client = try Self.client(withID: booking.clientID, in: db)
+            let planned = try plannedAttendance(for: booking, roster: .solo(client), in: db)
+            guard planned.dropIns.isEmpty, planned.away.isEmpty else { throw AttendanceError.attendeesNeedReview }
+        }
         if let expectedDecision, expectedDecision != decision { throw AttendanceError.outcomeChanged }
         let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [])
         try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)), in: db)

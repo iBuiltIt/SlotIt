@@ -5,6 +5,7 @@ public enum AttendanceError: Error, Equatable {
     case appointmentNotEligible
     case outcomeChanged
     case outcomeNeedsReview
+    case attendeesNeedReview
     case refundExceedsAvailable
     case billingTermsNeedReview
 }

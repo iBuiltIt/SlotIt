@@ -29,6 +29,15 @@ func confirmingFromAClientCardKeepsTheMovedBookingAndOtherWeeks(isGroup: Bool) t
     let moved = try store.move(appointmentID: selected.id, to: movedTime)
     let existing = try store.bookStandingVisit(slotID: slot.id, on: confirmedWeek.start)
     try store.confirm(appointmentID: existing.id)
+    let week = try store.reviewStandingWeek(slotID: slot.id, inWeekOf: selectedWeek)
+    guard case .booked(let reviewedVisit) = week.visit else {
+        Issue.record("Expected the moved visit in its original week")
+        return
+    }
+    #expect(week.standingVisit?.time == original)
+    #expect(reviewedVisit.appointment == moved)
+    #expect(reviewedVisit.move != nil)
+    #expect(reviewedVisit.canCancel)
     let review = try store.reviewStandingBookedVisit(slotID: slot.id, inWeekOf: selectedWeek)
     guard case .booked(let booking, false, let revisions) = review else {
         Issue.record("Expected the moved booking in its original week")
@@ -164,6 +173,12 @@ func restoringACancelledBookingUsesItsLastBookedTimeAndRechecksConflicts(isGroup
     }
 
     try store.cancelStandingVisit(slotID: slot.id, on: first.start, reason: "Skipped for testing")
+    let skippedWeek = try store.reviewStandingWeek(slotID: slot.id, inWeekOf: first.start)
+    guard case .skipped(let skippedTime, let skippedHeads) = skippedWeek.visit else {
+        Issue.record("Expected the selected date to be skipped")
+        return
+    }
+    #expect(skippedTime == first && !skippedHeads.isEmpty)
     let skipped = try store.previewStandingReinstatement(slotID: slot.id, inWeekOf: first.start)
     if case .skipped = skipped {} else { Issue.record("A skipped proposal cannot be restored as booked") }
     let existing = try store.bookStandingVisit(slotID: slot.id, on: otherWeek.start)
@@ -173,6 +188,12 @@ func restoringACancelledBookingUsesItsLastBookedTimeAndRechecksConflicts(isGroup
     try store.confirm(appointmentID: moved.id)
     try store.cancel(appointmentID: moved.id, reason: "Removed from calendar")
     let ledger = try store.ledgerHistory()
+    let cancelledWeek = try store.reviewStandingWeek(slotID: slot.id, inWeekOf: originalWeek)
+    guard case .cancelled(.ready(let cancelledVisit, _)) = cancelledWeek.visit else {
+        Issue.record("Expected the moved cancellation in its original week")
+        return
+    }
+    #expect(cancelledVisit == moved)
 
     let review = try store.previewStandingReinstatement(slotID: slot.id, inWeekOf: originalWeek)
     guard case .ready(let reviewed, let heads) = review else {
@@ -541,6 +562,14 @@ func weeklyScheduleCanStartAnEditAndEndOnBookedWeeks(isGroup: Bool) throws {
     #expect(try final.projectedStandingVisits(on: nextWeek.start).isEmpty)
     #expect(try final.appointments() == bookings)
     #expect(try final.bookingStates().allSatisfy { $0.phase == .confirmed })
+    let retainedWeek = try final.reviewStandingWeek(slotID: revised.id, inWeekOf: endWeek.start)
+    guard case .booked(let retainedVisit) = retainedWeek.visit else {
+        Issue.record("Expected to find the retained booking from the revised schedule")
+        return
+    }
+    #expect(retainedWeek.standingVisit == nil)
+    #expect(retainedVisit.appointment == bookings[1])
+    #expect(retainedVisit.confirmed)
 }
 
 @Test(arguments: [false, true])
@@ -2724,6 +2753,82 @@ func absentDropInKeepsThePlannedDatesAndUsesTheActualHeadcount(byCount: Bool) th
     let clear = try reopened.previewGroupAttendance(nil, in: corrected)
     _ = try reopened.saveGroupAttendance(clear, in: corrected)
     #expect(try reopened.soloPackages(clientID: host.id).balances == [doubles: 1])
+}
+
+@Test(arguments: [false, true])
+func quickSoloAttendanceRechecksThePlannedRosterBeforeCharging(booked: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-31")
+    let peer = try practice.open(asOf: "2026-12-31")
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: "Regular Example", prices: [
+        .init(duration: 60, people: 1, cents: 7_500), .init(duration: 60, people: 2, cents: 10_000),
+    ])
+    try practice.setPricing(in: store, plans: [plan])
+    let host = try store.addClient(name: "Robin Example")
+    let time = try practice.time("2026-11-30")
+    let slot = try store.addStandingSlot(clientID: host.id, startingAt: time)
+    let visit = try #require(slot.visit(on: time.start))
+    let single = GroupPackage(duration: 60, people: 1)
+    let double = GroupPackage(duration: 60, people: 2)
+    let offer = try store.groupPurchaseOffer(for: host.id)
+    try store.recordGroupPurchase(#require(offer.quote(single, sessions: 1, date: time.civilDate)), for: host.id)
+    try store.recordGroupPurchase(#require(offer.quote(double, sessions: 1, date: time.civilDate)), for: host.id)
+    let initialSessionLog = try store.sessionLog(for: host.id).map(\.activity)
+
+    let appointment = booked ? try store.bookStandingVisit(slotID: slot.id, on: time.start) : nil
+    let originalHistory = try store.bookingHistory(appointmentID: visit.id)
+    let staleWeek = try store.reviewStandingWeek(slotID: slot.id, inWeekOf: time.start)
+    if booked {
+        guard case .booked(let review) = staleWeek.visit else {
+            Issue.record("Expected a booked visit")
+            return
+        }
+        #expect(!review.hasAttendeePlan)
+    } else {
+        guard case .proposal(nil, false) = staleWeek.visit else {
+            Issue.record("Expected a proposal without attendance plans")
+            return
+        }
+    }
+
+    let target = appointment.map(PlannedAttendeesTarget.booking) ?? .proposal(visit)
+    let review = try peer.reviewPlannedAttendees(for: target)
+    if booked {
+        try peer.savePlannedAttendees([], oneTimeDropIns: [.init(person: .guest)], review: review, id: UUID())
+    } else {
+        let schedule = try peer.previewScheduledDropIn(slotID: slot.id, person: .guest, startDate: time.civilDate,
+                                                       ending: .visits(2), id: UUID())
+        try peer.savePlannedAttendees([], recurringChanges: [schedule], review: review, id: UUID())
+    }
+    let week = try store.reviewStandingWeek(slotID: slot.id, inWeekOf: time.start)
+    if let appointment {
+        guard case .booked(let review) = week.visit else {
+            Issue.record("Expected the same booked visit")
+            return
+        }
+        #expect(review.hasAttendeePlan)
+        #expect(throws: AttendanceError.attendeesNeedReview) {
+            try store.recordAttendance(.init(.attended), appointmentID: appointment.id)
+        }
+    } else {
+        guard case .proposal(nil, true) = week.visit else {
+            Issue.record("Expected a proposal with its recurring guest")
+            return
+        }
+        #expect(throws: AttendanceError.attendeesNeedReview) {
+            try store.recordStandingAttendance(.init(.attended), for: visit)
+        }
+    }
+    #expect(try store.bookingHistory(appointmentID: visit.id) == originalHistory)
+    #expect(try store.soloPackages(clientID: host.id).balances == [single: 1, double: 1])
+    #expect(try store.sessionLog(for: host.id).map(\.activity) == initialSessionLog)
+
+    let session = try appointment.map { try store.groupAttendanceSession(for: $0) }
+        ?? store.groupAttendanceSession(for: visit)
+    #expect(session.scheduledDropIns.count == 1)
+    let attendance = try store.previewGroupAttendance([host.id], guestCount: 1, in: session)
+    _ = try store.saveGroupAttendance(attendance, in: session)
+    #expect(try store.soloPackages(clientID: host.id).balances == [single: 1, double: 0])
 }
 
 @Test func soloRecurringGuestsFollowOccurrencesAndCanUseTheHostsSmallerPackage() throws {

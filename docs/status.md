@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-26.
+Updated 2026-11-27.
 
 SlotIt is Apple-only. The existing Mac calendar supports dated and standing
 weekly appointments. The iPhone sync proof of concept remains separate.
@@ -654,8 +654,9 @@ signed sync remain unverified.
 
 ## Mac delete weekly appointment
 
-On a solo or group client’s card, open the menu next to a time in
-**Weekly Appointments** and choose **Delete Weekly Appointment…**.
+On a solo or group client’s card, choose **Visits…** beside a time in
+**Weekly Appointments**. In **Weekly Schedule**, choose **Remove Schedule
+and Cancel Future Bookings…**.
 Review the bookings before deleting. The series disappears from the
 client card, and today’s and future bookings are cancelled, including
 confirmed bookings. Past visits and today’s recorded attendance are
@@ -680,19 +681,34 @@ VoiceOver speech and signed sync remain unverified.
 
 ## Mac weekly schedules on client cards
 
-Open a solo client’s card or either member’s group card and find **Weekly
-Appointments**. **Add Weekly Appointment…** opens the form for that client
-or group. Open the menu beside a weekly time to book, skip or restore a
-week, move, cancel or restore a booking, edit the schedule, or end it.
-Choose any date in the week and the picker shows the scheduled day.
-For a move, cancellation, or booking restore, choose the original week
-and review the booked date and time.
-Use that same original week to confirm or unconfirm a booking or open
-its attendance. The card offers the same attendance actions as Calendar
-for a finished visit.
-Editing and ending accept a booked week.
-Skipping is available for an unbooked visit. Restoring a skip brings
-back the gray proposal.
+In **Weekly Appointments** on a solo card or a group member’s card,
+choose **Visits…** and select the week. The visit shows the actual date and
+time, its status, and available actions. Moved visits show their original
+date as well. Use **Restore Visit** for a skipped proposal and **Restore
+Booking** to reinstate a cancelled booking at its last time. **Weekly
+Schedule** contains the series actions. Ending repeats preserves booked
+dates. Removing the schedule reviews bookings to cancel from today onward.
+
+Calendar and Clients now share the same attendance controls. A finished solo
+visit with a planned guest opens **Record Attendance…** and shows its roster.
+If the plan changes after the shortcut appears, the store requires roster
+review before booking or charging. The November 27 Mac verification build
+and the full Swift suite passed with 113 product and 42 prototype tests.
+Store checks covered moved bookings, skipped and cancelled weeks, an ended
+revision with a retained booking, and a second connection adding a one-time
+or recurring guest before a quick attendance save. The stale save changed
+neither the booking history nor the package balances.
+
+The November 27 native walkthrough in `dev.slotit.KeyboardVerification`
+restored a skipped solo visit and a cancelled group booking from **Visits…**.
+The moved group visit showed December 6 at 10 a.m. and its original
+December 4 date. The finished solo visit opened the same roster from
+Calendar and Clients, with the named drop-in and Guest unchecked. Both
+attendance previews were dismissed. VoiceOver speech and signed sync
+remain unverified.
+[Behavior contract](Phase-B-design.md#standing-schedule-and-exceptions)
+
+The following walkthroughs use the earlier weekly menu and labels.
 
 On November 26, the native walkthrough edited a fake solo schedule and
 a fake group schedule from the week of the booked December 5 visits. Each

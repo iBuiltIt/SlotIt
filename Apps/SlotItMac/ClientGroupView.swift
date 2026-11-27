@@ -104,9 +104,7 @@ private struct ClientWeeklyAppointments: View {
     let slots: [StandingSlot]
     var add: (() -> Void)? = nil
 
-    @State private var change: WeeklyScheduleChange?
-    @State private var deletion: StandingDeletionPreview?
-    @State private var deletionError: String?
+    @State private var selectedSchedule: StandingSlot?
 
     private var format: Date.FormatStyle {
         Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
@@ -128,7 +126,6 @@ private struct ClientWeeklyAppointments: View {
             }
             ForEach(visibleSlots) { slot in
                 let first = firstOccurrence(of: slot, onOrAfter: slot.firstTime.start)
-                let next = firstOccurrence(of: slot, onOrAfter: .now)
                 let label = slot.firstTime.start.formatted(format.weekday(.wide).hour().minute())
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -143,74 +140,19 @@ private struct ClientWeeklyAppointments: View {
                     .accessibilityElement(children: .combine)
                     Spacer()
                     if !archived {
-                        let hasScheduledVisit = slot.visit(on: first) != nil
-                        let hasUpcomingVisit = slot.visit(on: next) != nil
-                        let defaultDay = hasUpcomingVisit ? next : first
-                        Menu {
-                            if hasScheduledVisit {
-                                Button("Book One Week…") {
-                                    change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .book)
-                                }
-                            }
-                            Button("Move Booked Visit…") {
-                                change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .moveBooking)
-                            }
-                            Button("Lock or Unlock Visit Time…") {
-                                change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .confirmBooking)
-                            }
-                            Button("Visit Attendance…") {
-                                change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .attendance)
-                            }
-                            Button("Cancel Booked Visit…") {
-                                change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .cancelBooking)
-                            }
-                            Button("Restore Cancelled Booking…") {
-                                change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .reinstateBooking)
-                            }
-                            if hasUpcomingVisit {
-                                Button("Edit Weekly Schedule…") {
-                                    change = WeeklyScheduleChange(slot: slot, day: next, action: .edit)
-                                }
-                                Button("Skip One Week…") {
-                                    change = WeeklyScheduleChange(slot: slot, day: next, action: .skip)
-                                }
-                            }
-                            if hasScheduledVisit {
-                                Button("Restore Skipped Week…") {
-                                    change = WeeklyScheduleChange(slot: slot, day: defaultDay, action: .restore)
-                                }
-                            }
-                            if hasUpcomingVisit {
-                                Button("End Weekly Schedule…", role: .destructive) {
-                                    change = WeeklyScheduleChange(slot: slot, day: next, action: .end)
-                                }
-                            }
-                            Button("Delete Weekly Appointment…", role: .destructive) {
-                                do {
-                                    deletion = try practice.store.previewStandingDeletion(slotID: slot.id)
-                                } catch {
-                                    deletionError = weeklyScheduleSaveMessage(error)
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .accessibilityLabel("Weekly schedule actions for \(label)")
-                        .help("Weekly schedule actions")
-                        .fixedSize()
+                        Button("Visits…") { selectedSchedule = slot }
+                            .accessibilityLabel("Visits for \(label)")
                     }
                 }
             }
         }
-        .sheet(item: $change) { change in
-            WeeklyScheduleChangeEditor(practice: practice, change: change)
+        .sheet(item: $selectedSchedule) { slot in
+            let next = firstOccurrence(of: slot, onOrAfter: .now)
+            let day = slot.visit(on: next) == nil ? firstOccurrence(of: slot, onOrAfter: slot.firstTime.start) : next
+            WeeklyVisitsEditor(practice: practice, slot: slot, day: day)
                 .environment(\.calendar, practice.calendar)
                 .environment(\.timeZone, practice.store.timeZone)
         }
-        .sheet(item: $deletion) { preview in
-            WeeklyAppointmentDeletionReview(practice: practice, preview: preview)
-        }
-        .saveError($deletionError)
     }
 
     private func date(_ civilDate: String) -> Date? {
@@ -230,6 +172,7 @@ private struct ClientWeeklyAppointments: View {
 private struct WeeklyAppointmentDeletionReview: View {
     let practice: CalendarPractice
     let preview: StandingDeletionPreview
+    let didDelete: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var changed = false
@@ -241,7 +184,7 @@ private struct WeeklyAppointmentDeletionReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Delete Weekly Appointment?").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Remove Schedule and Cancel Bookings?").font(.headline).accessibilityAddTraits(.isHeader)
             let label = preview.slot.firstTime.start.formatted(format.weekday(.wide).hour().minute())
             Text("\(preview.slot.displayName) · \(label)")
             Text("This removes the weekly appointment and cancels its visits from today onward. Past visits and today’s recorded attendance stay in your history.")
@@ -270,13 +213,13 @@ private struct WeeklyAppointmentDeletionReview: View {
                     .foregroundStyle(.secondary)
             }
             if changed {
-                Text("The schedule or its bookings changed. Open Delete Weekly Appointment again to review the latest visits.")
+                Text("The schedule or its bookings changed. Reopen this review to see the latest visits.")
                     .foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Delete Weekly Appointment", role: .destructive, action: delete)
+                Button("Remove Schedule and Cancel Bookings", role: .destructive, action: delete)
                     .disabled(!preview.canDelete || changed)
             }
         }
@@ -296,6 +239,7 @@ private struct WeeklyAppointmentDeletionReview: View {
     private func delete() {
         do {
             try practice.deleteStandingSchedule(preview, id: requestID)
+            didDelete()
             dismiss()
         } catch BookingError.appointmentChanged {
             changed = true
@@ -309,445 +253,331 @@ private func bookingTimeRange(_ time: AppointmentTime, format: Date.FormatStyle)
     "\(time.start.formatted(format.hour().minute())) – \(time.end.formatted(format.hour().minute()))"
 }
 
-private struct WeeklyScheduleChange: Identifiable {
-    enum Action {
-        case book, moveBooking, confirmBooking, attendance, cancelBooking, reinstateBooking, edit, skip, restore, end
-    }
-
-    let slot: StandingSlot
-    let day: Date
-    let action: Action
-
-    var id: UUID { slot.id }
-}
-
-private struct WeeklyScheduleChangeEditor: View {
+private struct WeeklyVisitsEditor: View {
     let practice: CalendarPractice
-    let change: WeeklyScheduleChange
-    @State private var day: Date
+    let slot: StandingSlot
+    @State var day: Date
+
+    @State private var review: (day: Date, week: StandingWeekReview)?
     @State private var draft: BookingDraft?
+    @State private var groupAttendance: AttendanceSheet?
+    @State private var plannedAttendees: PlannedAttendeesReview?
+    @State private var deletion: StandingDeletionPreview?
+    @State private var removedSchedule = false
+    @State private var destructiveAction: VisitRemoval?
+    @State private var loadFailed = false
     @State private var error: String?
-    @State private var weekCheck: (visit: StandingVisit, booking: BookingState?, issue: ScheduleError?)?
-    @State private var moveCheck: (day: Date, review: StandingMoveReview)?
-    @State private var bookedCheck: (day: Date, review: StandingBookedVisitReview)?
-    @State private var cancellationCheck: (day: Date, preview: StandingCancellationPreview)?
-    @State private var reinstatementCheck: (day: Date, preview: StandingReinstatementPreview)?
-    @State private var groupAttendance: (session: GroupAttendanceSession, mode: GroupAttendanceEditor.Mode)?
     @Environment(\.dismiss) private var dismiss
 
-    init(practice: CalendarPractice, change: WeeklyScheduleChange) {
-        self.practice = practice
-        self.change = change
-        _day = State(initialValue: change.day)
+    private struct AttendanceSheet: Identifiable {
+        let session: GroupAttendanceSession
+        let mode: GroupAttendanceEditor.Mode
+        var id: UUID { session.id }
     }
 
-    private var title: String {
-        switch change.action {
-        case .book: "Book One Week"
-        case .moveBooking: "Move Booked Visit"
-        case .confirmBooking: "Lock or Unlock Visit Time"
-        case .attendance: "Visit Attendance"
-        case .cancelBooking: "Cancel Booked Visit"
-        case .reinstateBooking: "Restore Cancelled Booking"
-        case .edit: "Edit Weekly Schedule"
-        case .skip: "Skip One Week"
-        case .restore: "Restore Skipped Week"
-        case .end: "End Weekly Schedule"
+    private enum VisitRemoval {
+        case skip(StandingVisit, day: Date)
+        case cancel(StandingWeekReview.BookedVisit)
+        case end(StandingVisit)
+
+        var title: String {
+            switch self {
+            case .skip: "Skip This Visit"
+            case .cancel: "Cancel This Visit"
+            case .end: "End Weekly Repeats"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .skip, .cancel: "This frees the time for the selected visit."
+            case .end: "Unbooked visits stop from this week onward. Booked visits keep their dates and times."
+            }
         }
     }
 
-    private var weekLabel: String {
-        switch change.action {
-        case .book: "Week to book"
-        case .moveBooking, .confirmBooking, .attendance, .cancelBooking, .reinstateBooking: "Original week"
-        case .edit, .end: "First affected week"
-        case .skip: "Week to skip"
-        case .restore: "Week to restore"
-        }
+    private var format: Date.FormatStyle {
+        Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
     }
+
+    private var occurrenceDay: Date { slot.occurrenceDay(inWeekOf: day) }
 
     var body: some View {
-        if let draft {
-            BookingEditor(practice: practice, draft: draft) { _ in }
-        } else if let groupAttendance {
-            GroupAttendanceEditor(practice: practice, session: groupAttendance.session, mode: groupAttendance.mode)
-        } else {
-            weekPicker
-        }
-    }
-
-    private var weekPicker: some View {
-        let slot = change.slot
-        let occurrenceDay = slot.occurrenceDay(inWeekOf: day)
-        let visit = slot.visit(on: occurrenceDay).flatMap { visit in
-            visit.slot.group?.id == slot.group?.id ? visit : nil
-        }
-        let available = weekCheck.map { $0.visit == visit && $0.booking == nil && $0.issue == nil } == true
-        let restorable = weekCheck.flatMap { check in
-            check.visit == visit && check.booking?.canRestoreStandingProposal == true ? check.booking : nil
-        }
-        let cancellation = cancellationCheck.flatMap { $0.day == occurrenceDay ? $0.preview : nil }
-        let reinstatement = reinstatementCheck.flatMap { $0.day == occurrenceDay ? $0.preview : nil }
-        let move = moveCheck.flatMap { $0.day == occurrenceDay ? $0.review : nil }
-        let booked = bookedCheck.flatMap { $0.day == occurrenceDay ? $0.review : nil }
-        let reviewsBooking = switch change.action {
-        case .moveBooking, .confirmBooking, .attendance, .cancelBooking, .reinstateBooking: true
-        default: false
-        }
-        let message = switch change.action {
-        case .moveBooking: moveMessage(move)
-        case .confirmBooking, .attendance: bookedMessage(booked)
-        case .cancelBooking: cancellationMessage(cancellation)
-        case .reinstateBooking: reinstatementMessage(reinstatement)
-        default: weekMessage(for: visit)
-        }
-        let format = Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
-        return VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+        let week = review.flatMap { $0.day == occurrenceDay ? $0.week : nil }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Visits").font(.headline).accessibilityAddTraits(.isHeader)
             Text("\(slot.displayName) · \(slot.firstTime.start.formatted(format.weekday(.wide).hour().minute()))")
-            DatePicker(weekLabel, selection: $day, displayedComponents: .date)
-            if reviewsBooking {
-                if let appointment = move?.appointment ?? booked?.appointment ?? cancellation?.appointment ?? reinstatement?.appointment {
-                    LabeledContent(change.action == .reinstateBooking ? "Last booked for" : "Booked for",
-                                   value: appointment.time.start.formatted(format.weekday(.wide).month(.abbreviated).day().year()))
-                    LabeledContent("Time", value: bookingTimeRange(appointment.time, format: format))
-                    if appointment.group != nil {
-                        LabeledContent("Booked group", value: appointment.displayName)
-                    }
-                }
-                if change.action == .confirmBooking, case .booked(_, let confirmed, _) = booked {
-                    LabeledContent("Status", value: confirmed ? "Time locked" : "Scheduled")
-                }
-            } else if visit != nil {
-                LabeledContent("Scheduled day", value: occurrenceDay.formatted(format.weekday(.wide).month(.abbreviated).day().year()))
-                if change.action == .book, let time = visit?.time {
-                    LabeledContent("Time", value: bookingTimeRange(time, format: format))
-                }
+            HStack(spacing: 8) {
+                DatePicker("Week of", selection: $day, displayedComponents: .date)
+                    .fixedSize()
+                Button { stepWeek(-7) } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Previous week")
+                Button { stepWeek(7) } label: { Image(systemName: "chevron.right") }
+                    .accessibilityLabel("Next week")
+            }
+            Divider()
+            if let week {
+                visitDetails(week)
+            } else if loadFailed {
+                Text("This week couldn’t be loaded.").foregroundStyle(.secondary)
+                Button("Try Again", action: reload)
             } else {
-                Text("This weekly schedule has no visit in the selected week.")
-                    .foregroundStyle(.secondary)
+                ProgressView("Loading visit…")
             }
-            if let message {
-                Text(message)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if change.action == .attendance, let appointment = booked?.appointment, appointment.time.end <= .now {
-                attendanceControls(for: appointment)
-            }
+            Divider()
             HStack {
+                scheduleMenu(week?.standingVisit)
                 Spacer()
-                Button(closeLabel, role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                switch change.action {
-                case .confirmBooking:
-                    if case .booked(let appointment, let confirmed, let revisions) = booked {
-                        Button(confirmed ? "Unlock Time" : "Lock Time") {
-                            do {
-                                try practice.setConfirmation(!confirmed, for: appointment, expectedRevisionIDs: revisions)
-                                checkBooked(on: occurrenceDay)
-                            } catch {
-                                checkBooked(on: occurrenceDay)
-                                self.error = error as? BookingError == .unresolvedConflict
-                                    ? "Resolve this visit’s booking conflict before changing confirmation."
-                                    : weeklyScheduleSaveMessage(error)
-                            }
-                        }
-                    }
-                case .attendance:
-                    EmptyView()
-                case .moveBooking:
-                    if case .ready(let selection) = move {
-                        Button("Choose New Time…") {
-                            let appointment = selection.appointment
-                            let time = appointment.time
-                            draft = BookingDraft(appointmentID: appointment.id, clientID: appointment.client.id,
-                                                 day: time.start,
-                                                 clockTime: Date(timeIntervalSinceReferenceDate: TimeInterval(time.minuteOfDay * 60)),
-                                                 duration: String(time.duration), originalTime: time,
-                                                 groupName: appointment.group?.name, standingMove: selection)
-                        }
-                        .keyboardShortcut(.defaultAction)
-                    } else {
-                        Button("Choose New Time…") {}.disabled(true)
-                    }
-                case .cancelBooking:
-                    if case .ready(let appointment, let revisions) = cancellation {
-                        Button("Cancel This Visit", role: .destructive) {
-                            do {
-                                try practice.deleteBooking(appointment, expectedRevisionIDs: revisions)
-                                dismiss()
-                            } catch {
-                                checkCancellation(on: occurrenceDay)
-                                self.error = error as? BookingError == .visitHasRecordedOutcome
-                                    ? cancellationMessage(.hasAttendance(appointment))
-                                    : weeklyScheduleSaveMessage(error)
-                            }
-                        }
-                    } else {
-                        Button("Cancel This Visit", role: .destructive) {}.disabled(true)
-                    }
-                case .reinstateBooking:
-                    if case .ready(let appointment, let heads) = reinstatement {
-                        Button("Restore Booking") {
-                            do {
-                                try practice.restoreCancelledBooking(appointment, expectedHeads: heads)
-                                dismiss()
-                            } catch {
-                                checkReinstatement(on: occurrenceDay)
-                                self.error = weeklyScheduleSaveMessage(error)
-                            }
-                        }
-                    } else {
-                        Button("Restore Booking") {}.disabled(true)
-                    }
-                case .book:
-                    Button("Book This Visit") {
-                        guard let visit, available else { return }
-                        do {
-                            try practice.bookStandingVisit(visit)
-                            dismiss()
-                        } catch {
-                            checkWeek(for: visit)
-                            self.error = weeklyScheduleSaveMessage(error)
-                        }
-                    }
-                    .disabled(!available)
-                case .end:
-                    Button("End Weekly Schedule", role: .destructive) {
-                        guard let visit else { return }
-                        do {
-                            try practice.endStandingSlot(from: visit)
-                            dismiss()
-                        } catch {
-                            self.error = weeklyScheduleSaveMessage(error)
-                        }
-                    }
-                    .disabled(visit == nil)
-                case .skip:
-                    Button("Skip This Visit", role: .destructive) {
-                        guard let visit, available else { return }
-                        do {
-                            try practice.deleteStandingVisit(visit, on: occurrenceDay)
-                            dismiss()
-                        } catch {
-                            checkWeek(for: visit)
-                            self.error = weeklyScheduleSaveMessage(error)
-                        }
-                    }
-                    .disabled(!available)
-                case .restore:
-                    Button("Restore Visit") {
-                        guard let visit, let restorable else { return }
-                        do {
-                            try practice.restoreSkippedStandingVisit(visit, expectedHeads: restorable.headIDs)
-                            dismiss()
-                        } catch {
-                            checkWeek(for: visit)
-                            self.error = weeklyScheduleSaveMessage(error)
-                        }
-                    }
-                    .disabled(restorable == nil)
-                case .edit:
-                    Button("Continue") {
-                        guard let visit else { return }
-                        draft = BookingDraft(day: occurrenceDay,
-                                             clockTime: Date(timeIntervalSinceReferenceDate: TimeInterval(slot.firstTime.minuteOfDay * 60)),
-                                             duration: String(slot.firstTime.duration), isStanding: true, standingRevision: visit)
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(visit == nil)
-                }
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
         .padding(22)
-        .frame(width: 430)
-        .task(id: occurrenceDay) {
-            switch change.action {
-            case .moveBooking: checkMove(on: occurrenceDay)
-            case .confirmBooking, .attendance: checkBooked(on: occurrenceDay)
-            case .cancelBooking: checkCancellation(on: occurrenceDay)
-            case .reinstateBooking: checkReinstatement(on: occurrenceDay)
-            case .book, .skip, .restore: checkWeek(for: visit)
-            case .edit, .end: break
-            }
+        .frame(width: 520)
+        .task(id: occurrenceDay) { reload() }
+        .sheet(item: $draft, onDismiss: reload) { draft in
+            BookingEditor(practice: practice, draft: draft) { _ in }
+        }
+        .sheet(item: $groupAttendance, onDismiss: reload) { sheet in
+            GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode)
+        }
+        .sheet(item: $plannedAttendees, onDismiss: reload) { review in
+            PlannedAttendeesEditor(practice: practice, review: review)
+        }
+        .sheet(item: $deletion, onDismiss: {
+            if removedSchedule { dismiss() }
+        }) { preview in
+            WeeklyAppointmentDeletionReview(practice: practice, preview: preview) { removedSchedule = true }
+        }
+        .alert(destructiveAction?.title ?? "", isPresented: Binding(
+            get: { destructiveAction != nil }, set: { if !$0 { destructiveAction = nil } }
+        ), presenting: destructiveAction) { action in
+            Button("Keep", role: .cancel) {}
+            Button(action.title, role: .destructive) { remove(action) }
+        } message: { action in
+            Text(action.message)
         }
         .saveError($error)
     }
 
-    private var closeLabel: String {
-        switch change.action {
-        case .cancelBooking: "Keep Visit"
-        case .confirmBooking, .attendance: "Done"
-        default: "Cancel"
+    @ViewBuilder
+    private func visitDetails(_ review: StandingWeekReview) -> some View {
+        switch review.visit {
+        case .none:
+            Text("There’s no visit for this schedule in the selected week.").foregroundStyle(.secondary)
+        case .proposal(let unavailable, let hasAttendeePlan):
+            if let visit = review.standingVisit {
+                if let time = visit.time {
+                    visitSummary(time, status: unavailable == nil ? "Scheduled" : "Unavailable")
+                    if let unavailable { Text(standingBookingUnavailableReason(unavailable)).foregroundStyle(.secondary) }
+                    proposalActions(visit, time: time, day: review.occurrenceDay,
+                                    canBook: unavailable == nil, hasAttendeePlan: hasAttendeePlan)
+                } else {
+                    Text("The usual time doesn’t occur on \(review.occurrenceDay.formatted(format.weekday(.wide).month().day())).")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        case .booked(let booked):
+            bookedDetails(booked, occurrence: review.occurrenceDay)
+        case .skipped(let time, let heads):
+            if let time { visitSummary(time, status: "Skipped") }
+            else { LabeledContent("Status", value: "Skipped") }
+            if let visit = review.standingVisit, visit.time != nil, visit.slot.isActive(on: visit.civilDate) {
+                Button("Restore Visit") { save { try practice.restoreSkippedStandingVisit(visit, expectedHeads: heads) } }
+            }
+        case .cancelled(let preview):
+            if let appointment = preview.appointment {
+                visitSummary(appointment.time, status: "Cancelled", occurrence: review.occurrenceDay)
+                bookedRoster(appointment)
+            }
+            else { LabeledContent("Status", value: "Cancelled") }
+            if case .ready(let appointment, let heads) = preview {
+                Button("Restore Booking") { save { try practice.restoreCancelledBooking(appointment, expectedHeads: heads) } }
+            }
+            if case .blocked(_, let issue) = preview { Text(standingBookingUnavailableReason(issue)).foregroundStyle(.secondary) }
+            if case .hasAttendance = preview { Text("Review the recorded attendance before restoring this visit.").foregroundStyle(.secondary) }
+        case .conflict:
+            Text("Resolve this visit’s booking conflict before making changes.").foregroundStyle(.secondary)
         }
     }
 
-    private func attendanceControls(for appointment: Appointment) -> some View {
-        let outcome = practice.visitAttendance[appointment.id]
+    private func visitSummary(_ time: AppointmentTime, status: String, occurrence: Date? = nil) -> some View {
+        let dateFormat = format.weekday(.wide).month(.abbreviated).day().year()
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(time.start.formatted(dateFormat)).font(.subheadline.weight(.semibold))
+            Text("\(bookingTimeRange(time, format: format)) · \(status)")
+            if let occurrence, !practice.calendar.isDate(time.start, inSameDayAs: occurrence) {
+                Text("Originally \(occurrence.formatted(dateFormat))").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func proposalActions(_ visit: StandingVisit, time: AppointmentTime, day: Date,
+                                 canBook: Bool, hasAttendeePlan: Bool) -> some View {
+        let appointment = Appointment(id: visit.id, client: visit.slot.client, time: time, group: visit.slot.group?.roster)
         return VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("Attendance", value: outcome?.rawValue ?? "Not recorded")
-            bookedVisitAttendanceActions(for: appointment, outcome: outcome,
-                                         usesSharedAttendance: practice.sharedAttendanceIDs.contains(appointment.id) &&
-                                            !practice.legacySoloAttendanceIDs.contains(appointment.id),
-                                         corrections: { practice.attendanceCorrections(for: appointment) },
-                                         record: { kind in
-                                             do { try practice.recordAttendance(kind, for: appointment) }
-                                             catch { self.error = saveMessage(error) }
-                                         },
-                                         openGroup: { mode in
-                                             do {
-                                                 let session = try practice.store.groupAttendanceSession(for: appointment)
-                                                 groupAttendance = (session, mode)
-                                             } catch { self.error = saveMessage(error) }
-                                         },
-                                         correct: { preview, id in
-                                             do { try practice.correctAttendance(preview, id: id) }
-                                             catch { self.error = saveMessage(error) }
-                                         })
-        }
-    }
-
-    private func checkBooked(on day: Date) {
-        bookedCheck = nil
-        do {
-            let review = try practice.store.reviewStandingBookedVisit(slotID: change.slot.id, inWeekOf: day)
-            bookedCheck = (day, review)
-        } catch {
-            self.error = "SlotIt couldn’t check this week’s booking. Choose the week again."
-        }
-    }
-
-    private func bookedMessage(_ review: StandingBookedVisitReview?) -> String? {
-        switch review {
-        case .booked(let appointment, _, _):
-            if change.action == .attendance, appointment.time.end > .now {
-                return "Attendance can be recorded after this visit ends."
-            }
-            return nil
-        case .noBooking: return "There’s no booked visit for this schedule in the selected week."
-        case .cancelled: return "This booking has been cancelled."
-        case .conflict: return "Resolve this visit’s booking conflict before making changes."
-        case nil: return "Choose any date in the visit’s original week."
-        }
-    }
-
-    private func checkMove(on day: Date) {
-        moveCheck = nil
-        do {
-            let review = try practice.store.reviewStandingMove(slotID: change.slot.id, inWeekOf: day)
-            moveCheck = (day, review)
-        } catch {
-            self.error = "SlotIt couldn’t check this week’s booking. Choose the week again."
-        }
-    }
-
-    private func moveMessage(_ review: StandingMoveReview?) -> String {
-        switch review {
-        case .ready: "Choose a new date or time for this visit."
-        case .noBooking: "There’s no booked visit for this schedule in the selected week."
-        case .conflict: bookedVisitMoveMessage(BookingError.unresolvedConflict)
-        case .blocked(_, let issue): bookedVisitMoveMessage(issue)
-        case nil: "Choose any date in the visit’s original week."
-        }
-    }
-
-    private func checkCancellation(on day: Date) {
-        cancellationCheck = nil
-        do {
-            let preview = try practice.store.previewStandingCancellation(slotID: change.slot.id, inWeekOf: day)
-            cancellationCheck = (day, preview)
-        } catch {
-            self.error = "SlotIt couldn’t check this week’s booking. Choose the week again."
-        }
-    }
-
-    private func cancellationMessage(_ preview: StandingCancellationPreview?) -> String {
-        switch preview {
-        case .ready: "Cancelling frees the booked time for this visit."
-        case .noBooking: "There’s no booked visit for this schedule in the selected week."
-        case .cancelled: "This booking has already been cancelled."
-        case .conflict: "Resolve this visit’s booking conflict before cancelling."
-        case .hasAttendance: "Clear this visit’s attendance or resolve its attendance review before cancelling."
-        case nil: "Choose any date in the visit’s original week."
-        }
-    }
-
-    private func checkReinstatement(on day: Date) {
-        reinstatementCheck = nil
-        do {
-            let preview = try practice.store.previewStandingReinstatement(slotID: change.slot.id, inWeekOf: day)
-            reinstatementCheck = (day, preview)
-        } catch {
-            self.error = "SlotIt couldn’t check this week’s booking. Choose the week again."
-        }
-    }
-
-    private func reinstatementMessage(_ preview: StandingReinstatementPreview?) -> String {
-        switch preview {
-        case .ready: "Restore this visit at its last booked time."
-        case .blocked(_, let issue): standingBookingUnavailableReason(issue)
-        case .noCancellation: "There’s no cancelled booking for this schedule in the selected week."
-        case .skipped: "This visit was skipped. Use Restore Skipped Week to bring back the proposal."
-        case .conflict: "Resolve this visit’s booking conflict before restoring."
-        case .hasAttendance: "Clear this visit’s attendance or resolve its attendance review before restoring."
-        case nil: "Choose any date in the visit’s original week."
-        }
-    }
-
-    private func checkWeek(for visit: StandingVisit?) {
-        weekCheck = nil
-        guard let visit else { return }
-        do {
-            if change.action == .book {
-                let preview = try practice.store.previewStandingBooking(visit)
-                weekCheck = (visit, preview.booking, preview.issue)
-            } else if visit.time != nil, visit.slot.isActive(on: visit.civilDate) {
-                let history = try practice.store.bookingHistory(appointmentID: visit.id)
-                weekCheck = (visit, BookingSchedule.project(history).first, nil)
-            }
-        } catch {
-            self.error = error as? BookingError == .appointmentChanged
-                ? weeklyScheduleSaveMessage(error)
-                : "SlotIt couldn’t check this week’s booking. Choose the week again."
-        }
-    }
-
-    private func weekMessage(for visit: StandingVisit?) -> String {
-        switch change.action {
-        case .moveBooking, .confirmBooking, .attendance, .cancelBooking, .reinstateBooking:
-            return "Choose any date in the visit’s original week."
-        case .edit:
-            return "Choose any date in the first affected week. Booked visits keep their dates and times."
-        case .end:
-            return "Unbooked visits stop from this week onward. Booked visits keep their dates and times."
-        case .book, .skip:
-            if let weekCheck, weekCheck.visit == visit {
-                if let issue = weekCheck.issue { return standingBookingUnavailableReason(issue) }
-                switch weekCheck.booking?.phase {
-                case .cancelled: return "This visit has already been skipped or cancelled."
-                case .conflict: return "This visit has a booking conflict."
-                case .scheduled, .confirmed: return "This visit is already booked."
-                case nil:
-                    return change.action == .book ? "Book this date on the weekly schedule."
-                        : "Skipping this visit frees its time for the selected week."
+            HStack {
+                if canBook {
+                    Button("Book This Visit") { save { try practice.bookStandingVisit(visit) } }
+                    Button("Lock Time") { save { try practice.lockTime(for: visit) } }
+                }
+                Button("Edit Date & Time…") {
+                    draft = BookingDraft(clientID: appointment.client.id, day: time.start, clockTime: clockTime(time),
+                                         duration: String(time.duration), originalTime: time,
+                                         groupName: appointment.group?.name, occurrenceToMove: visit)
                 }
             }
-            return change.action == .book ? "Choose any date in the week you want to book."
-                : "Choose any date in the week you want to skip."
-        case .restore:
-            if let weekCheck, weekCheck.visit == visit {
-                switch weekCheck.booking?.phase {
-                case .cancelled:
-                    return weekCheck.booking?.canRestoreStandingProposal == true
-                        ? "Restore this date as an unbooked visit."
-                        : "This visit was booked and then cancelled."
-                case .conflict: return "This visit has a booking conflict."
-                case .scheduled, .confirmed: return "This visit is already booked."
-                case nil: return "This week hasn’t been skipped."
+            HStack {
+                Button("Planned Attendees…") { openPlanning(.proposal(visit)) }
+                skipButton(visit, day: day)
+            }
+            if canBook {
+                visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: hasAttendeePlan, corrections: { [] },
+                                       record: { kind in record(kind, target: .proposal(visit)) },
+                                       openGroup: { mode in openAttendance(.proposal(visit), mode: mode) },
+                                       correct: { _, _ in })
+            }
+        }
+    }
+
+    private func skipButton(_ visit: StandingVisit, day: Date) -> some View {
+        Button("Skip This Visit…") { destructiveAction = .skip(visit, day: day) }
+            .disabled(!visit.slot.isActive(on: visit.civilDate))
+    }
+
+    @ViewBuilder
+    private func bookedRoster(_ appointment: Appointment) -> some View {
+        if appointment.displayName != slot.displayName {
+            LabeledContent("Booked for", value: appointment.displayName)
+        }
+    }
+
+    private func bookedDetails(_ booked: StandingWeekReview.BookedVisit, occurrence: Date) -> some View {
+        let appointment = booked.appointment
+        let outcome = practice.visitAttendance[appointment.id]
+        let status = outcome?.rawValue ?? (booked.canCancel
+            ? (booked.confirmed ? "Time locked" : "Booked") : "Attendance recorded")
+        return VStack(alignment: .leading, spacing: 8) {
+            visitSummary(appointment.time, status: status, occurrence: occurrence)
+            bookedRoster(appointment)
+            HStack {
+                Button(booked.confirmed ? "Unlock Time" : "Lock Time") {
+                    save { try practice.setConfirmation(!booked.confirmed, for: appointment, expectedRevisionIDs: booked.revisionIDs) }
+                }
+                if let move = booked.move {
+                    Button("Edit Date & Time…") {
+                        let time = appointment.time
+                        draft = BookingDraft(appointmentID: appointment.id, clientID: appointment.client.id,
+                                             day: time.start, clockTime: clockTime(time), duration: String(time.duration),
+                                             originalTime: time, groupName: appointment.group?.name, standingMove: move)
+                    }
+                }
+                if booked.canCancel {
+                    Button("Cancel This Visit…") { destructiveAction = .cancel(booked) }
                 }
             }
-            return "Choose any date in the skipped week."
+            if booked.canCancel {
+                Button("Planned Attendees…") { openPlanning(.booking(appointment)) }
+            }
+            if booked.canCancel || outcome != nil {
+                visitAttendanceActions(for: appointment, outcome: outcome, hasAttendeePlan: booked.hasAttendeePlan,
+                                       hasSharedOutcome: practice.sharedAttendanceIDs.contains(appointment.id),
+                                       hasSoloOutcome: practice.legacySoloAttendanceIDs.contains(appointment.id),
+                                       corrections: { practice.attendanceCorrections(for: appointment) },
+                                       record: { kind in record(kind, target: .booking(appointment)) },
+                                       openGroup: { mode in openAttendance(.booking(appointment), mode: mode) },
+                                       correct: { preview, id in save { try practice.correctAttendance(preview, id: id) } })
+            }
         }
+    }
+
+    private func scheduleMenu(_ visit: StandingVisit?) -> some View {
+        Menu("Weekly Schedule") {
+            if let visit, let time = visit.time {
+                Button("Edit This and Future Weekly Visits…") {
+                    draft = BookingDraft(day: time.start, clockTime: clockTime(time), duration: String(time.duration),
+                                         isStanding: true, standingRevision: visit)
+                }
+            }
+            if let visit {
+                Button("End Weekly Repeats…", role: .destructive) { destructiveAction = .end(visit) }
+            }
+            Button("Remove Schedule and Cancel Future Bookings…", role: .destructive) {
+                do { deletion = try practice.store.previewStandingDeletion(slotID: slot.id) }
+                catch { self.error = weeklyScheduleSaveMessage(error) }
+            }
+        }
+        .fixedSize()
+    }
+
+    private func remove(_ action: VisitRemoval) {
+        save {
+            switch action {
+            case .skip(let visit, let day):
+                try practice.deleteStandingVisit(visit, on: day)
+            case .cancel(let booked):
+                try practice.deleteBooking(booked.appointment, expectedRevisionIDs: booked.revisionIDs)
+            case .end(let visit):
+                try practice.endStandingSlot(from: visit)
+            }
+        }
+    }
+
+    private func openPlanning(_ target: PlannedAttendeesTarget) {
+        do { plannedAttendees = try practice.store.reviewPlannedAttendees(for: target) }
+        catch { self.error = "This visit’s plans changed. Choose the visit again." }
+    }
+
+    private func openAttendance(_ target: PlannedAttendeesTarget, mode: GroupAttendanceEditor.Mode) {
+        do {
+            let session = switch target {
+            case .booking(let appointment): try practice.store.groupAttendanceSession(for: appointment)
+            case .proposal(let visit): try practice.store.groupAttendanceSession(for: visit)
+            }
+            groupAttendance = AttendanceSheet(session: session, mode: mode)
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+
+    private func record(_ kind: AttendanceKind, target: PlannedAttendeesTarget) {
+        do {
+            switch target {
+            case .booking(let appointment): try practice.recordAttendance(kind, for: appointment)
+            case .proposal(let visit): try practice.recordAttendance(kind, for: visit)
+            }
+            reload()
+        } catch AttendanceError.attendeesNeedReview {
+            openAttendance(target, mode: .attendance)
+        } catch {
+            reload()
+            self.error = saveMessage(error)
+        }
+    }
+
+    private func save(_ action: () throws -> Void) {
+        do { try action() }
+        catch { self.error = weeklyScheduleSaveMessage(error) }
+        reload()
+    }
+
+    private func reload() {
+        loadFailed = false
+        do {
+            let week = try practice.store.reviewStandingWeek(slotID: slot.id, inWeekOf: day)
+            review = (occurrenceDay, week)
+        } catch {
+            review = nil
+            loadFailed = true
+        }
+    }
+
+    private func stepWeek(_ days: Int) {
+        day = practice.calendar.date(byAdding: .day, value: days, to: day) ?? day
+    }
+
+    private func clockTime(_ time: AppointmentTime) -> Date {
+        Date(timeIntervalSinceReferenceDate: TimeInterval(time.minuteOfDay * 60))
     }
 }
 

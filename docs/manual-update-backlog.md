@@ -87,12 +87,12 @@ attended and the planned dates intact.
 
 ### MAN-022 — Mac delete a weekly appointment
 
-2026-11-26 · [Delete a weekly appointment](status.md#mac-delete-weekly-appointment)
+2026-11-27 · [Remove a weekly appointment](status.md#mac-delete-weekly-appointment)
 
-Show **Delete Weekly Appointment…** in a client card’s weekly menu,
-including for a schedule that already ended. Capture the review with a
-confirmed booking to cancel and today’s attended visit to keep. Update
-the weekly scheduling topic to explain when to end a schedule or delete it.
+Show **Visits…** and **Weekly Schedule** on a client card. Capture
+**Remove Schedule and Cancel Future Bookings…** for a schedule that already
+ended. Show a confirmed booking to cancel and today’s attended visit to
+keep. Explain that **End Weekly Repeats…** keeps existing bookings.
 
 ### MAN-021 — Mac drop-ins and overage
 
@@ -323,27 +323,15 @@ first date and time fields, and **Review Changes**. Use a weekday change
 to show an existing booking staying on its original date and an unbooked
 week following the edited schedule.
 
-2026-11-26 · [Weekly schedules on client cards](status.md#mac-weekly-schedules-on-client-cards)
+2026-11-27 · [Weekly schedules on client cards](status.md#mac-weekly-schedules-on-client-cards)
 
 Show **Weekly Appointments** on a solo card and a group member’s card.
-Show **Add Weekly Appointment…** opening the form for the client on the
-solo card. Capture the schedule menu and first affected week picker.
-Use a booked week to show that editing or ending keeps saved visits at
-their original dates and times. Show **Skip One Week…**, the scheduled day
-it resolves to, and the message when the visit is already booked.
-Show **Restore Skipped Week…** and the returned gray proposal with
-**Book this visit** available.
-Show **Book One Week…** with the scheduled date and time, an unavailable
-week with its reason, and the resulting booking for the selected date.
-Show **Cancel Booked Visit…** on a moved visit. Choose its original week,
-review the actual booking date and time, and show the attendance safeguard.
-Show **Restore Cancelled Booking…** with the last booked date and time,
-the appointment that can block it, and the restored **Booked** visit.
-Show **Move Booked Visit…** finding a moved booking by its original week,
-then show **Choose New Time…** and the message for an occupied time.
-Show **Confirm or Unconfirm Visit…** with the booking’s status and
-**Visit Attendance…** with the solo and group controls. Use a finished
-visit to show an attendance correction and applying a prepaid session.
+Open **Visits…**, select a week, and show the visit’s time, status, and
+available actions. Include a moved visit with its actual and original
+dates, a blocked visit with the reason, and the separate restore actions
+for skipped and cancelled visits. Show a finished solo visit with a
+planned guest opening the same roster from Clients and Calendar. Capture
+a locked booking and a **Weekly Schedule** review that keeps its time.
 
 ### MAN-005 — Attendance, sessions, and money on the calendar
 

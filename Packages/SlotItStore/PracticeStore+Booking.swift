@@ -71,6 +71,30 @@ public enum StandingBookedVisitReview: Sendable {
     }
 }
 
+public struct StandingWeekReview: Sendable {
+    public struct BookedVisit: Sendable {
+        public let appointment: Appointment
+        public let confirmed: Bool
+        public let revisionIDs: Set<UUID>
+        public let move: StandingMoveSelection?
+        public let canCancel: Bool
+        public let hasAttendeePlan: Bool
+    }
+
+    public enum Visit: Sendable {
+        case none
+        case proposal(unavailable: ScheduleError?, hasAttendeePlan: Bool)
+        case booked(BookedVisit)
+        case skipped(AppointmentTime?, revisionIDs: Set<UUID>)
+        case cancelled(StandingReinstatementPreview)
+        case conflict
+    }
+
+    public let occurrenceDay: Date
+    public let standingVisit: StandingVisit?
+    public let visit: Visit
+}
+
 public struct BookingMovePreview: Equatable, Sendable {
     public struct Change: Equatable, Sendable {
         public let appointment: Appointment
@@ -89,6 +113,73 @@ extension PracticeStore {
 
     public func bookingHistory(appointmentID: UUID) throws -> [BookingOperation] {
         try db.read { try BookingRecords.operations(in: $0, appointmentID: appointmentID) }
+    }
+
+    public func reviewStandingWeek(slotID: UUID, inWeekOf day: Date) throws -> StandingWeekReview {
+        try db.read { db in
+            let validation = try bookingValidation(in: db)
+            guard let slot = validation.slots.first(where: { $0.id == slotID }) else {
+                throw BookingError.appointmentChanged
+            }
+            let occurrenceDay = slot.occurrenceDay(inWeekOf: day)
+            let standingVisit = slot.visit(on: occurrenceDay).flatMap { $0.slot.group?.id == slot.group?.id ? $0 : nil }
+            guard let occurrence = slot.visit(on: occurrenceDay, includingEnded: true),
+                  occurrence.slot.group?.id == slot.group?.id else {
+                return StandingWeekReview(occurrenceDay: occurrenceDay, standingVisit: nil, visit: .none)
+            }
+
+            let visit: StandingWeekReview.Visit
+            if let booking = validation.states[occurrence.id], booking.group?.id == slot.group?.id {
+                visit = try reviewStandingWeekBooking(booking, in: db)
+            } else if let standingVisit {
+                let preview = try standingBookingPreview(standingVisit, using: validation, in: db)
+                var hasAttendeePlan = false
+                if preview.booking == nil, preview.issue == nil, slot.group == nil,
+                   standingVisit.time.map({ $0.end <= now() }) == true {
+                    let plan = try plannedAttendeesReview(for: .proposal(standingVisit), in: db)
+                    hasAttendeePlan = !plan.dropIns.isEmpty || !plan.away.isEmpty
+                }
+                visit = preview.booking == nil ? .proposal(unavailable: preview.issue, hasAttendeePlan: hasAttendeePlan) : .none
+            } else {
+                visit = .none
+            }
+            return StandingWeekReview(occurrenceDay: occurrenceDay, standingVisit: standingVisit, visit: visit)
+        }
+    }
+
+    private func reviewStandingWeekBooking(_ booking: BookingState, in db: Database) throws -> StandingWeekReview.Visit {
+        switch booking.phase {
+        case .conflict:
+            return .conflict
+        case .cancelled:
+            if booking.canRestoreStandingProposal {
+                return .skipped(booking.heads.first?.time, revisionIDs: booking.headIDs)
+            }
+            let history = try BookingRecords.operations(in: db, appointmentID: booking.id)
+            return .cancelled(try standingReinstatementPreview(booking, history: history, in: db))
+        case .scheduled, .confirmed:
+            guard let time = booking.time else { throw BookingError.appointmentChanged }
+            let client = try Self.client(withID: booking.clientID, in: db)
+            let appointment = Appointment(id: booking.id, client: client, time: time, group: booking.group)
+            let confirmed = booking.phase == .confirmed
+            let canCancel: Bool
+            do {
+                try requireUnrecordedOutcome(booking.id, ledger: ledgerSnapshot(db))
+                canCancel = true
+            } catch BookingError.visitHasRecordedOutcome {
+                canCancel = false
+            }
+            let move = canCancel && !confirmed && booking.overlappingBookingIDs.isEmpty
+                ? StandingMoveSelection(appointment: appointment, expectedHeads: booking.headIDs) : nil
+            var hasAttendeePlan = false
+            if canCancel, booking.group == nil, time.end <= now() {
+                let plan = try plannedAttendance(for: booking, roster: .solo(client), in: db)
+                hasAttendeePlan = !plan.dropIns.isEmpty || !plan.away.isEmpty
+            }
+            return .booked(.init(appointment: appointment, confirmed: confirmed,
+                                 revisionIDs: booking.headIDs.union(booking.confirmationIDs), move: move,
+                                 canCancel: canCancel, hasAttendeePlan: hasAttendeePlan))
+        }
     }
 
     public func previewStandingBookings(firstDate: Date, lastDate: Date) throws -> [StandingBookingPreview] {

@@ -175,6 +175,13 @@ extension PracticeStore {
         let review = snapshot.groupAttendance.reviews[booking.id]
         if let settled = review?.settled, settled.decision != nil,
            settled.scheduled != time || (booking.group != nil && settled.roster != roster) { throw AttendanceError.outcomeNeedsReview }
+        let planned = try plannedAttendance(for: booking, roster: roster, bookings: bookings, in: db)
+        return GroupAttendanceSession(appointment: appointment, bookingHeads: booking.headIDs, review: review,
+                                      scheduledDropIns: planned.dropIns, plannedAway: planned.away)
+    }
+
+    func plannedAttendance(for booking: BookingState, roster: GroupRoster, bookings: [BookingState]? = nil, in db: Database)
+        throws -> (dropIns: [PlannedDropIn], away: Set<PlannedAttendeeID>) {
         let recurring = try standingSeriesID(for: booking, in: db).map {
             try recurringDropIns(in: db, bookingStates: bookings, seriesID: $0)[booking.id, default: []]
         } ?? []
@@ -182,8 +189,7 @@ extension PracticeStore {
         let dropIns = PlannedDropIn.attendees(oneTime: saved.dropIns,
                                              recurring: recurring.filter { !saved.removedRecurring.contains($0.id) }, roster: roster)
         let attendees = Set(roster.members.map { PlannedAttendeeID.client($0.id) } + dropIns.map(\.attendeeID))
-        return GroupAttendanceSession(appointment: appointment, bookingHeads: booking.headIDs, review: review,
-                                      scheduledDropIns: dropIns, plannedAway: saved.away.intersection(attendees))
+        return (dropIns, saved.away.intersection(attendees))
     }
 
     private func groupAttendancePreview(_ attendees: Set<UUID>?, guestCount: Int, useSmallerPackage: Bool?,

@@ -313,6 +313,8 @@ struct CalendarView: View {
     private func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) {
         do {
             try practice.recordAttendance(kind, for: appointment)
+        } catch AttendanceError.attendeesNeedReview {
+            openGroupAttendance(appointment, mode: .attendance)
         } catch {
             self.error = saveMessage(error)
         }
@@ -321,6 +323,8 @@ struct CalendarView: View {
     private func recordAttendance(_ kind: AttendanceKind, for visit: StandingVisit) {
         do {
             try practice.recordAttendance(kind, for: visit)
+        } catch AttendanceError.attendeesNeedReview {
+            openGroupAttendance(visit, mode: .attendance)
         } catch {
             self.error = saveMessage(error)
         }
@@ -771,14 +775,10 @@ private struct DayTimeline: View {
             }
             Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit)) }
             if visit.slot.deletedOn == nil { recurringDropInActions(slot: visit.slot, start: card.time.start) }
-            if card.blockingClient == nil, card.time.end <= .now {
-                if appointment.group != nil || plannedVisitIDs.contains(visit.id) {
-                    Button("Record Attendance…") { openOccurrenceAttendance(visit, .attendance) }
-                } else {
-                    Button(VisitAttendance.attended.rawValue) { recordOccurrenceAttendance(.attended, visit) }
-                    Button(VisitAttendance.noShow.rawValue) { recordOccurrenceAttendance(.noShow, visit) }
-                }
-                Button("Add Drop-in…") { openOccurrenceAttendance(visit, .addDropIn) }
+            if card.blockingClient == nil {
+                visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
+                                       corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
+                                       openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance)
             }
             if visit.slot.deletedOn == nil {
                 Button("Edit This and Future Weekly Visits…") {
@@ -834,12 +834,13 @@ private struct DayTimeline: View {
     }
 
     private func attendanceActions(for appointment: Appointment) -> some View {
-        bookedVisitAttendanceActions(for: appointment, outcome: attendance[appointment.id],
-                                     usesSharedAttendance: !legacySoloAttendanceIDs.contains(appointment.id) &&
-                                        (sharedAttendanceIDs.contains(appointment.id) || plannedVisitIDs.contains(appointment.id)),
-                                     corrections: { attendanceCorrections(appointment) },
-                                     record: { recordAttendance($0, appointment) },
-                                     openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance)
+        visitAttendanceActions(for: appointment, outcome: attendance[appointment.id],
+                               hasAttendeePlan: plannedVisitIDs.contains(appointment.id),
+                               hasSharedOutcome: sharedAttendanceIDs.contains(appointment.id),
+                               hasSoloOutcome: legacySoloAttendanceIDs.contains(appointment.id),
+                               corrections: { attendanceCorrections(appointment) },
+                               record: { recordAttendance($0, appointment) },
+                               openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance)
     }
 
     @ViewBuilder
@@ -1053,12 +1054,13 @@ private final class TimelineScroll {
 }
 
 @MainActor @ViewBuilder
-func bookedVisitAttendanceActions(for appointment: Appointment, outcome: VisitAttendance?, usesSharedAttendance: Bool = false,
-                                  corrections: () -> [AttendanceCorrectionPreview],
-                                  record: @escaping (AttendanceKind) -> Void,
-                                  openGroup: @escaping (GroupAttendanceEditor.Mode) -> Void,
-                                  correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void) -> some View {
-    if appointment.group != nil || usesSharedAttendance {
+func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendance?, hasAttendeePlan: Bool,
+                            hasSharedOutcome: Bool = false, hasSoloOutcome: Bool = false,
+                            corrections: () -> [AttendanceCorrectionPreview],
+                            record: @escaping (AttendanceKind) -> Void,
+                            openGroup: @escaping (GroupAttendanceEditor.Mode) -> Void,
+                            correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void) -> some View {
+    if appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasAttendeePlan)) {
         if appointment.time.end <= .now {
             if outcome == .needsPayment || (outcome == .overage && appointment.group == nil) {
                 Button("Apply Prepaid Session…") { openGroup(.applyPrepaidSession) }

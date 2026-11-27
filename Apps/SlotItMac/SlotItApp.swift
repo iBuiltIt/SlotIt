@@ -1008,7 +1008,7 @@ final class CalendarPractice {
         appointments.removeAll { $0.id == appointment.id }
         appointments.append(appointment)
         appointments.sort { $0.time.start < $1.time.start }
-        if appointment.group != nil { visitPlanningChanged() }
+        visitPlanningChanged()
     }
 
 }
@@ -1066,6 +1066,8 @@ func saveMessage(_ error: Error) -> String {
         return "This visit’s attendance has changed. Open the visit menu again."
     case .outcomeNeedsReview:
         return "This visit’s attendance needs review before you can record another outcome."
+    case .attendeesNeedReview:
+        return "Open Record Attendance to review who came."
     case .billingTermsNeedReview:
         return "The billing settings need review before you can record attendance."
     default:
