@@ -155,7 +155,7 @@ struct SessionsView: View {
         }
     }
 
-    private var rows: [VisitRow] {
+    private func rows(asOf now: Date) -> [VisitRow] {
         if visitFilter == .removed {
             return scopedBookings.compactMap { booking in
                 guard booking.phase == .cancelled, let time = booking.heads.first?.time else { return nil }
@@ -164,10 +164,14 @@ struct SessionsView: View {
         }
 
         let checkingPast = visitFilter == .needsAttendance
+        let dayStart = calendar.startOfDay(for: now)
         let start = checkingPast ? calendar.date(byAdding: .day, value: -daysBack, to: dayStart) ?? dayStart : dayStart
-        let end = checkingPast ? dayStart : lastDay
+        let end = checkingPast ? now : lastDay
+        func includes(_ time: AppointmentTime) -> Bool {
+            time.start >= start && (checkingPast ? time.end <= end : time.start < end)
+        }
         let saved = scopedBookings.compactMap { booking -> VisitRow? in
-            guard let time = booking.time ?? booking.heldTimes.first, time.start >= start, time.start < end,
+            guard let time = booking.time ?? booking.heldTimes.first, includes(time),
                   practice.visitAttendance[booking.id] == nil else { return nil }
             return VisitRow(id: booking.id, time: time, target: .booked(booking))
         }
@@ -177,7 +181,7 @@ struct SessionsView: View {
             let slotEnd = min(end, personalHandover(slot) ?? end)
             var next = slot.nextOccurrence(onOrAfter: firstEligibleDay(slot, from: start))
             while let day = next, day < slotEnd {
-                if let visit = slot.visit(on: day), let time = visit.time, visit.slot.isActive(on: visit.civilDate),
+                if let visit = slot.visit(on: day), let time = visit.time, includes(time), visit.slot.isActive(on: visit.civilDate),
                    !materialized.contains(visit.id) {
                     rows.append(.init(id: visit.id, time: time, target: .proposed(visit)))
                 }
@@ -291,6 +295,12 @@ struct SessionsView: View {
     }
 
     private var scheduledList: some View {
+        TimelineView(.everyMinute) { context in
+            visitList(asOf: context.date)
+        }
+    }
+
+    private func visitList(asOf now: Date) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Picker("Visits", selection: $visitFilter) {
@@ -322,7 +332,7 @@ struct SessionsView: View {
                         }
                     }
                 }
-                let visibleRows = rows
+                let visibleRows = rows(asOf: now)
                 if visibleRows.isEmpty {
                     Text(visitFilter == .removed ? "No skipped or cancelled visits" : "No visits in this date range")
                         .foregroundStyle(.secondary)
@@ -434,7 +444,11 @@ struct SessionsView: View {
         case .booked(let booking):
             if let appointment = practice.appointments.first(where: { $0.id == booking.id }), booking.canEdit {
                 attendanceActions(for: appointment)
-                Button("Planned Attendees…") { openAttendees(.booking(appointment), slot: standingSlot(for: row)) }
+                let slot = standingSlot(for: row)
+                if PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
+                                                 outcome: practice.visitAttendance[appointment.id]) {
+                    Button("Planned Attendees…") { openAttendees(.booking(appointment), slot: slot) }
+                }
                 Button(booking.phase == .confirmed ? "Unlock Time" : "Lock Time") {
                     perform {
                         try practice.setConfirmation(booking.phase != .confirmed, for: appointment,

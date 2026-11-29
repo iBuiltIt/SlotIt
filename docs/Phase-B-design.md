@@ -465,7 +465,8 @@ below use the controls and behavior available in their builds.
   and prior revisions. A stale or conflicting review saves no part of the batch.
 - A group member can keep and add their own repeating visits. Personal and
   group **Sessions** show the corresponding schedules and can both open
-  **New Appointment…**. Use **Needs Attendance** to review older visits
+  **New Appointment…**. Use **Needs Attendance** to review finished visits
+  with no recorded outcome, including visits that ended earlier today,
   and **Skipped and Cancelled** for recovery where available. Session Log
   rows retain attendance and payment actions. The former **Visits…** sheet is
   retired. **View** on a named planned attendee opens their profile. The
@@ -949,9 +950,11 @@ still rechecks the schedule and commits with its local outbox entry.
 
 #### Planned attendees
 
-Open **Planned Attendees…** on a solo or group Calendar visit or from
-**Visits…** on a weekly client-card row. The date and time appear on their
-own line below the client or group name. **Group members**
+Open **Planned Attendees…** from Calendar or the corresponding Sessions
+list. Once a one-off solo or group visit ends, use **Record Attendance…**
+to enter who came. Repeating visits still offer access to attendee plans.
+The date and time appear on their own line below the client or group name.
+**Group members**
 lists the regular roster with an **Attending** checkbox for each person.
 The roster and **Other attendees** each show up to four rows and scroll
 independently. The searchable picker stays open under **Other attendees**,

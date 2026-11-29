@@ -13,6 +13,11 @@ enum PlannedAttendeesSheet: Identifiable {
         }
     }
 
+    static func canOpen(for time: AppointmentTime, recurringSlot: StandingSlot?, outcome: VisitAttendance?) -> Bool {
+        if let recurringSlot { return outcome == nil || recurringSlot.deletedOn == nil }
+        return outcome == nil && time.end > .now
+    }
+
     @MainActor
     static func open(_ target: PlannedAttendeesTarget, recurringSlot: StandingSlot?, practice: CalendarPractice) throws -> Self {
         do {

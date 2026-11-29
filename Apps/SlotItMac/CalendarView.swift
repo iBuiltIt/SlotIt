@@ -817,7 +817,7 @@ private struct DayTimeline: View {
         } else {
             attendanceActions(for: appointment)
             let recurringSlot = bookedStandingStarts[appointment.id]?.slot
-            if outcome == nil || recurringSlot.map({ $0.deletedOn == nil }) == true {
+            if PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: recurringSlot, outcome: outcome) {
                 Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
             }
             confirmationAction(for: appointment, confirm: !confirmed)

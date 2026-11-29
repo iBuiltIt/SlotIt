@@ -7,6 +7,23 @@ appointments. The iPhone sync proof of concept remains separate.
 
 ## Next Mac slices
 
+### Mac same-day attendance
+
+**Needs Attendance** includes visits that ended earlier today. Finished
+one-off visits offer **Record Attendance…** in Calendar and Sessions.
+Upcoming visits and repeating visits retain access to attendee planning.
+
+On November 29, the isolated Mac walkthrough used fake solo and group
+bookings in `dev.slotit.KeyboardVerification`. Both finished bookings
+appeared under **Needs Attendance** and opened **Record Attendance…**.
+Their Calendar and Sessions menus omitted **Planned Attendees…**. An
+upcoming solo booking stayed out of the queue and offered planning in
+Calendar. Recording the finished solo booking moved it into the Session Log.
+
+The Mac verification build and 141 product and 42 prototype tests passed.
+VoiceOver speech remains unverified.
+[Sessions contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) · [Attendee planning](Phase-B-design.md#planned-attendees)
+
 ### Mac client cards and group owners
 
 Client cards show **Log**, **History**, **Buy**, **Transfer**, and the

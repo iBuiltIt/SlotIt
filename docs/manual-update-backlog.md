@@ -49,7 +49,9 @@ attendance preview. Refresh the pictures with fake clients.
 
 Show a person’s Session Log with a solo visit and a group visit labeled
 with its saved name. Show the Group Sessions schedule and how to correct
-group attendance from Calendar. Refresh the pictures with fake clients.
+group attendance from Calendar. Show a one-off visit that ended earlier
+today under **Needs Attendance**, with **Record Attendance…** in its menu.
+Refresh the pictures with fake clients.
 
 ### MAN-032 — Mac Calendar, Sessions, and purchase follow-up
 
