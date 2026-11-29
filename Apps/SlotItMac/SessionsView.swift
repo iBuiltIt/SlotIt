@@ -149,15 +149,19 @@ struct SessionsView: View {
         }
     }
 
-    private var scopedBookings: [BookingState] {
+    private func scopedBookings(includeGroupMembers: Bool = false) -> [BookingState] {
         bookingStates.filter { booking in
-            booking.heads.contains { scope.includes(clientID: $0.clientID, groupID: $0.group?.id) }
+            booking.heads.contains { head in
+                if scope.includes(clientID: head.clientID, groupID: head.group?.id) { return true }
+                guard includeGroupMembers, case .person(let id) = scope else { return false }
+                return head.group?.members.contains { $0.id == id } == true
+            }
         }
     }
 
     private func rows(asOf now: Date) -> [VisitRow] {
         if visitFilter == .removed {
-            return scopedBookings.compactMap { booking in
+            return scopedBookings().compactMap { booking in
                 guard booking.phase == .cancelled, let time = booking.heads.first?.time else { return nil }
                 return VisitRow(id: booking.id, time: time, target: .removed(booking))
             }.sorted { $0.time.start > $1.time.start }
@@ -170,7 +174,7 @@ struct SessionsView: View {
         func includes(_ time: AppointmentTime) -> Bool {
             time.start >= start && (checkingPast ? time.end <= end : time.start < end)
         }
-        let saved = scopedBookings.compactMap { booking -> VisitRow? in
+        let saved = scopedBookings(includeGroupMembers: checkingPast).compactMap { booking -> VisitRow? in
             guard let time = booking.time ?? booking.heldTimes.first, includes(time),
                   practice.visitAttendance[booking.id] == nil else { return nil }
             return VisitRow(id: booking.id, time: time, target: .booked(booking))
@@ -203,7 +207,7 @@ struct SessionsView: View {
             let slotCutoff = [slot.endsBefore, slot.deletedOn].compactMap { $0 }.min().flatMap(civilDay)
             if let cutoff = [slotCutoff, personalHandover(slot)].compactMap({ $0 }).min() {
                 let seriesSlotIDs = Set(practice.standingSlots.filter { $0.seriesID == slot.seriesID }.map(\.id))
-                let lastBooking = scopedBookings.compactMap { booking -> Date? in
+                let lastBooking = scopedBookings().compactMap { booking -> Date? in
                     guard booking.heads.contains(where: { $0.standingSlotID.map(seriesSlotIDs.contains) == true }),
                           let time = booking.time, time.end > .now, time.start < cutoff else { return nil }
                     return time.start
@@ -341,6 +345,9 @@ struct SessionsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.time.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute()))
+                            if case .person = scope, case .booked(let booking) = row.target, let group = booking.group {
+                                Text(group.name).font(.caption).foregroundStyle(.secondary)
+                            }
                             Text("\(status(row)) · \(row.time.duration) min")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -365,7 +372,7 @@ struct SessionsView: View {
         slots.contains { slot in
             guard let next = slot.nextOccurrence(onOrAfter: lastDay) else { return false }
             return personalHandover(slot).map { next < $0 } ?? true
-        } || scopedBookings.contains {
+        } || scopedBookings().contains {
             $0.time.map { $0.start >= lastDay } == true
         }
     }

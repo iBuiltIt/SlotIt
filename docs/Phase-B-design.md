@@ -467,8 +467,10 @@ below use the controls and behavior available in their builds.
   group **Sessions** show the corresponding schedules and can both open
   **New Appointment…**. Use **Needs Attendance** to review finished visits
   with no recorded outcome, including visits that ended earlier today,
-  and **Skipped and Cancelled** for recovery where available. Session Log
-  rows retain attendance and payment actions. The former **Visits…** sheet is
+  and **Skipped and Cancelled** for recovery where available. On a client’s
+  **Log**, **Needs Attendance** also shows booked group visits with that
+  client in the saved roster. Session Log rows retain attendance and payment
+  actions. The former **Visits…** sheet is
   retired. **View** on a named planned attendee opens their profile. The
   group name opens its card. Back restores the same planned-attendee draft.
 - **New Appointment…** supports **Once**, **Every Week**, **Every 2 Weeks**,

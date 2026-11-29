@@ -12,6 +12,8 @@ appointments. The iPhone sync proof of concept remains separate.
 **Needs Attendance** includes visits that ended earlier today. Finished
 one-off visits offer **Record Attendance…** in Calendar and Sessions.
 Upcoming visits and repeating visits retain access to attendee planning.
+Each booked group visit that needs attendance appears in the Log of the
+clients on its saved roster.
 
 On November 29, the isolated Mac walkthrough used fake solo and group
 bookings in `dev.slotit.KeyboardVerification`. Both finished bookings
@@ -19,6 +21,11 @@ appeared under **Needs Attendance** and opened **Record Attendance…**.
 Their Calendar and Sessions menus omitted **Planned Attendees…**. An
 upcoming solo booking stayed out of the queue and offered planning in
 Calendar. Recording the finished solo booking moved it into the Session Log.
+The first group check used Group Sessions. A follow-up booked a 9 a.m.
+group visit and opened **Log → Needs Attendance** from both members’ cards.
+Both showed the group name and **Record Attendance…**. Saving from one
+member’s Log cleared the queue entry and added the attendance to both logs.
+An unrelated client’s Log excluded the visit.
 
 The Mac verification build and 141 product and 42 prototype tests passed.
 VoiceOver speech remains unverified.

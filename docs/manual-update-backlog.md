@@ -51,6 +51,7 @@ Show a person’s Session Log with a solo visit and a group visit labeled
 with its saved name. Show the Group Sessions schedule and how to correct
 group attendance from Calendar. Show a one-off visit that ended earlier
 today under **Needs Attendance**, with **Record Attendance…** in its menu.
+Include a booked group visit under **Needs Attendance** on a member’s Log.
 Refresh the pictures with fake clients.
 
 ### MAN-032 — Mac Calendar, Sessions, and purchase follow-up
