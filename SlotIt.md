@@ -144,7 +144,7 @@ A client profile holds:
 - Start date and archive history. The Mac Clients view has searchable Active and Archived lists. Archiving stops new standing proposals and keeps dated bookings, attendance, and payment history. Restoring makes the client active again.
 - One or more recurring appointment rules, with the ability to add/remove a row (`[+]`).
 - Session/payment account information: purchases, dates, amounts, remaining balance, and transactions.
-- A Purchase Log with the date, number of sessions bought, and amount paid for each purchase. The Session Log shows recorded visits and session transactions.
+- A personal Purchase Log with the date, number of sessions bought, and amount paid for each purchase, including purchases made for groups. Assign unused legacy group credit to a person and show transfers in both people’s logs. Each person’s Session Log shows the visits they attended, labeled Solo or with the group name saved for that visit.
 - Dated appointment and attendance history.
 - Files and external URL references (zero to many), with optional descriptive labels.
 - Possibly client-level reminder/notification preferences in a later version.

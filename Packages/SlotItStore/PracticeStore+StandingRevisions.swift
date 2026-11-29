@@ -186,6 +186,9 @@ extension PracticeStore {
         }
         let affected = affectedStandingSlots(for: source, from: selectedDay, in: slots)
         let owner = affected.max { $0.firstTime.start < $1.firstTime.start } ?? source
+        if let group = owner.group, try GroupRecords.isDisbanded(group.id, in: db) {
+            throw BookingError.appointmentChanged
+        }
         let series = source.seriesForRevision(from: selectedDay)
         let unbounded = StandingSlot(id: source.id, client: source.client, firstTime: time, group: owner.group,
                                      groupStartsOn: owner.groupStartsOn, series: series, recurrence: source.recurrence)

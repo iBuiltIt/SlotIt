@@ -9,6 +9,7 @@ public struct GroupOverageVisit: Equatable, Identifiable, Sendable {
     public let chargedPackage: GroupPackage
     public let needsReview: Bool
     public let replacement: GroupPackage?
+    public let replacementOwnerName: String?
 }
 
 public struct GroupOverageAdjustment: Equatable, Identifiable, Sendable {
@@ -96,15 +97,17 @@ extension PracticeStore {
         let bookings = open.isEmpty ? [:] : Dictionary(uniqueKeysWithValues:
             try (bookings ?? bookingStates(in: db)).map { ($0.id, $0) })
         let purchases: [GroupPurchaseRecord]
-        let balance: (GroupPurchaseRecord) -> Int
         switch account {
         case .group(let id):
-            purchases = snapshot.groupPurchases.filter { $0.purchase.groupID == id }
-            balance = { snapshot.groupAttendance.remaining(in: $0) }
+            let members = try currentGroupMembers(id, in: db)
+            let eligible = open.flatMap { snapshot.groupCredit(for: $0.0.roster, currentMembers: members) }
+            purchases = Array(Dictionary(eligible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }).values)
         case .personal(let id):
             purchases = snapshot.soloPurchases[id, default: []]
-            balance = { snapshot.remainingSoloSessions(in: $0) }
+        case .groupBuyer:
+            throw AttendanceError.invalidEntry
         }
+        let balance: (GroupPurchaseRecord) -> Int = { snapshot.remainingCredit(in: $0) }
         var remaining = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, balance($0)) })
         var visits: [GroupOverageVisit] = []
         var changes: [GroupOveragePreview.Change] = []
@@ -121,10 +124,15 @@ extension PracticeStore {
                 booking?.time == previous.scheduled && sameOwner && previous.scheduled.end <= cutoff
             let charged = GroupPackage(duration: previous.scheduled.duration, people: covered)
             var replacement: GroupPackage?
+            var replacementOwnerName: String?
             if canResolve, selectedIDs?.contains(id) != false, let booking {
                 selection.insert(id)
+                let eligible = purchases.filter {
+                    $0.purchase.groupID == account.id ||
+                        (previous.soloHostID == nil && permitsSharedCredit($0, group: previous.roster))
+                }
                 let nextPurchase = resolution == .applyPrepaidSession
-                    ? GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: account.id, duration: charged.duration,
+                    ? GroupPurchaseRecord.eligiblePurchase(in: eligible, ownerID: nil, duration: charged.duration,
                                                            headcount: decision.billedHeadcount) { remaining[$0.id, default: 0] }
                     : nil
                 if resolution == .waive || nextPurchase != nil {
@@ -144,12 +152,17 @@ extension PracticeStore {
                     let package = nextPurchase.purchase.package
                     remaining[nextPurchase.id, default: 0] -= 1
                     replacement = package
-                    balanceChanges[charged, default: 0] += 1
+                    replacementOwnerName = try packageOwnerName(nextPurchase.id, snapshot: snapshot, in: db)
+                    if let oldID = decision.purchaseID, remaining[oldID] != nil {
+                        remaining[oldID, default: 0] += 1
+                        balanceChanges[charged, default: 0] += 1
+                    }
                     balanceChanges[package, default: 0] -= 1
                 }
             }
             visits.append(GroupOverageVisit(id: id, time: previous.scheduled, headcount: decision.billedHeadcount,
-                                            chargedPackage: charged, needsReview: !canResolve, replacement: replacement))
+                                            chargedPackage: charged, needsReview: !canResolve, replacement: replacement,
+                                            replacementOwnerName: replacementOwnerName))
         }
 
         let balancesAfter = purchases.reduce(into: balanceChanges) { balances, record in
@@ -171,8 +184,8 @@ extension LedgerSnapshot {
         let charged = GroupPackage(duration: visit.scheduled.duration, people: covered)
         let replacement: GroupPackage?
         if resolution == .applyPrepaidSession {
-            guard let id = visit.decision?.purchaseID, case .groupPurchase(let purchase) = byID[id]?.fact else { return nil }
-            replacement = purchase.package
+            guard let id = visit.decision?.purchaseID, let record = credits.records[id] else { return nil }
+            replacement = record.purchase.package
         } else {
             replacement = nil
         }

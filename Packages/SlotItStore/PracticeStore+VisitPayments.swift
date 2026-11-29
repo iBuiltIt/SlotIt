@@ -25,6 +25,7 @@ public struct VisitPaymentLine: Identifiable, Sendable {
     public let status: Status
     public let used: GroupPackage?
     public let available: GroupPackage?
+    public let availableOwnerName: String?
     public let settlement: Settlement?
     public let waiver: GroupOveragePreview?
     public var id: ID { ID(account: account, isHost: isHost) }
@@ -77,7 +78,7 @@ extension PracticeStore {
         return [.init(account: .personal(booking.clientID), name: appointment.client.name, isHost: true,
                       required: required, status: payment == .needsPayment ? .needsPayment : .covered,
                       used: paymentPackage(payment.purchaseID, snapshot: snapshot), available: available,
-                      settlement: settlement, waiver: nil)]
+                      availableOwnerName: nil, settlement: settlement, waiver: nil)]
     }
 
     private func sharedPaymentLines(_ decision: GroupAttendanceDecision, in session: GroupAttendanceSession,
@@ -94,12 +95,15 @@ extension PracticeStore {
             let available: GroupPackage?
             let settlement: VisitPaymentLine.Settlement?
             var waiver: GroupOveragePreview?
+            var availableOwnerName: String?
             switch decision.overage {
             case .open:
                 status = .overage
                 let apply = try groupOveragePreview(account: account, resolution: .applyPrepaidSession,
                                                     selecting: [session.id], snapshot: snapshot, bookings: bookings, in: db)
-                available = apply.visits.first { $0.id == session.id }?.replacement
+                let replacement = apply.visits.first { $0.id == session.id }
+                available = replacement?.replacement
+                availableOwnerName = replacement?.replacementOwnerName
                 settlement = apply.resolvedIDs.contains(session.id) ? .overage(apply) : nil
                 let waive = try groupOveragePreview(account: account, resolution: .waive, selecting: [session.id],
                                                     snapshot: snapshot, bookings: bookings, in: db)
@@ -115,15 +119,17 @@ extension PracticeStore {
                         useSmallerPackage: nil, in: session, snapshot: snapshot, appliesPrepaidSession: true,
                         additionalOwnSessions: [], db: db)
                     available = apply.selectedPackage
+                    availableOwnerName = apply.selectedOwnerName
                     settlement = available.map { _ in .shared(session, apply) }
                 } else {
                     available = nil
                     settlement = nil
                 }
             }
-            lines.append(.init(account: account, name: session.appointment.displayName, isHost: true,
+            let chargedOwner = try packageOwnerName(decision.purchaseID, snapshot: snapshot, in: db)
+            lines.append(.init(account: account, name: chargedOwner ?? session.appointment.displayName, isHost: true,
                                required: required, status: status, used: used, available: available,
-                               settlement: settlement, waiver: waiver))
+                               availableOwnerName: availableOwnerName, settlement: settlement, waiver: waiver))
         }
         let personalLines = try decision.attendeePayments.map { id, payment -> VisitPaymentLine in
             let client = try Self.client(withID: id, in: db)
@@ -144,7 +150,7 @@ extension PracticeStore {
             }
             return .init(account: .personal(id), name: client.name, isHost: false, required: required, status: status,
                          used: paymentPackage(payment.purchaseID, snapshot: snapshot), available: available,
-                         settlement: settlement, waiver: nil)
+                         availableOwnerName: nil, settlement: settlement, waiver: nil)
         }
         lines.append(contentsOf: personalLines.sorted {
             ($0.name, $0.account.id.uuidString) < ($1.name, $1.account.id.uuidString)
@@ -153,7 +159,6 @@ extension PracticeStore {
     }
 
     private func paymentPackage(_ id: UUID?, snapshot: LedgerSnapshot) -> GroupPackage? {
-        guard let id, case .groupPurchase(let purchase) = snapshot.byID[id]?.fact else { return nil }
-        return purchase.package
+        id.flatMap { snapshot.credits.records[$0]?.purchase.package }
     }
 }

@@ -8,10 +8,14 @@ struct GroupPackagesView: View {
     let memberID: UUID
     let archived: Bool
     var personal = false
+    var disbanded = false
     var openPurchaseHistory: (() -> Void)? = nil
 
     @State private var balances: [GroupPackage: Int]?
     @State private var request: GroupPurchaseRequest?
+    @State private var unassigned: [GroupPackage: Int] = [:]
+    @State private var hasLegacyPurchases = false
+    @State private var showsCreditMove = false
     @State private var overageCount = 0
     @State private var overageHistory: [GroupOverageAdjustment] = []
     @State private var showsOverages = false
@@ -22,10 +26,10 @@ struct GroupPackagesView: View {
             if !personal || !archived || balances?.isEmpty == false {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(personal ? "Personal Packages" : "Packages")
+                        Text(group != nil ? "Group Packages" : personal ? "Personal Packages" : "Packages")
                             .font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        if let openPurchaseHistory {
+                        if let openPurchaseHistory, hasLegacyPurchases {
                             Button("Group Purchase History", action: openPurchaseHistory)
                         }
                         if !archived {
@@ -41,6 +45,11 @@ struct GroupPackagesView: View {
                     } else if balances != nil {
                         Text("No packages purchased").foregroundStyle(.secondary)
                     }
+                    if group != nil, unassigned.values.contains(where: { $0 > 0 }) {
+                        Button("Assign Existing Group Sessions…") { showsCreditMove = true }
+                    } else if group == nil, balances?.values.contains(where: { $0 > 0 }) == true {
+                        Button("Transfer Sessions…") { showsCreditMove = true }
+                    }
                     if overageCount > 0 || !overageHistory.isEmpty {
                         HStack {
                             if overageCount > 0 {
@@ -53,11 +62,16 @@ struct GroupPackagesView: View {
                 }
             }
         }
-        .task(id: group?.id ?? memberID) { reloadBalances() }
+        .task(id: group?.revisionID ?? memberID) { reloadBalances() }
         .onChange(of: practice.packageBalanceRevision) { reloadBalances() }
         .sheet(item: $request) { request in
             GroupPurchaseEditor(practice: practice, memberID: memberID, offer: request.offer, personal: personal,
                                 onSave: reloadBalances)
+        }
+        .sheet(isPresented: $showsCreditMove) {
+            let source = group.map { PackagePurchaseAccount.group($0.id) } ?? .personal(memberID)
+            let available = group == nil ? (balances ?? [:]) : unassigned
+            PackageCreditEditor(practice: practice, source: source, balances: available, onSave: reloadBalances)
         }
         .sheet(isPresented: $showsOverages) {
             if let group {
@@ -77,14 +91,124 @@ struct GroupPackagesView: View {
 
     private func reloadBalances() {
         do {
-            let current = try group.map { try practice.store.groupPackages(groupID: $0.id) }
-                ?? practice.store.soloPackages(clientID: memberID)
-            balances = current.balances
+            if let group {
+                let legacy = try practice.store.groupPackages(groupID: group.id)
+                unassigned = legacy.balances
+                hasLegacyPurchases = !legacy.history.isEmpty
+                balances = disbanded ? legacy.balances : try practice.store.groupPackageBalances(groupID: group.id)
+            } else {
+                balances = try practice.store.soloPackages(clientID: memberID).balances
+            }
             let overages = try group.map { try practice.store.groupOverageSummary(groupID: $0.id) }
             overageCount = overages?.openCount ?? 0
             overageHistory = overages?.history ?? []
         } catch {
             self.error = "SlotIt couldn’t load the package balances. Try again."
+        }
+    }
+}
+
+struct PackageCreditEditor: View {
+    let practice: CalendarPractice
+    let source: PackagePurchaseAccount
+    let onSave: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var balances: [GroupPackage: Int]
+    @State private var package: GroupPackage?
+    @State private var recipient: UUID?
+    @State private var count = ""
+    @State private var requestID = UUID()
+    @State private var error: String?
+
+    init(practice: CalendarPractice, source: PackagePurchaseAccount, balances: [GroupPackage: Int],
+         onSave: @escaping () -> Void) {
+        self.practice = practice
+        self.source = source
+        self.onSave = onSave
+        let first = Self.options(balances).first
+        _balances = State(initialValue: balances)
+        _package = State(initialValue: first)
+        if case .group = source, let first {
+            _count = State(initialValue: String(min(balances[first, default: 0], GroupPackagePurchase.sessionCounts.upperBound)))
+        }
+    }
+
+    private var assigning: Bool {
+        if case .group = source { return true }
+        return false
+    }
+
+    private var title: String { assigning ? "Assign Existing Group Sessions" : "Transfer Sessions" }
+
+    private var available: Int { package.map { balances[$0, default: 0] } ?? 0 }
+
+    private var quantity: Int? {
+        guard let number = Int(count.trimmingCharacters(in: .whitespacesAndNewlines)),
+              GroupPackagePurchase.sessionCounts.contains(number), number <= available else { return nil }
+        return number
+    }
+
+    private static func options(_ balances: [GroupPackage: Int]) -> [GroupPackage] {
+        balances.filter { $0.value > 0 }.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Form {
+                Picker("Package", selection: $package) {
+                    if package == nil { Text("Choose a package").tag(nil as GroupPackage?) }
+                    ForEach(Self.options(balances), id: \.self) { option in Text(option.label).tag(Optional(option)) }
+                }
+                LabeledContent("Unused sessions", value: available.formatted())
+                Picker(assigning ? "Assign to" : "Transfer to", selection: $recipient) {
+                    Text("Choose a client").tag(nil as UUID?)
+                    ForEach(practice.activeClients.filter { $0.id != source.id }) { client in
+                        let detail = practice.clientSidebarDetails[client.id]
+                        Text(detail.map { "\(client.name) (\($0))" } ?? client.name).tag(Optional(client.id))
+                    }
+                }
+                TextField("Sessions", text: $count)
+            }
+            if let quantity, let client = practice.clients.first(where: { $0.id == recipient }) {
+                Text("\(client.name) will receive \(quantity.formatted()) \(quantity == 1 ? "session" : "sessions").")
+                    .foregroundStyle(.secondary)
+            }
+            if let error { Text(error).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(assigning ? "Assign Sessions" : "Transfer Sessions", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(recipient == nil || quantity == nil)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
+        .onChange(of: package) {
+            count = assigning ? String(min(available, GroupPackagePurchase.sessionCounts.upperBound)) : ""
+            error = nil
+        }
+    }
+
+    private func save() {
+        guard let package, let recipient, let quantity else { return }
+        do {
+            try practice.store.movePackageCredit(from: source, to: recipient, package: package,
+                                                 sessions: quantity, expectedBalance: available, id: requestID)
+            practice.refreshPackageBalances()
+            onSave()
+            dismiss()
+        } catch {
+            do {
+                balances = try assigning ? practice.store.groupPackages(groupID: source.id).balances
+                    : practice.store.soloPackages(clientID: source.id).balances
+                if available == 0 { self.package = Self.options(balances).first }
+                self.error = "The sessions couldn’t be moved. Review the available balance and try again."
+            } catch {
+                self.error = "The current balance couldn’t be loaded. Try again."
+            }
         }
     }
 }
@@ -190,7 +314,8 @@ private struct GroupOverageReviewView: View {
             if visit.needsReview {
                 Text("Review attendance on the calendar before settling this visit.").foregroundStyle(.secondary)
             } else if let replacement = visit.replacement {
-                Text("Return 1 session from \(visit.chargedPackage.label) and use 1 from \(replacement.label).")
+                let source = visit.replacementOwnerName.map { "\($0)’s \(replacement.label) package" } ?? replacement.label
+                Text("Return 1 session to \(visit.chargedPackage.label) and use 1 from \(source).")
             } else if resolution == .applyPrepaidSession, preview?.selectedIDs.contains(visit.id) == true {
                 Text("No eligible session available for this visit.").foregroundStyle(.secondary)
             }
@@ -262,6 +387,7 @@ struct GroupPurchaseEditor: View {
     @State private var duration: Int?
     @State private var planID: UUID?
     @State private var people: Int
+    @State private var buyerID: UUID?
     @State private var sessions = "1"
     @State private var priceInput: String?
     @State private var discountInput: DiscountInput?
@@ -287,13 +413,17 @@ struct GroupPurchaseEditor: View {
         _duration = State(initialValue: package?.duration ?? offer.defaultDuration)
         _planID = State(initialValue: offer.plan?.id)
         _people = State(initialValue: package?.people ?? offer.defaultPeople)
+        let preferred: UUID?
+        if case .member(let id, _) = target { preferred = id } else { preferred = offer.buyer?.id }
+        let buyers = offer.group?.members.filter { !practice.isArchived($0) } ?? []
+        _buyerID = State(initialValue: buyers.first(where: { $0.id == preferred })?.id ?? buyers.first?.id)
     }
 
     private var title: String {
         switch target {
         case .member(_, let personal): personal ? "Buy Personal Sessions" : "Buy Sessions"
         case .account(.personal): "Buy Personal Sessions"
-        case .account(.group): "Buy Sessions"
+        case .account(.group), .account(.groupBuyer): "Buy Sessions"
         }
     }
 
@@ -319,7 +449,14 @@ struct GroupPurchaseEditor: View {
 
     private var quote: GroupPackagePurchase? {
         guard let sessionCount, let package, let plan, let overrides else { return nil }
-        return offer.quote(package, sessions: sessionCount, date: AppointmentTime.dayKey(date, in: practice.calendar),
+        let terms: GroupPurchaseOffer
+        if let group = offer.group {
+            guard let buyer = group.members.first(where: { $0.id == buyerID }) else { return nil }
+            terms = GroupPurchaseOffer(group: group, pricing: offer.pricing, owner: buyer)
+        } else {
+            terms = offer
+        }
+        return terms.quote(package, sessions: sessionCount, date: AppointmentTime.dayKey(date, in: practice.calendar),
                            planID: plan.id, overrides: overrides)
     }
 
@@ -368,6 +505,14 @@ struct GroupPurchaseEditor: View {
             Text(offer.name).foregroundStyle(.secondary)
             Form {
                 DatePicker("Purchase date", selection: $date, displayedComponents: .date)
+                if let group = offer.group {
+                    Picker("Purchased by", selection: $buyerID) {
+                        if buyerID == nil { Text("Choose a buyer").tag(nil as UUID?) }
+                        ForEach(group.members.filter { !practice.isArchived($0) }) { member in
+                            Text(member.name).tag(Optional(member.id))
+                        }
+                    }
+                }
                 if offer.group == nil && !offer.pricing.plans.isEmpty {
                     Picker("Pricing plan", selection: $planID) {
                         if plan == nil { Text("Choose a plan").tag(nil as UUID?) }
@@ -513,12 +658,16 @@ struct GroupPurchaseEditor: View {
     private func save() {
         guard let quote else { return }
         do {
-            let result = switch target {
-            case .member(let memberID, let personal):
-                try practice.store.recordGroupPurchase(quote, for: memberID, id: requestID, personal: personal)
-            case .account(let account):
-                try practice.store.recordPackagePurchase(quote, for: account, id: requestID)
+            let account: PackagePurchaseAccount
+            if let group = offer.group, let buyerID {
+                account = .groupBuyer(groupID: group.id, clientID: buyerID)
+            } else {
+                switch target {
+                case .member(let id, _): account = .personal(id)
+                case .account(let existing): account = existing
+                }
             }
+            let result = try practice.store.recordPackagePurchase(quote, for: account, id: requestID)
             switch result {
             case .recorded:
                 practice.refreshPackageBalances()
@@ -551,7 +700,7 @@ struct GroupPurchaseHistoryView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Group Purchase History").font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                if let group = practice.groups.first(where: { $0.id == groupID }) {
+                if let group = (practice.groups + practice.disbandedGroups).first(where: { $0.id == groupID }) {
                     Text(group.roster.name).foregroundStyle(.secondary)
                 }
             }

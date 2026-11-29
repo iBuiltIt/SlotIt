@@ -17,8 +17,10 @@ public struct GroupAttendanceSession: Equatable, Identifiable, Sendable {
 public struct GroupAttendancePreview: Equatable, Sendable {
     public let operation: GroupAttendanceOperation
     public let previousPackage: GroupPackage?
+    public let previousOwnerName: String?
     public let selectedPackage: GroupPackage?
     public let smallerPackage: GroupPackage?
+    public let selectedOwnerName: String?
     fileprivate let appliesPrepaidSession: Bool
     fileprivate let appliesPersonalSessionFor: UUID?
     fileprivate let useSmallerPackage: Bool?
@@ -227,16 +229,16 @@ extension PracticeStore {
         let payments = groupAttendeePayments(attendees ?? [], in: session, snapshot: snapshot,
                                              applyingPersonalSessionFor: appliesPersonalSessionFor, additionalOwnSessions: additionalOwnSessions)
         let headcount = attendees.map { $0.count + guestCount - payments.count } ?? 0
-        let purchases = soloHost.map { snapshot.soloPurchases[$0, default: []] } ?? snapshot.groupPurchases
+        let purchases = try soloHost.map { snapshot.soloPurchases[$0, default: []] }
+            ?? snapshot.groupCredit(for: roster, currentMembers: currentGroupMembers(roster.id, in: db))
         let remaining: (GroupPurchaseRecord) -> Int = { record in
-            soloHost != nil ? snapshot.remainingSoloSessions(in: record, excluding: session.id)
-                : snapshot.groupAttendance.remaining(in: record, excluding: session.id)
+            snapshot.remainingCredit(in: record, excluding: session.id)
         }
-        let record = GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: roster.id, duration: duration,
+        let record = GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: nil, duration: duration,
                                                          headcount: headcount, remaining: remaining)
         let smaller = record == nil && !appliesPrepaidSession
-            ? GroupPurchaseRecord.smallerPurchase(in: purchases, ownerID: roster.id,
-                                                 duration: duration, headcount: headcount, remaining: remaining)
+            ? GroupPurchaseRecord.smallerPurchase(in: purchases, ownerID: nil, duration: duration,
+                                                 headcount: headcount, remaining: remaining)
             : nil
         let proposed = attendees.map { attendees in
             if appliesPersonalSessionFor != nil, let previous {
@@ -258,10 +260,12 @@ extension PracticeStore {
         let operation = GroupAttendanceOperation(appointmentID: session.id, roster: roster, scheduled: session.appointment.time,
                                                 bookingHeads: session.bookingHeads, predecessors: session.review?.headIDs ?? [],
                                                 decision: proposed, soloHostID: soloHost)
-        return GroupAttendancePreview(operation: operation,
+        return try GroupAttendancePreview(operation: operation,
                                       previousPackage: package(for: previous, snapshot: snapshot),
+                                      previousOwnerName: packageOwnerName(previous?.purchaseID, snapshot: snapshot, in: db),
                                       selectedPackage: package(for: proposed, snapshot: snapshot),
                                       smallerPackage: smaller?.purchase.package,
+                                      selectedOwnerName: packageOwnerName(proposed?.purchaseID, snapshot: snapshot, in: db),
                                       appliesPrepaidSession: appliesPrepaidSession,
                                       appliesPersonalSessionFor: appliesPersonalSessionFor, useSmallerPackage: useSmallerPackage,
                                       additionalOwnSessions: additionalOwnSessions)
@@ -304,9 +308,12 @@ extension PracticeStore {
         return purchase.map { .prepaid($0.id) } ?? .needsPayment
     }
 
+    func packageOwnerName(_ purchaseID: UUID?, snapshot: LedgerSnapshot, in db: Database) throws -> String? {
+        guard let id = purchaseID, let owner = snapshot.byID[id]?.clientID else { return nil }
+        return try Self.client(withID: owner, in: db).name
+    }
+
     private func package(for decision: GroupAttendanceDecision?, snapshot: LedgerSnapshot) -> GroupPackage? {
-        guard let id = decision?.purchaseID,
-              case .groupPurchase(let purchase) = snapshot.byID[id]?.fact else { return nil }
-        return purchase.package
+        decision?.purchaseID.flatMap { snapshot.credits.records[$0]?.purchase.package }
     }
 }

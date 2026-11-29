@@ -679,7 +679,9 @@ public final class PracticeStore {
     }
 
     func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {
-        let groups = Dictionary(uniqueKeysWithValues: try GroupRecords.groups(in: db).map { ($0.id, $0) })
+        let active = try GroupRecords.groups(in: db)
+        let historical = try GroupRecords.disbandedGroups(in: db)
+        let groups = Dictionary(uniqueKeysWithValues: (active + historical).map { ($0.id, $0) })
         return try Row.fetchAll(db, sql: """
             SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details,
                    COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date,

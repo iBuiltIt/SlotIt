@@ -20,19 +20,29 @@ struct GroupHomeView: View {
     let openPerson: (UUID) -> Void
     let openSessions: (UUID) -> Void
     let openHistory: (UUID) -> Void
+    let canDisband: Bool
+    let onDisband: () -> Void
 
     var body: some View {
-        if let group = practice.groups.first(where: { $0.id == groupID }),
+        let active = practice.groups.first(where: { $0.id == groupID })
+        if let group = active ?? practice.disbandedGroups.first(where: { $0.id == groupID }),
            let member = group.members.first(where: { !practice.isArchived($0) }) ?? group.members.first {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(group.roster.name).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    Button("Group Sessions") { openSessions(group.id) }
+                    if active == nil {
+                        Text("Disbanded group").foregroundStyle(.secondary)
+                    } else {
+                        Button("Group Sessions") { openSessions(group.id) }
+                    }
                     let pricing = try? practice.store.sessionPricing().settings
                     GroupSummary(practice: practice, group: group, pricing: pricing, openPerson: openPerson)
                     GroupPackagesView(practice: practice, group: group, memberID: member.id,
-                                      archived: group.members.allSatisfy(practice.isArchived),
-                                      openPurchaseHistory: { openHistory(group.id) })
+                                      archived: active == nil || group.members.allSatisfy(practice.isArchived),
+                                      disbanded: active == nil, openPurchaseHistory: { openHistory(group.id) })
+                    if active != nil && canDisband {
+                        DisbandGroupButton(practice: practice, group: group, onDisband: onDisband)
+                    }
                 }
                 .padding(22)
                 .frame(maxWidth: 580, maxHeight: .infinity, alignment: .topLeading)
@@ -215,18 +225,23 @@ struct SessionsView: View {
             }
             .padding(22)
             Divider()
-            if loadFailed {
+            if case .group = scope, participant == nil {
+                ContentUnavailableView("Group disbanded", systemImage: "person.2")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if loadFailed {
                 ContentUnavailableView {
                     Label("Couldn’t load sessions", systemImage: "calendar")
                 } actions: {
                     Button("Try Again", action: reload)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
+            } else if case .person(let clientID) = scope {
                 VSplitView {
                     scheduledList.frame(minHeight: 145)
-                    historyList.frame(minHeight: 120)
+                    historyList(for: clientID).frame(minHeight: 120)
                 }
+            } else {
+                scheduledList
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -343,22 +358,22 @@ struct SessionsView: View {
         }
     }
 
-    private var historyList: some View {
+    private func historyList(for clientID: UUID) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Attendance Log").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Session Log").font(.headline).accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 22).padding(.vertical, 8)
             List(history) { entry in
                 if case .visit(let id) = entry.id,
                    let appointment = practice.appointments.first(where: { $0.id == id }),
                    practice.visitAttendance[id] != nil {
                     HStack {
-                        SessionHistoryRow(practice: practice, clientID: historyClientID, entry: entry)
+                        SessionHistoryRow(practice: practice, clientID: clientID, entry: entry)
                         Menu("Actions") { attendanceActions(for: appointment) }.fixedSize()
                             .accessibilityLabel("Attendance actions for \(entry.date)")
                     }
                     .contextMenu { attendanceActions(for: appointment) }
                 } else {
-                    SessionHistoryRow(practice: practice, clientID: historyClientID, entry: entry)
+                    SessionHistoryRow(practice: practice, clientID: clientID, entry: entry)
                 }
             }
             .listStyle(.inset)
@@ -366,11 +381,6 @@ struct SessionsView: View {
                 if history.isEmpty { Text("No attendance recorded").foregroundStyle(.secondary).allowsHitTesting(false) }
             }
         }
-    }
-
-    private var historyClientID: UUID? {
-        if case .person(let id) = scope { return id }
-        return nil
     }
 
     private func civilDay(_ date: String) -> Date? {
@@ -522,11 +532,12 @@ struct SessionsView: View {
             case .person(let id):
                 try practice.store.sessionLog(for: id).filter {
                     switch $0.activity {
-                    case .visit, .groupVisit, .groupOverageAdjustment: true
-                    case .purchase, .packagePurchase, .refund: false
+                    case .visit(let decision): decision.kind == .attended
+                    case .groupVisit, .groupOverageAdjustment: true
+                    case .purchase, .packagePurchase, .refund, .packageCreditMove: false
                     }
                 }
-            case .group(let id): try practice.store.groupSessionLog(for: id)
+            case .group: []
             }
             loadFailed = false
         } catch {

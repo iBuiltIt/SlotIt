@@ -255,27 +255,29 @@ struct GroupAttendanceEditor: View {
 
     private func effectText(_ preview: GroupAttendancePreview) -> String {
         let returning = preview.previousPackage.map { package in
-            session.review?.hasPackageConflict == true
-                ? "Release this visit’s claim on \(package.label)"
-                : "Return 1 session to \(package.label)"
+            let source = preview.previousOwnerName.map { "\($0)’s \(package.label) package" } ?? package.label
+            return session.review?.hasPackageConflict == true
+                ? "Release this visit’s claim on \(source)"
+                : "Return 1 session to \(source)"
         }
         guard let decision = preview.operation.decision else {
             return returning.map { "\($0)." } ?? "Clear the recorded attendance."
         }
         let previousID = session.review?.decision?.purchaseID
         if let next = preview.selectedPackage {
+            let source = preview.selectedOwnerName.map { "\($0)’s \(next.label) package" } ?? next.label
             let overage = switch decision.overage {
             case .open(let covered): " \(decision.billedHeadcount) host-paid · \(covered) covered · \(decision.billedHeadcount - covered) extra."
             case .waived: " Overage waived."
             case nil: ""
             }
             if decision.purchaseID == previousID && session.review?.hasPackageConflict != true {
-                return "Keep the session already used from \(next.label).\(overage)"
+                return "Keep the session already used from \(source).\(overage)"
             }
             if let returning, decision.purchaseID != previousID {
-                return "\(returning) and use 1 session from \(next.label).\(overage)"
+                return "\(returning) and use 1 session from \(source).\(overage)"
             }
-            return "Use 1 session from \(next.label).\(overage)"
+            return "Use 1 session from \(source).\(overage)"
         }
         if let returning {
             let suffix = decision.needsPayment ? " Mark the visit Needs Payment." : ""

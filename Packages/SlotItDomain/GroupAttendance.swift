@@ -84,6 +84,18 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         return purchase.package.people >= decision.billedHeadcount
     }
 
+    package func matchesHostedPurchase(_ record: GroupPurchaseRecord) -> Bool {
+        let purchase = record.purchase
+        guard purchase.package.duration == scheduled.duration, let decision else { return false }
+        if let overage = decision.overage {
+            guard purchase.package.people == overage.coveredPeople else { return false }
+        } else if purchase.package.people < decision.billedHeadcount {
+            return false
+        }
+        if let soloHostID { return purchase.groupID == soloHostID }
+        return permitsSharedCredit(record, group: roster)
+    }
+
     public func matchesPersonalPurchase(_ purchase: GroupPackagePurchase, clientID: UUID) -> Bool {
         purchase.groupID == clientID && purchase.package.duration == scheduled.duration && purchase.package.people >= 1
     }
@@ -120,12 +132,14 @@ public struct GroupAttendanceProjection: Sendable {
     public private(set) var reviews: [UUID: GroupAttendanceReview]
     public let settledOverageResolutions: [UUID: [UUID]]
     private let claims: [UUID: Int]
+    private let reservedCredit: [UUID: Int]
 
     public init(entries: [LedgerEntry], purchases: [GroupPurchaseRecord], bookingRevisions: [UUID: BookingOperation],
-                personalPurchases: [UUID: [GroupPurchaseRecord]] = [:], existingSoloOutcomes: Set<UUID> = []) {
+                personalPurchases: [UUID: [GroupPurchaseRecord]] = [:], existingSoloOutcomes: Set<UUID> = [], reservedCredit: [UUID: Int] = [:]) {
+        self.reservedCredit = reservedCredit
         let purchasesByID = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, $0.purchase) })
         let personalByID = Dictionary(uniqueKeysWithValues: personalPurchases.flatMap { owner, records in
-            records.map { ($0.id, (owner, $0.purchase)) }
+            records.map { ($0.id, (owner, $0)) }
         })
         let operations = entries.compactMap { entry -> (id: UUID, operation: GroupAttendanceOperation)? in
             guard case .groupAttendance(let operation) = entry.fact else { return nil }
@@ -139,14 +153,14 @@ public struct GroupAttendanceProjection: Sendable {
                 return operation.bookingHeads.allSatisfy { id in
                     bookingRevisions[id].map(operation.matchesBooking) == true
                 } && (operation.decision?.purchaseID.map { id in
-                    if let host = operation.soloHostID {
-                        return personalByID[id].map { $0.0 == host && operation.matchesPurchase($0.1) } == true
+                    if let (owner, record) = personalByID[id] {
+                        return owner == record.purchase.groupID && operation.matchesHostedPurchase(record)
                     }
-                    return purchasesByID[id].map(operation.matchesPurchase) == true
+                    return operation.soloHostID == nil && purchasesByID[id].map(operation.matchesPurchase) == true
                 } ?? true) && (operation.decision?.attendeePayments.allSatisfy { clientID, payment in
                     guard let id = payment.purchaseID else { return true }
                     guard let (owner, purchase) = personalByID[id], owner == clientID else { return false }
-                    return operation.matchesPersonalPurchase(purchase, clientID: clientID)
+                    return operation.matchesPersonalPurchase(purchase.purchase, clientID: clientID)
                 } ?? true)
             }
             let graph = LedgerAncestry(Dictionary(uniqueKeysWithValues: ready.map { ($0.id, $0.operation.predecessors) }))
@@ -185,13 +199,13 @@ public struct GroupAttendanceProjection: Sendable {
             return review
         }
         settledOverageResolutions = resolutions
-        let claims = projected.values.compactMap { $0.settled?.soloHostID == nil ? $0.decision?.purchaseID : nil }.reduce(into: [UUID: Int]()) {
+        let claims = projected.values.compactMap { $0.decision?.purchaseID }.filter { purchasesByID[$0] != nil }.reduce(into: [UUID: Int]()) {
             $0[$1, default: 0] += 1
         }
         self.claims = claims
         for id in projected.keys {
             guard let purchaseID = projected[id]?.decision?.purchaseID, let purchase = purchasesByID[purchaseID],
-                  claims[purchaseID, default: 0] > purchase.sessions else { continue }
+                  claims[purchaseID, default: 0] + reservedCredit[purchaseID, default: 0] > purchase.sessions else { continue }
             projected[id]?.hasPackageConflict = true
         }
         reviews = projected
@@ -208,7 +222,7 @@ public struct GroupAttendanceProjection: Sendable {
     public func remaining(in record: GroupPurchaseRecord, excluding appointmentID: UUID? = nil) -> Int {
         let previous = appointmentID.flatMap { reviews[$0]?.decision?.purchaseID }
         let used = claims[record.id, default: 0] - (previous == record.id ? 1 : 0)
-        return max(0, record.purchase.sessions - used)
+        return max(0, record.purchase.sessions - used - reservedCredit[record.id, default: 0])
     }
 
     public func eligiblePurchase(in purchases: [GroupPurchaseRecord], groupID: UUID, duration: Int, headcount: Int,

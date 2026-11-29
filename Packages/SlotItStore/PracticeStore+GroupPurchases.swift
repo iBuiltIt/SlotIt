@@ -10,10 +10,11 @@ public enum GroupPurchaseSaveResult: Equatable, Sendable {
 public enum PackagePurchaseAccount: Hashable, Sendable {
     case personal(UUID)
     case group(UUID)
+    case groupBuyer(groupID: UUID, clientID: UUID)
 
     public var id: UUID {
         switch self {
-        case .personal(let id), .group(let id): id
+        case .personal(let id), .group(let id), .groupBuyer(_, let id): id
         }
     }
 }
@@ -48,9 +49,10 @@ extension PracticeStore {
     public func soloPackages(clientID: UUID) throws -> (history: [GroupPurchaseRecord], balances: [GroupPackage: Int]) {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
-            return packageHistory(snapshot.soloPurchases[clientID, default: []]) {
+            let account = packageHistory(snapshot.soloPurchases[clientID, default: []]) {
                 snapshot.remainingSoloSessions(in: $0)
             }
+            return (account.history.filter { !$0.isMovedCredit }, account.balances)
         }
     }
 
@@ -59,6 +61,86 @@ extension PracticeStore {
             let snapshot = try ledgerSnapshot(db)
             return snapshot.soloPurchases.mapValues { purchases in
                 packageBalances(purchases) { snapshot.remainingSoloSessions(in: $0) }
+            }
+        }
+    }
+
+    func currentGroupMembers(_ id: UUID, in db: Database) throws -> Set<UUID> {
+        Set(try UUID.fetchAll(db, sql: "SELECT client_id FROM client_group_member WHERE group_id = ?", arguments: [id]))
+    }
+
+    /// Current credit the group can draw on, including a member's eligible balance.
+    public func groupPackageBalances(groupID: UUID) throws -> [GroupPackage: Int] {
+        try db.read { db in
+            let group = try clientGroup(groupID, in: db)
+            let snapshot = try ledgerSnapshot(db)
+            let records = snapshot.groupCredit(for: group.roster, currentMembers: Set(group.members.map(\.id)))
+            return packageBalances(records) { snapshot.remainingCredit(in: $0) }
+        }
+    }
+
+    public func movePackageCredit(from source: PackagePurchaseAccount, to recipientID: UUID,
+                                  package: GroupPackage, sessions: Int, expectedBalance: Int,
+                                  id: UUID = UUID()) throws {
+        guard GroupPackagePurchase.sessionCounts.contains(sessions), source.id != recipientID else {
+            throw AttendanceError.invalidEntry
+        }
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            let groupID: UUID?
+            let sourceName: String
+            let records: [GroupPurchaseRecord]
+            switch source {
+            case .group(let id):
+                let groups = try GroupRecords.groups(in: db) + GroupRecords.disbandedGroups(in: db)
+                guard let group = groups.first(where: { $0.id == id }) else { throw ClientGroupError.groupChanged }
+                groupID = id
+                sourceName = group.roster.name
+                records = snapshot.groupPurchases.filter { $0.purchase.groupID == id }
+            case .personal(let id):
+                groupID = nil
+                sourceName = try Self.client(withID: id, in: db).name
+                records = snapshot.soloPurchases[id, default: []]
+            case .groupBuyer:
+                throw AttendanceError.invalidEntry
+            }
+            if let saved = snapshot.byID[id] {
+                guard case .packageCreditMove(let move) = saved.fact, move.sourceID == source.id,
+                      move.sourceGroupID == groupID, move.recipientID == recipientID, move.package == package,
+                      move.sessions == sessions else { throw AttendanceError.invalidEntry }
+                guard snapshot.credits.applied.contains(id) else { throw AttendanceError.outcomeChanged }
+                return
+            }
+            let recipient = try Self.client(withID: recipientID, in: db)
+            let time = now()
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let day = AppointmentTime.dayKey(time, in: calendar)
+            guard recipient.isActive(on: day) else { throw AttendanceError.invalidEntry }
+            let matching = records.filter { $0.purchase.package == package }.sorted {
+                ($0.purchase.date, $0.recordedAt, $0.id.uuidString) < ($1.purchase.date, $1.recordedAt, $1.id.uuidString)
+            }
+            let available = matching.map { ($0.id, snapshot.remainingCredit(in: $0)) }
+            guard available.reduce(0, { $0 + $1.1 }) == expectedBalance, sessions <= expectedBalance else {
+                throw AttendanceError.outcomeChanged
+            }
+            var left = sessions
+            var allocations: [UUID: Int] = [:]
+            for (id, count) in available where left > 0 && count > 0 {
+                let used = min(left, count)
+                allocations[id] = used
+                left -= used
+            }
+            let move = PackageCreditMove(sourceID: source.id, sourceGroupID: groupID, recipientID: recipientID,
+                                       date: day, package: package, allocations: allocations,
+                                       sourceName: sourceName, recipientName: recipient.name)
+            let entry = LedgerEntry(id: id, clientID: recipientID, recordedAt: time, fact: .packageCreditMove(move))
+            try validateLedgerEntry(entry, in: db)
+            try validateDependencies(entry, with: snapshot.byID)
+            try LedgerRecords.append(entry, in: db)
+            let applied = try ledgerSnapshot(db).credits.applied
+            guard applied.contains(id), snapshot.credits.applied.isSubset(of: applied) else {
+                throw AttendanceError.outcomeChanged
             }
         }
     }
@@ -100,17 +182,21 @@ extension PracticeStore {
                     saved.clientID == memberID || (!personal && saved.clientID == nil)
                 case .account(.personal(let clientID)): saved.clientID == clientID
                 case .account(.group): saved.clientID == nil
+                case .account(.groupBuyer(_, let clientID)): saved.clientID == clientID
                 }
                 guard saved.fact == fact, matchesAccount else { throw AttendanceError.invalidEntry }
                 return .recorded
             }
             let offer = try groupPurchaseOffer(for: target, snapshot: snapshot, in: db)
-            guard (offer.group?.id ?? offer.soloClient?.id) == purchase.groupID else { throw ClientGroupError.groupChanged }
+            let pricedGroup = offer.buyer == nil ? nil : offer.group?.id
+            guard offer.ownerID == purchase.groupID, purchase.sharedGroupID == pricedGroup else {
+                throw ClientGroupError.groupChanged
+            }
             guard purchase == offer.quote(purchase.package, sessions: purchase.sessions, date: purchase.date,
-                                          planID: offer.soloClient == nil ? nil : purchase.planID,
+                                          planID: offer.group == nil ? purchase.planID : nil,
                                           overrides: purchase.overrides)
             else { return .review(offer) }
-            let entry = LedgerEntry(id: id, clientID: offer.soloClient?.id, recordedAt: now(), fact: fact)
+            let entry = LedgerEntry(id: id, clientID: offer.buyer?.id, recordedAt: now(), fact: fact)
             try validateLedgerEntry(entry, in: db)
             try LedgerRecords.append(entry, in: db)
             return .recorded
@@ -133,6 +219,14 @@ extension PracticeStore {
         switch account {
         case .group(let groupID):
             return GroupPurchaseOffer(group: try clientGroup(groupID, in: db), pricing: pricing)
+        case .groupBuyer(let groupID, let clientID):
+            let group = try clientGroup(groupID, in: db)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            guard let buyer = group.members.first(where: { $0.id == clientID }),
+                  buyer.isActive(on: AppointmentTime.dayKey(now(), in: calendar))
+            else { throw ClientGroupError.groupChanged }
+            return GroupPurchaseOffer(group: group, pricing: pricing, owner: buyer)
         case .personal(let clientID):
             let profile = try PracticeDataRecords.profile(for: clientID, in: db)
             return GroupPurchaseOffer(soloClient: profile.client, pricing: pricing,

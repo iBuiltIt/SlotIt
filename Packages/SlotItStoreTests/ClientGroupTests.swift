@@ -1758,9 +1758,16 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     let groupChange = try reopened.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
                                                         defaults: group.defaults, removing: karen.id)
     #expect(groupChange.members == [jack])
-    let groupHistory = try reopened.groupSessionLog(for: group.id)
-    #expect(groupHistory.map(\.activity) == [.groupVisit(uncoveredPreview.operation)])
-    #expect(try reopened.groupSessionLog(for: karen.id).isEmpty)
+    let afterRemoval = try practice.open(asOf: "2026-12-15")
+    #expect(try afterRemoval.sessionLog(for: jack.id).isEmpty)
+    let history = try afterRemoval.sessionLog(for: karen.id)
+    #expect(history.map(\.activity) == [.groupVisit(uncoveredPreview.operation)])
+    guard case .groupVisit(let visit) = try #require(history.first).activity else {
+        Issue.record("Expected a saved group visit in the former member’s log")
+        return
+    }
+    #expect(visit.roster.name == group.roster.name)
+    #expect(visit.roster.name != groupChange.roster.name)
 }
 
 @Test func applyingPrepaidSessionKeepsTheAttendanceAndDebitsOnce() throws {
@@ -3177,4 +3184,237 @@ private final class GroupPractice {
             try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM client_group_outbox") ?? 0
         }
     }
+}
+
+@Test func peopleOwnGroupCreditAndCanAssignAndTransferOnlyUnusedSessions() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    let package = GroupPackage(duration: 90, people: 2)
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name,
+                                   prices: [.init(duration: 90, people: 2, cents: 10_000)])
+    try practice.setPricing(in: store, plans: [plan])
+    let jack = try store.addClient(name: "Jack Example")
+    let dianne = try store.addClient(name: "Dianne Example")
+    let group = try store.createClientGroup(memberIDs: [jack.id, dianne.id], defaults: practice.defaults)
+
+    let legacyAccount = PackagePurchaseAccount.group(group.id)
+    let oldOffer = try store.packagePurchaseOffer(for: legacyAccount)
+    let oldPurchase = try #require(oldOffer.quote(package, sessions: 3, date: "2026-11-25"))
+    let oldPurchaseID = UUID()
+    try store.recordPackagePurchase(oldPurchase, for: legacyAccount, id: oldPurchaseID)
+    let firstTime = try practice.time("2026-11-30", duration: 90)
+    let first = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: firstTime)
+    let firstSession = try store.groupAttendanceSession(for: first)
+    let oldCharge = try store.previewGroupAttendance([jack.id, dianne.id], in: firstSession)
+    #expect(oldCharge.operation.decision?.purchaseID == oldPurchaseID)
+    _ = try store.saveGroupAttendance(oldCharge, in: firstSession)
+
+    let assignmentID = UUID()
+    try store.movePackageCredit(from: legacyAccount, to: jack.id, package: package,
+                                sessions: 2, expectedBalance: 2, id: assignmentID)
+    #expect(try store.groupPackages(groupID: group.id).balances == [package: 0])
+    #expect(try store.groupPurchaseHistory(groupID: group.id).map(\.purchase) == [oldPurchase])
+    #expect(try store.soloPackages(clientID: jack.id).balances == [package: 2])
+
+    let account = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: jack.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let purchase = try #require(offer.quote(package, sessions: 40, date: "2026-11-27"))
+    let purchaseID = UUID()
+    #expect(purchase.groupID == jack.id && purchase.sharedGroupID == group.id)
+    #expect(try store.recordPackagePurchase(purchase, for: account, id: purchaseID) == .recorded)
+    #expect(try store.recordPackagePurchase(purchase, for: account, id: purchaseID) == .recorded)
+    #expect(try store.groupPackageBalances(groupID: group.id) == [package: 42])
+
+    let later = try practice.time("2026-12-01", duration: 90)
+    let booked = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: later)
+    let session = try store.groupAttendanceSession(for: booked)
+    let debit = try store.previewGroupAttendance([jack.id, dianne.id], in: session)
+    #expect(debit.operation.decision?.purchaseID == purchaseID)
+    #expect(debit.selectedOwnerName == jack.name)
+    _ = try store.saveGroupAttendance(debit, in: session)
+    #expect(try store.soloPackages(clientID: jack.id).balances == [package: 41])
+    #expect(try store.reviewVisitPayment(for: booked).first?.name == jack.name)
+
+    _ = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                      defaults: group.defaults, removing: jack.id)
+    let reopened = try practice.open(asOf: "2026-12-15")
+    #expect(try reopened.groupPackageBalances(groupID: group.id) == [package: 0])
+    #expect(try reopened.soloPackages(clientID: jack.id).balances == [package: 41])
+
+    let transferID = UUID()
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_transfer_outbox BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    func transfer(expected: Int) throws {
+        try reopened.movePackageCredit(from: .personal(jack.id), to: dianne.id, package: package,
+                                       sessions: 20, expectedBalance: expected, id: transferID)
+    }
+    #expect(throws: AttendanceError.outcomeChanged) { try transfer(expected: 42) }
+    #expect(throws: DatabaseError.self) { try transfer(expected: 41) }
+    #expect(try reopened.soloPackages(clientID: dianne.id).balances.isEmpty)
+    #expect(try reopened.sessionLog(for: jack.id).allSatisfy { $0.id != .transaction(transferID) })
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_transfer_outbox") }
+    try transfer(expected: 41)
+    try transfer(expected: 41)
+    let verified = try practice.open(asOf: "2026-12-15")
+    #expect(try verified.soloPackages(clientID: jack.id).balances == [package: 21])
+    #expect(try verified.soloPackages(clientID: dianne.id).balances == [package: 20])
+    #expect(try verified.soloPackages(clientID: jack.id).history.map(\.purchase) == [purchase])
+    #expect(try verified.soloPackages(clientID: dianne.id).history.isEmpty)
+    let sourceRow = try #require(verified.sessionLog(for: jack.id).first { $0.id == .transaction(transferID) })
+    let receivedRow = try #require(verified.sessionLog(for: dianne.id).first { $0.id == .transaction(transferID) })
+    #expect(sourceRow == receivedRow)
+    guard case .packageCreditMove(let transfer, applied: true) = receivedRow.activity else {
+        Issue.record("Expected the settled transfer in both histories")
+        return
+    }
+    #expect(transfer.sessions == 20 && transfer.package == package)
+    let newPartner = try verified.addClient(name: "New Partner Example")
+    let newGroup = try verified.createClientGroup(memberIDs: [jack.id, newPartner.id], defaults: practice.defaults)
+    #expect(try verified.groupPackageBalances(groupID: newGroup.id) == [package: 21])
+    #expect(try verified.dailyValue(on: "2026-12-15").paymentsCollected == 0)
+    #expect(try verified.dailyValue(on: oldPurchase.date).paymentsCollected == oldPurchase.charge)
+    #expect(try verified.dailyValue(on: purchase.date).paymentsCollected == purchase.charge)
+    #expect(try verified.groupAttendanceReviews()[first.id]?.decision?.purchaseID == oldPurchaseID)
+    #expect(try verified.groupAttendanceReviews()[booked.id]?.decision?.purchaseID == purchaseID)
+}
+
+@Test func replayedTransfersCannotSpendSessionsClaimedByAttendanceOrDuplicateCredit() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    let package = GroupPackage(duration: 90, people: 2)
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name,
+                                   prices: [.init(duration: 90, people: 2, cents: 10_000)])
+    try practice.setPricing(in: store, plans: [plan])
+    let owner = try store.addClient(name: "Owner Example")
+    let partner = try store.addClient(name: "Partner Example")
+    let other = try store.addClient(name: "Other Example")
+    let group = try store.createClientGroup(memberIDs: [owner.id, partner.id], defaults: practice.defaults)
+    let account = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: owner.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let purchase = try #require(offer.quote(package, sessions: 2, date: "2026-11-26"))
+    let purchaseID = UUID()
+    try store.recordPackagePurchase(purchase, for: account, id: purchaseID)
+    let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                              at: practice.time("2026-11-30", duration: 90))
+    let session = try store.groupAttendanceSession(for: visit)
+    let preview = try store.previewGroupAttendance([owner.id, partner.id], in: session)
+    _ = try store.saveGroupAttendance(preview, in: session)
+    #expect(preview.operation.decision?.purchaseID == purchaseID)
+
+    func remoteMove(_ count: Int, recipient: Client, on day: String) throws -> LedgerEntry {
+        let moved = PackageCreditMove(sourceID: owner.id, sourceGroupID: nil, recipientID: recipient.id,
+                                      date: day, package: package, allocations: [purchaseID: count],
+                                      sourceName: owner.name, recipientName: recipient.name)
+        return try LedgerEntry(clientID: recipient.id, recordedAt: practice.time(day).start, fact: .packageCreditMove(moved))
+    }
+    let full = try remoteMove(2, recipient: partner, on: "2026-12-03")
+    let partial = try remoteMove(1, recipient: other, on: "2026-12-05")
+    try store.replayLedgerEntries([partial, full])
+    try store.replayLedgerEntries([full, partial])
+    #expect(try store.soloPackages(clientID: owner.id).balances == [package: 0])
+    #expect(try store.soloPackages(clientID: partner.id).balances.isEmpty)
+    #expect(try store.soloPackages(clientID: other.id).balances == [package: 1])
+    #expect(try store.groupAttendanceReviews()[visit.id]?.needsReview == false)
+    for (entry, applied) in [(full, false), (partial, true)] {
+        guard case .packageCreditMove(let move) = entry.fact else { continue }
+        let log = try store.sessionLog(for: move.recipientID).first { $0.id == .transaction(entry.id) }
+        #expect(log?.activity == .packageCreditMove(move, applied: applied))
+        #expect(try store.sessionLog(for: owner.id).contains { $0 == log })
+    }
+
+    let transferredVisit = try store.book(clientID: other.id, at: practice.time("2026-12-09", duration: 90))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: transferredVisit.id)
+    #expect(try store.attendanceReview(appointmentID: transferredVisit.id).decision?.packagePayment == .prepaid(partial.id))
+    #expect(try store.soloPackages(clientID: other.id).balances == [package: 0])
+}
+
+@Test func disbandingReviewsFutureVisitsAndKeepsHistoryAndPersonalCredit() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    let otherConnection = try practice.open(asOf: "2026-12-15")
+    let package = GroupPackage(duration: 90, people: 2)
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name,
+                                   prices: [.init(duration: 90, people: 2, cents: 10_000)])
+    try practice.setPricing(in: store, plans: [plan])
+    let jack = try store.addClient(name: "Jack Disband Example")
+    let dianne = try store.addClient(name: "Dianne Disband Example")
+    let group = try store.createClientGroup(memberIDs: [jack.id, dianne.id], defaults: practice.defaults)
+    let legacy = PackagePurchaseAccount.group(group.id)
+    let buyer = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: jack.id)
+    let old = try #require(try store.packagePurchaseOffer(for: legacy).quote(package, sessions: 3, date: "2026-11-20"))
+    let owned = try #require(try store.packagePurchaseOffer(for: buyer).quote(package, sessions: 4, date: "2026-11-21"))
+    try store.recordPackagePurchase(old, for: legacy)
+    try store.recordPackagePurchase(owned, for: buyer)
+
+    let morning = try practice.time("2026-12-08", minute: 600, duration: 90)
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: morning)
+    let past = try store.bookStandingVisit(slotID: slot.id, on: morning.start)
+    let attendance = try store.groupAttendanceSession(for: past)
+    let attended = try store.previewGroupAttendance([jack.id, dianne.id], in: attendance)
+    _ = try store.saveGroupAttendance(attended, in: attendance)
+
+    let alreadyStarted = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                                        at: practice.time("2026-12-15", minute: 885, duration: 30))
+    let locked = try store.bookStandingVisit(slotID: slot.id, on: practice.time("2026-12-22").start)
+    try store.setBookingConfirmation(true, for: locked)
+    let solo = try store.book(clientID: jack.id, at: practice.time("2026-12-16", minute: 600))
+
+    let owing = try store.previewGroupDisband(groupID: group.id)
+    #expect(owing.unassigned == [package: 2])
+    #expect(owing.visits.map(\.id) == [locked.id])
+    #expect(owing.visits.first?.isLocked == true)
+    #expect(owing.repeats.map(\.firstRemovedDate) == ["2026-12-22"])
+    #expect(throws: ClientGroupError.groupDisbandNeedsReview) { try store.disbandGroup(owing) }
+    try store.movePackageCredit(from: legacy, to: dianne.id, package: package, sessions: 2, expectedBalance: 2)
+
+    let stale = try store.previewGroupDisband(groupID: group.id)
+    let future = try otherConnection.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                                          at: practice.time("2026-12-15", minute: 1_020, duration: 90))
+    #expect(throws: BookingError.appointmentChanged) { try store.disbandGroup(stale) }
+    let preview = try store.previewGroupDisband(groupID: group.id)
+    #expect(preview.canDisband)
+    #expect(preview.visits.map(\.id) == [future.id, locked.id])
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_disband_outbox BEFORE INSERT ON client_group_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    let request = UUID()
+    #expect(throws: DatabaseError.self) { try store.disbandGroup(preview, id: request) }
+    #expect(try otherConnection.previewGroupDisband(groupID: group.id) == preview)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_disband_outbox") }
+    try store.disbandGroup(preview, id: request)
+    try otherConnection.disbandGroup(preview, id: request)
+
+    let reopened = try practice.open(asOf: "2026-12-15")
+    #expect(try reopened.clientGroups().isEmpty)
+    #expect(try reopened.disbandedClientGroups() == [group])
+    #expect(Set(try reopened.appointments().map(\.id)) == [past.id, alreadyStarted.id, solo.id])
+    #expect(Set(try reopened.bookingStates().filter { $0.phase == .cancelled }.map(\.id)) == [future.id, locked.id])
+    #expect(try reopened.projectedStandingVisits(on: practice.time("2026-12-15").start).contains {
+        $0.slot.id == slot.id && $0.slot.group?.id == group.id
+    })
+    #expect(try reopened.projectedStandingVisits(on: practice.time("2026-12-29").start).isEmpty)
+    #expect(try reopened.soloPackages(clientID: jack.id).balances == [package: 4])
+    #expect(try reopened.soloPackages(clientID: dianne.id).balances == [package: 2])
+    #expect(try reopened.groupPurchaseHistory(groupID: group.id).map(\.purchase) == [old])
+    for member in [jack, dianne] {
+        #expect(try reopened.sessionLog(for: member.id).contains { $0.activity == .groupVisit(attended.operation) })
+    }
+    let cancellation = try #require(try reopened.bookingStates().first { $0.id == future.id })
+    #expect(throws: BookingError.appointmentChanged) {
+        try reopened.restoreCancelledOneOff(future, expectedHeads: cancellation.headIDs)
+    }
+
+    let recorded = try reopened.groupAttendanceSession(for: past)
+    let clear = try reopened.previewGroupAttendance(nil, in: recorded)
+    _ = try reopened.saveGroupAttendance(clear, in: recorded)
+    #expect(try reopened.groupPackages(groupID: group.id).balances == [package: 1])
+    try reopened.movePackageCredit(from: legacy, to: dianne.id, package: package, sessions: 1, expectedBalance: 1)
+    #expect(try reopened.soloPackages(clientID: dianne.id).balances == [package: 3])
+    #expect(try reopened.soloPackages(clientID: jack.id).balances == [package: 4])
 }

@@ -27,6 +27,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
     public enum Activity: Equatable, Sendable {
         case purchase(SessionPurchase)
         case packagePurchase(GroupPackagePurchase)
+        case packageCreditMove(PackageCreditMove, applied: Bool)
         case refund(SessionRefund)
         case visit(AttendanceDecision)
         case groupVisit(GroupAttendanceOperation)
@@ -77,10 +78,17 @@ extension PracticeStore {
                                 snapshot.byID[id]?.recordedAt ?? entry.recordedAt, id.uuidString))
                 }
             }
-            for record in snapshot.soloPurchases[clientID, default: []] {
+            for record in snapshot.soloPurchases[clientID, default: []] where !record.isMovedCredit {
                 log.append((SessionLogEntry(id: .transaction(record.id), date: record.purchase.date,
                                             activity: .packagePurchase(record.purchase)),
                             record.recordedAt, record.id.uuidString))
+            }
+            for entry in snapshot.entries {
+                guard case .packageCreditMove(let move) = entry.fact,
+                      move.recipientID == clientID || (move.sourceGroupID == nil && move.sourceID == clientID) else { continue }
+                log.append((SessionLogEntry(id: .transaction(entry.id), date: move.date,
+                                            activity: .packageCreditMove(move, applied: snapshot.credits.applied.contains(entry.id))),
+                            entry.recordedAt, entry.id.uuidString))
             }
             for (id, outcome) in snapshot.outcomes where snapshot.outcomeClients[id] == clientID {
                 guard let decision = outcome.decision else { continue }
@@ -109,18 +117,6 @@ extension PracticeStore {
         }
     }
 
-    public func groupSessionLog(for groupID: UUID) throws -> [SessionLogEntry] {
-        try db.read { db in
-            let snapshot = try ledgerSnapshot(db)
-            let visits = snapshot.groupAttendance.reviews.values.compactMap { review -> GroupAttendanceOperation? in
-                guard let visit = review.settled, visit.roster.id == groupID, visit.soloHostID == nil,
-                      visit.decision != nil else { return nil }
-                return visit
-            }.sorted { ($0.scheduled.start, $0.appointmentID.uuidString) > ($1.scheduled.start, $1.appointmentID.uuidString) }
-            return visits.map { SessionLogEntry(id: .visit($0.appointmentID), date: $0.scheduled.civilDate, activity: .groupVisit($0)) }
-        }
-    }
-
     public func restoreCancelledOneOff(_ appointment: Appointment, expectedHeads: Set<UUID>,
                                        recording: ((BookingEditReceipt) -> Void)? = nil) throws -> Appointment {
         try writeBookingEdit([appointment.id], recording: recording) { db in
@@ -129,6 +125,9 @@ extension PracticeStore {
                   booking.clientID == appointment.client.id,
                   booking.heads.allSatisfy({ $0.standingSlotID == nil && $0.time == appointment.time && $0.group == appointment.group })
             else { throw BookingError.appointmentChanged }
+            guard booking.heads.allSatisfy({ $0.reason != GroupRecords.disbandReason }) else {
+                throw BookingError.appointmentChanged
+            }
             try requireUnrecordedOutcome(booking.id, ledger: ledgerSnapshot(db))
             try validateDestination(appointment, in: db)
             try appendBooking(appointment, kind: .reinstate, after: expectedHeads, inheriting: parent, in: db)

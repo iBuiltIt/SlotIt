@@ -33,14 +33,16 @@ public struct PackagePurchaseOverrides: Equatable, Codable, Sendable {
 
 public struct GroupPurchaseOffer: Equatable, Sendable {
     public let group: ClientGroup?
-    public let soloClient: Client?
+    public let buyer: Client?
+    public var soloClient: Client? { group == nil ? buyer : nil }
+    public var ownerID: UUID? { buyer?.id ?? group?.id }
     public let pricing: SessionPricing
     public let defaultDuration: Int?
     public let plan: SessionPricing.Plan?
 
-    public init(group: ClientGroup, pricing: SessionPricing) {
+    public init(group: ClientGroup, pricing: SessionPricing, owner: Client? = nil) {
         self.group = group
-        soloClient = nil
+        buyer = owner
         self.pricing = pricing
         defaultDuration = group.defaults.duration
         plan = pricing.plans.first { $0.id == group.defaults.planID }
@@ -48,7 +50,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
 
     public init(soloClient: Client, pricing: SessionPricing, soloPricingPlanID: UUID? = nil, soloSessionLength: Int? = nil) {
         group = nil
-        self.soloClient = soloClient
+        buyer = soloClient
         self.pricing = pricing
         let planID = soloPricingPlanID ?? pricing.plans.first?.id
         plan = pricing.plans.first { $0.id == planID }
@@ -56,7 +58,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
         defaultDuration = pricing.durations.first { $0 == sessionLength }
     }
 
-    public var name: String { group?.roster.name ?? soloClient?.name ?? "" }
+    public var name: String { group?.roster.name ?? buyer?.name ?? "" }
     public var defaultPeople: Int { group?.members.count ?? 1 }
 
     public func suggestedSessionPrice(for package: GroupPackage, planID: UUID? = nil) -> Int? {
@@ -65,7 +67,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
 
     public func quote(_ package: GroupPackage, sessions: Int, date: String, planID: UUID? = nil,
                       overrides: PackagePurchaseOverrides = .init()) -> GroupPackagePurchase? {
-        guard let ownerID = group?.id ?? soloClient?.id,
+        guard let ownerID,
               let (plan, price) = pricedPackage(package, planID: planID),
               let discount = pricing.discountBasisPoints(for: sessions)
         else { return nil }
@@ -73,7 +75,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
                                     planID: plan.id, planName: plan.name, sessionPrice: price,
                                     discountBasisPoints: discount, taxBasisPoints: pricing.taxBasisPoints,
                                     taxIncludedInPrice: pricing.taxIncludedInPrice, currency: pricing.currency,
-                                    overrides: overrides)
+                                    overrides: overrides, sharedGroupID: buyer == nil ? nil : group?.id)
     }
 
     private func pricedPackage(_ package: GroupPackage, planID: UUID?) -> (plan: SessionPricing.Plan, price: Int)? {
@@ -91,6 +93,7 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
     public static let sessionCounts = 1...1_000_000
 
     public let groupID: UUID
+    public let sharedGroupID: UUID?
     public let date: String
     public let package: GroupPackage
     public let sessions: Int
@@ -114,7 +117,7 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
 
     fileprivate init?(groupID: UUID, date: String, package: GroupPackage, sessions: Int, planID: UUID,
                        planName: String, sessionPrice: Int, discountBasisPoints: Int, taxBasisPoints: Int,
-                       taxIncludedInPrice: Bool, currency: BillingCurrency, overrides: PackagePurchaseOverrides) {
+                       taxIncludedInPrice: Bool, currency: BillingCurrency, overrides: PackagePurchaseOverrides, sharedGroupID: UUID? = nil) {
         let appliedPrice = overrides.sessionPrice ?? sessionPrice
         guard Self.sessionCounts.contains(sessions), (1...1440).contains(package.duration), package.people > 0,
               currency.isValid, currency.isValidPrice(appliedPrice),
@@ -141,6 +144,7 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
             }
         }
         self.groupID = groupID
+        self.sharedGroupID = sharedGroupID
         self.date = date
         self.package = package
         self.sessions = sessions
@@ -170,7 +174,15 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
         self == GroupPackagePurchase(groupID: groupID, date: date, package: package, sessions: sessions,
                                      planID: planID, planName: planName, sessionPrice: sessionPrice,
                                      discountBasisPoints: discountBasisPoints, taxBasisPoints: taxBasisPoints,
-                                     taxIncludedInPrice: taxIncludedInPrice, currency: currency, overrides: overrides)
+                                     taxIncludedInPrice: taxIncludedInPrice, currency: currency, overrides: overrides, sharedGroupID: sharedGroupID)
+    }
+
+    package static func movedCredit(_ move: PackageCreditMove) -> Self? {
+        // A credit is projected from a movement, with no new receipt or cash.
+        GroupPackagePurchase(groupID: move.recipientID, date: move.date, package: move.package, sessions: move.sessions,
+                             planID: move.sourceID, planName: "Transferred sessions", sessionPrice: 0,
+                             discountBasisPoints: 0, taxBasisPoints: 0, taxIncludedInPrice: true,
+                             currency: .canadianDollar, overrides: .init(), sharedGroupID: move.sourceGroupID)
     }
 
     private static func roundedShare(of amount: Int, numerator: Int, denominator: Int) -> Int {
@@ -184,31 +196,33 @@ public struct GroupPurchaseRecord: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let purchase: GroupPackagePurchase
     public let recordedAt: Date
+    public let isMovedCredit: Bool
 
-    public init(id: UUID, purchase: GroupPackagePurchase, recordedAt: Date = .distantPast) {
+    public init(id: UUID, purchase: GroupPackagePurchase, recordedAt: Date = .distantPast, isMovedCredit: Bool = false) {
         self.id = id
         self.purchase = purchase
         self.recordedAt = recordedAt
+        self.isMovedCredit = isMovedCredit
     }
 
-    public static func eligiblePurchase(in purchases: [Self], ownerID: UUID, duration: Int, headcount: Int,
+    public static func eligiblePurchase(in purchases: [Self], ownerID: UUID?, duration: Int, headcount: Int,
                                         remaining: (Self) -> Int) -> Self? {
         availablePurchase(in: purchases, ownerID: ownerID, duration: duration, headcount: headcount,
                           smaller: false, remaining: remaining)
     }
 
-    public static func smallerPurchase(in purchases: [Self], ownerID: UUID, duration: Int, headcount: Int,
+    public static func smallerPurchase(in purchases: [Self], ownerID: UUID?, duration: Int, headcount: Int,
                                        remaining: (Self) -> Int) -> Self? {
         availablePurchase(in: purchases, ownerID: ownerID, duration: duration, headcount: headcount,
                           smaller: true, remaining: remaining)
     }
 
-    private static func availablePurchase(in purchases: [Self], ownerID: UUID, duration: Int, headcount: Int,
+    private static func availablePurchase(in purchases: [Self], ownerID: UUID?, duration: Int, headcount: Int,
                                           smaller: Bool, remaining: (Self) -> Int) -> Self? {
         guard headcount > 0 else { return nil }
         return purchases.filter {
             let people = $0.purchase.package.people
-            return $0.purchase.groupID == ownerID && $0.purchase.package.duration == duration &&
+            return (ownerID == nil || $0.purchase.groupID == ownerID) && $0.purchase.package.duration == duration &&
                 (smaller ? people < headcount : people >= headcount) && remaining($0) > 0
         }.min {
             let firstSize = $0.purchase.package.people

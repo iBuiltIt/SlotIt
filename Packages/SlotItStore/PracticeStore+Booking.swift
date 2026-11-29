@@ -525,7 +525,9 @@ extension PracticeStore {
             return original
         }
         if cancellations.allSatisfy(\.isStandingSkip) { return .skipped }
-        if cancellations.contains(where: { $0.reason == StandingDeletions.seriesEndReason }) { return .noCancellation }
+        if cancellations.contains(where: {
+            $0.reason == StandingDeletions.seriesEndReason || $0.reason == GroupRecords.disbandReason
+        }) { return .noCancellation }
         guard cancellations.allSatisfy({ $0.kind == .cancel && !$0.isStandingSkip }),
               booking.heads.allSatisfy({ $0.time == first.time && $0.group == first.group }) else {
             return .conflict
@@ -938,6 +940,9 @@ extension PracticeStore {
                                      replacing: Set<UUID> = [], in db: Database) throws {
         let time = appointment.time
         guard time.zone == timeZone else { throw ScheduleError.invalidTime }
+        if let group = appointment.group, time.start >= now(), try GroupRecords.isDisbanded(group.id, in: db) {
+            throw ScheduleError.standingVisitUnavailable
+        }
         for id in appointment.participantIDs {
             let client = id == appointment.client.id ? appointment.client : try Self.client(withID: id, in: db)
             guard client.isActive(on: time.civilDate) else { throw ScheduleError.clientInactive }

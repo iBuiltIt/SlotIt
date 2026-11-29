@@ -107,7 +107,7 @@ struct VisitPaymentReview: View {
     private func accountDescription(_ line: VisitPaymentLine) -> String {
         let title: String
         switch line.account {
-        case .group: title = "Group balance"
+        case .group, .groupBuyer: title = "Group visit"
         case .personal: title = line.isHost ? "Host balance" : "Personal balance"
         }
         guard line.status != .noCharge else { return title }
@@ -116,6 +116,9 @@ struct VisitPaymentReview: View {
     }
 
     private func creditDescription(_ line: VisitPaymentLine) -> String {
+        let available = line.available.map { package in
+            line.availableOwnerName.map { "\($0)’s \(package.label) package" } ?? package.label
+        }
         switch line.status {
         case .noCharge:
             return "No charge."
@@ -124,12 +127,12 @@ struct VisitPaymentReview: View {
         case .covered:
             return line.used.map { "Used 1 session from \($0.label)." } ?? "Payment applied."
         case .needsPayment:
-            return line.available.map { "Available to apply · 1 session from \($0.label)." }
+            return available.map { "Available to apply · 1 session from \($0)." }
                 ?? "No eligible prepaid sessions."
         case .overage:
             guard let used = line.used else { return "Overage needs review." }
-            if let available = line.available {
-                return "Return 1 session to \(used.label) and use 1 from \(available.label)."
+            if let available {
+                return "Return 1 session to \(used.label) and use 1 from \(available)."
             }
             return "Used 1 session from \(used.label). No eligible prepaid sessions cover the full visit."
         }

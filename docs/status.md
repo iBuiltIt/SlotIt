@@ -1,18 +1,106 @@
 # Project status
 
-Updated 2026-11-27.
+Updated 2026-11-29.
 
 SlotIt is Apple-only. The Mac calendar supports dated and repeating
 appointments. The iPhone sync proof of concept remains separate.
 
 ## Next Mac slices
 
+### Mac Disband Group
+
+Open **Disband Group…** from a member or group card. Review the repeating
+schedules to end and bookings to cancel, including locked visits. Assign
+remaining group-owned sessions from the review before confirming. Past
+visits, visits in progress, and personal sessions stay with each person.
+**Past Groups** opens earlier receipts and any legacy credit returned
+by a later attendance correction.
+
+On November 29, the isolated Mac walkthrough used fake clients and
+`dev.slotit.KeyboardVerification`. The review listed five repeats and a
+locked booking. Disband stayed disabled until eight legacy sessions were
+assigned. Confirming cleared the future visits from Calendar and kept a
+past attended visit. Both people’s personal balances, the attendance
+history, and access to the original group receipts survived relaunch.
+
+The Mac verification build and 139 product and 42 prototype tests passed.
+The store test exercised a stale review, rollback on an interrupted
+outbox write, retry, preservation of an in-progress visit and a separate
+solo booking, and assignment of credit recovered from a past visit.
+Signed sync and VoiceOver speech remain unverified.
+[Behavior contract](Phase-B-design.md#disband-a-group)
+
+### Mac person-owned session purchases
+
+Choose **Purchased by** when recording a purchase for a group. The buyer
+owns the sessions and sees the receipt in their Purchase History. Group
+attendance shows which person’s eligible package will be used. Assign
+unused legacy group sessions by package in **Group Packages**. Transfer
+unused sessions from a person’s packages. Both participants see the
+transfer in Purchase History with its original duration and headcount.
+
+On November 29, the isolated Mac walkthrough used fake records and
+`dev.slotit.KeyboardVerification`. It recorded four two-person sessions
+under the selected buyer, assigned three legacy sessions, and transferred
+two to the other member. It verified the purchase, assignment, and both
+sides of the transfer. Recording group attendance named the buyer and
+used one session. The buyer left the group with four sessions. After
+relaunch, both balances and purchase histories persisted, and the legacy
+receipt remained available.
+
+The Mac verification build and 138 product and 42 prototype tests passed.
+Package tests also checked a stale balance, interrupted outbox writes,
+retry, replay of a competing attendance claim, and using retained credit
+with a new group. Signed sync of credit moves remains unverified.
+[Behavior contract](Phase-B-design.md#person-owned-session-purchases)
+
+### Mac personal Session Log
+
+Open **Sessions** or **Personal Sessions** from a client’s profile. The
+**Session Log** shows the visits they attended, with **Solo** or the group
+name saved with the visit. **Group Sessions** shows the shared schedule.
+Group attendance can be recorded and corrected from Calendar.
+
+On November 29, the isolated Mac walkthrough used
+`dev.slotit.KeyboardVerification` and fake clients. Two attendees saw the
+same group visit in their own logs. A later visit appeared only for the
+person who attended it. A solo visit showed **Solo**. After removing a
+member from another group and relaunching, their prior visits still showed
+the original group name and offered attendance actions.
+
+The Mac verification build passed. The Swift suite passed 136 product and
+42 prototype tests, including attendance corrections and a former member’s
+history after reopening the store. VoiceOver speech and signed sync were
+outside this walkthrough.
+[Behavior contract](Phase-B-design.md#personal-session-log)
+
+### Mac Calendar without Book a Week
+
+The Calendar toolbar opens new appointments directly. Repeating visits
+appear on their dates and support moving, skipping, locking, and recording
+attendance from Calendar. Bookings saved through the former **Book a Week**
+action use the same dated visit controls.
+
+On November 29, an isolated Mac walkthrough used fake clients and
+`dev.slotit.KeyboardVerification`. The prior build saved a solo visit and
+a group visit through **Book a Week**. In the updated build, the toolbar
+action was gone. The solo booking moved to 10 a.m., locked, and accepted
+attendance. **Delete This Visit** cancelled the group booking and the next
+week still appeared. Separate repeating visits without advance bookings
+accepted a move, a skip, a time lock, and attendance directly from Calendar.
+The changes survived relaunch.
+
+The Mac verification build passed. The Swift package suite passed 136
+product and 42 prototype tests. VoiceOver speech and signed sync were not
+checked in this walkthrough.
+[Behavior contract](Phase-B-design.md#standing-schedule-and-exceptions)
+
 ### Mac Calendar, Sessions, and purchase follow-up
 
 The November 27 Mac follow-up is ready for the owner to try. Calendar has
 one date-and-time editor and one Delete entry for a repeating visit. Review
 moves or cancellations of booked dates before committing the series change.
-Personal and group Sessions have their own schedules and attendance history.
+Personal and group Sessions have their own schedules.
 Group members can book repeats of their own. The available cadences include
 weekly, every two weeks, and monthly by date or weekday occurrence. Back from
 a person or group opened in Planned Attendees restores the existing draft.
@@ -52,9 +140,8 @@ The Mac day calendar, per-visit attendance and corrections, and the Clients
 view with archive, search, and both logs are ready for the owner to try.
 Continue with Mac workflows.
 
-The owner has clarified that groups own bookings and prepaid sessions, and
-attendance is recorded per person. A solo client is a group of one for
-scheduling and billing. The [revised group and package direction](Phase-B-design.md#revised-group-and-package-direction)
+Groups have a shared schedule. Attendance and new prepaid purchases
+are recorded per person. The [revised group and package direction](Phase-B-design.md#revised-group-and-package-direction)
 captures the new model and open choices. The owner accepted Mac pricing
 settings on November 26 and reported that [group setup and standing bookings](#mac-client-groups-and-standing-visits)
 look good. [Group package purchases](#mac-group-package-purchases),
@@ -66,7 +153,6 @@ and the [inline new-client card](#mac-create-client) are ready for the owner to 
 [Planned attendees](#mac-planned-attendees) are ready for the owner to try.
 [Delete Weekly Appointment](#mac-delete-weekly-appointment) is ready for
 the owner to try.
-The owner accepted [Book a Week](#mac-book-a-week) on November 26.
 The Mac [New Appointment](#mac-new-appointment) form now handles one-time
 and weekly bookings for a client or existing group.
 [Review Payment](#mac-visit-payment-review) handles unpaid balances and
@@ -274,6 +360,8 @@ remain unverified.
 
 ## Mac Book a Week
 
+Historical walkthrough for the toolbar action removed on November 29.
+
 In Calendar, choose the first date and click **Book a Week…** in the toolbar.
 Review seven consecutive dates in the practice’s time zone. Available
 standing visits start checked. Uncheck any visit to leave it as a proposal.
@@ -296,6 +384,9 @@ outbox write, and duplicate-free retries. VoiceOver speech and signed sync
 remain unverified.
 
 ## Mac group package purchases
+
+Historical walkthrough for the original group-owned balance. New
+purchases use the [person-owned flow](#mac-person-owned-session-purchases).
 
 Choose **Buy Sessions…** in **Packages** on either member's card. The form
 uses the group's pricing plan, default duration, and headcount. Change the
@@ -681,8 +772,9 @@ Weekly visits appear directly as appointments. Use **Edit Date & Time…**
 or drag to move the selected visit. **Skip This Visit…** cancels one date.
 Use **Planned Attendees…** for group visits. After a visit ends, record
 attendance from its Calendar card. **Lock Time** pins a visit’s time and
-**Unlock Time** makes it movable. **Book a Week…** remains available to
-commit several dates together.
+**Unlock Time** makes it movable. The Calendar toolbar has no weekly
+booking step. Visits previously saved with **Book a Week** stay in Calendar
+and use the dated visit actions.
 
 The November 26 walkthrough in `dev.slotit.KeyboardVerification` planned
 a guest, recorded solo and group attendance directly, moved a visit by

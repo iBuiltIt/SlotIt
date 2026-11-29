@@ -110,11 +110,28 @@ extension PracticeStore {
             guard purchase.hasValidTerms else { throw AttendanceError.invalidEntry }
             if let clientID = entry.clientID {
                 guard purchase.groupID == clientID else { throw AttendanceError.invalidEntry }
+                if let groupID = purchase.sharedGroupID {
+                    guard try Bool.fetchOne(db, sql: """
+                        SELECT EXISTS (
+                            SELECT 1 FROM client_group_revision_member m
+                            JOIN client_group_revision r ON r.id = m.revision_id
+                            WHERE r.group_id = ? AND m.client_id = ?
+                        )
+                        """, arguments: [groupID, clientID]) == true else { throw AttendanceError.invalidEntry }
+                }
                 return
             }
-            guard try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM client_group WHERE id = ?)",
-                                    arguments: [purchase.groupID]) == true
+            guard purchase.sharedGroupID == nil, try groupExists(purchase.groupID, in: db)
             else { throw AttendanceError.invalidEntry }
+        case .packageCreditMove(let move):
+            try validateLedgerDate(move.date)
+            guard move.isValid, entry.clientID == move.recipientID, move.allocations[entry.id] == nil
+            else { throw AttendanceError.invalidEntry }
+            if let groupID = move.sourceGroupID {
+                guard try groupExists(groupID, in: db) else { throw AttendanceError.invalidEntry }
+            } else {
+                _ = try Self.client(withID: move.sourceID, in: db)
+            }
         case .refund(let refund):
             try validateLedgerDate(refund.date)
             try validateAmounts(refund.amount)
@@ -142,8 +159,8 @@ extension PracticeStore {
         switch entry.fact {
         case .outcome(let operation):
             if let decision = operation.decision, let id = decision.packagePayment?.purchaseID, let purchaseEntry = entries[id] {
-                guard purchaseEntry.clientID == entry.clientID, case .groupPurchase(let purchase) = purchaseEntry.fact,
-                      purchase.package.duration == decision.scheduled.duration else { throw AttendanceError.invalidEntry }
+                guard purchaseEntry.clientID == entry.clientID,
+                      purchaseEntry.packageRecord?.purchase.package.duration == decision.scheduled.duration else { throw AttendanceError.invalidEntry }
             }
             if let decision = operation.decision, decision.chargedMissedVisit,
                let policyID = decision.policyRevision, let policy = entries[policyID] {
@@ -156,14 +173,15 @@ extension PracticeStore {
             }
         case .groupAttendance(let operation):
             if let id = operation.decision?.purchaseID, let entry = entries[id] {
-                guard entry.clientID == operation.soloHostID, case .groupPurchase(let purchase) = entry.fact,
-                      operation.matchesPurchase(purchase)
+                guard let record = entry.packageRecord,
+                      entry.clientID != nil ? operation.matchesHostedPurchase(record)
+                        : operation.soloHostID == nil && operation.matchesPurchase(record.purchase)
                 else { throw AttendanceError.invalidEntry }
             }
             for (clientID, payment) in operation.decision?.attendeePayments ?? [:] {
                 if let id = payment.purchaseID, let entry = entries[id] {
-                    guard entry.clientID == clientID, case .groupPurchase(let purchase) = entry.fact,
-                          operation.matchesPersonalPurchase(purchase, clientID: clientID) else { throw AttendanceError.invalidEntry }
+                    guard entry.clientID == clientID, let record = entry.packageRecord,
+                          operation.matchesPersonalPurchase(record.purchase, clientID: clientID) else { throw AttendanceError.invalidEntry }
                 }
             }
             if operation.overageResolution != nil {
@@ -178,6 +196,22 @@ extension PracticeStore {
                     guard case .groupAttendance(let saved) = prior.fact,
                           saved.decision?.overage == operation.decision?.overage,
                           saved.decision?.purchaseID == operation.decision?.purchaseID else { throw AttendanceError.invalidEntry }
+                }
+            }
+        case .packageCreditMove(let move):
+            for (id, count) in move.allocations {
+                guard let source = entries[id] else { continue }
+                guard source.clientID == (move.sourceGroupID == nil ? move.sourceID : nil),
+                      let record = source.packageRecord, record.purchase.groupID == move.sourceID,
+                      record.purchase.package == move.package, count <= record.purchase.sessions
+                else { throw AttendanceError.invalidEntry }
+            }
+            var sources = Array(move.allocations.keys)
+            var checked: Set<UUID> = []
+            while let sourceID = sources.popLast() {
+                guard sourceID != entry.id else { throw AttendanceError.invalidEntry }
+                if checked.insert(sourceID).inserted, case .packageCreditMove(let prior) = entries[sourceID]?.fact {
+                    sources.append(contentsOf: prior.allocations.keys)
                 }
             }
         case .refund(let refund):
@@ -202,6 +236,10 @@ extension PracticeStore {
         }
     }
 
+    private func groupExists(_ id: UUID, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM client_group WHERE id = ?)", arguments: [id]) == true
+    }
+
     private func validateAmounts(_ amounts: Int?...) throws {
         guard amounts.compactMap({ $0 }).allSatisfy({ (0...1_000_000_000).contains($0) })
         else { throw AttendanceError.invalidEntry }
@@ -220,7 +258,7 @@ extension PracticeStore {
         case .groupAttendance(let outcome): outcome.predecessors
         case .refund(let refund): refund.predecessors
         case .resolveRefunds(let resolution): resolution.predecessors
-        case .purchase, .groupPurchase: []
+        case .purchase, .groupPurchase, .packageCreditMove: []
         }
     }
 

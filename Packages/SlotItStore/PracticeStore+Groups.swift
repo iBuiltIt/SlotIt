@@ -111,17 +111,46 @@ enum GroupRecords {
         return try Row.fetchAll(db, sql: """
             SELECT revision.* FROM client_group_revision revision
             WHERE NOT EXISTS (SELECT 1 FROM client_group_revision child WHERE child.predecessor_id = revision.id)
-            """).map { row in
+            """).compactMap { row in
                 let id: UUID = row["group_id"]
-                return ClientGroup(id: id, revisionID: row["id"], members: byGroup[id, default: []],
+                guard let members = byGroup[id] else { return nil }
+                return ClientGroup(id: id, revisionID: row["id"], members: members,
                                    defaults: try JSONDecoder().decode(GroupDefaults.self, from: row["defaults"]))
             }
     }
 
+    static func disbandedGroups(in db: Database) throws -> [ClientGroup] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT terminal.group_id, prior.id, prior.defaults FROM client_group_revision terminal
+            JOIN client_group_revision prior ON prior.id = terminal.predecessor_id
+            WHERE NOT EXISTS (SELECT 1 FROM client_group_revision child WHERE child.predecessor_id = terminal.id)
+              AND NOT EXISTS (SELECT 1 FROM client_group_member member WHERE member.group_id = terminal.group_id)
+            ORDER BY terminal.group_id
+            """)
+        return try rows.map { row in
+            let members = try Row.fetchAll(db, sql: """
+                SELECT client.* FROM client_group_revision_member member
+                JOIN current_client client ON client.client_id = member.client_id
+                WHERE member.revision_id = ? ORDER BY member.position
+                """, arguments: [row["id"] as UUID]).map(PracticeDataRecords.client)
+            return ClientGroup(id: row["group_id"], revisionID: row["id"], members: members,
+                               defaults: try JSONDecoder().decode(GroupDefaults.self, from: row["defaults"]))
+        }
+    }
+
+    static func isDisbanded(_ groupID: UUID, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (
+                SELECT 1 FROM client_group WHERE id = ? AND NOT EXISTS (
+                    SELECT 1 FROM client_group_member WHERE group_id = client_group.id
+                )
+            )
+            """, arguments: [groupID]) == true
+    }
+
     static func appendRevision(_ defaults: GroupDefaults, groupID: UUID, predecessor: UUID?,
                                adding memberIDs: [UUID], removing memberID: UUID? = nil,
-                               replacingRoster: Bool = false, in db: Database) throws {
-        let id = UUID()
+                               replacingRoster: Bool = false, id: UUID = UUID(), in db: Database) throws {
         try db.execute(sql: "INSERT INTO client_group_revision VALUES (?, ?, ?, ?)",
                        arguments: [id, groupID, predecessor, try JSONEncoder().encode(defaults)])
         if replacingRoster {
@@ -172,6 +201,10 @@ enum GroupRecords {
 extension PracticeStore {
     public func clientGroups() throws -> [ClientGroup] {
         try db.read { try GroupRecords.groups(in: $0) }
+    }
+
+    public func disbandedClientGroups() throws -> [ClientGroup] {
+        try db.read { try GroupRecords.disbandedGroups(in: $0) }
     }
 
     @discardableResult

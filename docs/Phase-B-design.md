@@ -49,8 +49,9 @@ Viewing a weekly occurrence or opening an editor leaves the schedule and
 ledger unchanged. A saved move, lock, or attendance outcome can create
 the dated booking. An attendance save commits the dated booking and
 outcome together. Skipping writes a cancellation for that occurrence.
-Other dates follow the weekly schedule. **Book a Week…** is available
-when the trainer wants to commit several dates together.
+Other dates follow the repeating schedule. The Calendar toolbar has no
+weekly booking step. Visits previously saved with **Book a Week** stay
+on the calendar and use the same dated visit actions.
 
 The first Mac standing slice below describes the earlier Calendar flow.
 
@@ -65,17 +66,6 @@ unbooked 3 p.m. visit after relaunch. The start-time fields' macOS
 accessibility values differed from their visible times during the run.
 [Verification](status.md#standing-weekly-appointments)
 
-In the Mac Calendar, **Book a Week…** reviews the selected date and the
-next six dates in the practice’s time zone. Available standing visits start
-checked. Unavailable proposals show a reason and cannot be selected.
-Each row uses the roster for that occurrence date. Already booked, moved,
-or cancelled occurrences are omitted. Saving revalidates the selection in
-one local transaction. An identical booking already saved by a peer counts
-once. If the save is rejected, the refreshed review keeps unchanged
-selections checked and requires checking changed visits again. A selected
-visit that disappeared is shown as unavailable in the refreshed review.
-[Verification](status.md#mac-book-a-week)
-
 On the Mac, right-click a gray solo or group card and choose **Edit This
 and Future Weekly Visits…**. Choose a first date in the selected
 Monday–Sunday week or later, and set the new start time. The review shows
@@ -86,7 +76,7 @@ Each week retains its occurrence identity as the weekday or time changes.
 Earlier weeks keep their original times. Booked visits keep their saved
 dates, times, rosters, and confirmations. A booked, moved, or skipped
 occurrence uses up its place in that week, leaving no extra proposal.
-The change applies to Calendar and **Book a Week**.
+The change applies to Calendar.
 [Verification](status.md#mac-edit-weekly-visits)
 
 On a solo client’s card or either member’s group card, **Weekly
@@ -448,7 +438,8 @@ below use the controls and behavior available in their builds.
 - Opening Clients keeps keyboard search available with the focus outline
   around the search field. **Purchase History** includes purchases and their
   refunds. **Group Purchase History** opens in the workspace and uses Back.
-  **Attendance Log** shows recorded visits and their attendance adjustments.
+  The [personal Session Log](#personal-session-log) shows attended visits
+  and attendance adjustments.
 - **Buy Sessions…** keeps the unit price and quote visible while editing
   quantity. An empty or invalid count displays zero totals and disables
   **Record Purchase**. The unit price and discount start with the configured
@@ -474,10 +465,8 @@ below use the controls and behavior available in their builds.
   and prior revisions. A stale or conflicting review saves no part of the batch.
 - A group member can keep and add their own repeating visits. Personal and
   group **Sessions** show the corresponding schedules and can both open
-  **New Appointment…**. Each shows an attendance log. A group's historical
-  visits follow the booked group ID and roster snapshot. A person's log includes
-  group visits they attended. Use **Needs Attendance** to review older visits
-  and **Skipped and Cancelled** for recovery where available. Attendance log
+  **New Appointment…**. Use **Needs Attendance** to review older visits
+  and **Skipped and Cancelled** for recovery where available. Session Log
   rows retain attendance and payment actions. The former **Visits…** sheet is
   retired. **View** on a named planned attendee opens their profile. The
   group name opens its card. Back restores the same planned-attendee draft.
@@ -553,7 +542,7 @@ review must be cleared or resolved first.
 For a gray solo or group proposal, **Skip This Visit** removes only that
 date. A dated cancellation and its reason stay in booking history.
 **End Weekly Appointments From This Date** stops unbooked proposals
-from the selected practice-local date onward, including in **Book a Week**.
+from the selected practice-local date onward.
 Earlier dates and all saved bookings keep their history. The group’s
 **Weekly Appointments** displays the cutoff. Ending a series and skipping
 a visit leave session balances alone.
@@ -632,13 +621,28 @@ See [revised group and package direction](#revised-group-and-package-direction).
   one-visit charge adjustment in the attendance history. Keep client file
   and web references available from the relevant work views.
 
+### Personal Session Log
+
+The owner approved this change on November 29. In **Clients**, open a
+person’s **Sessions** or **Personal Sessions** to find their **Session Log**.
+It shows visits they attended, including named drop-ins. A visit booked
+for one person is labeled **Solo**, including when a guest joins. A group
+visit shows the name saved with its booked roster. Membership changes
+leave that label and the original attendance intact. Correcting attendance
+updates the log for each person whose attendance changed.
+
+**Group Sessions** shows the shared schedule and its visit actions.
+Record or correct a group outcome from the visit in Calendar. A recorded
+no-show has no entry in the personal Session Log.
+[Mac verification](status.md#mac-personal-session-log)
+
 ### Revised group and package direction
 
 - Keep separate client profiles and individual attendance logs. Each client
   belongs to at most one regular group at a time. Solo clients use the same
-  scheduling and billing model with one person. A group owns its schedule,
-  shared preferences, pricing plan, default duration, and purchases. Open
-  the group's purchase form from any member's profile.
+  scheduling model with one person. A group has a schedule, shared
+  preferences, pricing plan, and default duration. A person owns each new
+  purchase. Open the group’s purchase form from any member’s profile.
 - Configure offered durations, named pricing plans, the maximum people per
   session, and a total session price for each plan, duration, and headcount.
   A blank price leaves that combination unavailable for purchase. An explicit
@@ -741,7 +745,10 @@ currency and its minor units. Recorded amounts and currency stay with each
 purchase. Earlier entries without a currency are CAD. Daily payment totals
 keep different currencies separate.
 
-**Record Purchase** saves the group, date, plan and quoted terms, and adds
+The original purchase flow below describes legacy group-owned receipts.
+New purchases use the [person-owned flow](#person-owned-session-purchases).
+
+**Record Purchase** saved the group, date, plan and quoted terms, and added
 whole sessions to the balance for that duration and headcount. Show the same
 package balances and purchase history from both cards. Recheck the quote on
 save and show any changed price before recording. Verify that cancelling
@@ -751,6 +758,55 @@ own button to show or hide purchase details. On November 26 the owner approved i
 the practice-wide tax rate. The rate starts at zero. **Charge** includes tax,
 and the quote and saved purchase show **Included Tax** and **Before Tax**.
 [Mac verification](status.md#mac-group-package-purchases)
+
+#### Person-owned session purchases
+
+Choose **Purchased by** when recording a group purchase. The buyer owns
+the sessions and sees the receipt in their **Purchase History**. The
+group’s pricing supplies the quote. A group visit can use eligible credit
+from a person who is both a current member and on the booked roster.
+Choose by sufficient headcount and then by purchase date, and show the
+owner of the selected credit before attendance is saved. A person keeps
+their unused sessions when membership ends. Their eligible packages can
+cover later visits, including in a new group.
+
+Use **Assign Existing Group Sessions…** in Group Packages to choose a
+package and assign unused sessions to a client. The old receipt and
+past charges stay in the original group history and the recipient sees
+the assignment in their Purchase History. Use **Transfer Sessions…**
+from a personal package balance to move unused sessions to another
+active client. The sender and recipient see the same movement as
+**Transfer Out** and **Transfer In**. Both operations preserve duration
+and headcount. They move session credit with zero cash collected.
+
+Each move records one immutable ledger entry and its outbox entry in the
+same transaction. Recheck the balance before saving. Replayed movements
+retain the facts of competing requests and show an unapplied move as
+needing review. A move competing for a session already claimed by
+settled attendance cannot allocate that credit to its recipient.
+[Mac verification](status.md#mac-person-owned-session-purchases)
+
+#### Disband a group
+
+Open **Disband Group…** from a member’s card or the group card. The review
+lists the repeating schedules to end and booked visits to cancel, including
+locked visits. Resolve a flagged visit in Calendar before continuing. Assign
+remaining legacy sessions by package from the review. Each assignment saves
+when confirmed and appears in the recipient’s Purchase History.
+
+Disbanding cancels group bookings that have yet to start and ends future
+group repeats. Earlier visits and visits in progress stay on Calendar.
+Each former member keeps their personal schedules, balances, and history.
+Shared repeats that began as a personal schedule and were handed over to
+the group end with the group. They can be booked again as a new personal
+schedule from the former member’s card.
+
+Save the cancellations, schedule cutoffs, and final membership revision
+in one transaction, with a fresh review if any of those details or the
+unassigned balance changes. **Past Groups** opens the disbanded group’s
+purchase history. If a later attendance correction returns a legacy
+session to that group, assign the recovered credit there.
+[Mac verification](status.md#mac-disband-group)
 
 #### Mac solo package purchases and sales tax
 

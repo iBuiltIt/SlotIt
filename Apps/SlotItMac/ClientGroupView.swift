@@ -29,6 +29,10 @@ struct ClientGroupSection: View {
         .saveError($error)
     }
 
+    private var pastGroups: [ClientGroup] {
+        practice.disbandedGroups.filter { $0.members.contains(where: { $0.id == client.id }) }
+    }
+
     private var savedGroup: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -52,6 +56,14 @@ struct ClientGroupSection: View {
                 GroupSummary(practice: practice, group: group, pricing: pricing)
                 GroupPackagesView(practice: practice, group: group, memberID: client.id, archived: archived,
                                   openPurchaseHistory: { openPurchaseHistory(group.id) })
+                if edits.drafts[key]?.hasChanges != true {
+                    DisbandGroupButton(practice: practice, group: group) { edits.close(group.id) }
+                }
+            }
+            if !pastGroups.isEmpty {
+                Menu("Past Groups") {
+                    ForEach(pastGroups) { group in Button(group.roster.name) { openGroup(group.id) } }
+                }
             }
         }
     }
@@ -61,6 +73,150 @@ struct ClientGroupSection: View {
             try edits.open(for: client, in: practice)
         } catch {
             self.error = "SlotIt couldn’t open the pricing settings. Try opening the group editor again."
+        }
+    }
+}
+
+struct DisbandGroupButton: View {
+    let practice: CalendarPractice
+    let group: ClientGroup
+    var onDisband: () -> Void = {}
+    @State private var showingReview = false
+
+    var body: some View {
+        Button("Disband Group…") { showingReview = true }
+            .sheet(isPresented: $showingReview) {
+                GroupDisbandReview(practice: practice, group: group, onDisband: onDisband)
+            }
+    }
+}
+
+private struct GroupDisbandReview: View {
+    let practice: CalendarPractice
+    let group: ClientGroup
+    let onDisband: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var preview: GroupDisbandPreview?
+    @State private var assigning = false
+    @State private var requestID = UUID()
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Disband Group").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(group.roster.name)
+            Text("End group repeats and cancel future bookings. Past visits and personal balances stay with each person.")
+                .foregroundStyle(.secondary)
+            if let preview {
+                if !preview.unassigned.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Assign remaining group sessions first.").fontWeight(.semibold)
+                        ForEach(preview.unassigned.keys.sorted(by: packageOrder), id: \.self) { package in
+                            let count = preview.unassigned[package, default: 0]
+                            Text("\(count.formatted()) × \(package.label)")
+                        }
+                        Button("Assign Existing Group Sessions…") { assigning = true }
+                        Text("Assignments save as you make them.").foregroundStyle(.secondary)
+                    }
+                }
+                if preview.visits.isEmpty && preview.repeats.isEmpty {
+                    Text("No future group appointments.").foregroundStyle(.secondary)
+                } else {
+                    appointmentReview(preview)
+                }
+            }
+            if let message { Text(message).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                if preview == nil {
+                    Button("Try Again") { load() }
+                }
+                Button("Disband Group", role: .destructive, action: save)
+                    .disabled(preview?.canDisband != true)
+            }
+        }
+        .padding(22)
+        .frame(width: 495)
+        .task { load() }
+        .sheet(isPresented: $assigning, onDismiss: { load() }) {
+            if let preview {
+                PackageCreditEditor(practice: practice, source: .group(group.id), balances: preview.unassigned) {}
+            }
+        }
+    }
+
+    private func appointmentReview(_ preview: GroupDisbandPreview) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if !preview.visits.isEmpty {
+                    Text("Booked Visits").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                    ForEach(preview.visits) { visit in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(visit.times.map { timeLabel($0.start) }.joined(separator: " or "))
+                            if visit.needsReview {
+                                Text("Review this visit in Calendar before disbanding.").foregroundStyle(.secondary)
+                            } else {
+                                Text(visit.isLocked ? "Cancel locked visit" : "Cancel visit").foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                if !preview.repeats.isEmpty {
+                    Text("Repeating Schedules").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                    ForEach(preview.repeats) { item in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.slot.recurrence.label(for: item.slot.firstTime.start, calendar: practice.calendar))
+                            Text("End from \(repeatLabel(item))").foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: min(CGFloat(preview.visits.count * 54 + preview.repeats.count * 50 + 50), 245))
+    }
+
+    private func timeLabel(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
+            .weekday(.abbreviated).month(.abbreviated).day().year().hour().minute())
+    }
+
+    private func repeatLabel(_ item: GroupDisbandPreview.Repeat) -> String {
+        guard let time = try? AppointmentTime(civilDate: item.firstRemovedDate, minuteOfDay: item.slot.firstTime.minuteOfDay,
+                                             zone: practice.store.timeZone, duration: item.slot.firstTime.duration) else {
+            return item.firstRemovedDate
+        }
+        return timeLabel(time.start)
+    }
+
+    private func packageOrder(_ lhs: GroupPackage, _ rhs: GroupPackage) -> Bool {
+        (lhs.duration, lhs.people) < (rhs.duration, rhs.people)
+    }
+
+    private func load(message: String? = nil) {
+        do {
+            preview = try practice.store.previewGroupDisband(groupID: group.id)
+            self.message = message
+        } catch {
+            preview = nil
+            self.message = saveMessage(error)
+        }
+    }
+
+    private func save() {
+        guard let preview else { return }
+        do {
+            try practice.disbandGroup(preview, id: requestID)
+            onDisband()
+            dismiss()
+        } catch BookingError.appointmentChanged {
+            load(message: "The group schedule or balance changed. Review the latest details before disbanding.")
+        } catch {
+            message = saveMessage(error)
         }
     }
 }

@@ -15,6 +15,31 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-035 — Disband Group
+
+2026-11-29 · [Disband a group](Phase-B-design.md#disband-a-group)
+
+Show the review with a future repeat, a locked booking, and legacy group
+credit to assign. Show the former member’s personal balances and the
+**Past Groups** route for old receipts or recovered credit.
+
+### MAN-034 — Person-owned session purchases
+
+2026-11-29 · [Person-owned session purchases](Phase-B-design.md#person-owned-session-purchases)
+
+Show the buyer picker for a group purchase, assignment of an existing
+group balance, and a transfer with matching entries in both personal
+purchase histories. Include the named package owner in the group
+attendance preview. Refresh the pictures with fake clients.
+
+### MAN-033 — Personal Session Log
+
+2026-11-29 · [Personal Session Log](Phase-B-design.md#personal-session-log)
+
+Show a person’s Session Log with a solo visit and a group visit labeled
+with its saved name. Show the Group Sessions schedule and how to correct
+group attendance from Calendar. Refresh the pictures with fake clients.
+
 ### MAN-032 — Mac Calendar, Sessions, and purchase follow-up
 
 2026-11-27 · [Behavior contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
@@ -72,8 +97,7 @@ personal payment and group-paid headcount.
 
 Show a weekly visit as a scheduled appointment. Capture moving and
 skipping a date, opening Planned Attendees on a weekly group visit, and
-recording attendance directly. Update the time-lock and Book a Week
-topics to explain when those optional actions are useful.
+recording attendance directly. Show how to lock or unlock a visit’s time.
 
 ### MAN-026 — Mac solo and group defaults
 
@@ -168,14 +192,13 @@ Log**. Refresh the payment example to show **Included in price** checked
 and unchecked, and show how to apply a later prepaid session to an unpaid
 solo visit.
 
-### MAN-017 — Mac Book a Week
+### MAN-017 — Calendar without Book a Week
 
-2026-11-26 · [Mac Book a Week](status.md#mac-book-a-week)
+2026-11-29 · [Calendar visit actions](status.md#mac-calendar-selection-and-deletion)
 
-Show **Book a Week…** from the Calendar toolbar, the selected date range,
-and checked solo and group visits alongside a blocked visit. Explain how
-to leave a visit unchecked and how to review a changed visit after a
-rejected save. Use fake clients for the calendar and review sheet pictures.
+Remove Book a Week instructions and refresh Calendar toolbar pictures.
+Show how to move, skip or cancel, lock, and record attendance directly
+from a repeating visit’s Calendar card.
 
 ### MAN-016 — Mac solo weekly schedule handover
 

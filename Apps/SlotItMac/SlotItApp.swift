@@ -252,7 +252,9 @@ struct WorkspaceView: View {
             case .group(let groupID):
                 GroupHomeView(practice: practice, groupID: groupID, openPerson: { open(.clients($0)) },
                               openSessions: { open(.sessions(.group($0))) },
-                              openHistory: { open(.groupPurchaseHistory($0)) }).id(groupID)
+                              openHistory: { open(.groupPurchaseHistory($0)) },
+                              canDisband: groupEdits.drafts[groupID]?.hasChanges != true,
+                              onDisband: { groupEdits.close(groupID) }).id(groupID)
             case .sessions(let scope):
                 SessionsView(practice: practice, scope: scope, openPlanning: openPlannedAttendees).id(scope)
             case .plannedAttendees:
@@ -535,6 +537,7 @@ final class CalendarPractice {
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
     private(set) var groups: [ClientGroup]
+    private(set) var disbandedGroups: [ClientGroup]
     private(set) var confirmedBookingIDs: Set<UUID>
     private(set) var visitAttendance: [UUID: VisitAttendance]
     private(set) var sharedAttendanceIDs: Set<UUID>
@@ -562,6 +565,7 @@ final class CalendarPractice {
         appointments = try store.appointments()
         standingSlots = try store.standingSlots()
         groups = try store.clientGroups()
+        disbandedGroups = try store.disbandedClientGroups()
         let bookings = try store.bookingStates()
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
@@ -621,7 +625,7 @@ final class CalendarPractice {
             let profile = try? store.clientProfile(id: client.id)
             return String(profile?.details.soloSessionLength ?? 60)
         case .group(let group):
-            guard weekly, let balances = try? store.groupPackages(groupID: group.id).balances else {
+            guard weekly, let balances = try? store.groupPackageBalances(groupID: group.id) else {
                 return String(group.defaults.duration)
             }
             return String(GroupPackage.preferredWeeklyDuration(defaultMinutes: group.defaults.duration,
@@ -670,6 +674,17 @@ final class CalendarPractice {
             }
         }
         refreshGroup(saved)
+    }
+
+    func disbandGroup(_ preview: GroupDisbandPreview, id: UUID) throws {
+        try store.disbandGroup(preview, id: id)
+        groups.removeAll { $0.id == preview.group.id }
+        if let pastGroups = try? store.disbandedClientGroups() { disbandedGroups = pastGroups }
+        let affected = Set<SessionUndoResource>([.group(preview.group.id)])
+            .union(preview.visits.map { .booking($0.id) })
+            .union(preview.repeats.map { .standing($0.slot.seriesID) })
+        invalidateSessionEdits(for: affected)
+        refreshAfterSessionBookingEdit()
     }
 
     private func refreshGroup(_ saved: ClientGroup) {
@@ -959,12 +974,7 @@ final class CalendarPractice {
     }
 
     func bookStandingVisit(_ visit: StandingVisit) throws {
-        try bookStandingVisits([visit])
-    }
-
-    func bookStandingVisits(_ visits: [StandingVisit]) throws {
-        let title = visits.count == 1 ? "Book Visit" : "Book Visits"
-        for appointment in try store.bookStandingVisits(visits, recording: recordBookingEdit(title)) {
+        for appointment in try store.bookStandingVisits([visit], recording: recordBookingEdit("Book Visit")) {
             update(appointment)
         }
     }
@@ -1302,6 +1312,7 @@ func saveMessage(_ error: Error) -> String {
         case .selectDuration: "Choose a session duration from Settings."
         case .groupChanged: "The group has changed. Reopen the form to review the current group."
         case .scheduleHandoverChanged: "The weekly schedule or start date changed. Reopen Create Group to review it."
+        case .groupDisbandNeedsReview: "Assign remaining group sessions and resolve visits that need review."
         }
     }
     switch error as? AttendanceError {

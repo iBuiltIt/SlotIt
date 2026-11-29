@@ -1258,7 +1258,7 @@ struct PersonalPurchaseHistoryView: View {
         let log = try? practice.store.sessionLog(for: clientID)
         entries = log?.filter {
             switch $0.activity {
-            case .purchase, .packagePurchase, .refund: true
+            case .purchase, .packagePurchase, .refund, .packageCreditMove: true
             case .visit, .groupVisit, .groupOverageAdjustment: false
             }
         }
@@ -1269,7 +1269,7 @@ struct PersonalPurchaseHistoryView: View {
 
 struct SessionHistoryRow: View {
     let practice: CalendarPractice
-    let clientID: UUID?
+    let clientID: UUID
     let entry: SessionLogEntry
     @Environment(\.locale) private var locale
 
@@ -1308,22 +1308,23 @@ struct SessionHistoryRow: View {
             return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) · \(purchase.package.label) · \(currencyAmount(purchase.charge, in: purchase.currency, locale: locale))")
         case .refund(let refund):
             return ("Refund", "\(sessionLabel(refund.sessions * 4)) returned · \(currencyAmount(refund.amount, in: .canadianDollar, locale: locale))")
+        case .packageCreditMove(let move, let applied):
+            let incoming = move.recipientID == clientID
+            let title = !applied ? "Credit move needs review"
+                : move.sourceGroupID != nil ? "Group Sessions Assigned"
+                : incoming ? "Transfer In" : "Transfer Out"
+            let count = move.sessions == 1 ? "1 session" : "\(move.sessions.formatted()) sessions"
+            let other = incoming ? "From \(move.sourceName)" : "To \(move.recipientName)"
+            return (title, "\(count) · \(move.package.label) · \(other)")
         case .groupVisit(let visit):
             let time = visit.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
-            let timeDetail = "\(start) · \(time.duration) min"
-            let detail = "\(timeDetail) · \(visit.roster.name)"
+            let visitLabel = visit.soloHostID == nil ? visit.roster.name : "Solo"
+            let detail = "\(start) · \(time.duration) min · \(visitLabel)"
             guard let decision = visit.decision else { return ("Attended", detail) }
             let guests = decision.guestCount ?? 0
             let guestDetail = guests == 0 ? "" : (guests == 1 ? " · 1 guest" : " · \(guests) guests")
-            if clientID == nil {
-                let names = visit.roster.members.filter { decision.attendeeIDs.contains($0.id) }.map(\.name)
-                let extra = decision.attendeeIDs.count - names.count + (decision.guestCount ?? 0)
-                let additional = extra == 0 ? "" : (extra == 1 ? " · 1 other attendee" : " · \(extra) other attendees")
-                return (decision.headcount == 0 ? "No Show" : "Attended",
-                        decision.headcount == 0 ? detail : ([timeDetail] + names).joined(separator: " · ") + additional)
-            }
-            if let clientID, let own = decision.attendeePayments[clientID] {
+            if let own = decision.attendeePayments[clientID] {
                 let payment = switch own {
                 case .prepaid: "1 personal session used"
                 case .needsPayment: "Needs Payment"
@@ -1341,17 +1342,10 @@ struct SessionHistoryRow: View {
         case .visit(let decision):
             let time = decision.actual ?? decision.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
-            let title = switch decision.kind {
-            case .attended: "Attended"
-            case .noShow: "No Show"
-            case .onTimeCancellation: "Cancelled in time"
-            case .lateCancellation: "Late cancellation"
-            case .professionalCancellation: "Cancelled by trainer"
-            }
             let payment = if decision.noCharge == true { "No Charge" }
                 else if decision.packagePayment == .needsPayment { "Needs Payment" }
                 else { "\(sessionLabel(decision.quarterUnits)) used" }
-            return (title, "\(start) · \(time.duration) min · \(payment)")
+            return ("Attended", "\(start) · \(time.duration) min · Solo · \(payment)")
         }
     }
 
