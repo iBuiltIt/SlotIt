@@ -22,6 +22,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
     public enum ID: Hashable, Sendable {
         case transaction(UUID)
         case visit(UUID)
+        case payment(UUID, isGroupPayer: Bool)
     }
 
     public enum Activity: Equatable, Sendable {
@@ -32,6 +33,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
         case visit(AttendanceDecision)
         case groupVisit(GroupAttendanceOperation)
         case groupOverageAdjustment(GroupOverageAdjustment)
+        case sessionCharge(String, GroupPackage, GroupAttendeePayment, needsReview: Bool)
     }
 
     public let id: ID
@@ -64,7 +66,7 @@ extension PracticeStore {
         }
     }
 
-    public func sessionLog(for clientID: UUID) throws -> [SessionLogEntry] {
+    public func sessionLog(for clientID: UUID, includingCharges: Bool = false) throws -> [SessionLogEntry] {
         try db.read { db in
             _ = try Self.client(withID: clientID, in: db)
             let snapshot = try ledgerSnapshot(db)
@@ -94,13 +96,39 @@ extension PracticeStore {
                 guard let decision = outcome.decision else { continue }
                 log.append((SessionLogEntry(id: .visit(id), date: decision.visitDate, activity: .visit(decision)),
                             (decision.actual ?? decision.scheduled).start, id.uuidString))
+                if includingCharges, let payment = decision.packagePayment {
+                    let required = GroupPackage(duration: decision.scheduled.duration,
+                                                people: try snapshot.visitGuest(id).attending ? 2 : 1)
+                    let entry = chargeEntry(for: id, groupPayer: false, name: "Solo", time: decision.scheduled,
+                                            required: required, payment: payment.purchaseID.map(GroupAttendeePayment.prepaid) ?? .needsPayment,
+                                            needsReview: outcome.needsResolution || snapshot.soloPackageConflicts.contains(id), snapshot: snapshot)
+                    log.append((entry, decision.scheduled.start, id.uuidString))
+                }
             }
 
             for (id, review) in snapshot.groupAttendance.reviews {
-                guard let operation = review.settled, operation.decision?.attendeeIDs.contains(clientID) == true
-                else { continue }
-                log.append((SessionLogEntry(id: .visit(id), date: operation.scheduled.civilDate, activity: .groupVisit(operation)),
-                            operation.scheduled.start, id.uuidString))
+                guard let operation = review.settled, let decision = operation.decision else { continue }
+                if decision.attendeeIDs.contains(clientID) {
+                    log.append((SessionLogEntry(id: .visit(id), date: operation.scheduled.civilDate, activity: .groupVisit(operation)),
+                                operation.scheduled.start, id.uuidString))
+                }
+                guard includingCharges else { continue }
+                let time = operation.scheduled
+                let label = operation.soloHostID == nil ? operation.roster.name : "Solo"
+                let groupPayer = decision.payerID ?? operation.soloHostID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID }
+                if groupPayer == clientID, decision.billedHeadcount > 0 {
+                    let required = GroupPackage(duration: time.duration, people: decision.billedHeadcount)
+                    let payment = decision.purchaseID.map(GroupAttendeePayment.prepaid) ?? .needsPayment
+                    log.append((chargeEntry(for: id, groupPayer: true, name: label, time: time, required: required,
+                                            payment: payment, needsReview: review.needsReview, snapshot: snapshot),
+                                time.start, id.uuidString + "-group"))
+                }
+                if let payment = decision.attendeePayments[clientID], payment != .noCharge {
+                    let required = GroupPackage(duration: time.duration, people: 1)
+                    log.append((chargeEntry(for: id, groupPayer: false, name: label, time: time, required: required,
+                                            payment: payment, needsReview: review.needsReview, snapshot: snapshot),
+                                time.start, id.uuidString))
+                }
             }
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = timeZone
@@ -115,6 +143,14 @@ extension PracticeStore {
 
             return log.sorted { ($0.entry.date, $0.time, $0.tieBreak) > ($1.entry.date, $1.time, $1.tieBreak) }.map(\.entry)
         }
+    }
+
+    private func chargeEntry(for appointmentID: UUID, groupPayer: Bool, name: String, time: AppointmentTime,
+                             required: GroupPackage, payment: GroupAttendeePayment, needsReview: Bool,
+                             snapshot: LedgerSnapshot) -> SessionLogEntry {
+        let used = payment.purchaseID.flatMap { snapshot.credits.records[$0]?.purchase.package }
+        return SessionLogEntry(id: .payment(appointmentID, isGroupPayer: groupPayer), date: time.civilDate,
+                               activity: .sessionCharge(name, used ?? required, payment, needsReview: needsReview))
     }
 
     public func restoreCancelledOneOff(_ appointment: Appointment, expectedHeads: Set<UUID>,

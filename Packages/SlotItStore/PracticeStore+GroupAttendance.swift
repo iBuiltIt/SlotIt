@@ -25,6 +25,8 @@ public struct GroupAttendancePreview: Equatable, Sendable {
     fileprivate let appliesPersonalSessionFor: UUID?
     fileprivate let useSmallerPackage: Bool?
     fileprivate let additionalOwnSessions: Set<UUID>
+    fileprivate let selfChargingMembers: Set<UUID>?
+    fileprivate let reassignPayerTo: UUID?
 
     public var appliesAvailablePersonalSession: Bool {
         guard let clientID = appliesPersonalSessionFor else { return false }
@@ -56,10 +58,18 @@ extension PracticeStore {
     }
 
     public func previewGroupAttendance(_ attendeeIDs: Set<UUID>?, guestCount: Int = 0, useSmallerPackage: Bool? = nil,
-                                       additionalOwnSessions: Set<UUID> = [], in session: GroupAttendanceSession) throws
+                                       additionalOwnSessions: Set<UUID> = [], selfChargingMembers: Set<UUID>? = nil,
+                                       in session: GroupAttendanceSession) throws
         -> GroupAttendancePreview {
         try previewGroupAttendance(in: session, attendeeIDs: attendeeIDs, guestCount: guestCount,
-                                   useSmallerPackage: useSmallerPackage, appliesPrepaidSession: false, additionalOwnSessions: additionalOwnSessions)
+                                   useSmallerPackage: useSmallerPackage, appliesPrepaidSession: false,
+                                   additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers)
+    }
+
+    public func previewGroupPayerChange(to clientID: UUID, in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
+        try previewGroupAttendance(in: session, attendeeIDs: session.review?.decision?.attendeeIDs,
+                                   guestCount: session.review?.decision?.guestCount ?? 0, useSmallerPackage: nil,
+                                   appliesPrepaidSession: false, reassignPayerTo: clientID)
     }
 
     public func previewGroupPrepaidSession(in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
@@ -77,7 +87,8 @@ extension PracticeStore {
     private func previewGroupAttendance(in session: GroupAttendanceSession, attendeeIDs: Set<UUID>?,
                                         guestCount: Int, useSmallerPackage: Bool?,
                                         appliesPrepaidSession: Bool, appliesPersonalSessionFor: UUID? = nil,
-                                        additionalOwnSessions: Set<UUID> = []) throws -> GroupAttendancePreview {
+                                        additionalOwnSessions: Set<UUID> = [], selfChargingMembers: Set<UUID>? = nil,
+                                        reassignPayerTo: UUID? = nil) throws -> GroupAttendancePreview {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
             let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
@@ -85,7 +96,8 @@ extension PracticeStore {
             return try groupAttendancePreview(attendeeIDs, guestCount: guestCount, useSmallerPackage: useSmallerPackage,
                                               in: live, snapshot: snapshot, appliesPrepaidSession: appliesPrepaidSession,
                                               appliesPersonalSessionFor: appliesPersonalSessionFor,
-                                              additionalOwnSessions: additionalOwnSessions, db: db)
+                                              additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
+                                              reassignPayerTo: reassignPayerTo, db: db)
         }
     }
 
@@ -108,7 +120,9 @@ extension PracticeStore {
                                                      useSmallerPackage: preview.useSmallerPackage, in: live,
                                                      snapshot: snapshot, appliesPrepaidSession: preview.appliesPrepaidSession,
                                                      appliesPersonalSessionFor: preview.appliesPersonalSessionFor,
-                                                     additionalOwnSessions: preview.additionalOwnSessions, db: db)
+                                                     additionalOwnSessions: preview.additionalOwnSessions,
+                                                     selfChargingMembers: preview.selfChargingMembers,
+                                                     reassignPayerTo: preview.reassignPayerTo, db: db)
             guard current == preview, !preview.appliesPrepaidSession || current.selectedPackage != nil,
                   preview.appliesPersonalSessionFor == nil || current.appliesAvailablePersonalSession
             else { return .review(current) }
@@ -141,7 +155,8 @@ extension PracticeStore {
         return GroupAttendanceOperation(appointmentID: operation.appointmentID, roster: operation.roster,
                                         scheduled: operation.scheduled, bookingHeads: bookingHeads,
                                         predecessors: operation.predecessors, decision: operation.decision,
-                                        overageResolution: operation.overageResolution, soloHostID: operation.soloHostID)
+                                        overageResolution: operation.overageResolution, soloHostID: operation.soloHostID,
+                                        reassignedPayer: operation.reassignedPayer)
     }
 
     private func liveGroupAttendanceSession(_ session: GroupAttendanceSession, snapshot: LedgerSnapshot, in db: Database)
@@ -198,12 +213,29 @@ extension PracticeStore {
     func groupAttendancePreview(_ attendees: Set<UUID>?, guestCount: Int, useSmallerPackage: Bool?,
                                 in session: GroupAttendanceSession, snapshot: LedgerSnapshot,
                                 appliesPrepaidSession: Bool, appliesPersonalSessionFor: UUID? = nil,
-                                additionalOwnSessions: Set<UUID>, db: Database) throws
+                                additionalOwnSessions: Set<UUID>, selfChargingMembers: Set<UUID>? = nil,
+                                reassignPayerTo: UUID? = nil, db: Database) throws
         -> GroupAttendancePreview {
         let roster = session.roster
         let soloHost = session.appointment.group == nil ? session.appointment.client.id : nil
         guard session.review?.hasPendingOperations != true else { throw AttendanceError.outcomeNeedsReview }
         let previous = session.review?.decision
+        if let candidate = reassignPayerTo {
+            let choices = try alternateGroupPayers(in: session, db: db)
+            guard choices.contains(where: { $0.id == candidate }), let previous else { throw AttendanceError.outcomeChanged }
+            let decision = GroupAttendanceDecision(attendeeIDs: previous.attendeeIDs, purchaseID: nil,
+                                                   guestCount: previous.guestCount ?? 0, attendeePayments: previous.attendeePayments,
+                                                   payerID: candidate)
+            let operation = GroupAttendanceOperation(appointmentID: session.id, roster: roster,
+                                                    scheduled: session.appointment.time, bookingHeads: session.bookingHeads,
+                                                    predecessors: session.review?.headIDs ?? [], decision: decision, reassignedPayer: true)
+            return try GroupAttendancePreview(operation: operation, previousPackage: nil,
+                                              previousOwnerName: previous.payerID.map { try Self.client(withID: $0, in: db).name },
+                                              selectedPackage: nil, smallerPackage: nil,
+                                              selectedOwnerName: Self.client(withID: candidate, in: db).name,
+                                              appliesPrepaidSession: false, appliesPersonalSessionFor: nil, useSmallerPackage: nil,
+                                              additionalOwnSessions: [], selfChargingMembers: nil, reassignPayerTo: candidate)
+        }
         if let clientID = appliesPersonalSessionFor {
             guard let previous, previous.attendeePayments[clientID] == .needsPayment,
                   previous.attendeeIDs == attendees, previous.guestCount ?? 0 == guestCount,
@@ -225,14 +257,28 @@ extension PracticeStore {
         guard additionalOwnSessions.isSubset(of: (attendees ?? []).subtracting(roster.members.map(\.id))) else {
             throw AttendanceError.invalidEntry
         }
+        guard selfChargingMembers?.isSubset(of: (attendees ?? []).intersection(roster.members.map(\.id))) != false,
+              soloHost == nil || selfChargingMembers?.isEmpty != false else { throw AttendanceError.invalidEntry }
         let duration = session.appointment.time.duration
+        let priorPurchase = previous?.purchaseID.flatMap { snapshot.byID[$0] }
+        let legacyGroupCredit = soloHost == nil && previous?.payerID == nil && priorPurchase != nil && priorPurchase?.clientID == nil
+        let savedPayer = previous?.payerID ?? (soloHost == nil ? priorPurchase?.clientID : nil)
+        let group = try soloHost == nil && !legacyGroupCredit && savedPayer == nil && attendees != nil
+            ? groupForBilling(roster.id, in: db) : nil
+        let payer = savedPayer ?? group?.ownerID
         let payments = groupAttendeePayments(attendees ?? [], in: session, snapshot: snapshot,
-                                             applyingPersonalSessionFor: appliesPersonalSessionFor, additionalOwnSessions: additionalOwnSessions)
+                                             applyingPersonalSessionFor: appliesPersonalSessionFor, additionalOwnSessions: additionalOwnSessions,
+                                             selfChargingMembers: selfChargingMembers, payerID: payer)
         let headcount = attendees.map { $0.count + guestCount - payments.count } ?? 0
-        let purchases = try soloHost.map { snapshot.soloPurchases[$0, default: []] }
-            ?? snapshot.groupCredit(for: roster, currentMembers: currentGroupMembers(roster.id, in: db))
+        let keepsGroupPayment = !appliesPrepaidSession && (appliesPersonalSessionFor != nil ||
+            (useSmallerPackage == nil && previous?.billedHeadcount == headcount && session.review?.needsReview != true))
+        if headcount > 0, soloHost == nil, !legacyGroupCredit, payer == nil, !keepsGroupPayment {
+            throw ClientGroupError.chooseGroupOwner
+        }
+        let purchases = (soloHost ?? payer).map { snapshot.soloPurchases[$0, default: []] }
+            ?? (legacyGroupCredit ? snapshot.groupPurchases.filter { $0.purchase.groupID == roster.id } : [])
         let remaining: (GroupPurchaseRecord) -> Int = { record in
-            snapshot.remainingCredit(in: record, excluding: session.id)
+            snapshot.remainingCredit(in: record, excluding: session.id) - payments.values.count { $0.purchaseID == record.id }
         }
         let record = GroupPurchaseRecord.eligiblePurchase(in: purchases, ownerID: nil, duration: duration,
                                                          headcount: headcount, remaining: remaining)
@@ -243,37 +289,52 @@ extension PracticeStore {
         let proposed = attendees.map { attendees in
             if appliesPersonalSessionFor != nil, let previous {
                 return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: previous.purchaseID, guestCount: guestCount,
-                                               overage: previous.overage, attendeePayments: payments)
+                                               overage: previous.overage, attendeePayments: payments, payerID: previous.payerID)
             }
             if !appliesPrepaidSession, useSmallerPackage == nil, let previous,
                previous.billedHeadcount == headcount, session.review?.needsReview != true {
                 return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: previous.purchaseID, guestCount: guestCount,
-                                               overage: previous.overage, attendeePayments: payments)
+                                               overage: previous.overage, attendeePayments: payments, payerID: previous.payerID)
             }
             if useSmallerPackage == true, let smaller {
                 return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: smaller.id, guestCount: guestCount,
-                                               overage: .open(coveredPeople: smaller.purchase.package.people), attendeePayments: payments)
+                                               overage: .open(coveredPeople: smaller.purchase.package.people), attendeePayments: payments,
+                                               payerID: payer)
             }
             return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: record?.id, guestCount: guestCount,
-                                           attendeePayments: payments)
+                                           attendeePayments: payments, payerID: previous?.payerID ?? (headcount > 0 ? payer : nil))
         }
         let operation = GroupAttendanceOperation(appointmentID: session.id, roster: roster, scheduled: session.appointment.time,
                                                 bookingHeads: session.bookingHeads, predecessors: session.review?.headIDs ?? [],
                                                 decision: proposed, soloHostID: soloHost)
         return try GroupAttendancePreview(operation: operation,
                                       previousPackage: package(for: previous, snapshot: snapshot),
-                                      previousOwnerName: packageOwnerName(previous?.purchaseID, snapshot: snapshot, in: db),
+                                      previousOwnerName: paymentOwnerName(previous, snapshot: snapshot, db: db),
                                       selectedPackage: package(for: proposed, snapshot: snapshot),
                                       smallerPackage: smaller?.purchase.package,
-                                      selectedOwnerName: packageOwnerName(proposed?.purchaseID, snapshot: snapshot, in: db),
+                                      selectedOwnerName: paymentOwnerName(proposed, snapshot: snapshot, db: db),
                                       appliesPrepaidSession: appliesPrepaidSession,
                                       appliesPersonalSessionFor: appliesPersonalSessionFor, useSmallerPackage: useSmallerPackage,
-                                      additionalOwnSessions: additionalOwnSessions)
+                                      additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
+                                      reassignPayerTo: nil)
+    }
+
+    func alternateGroupPayers(in session: GroupAttendanceSession, db: Database) throws -> [Client] {
+        guard let groupID = session.appointment.group?.id, session.review?.needsReview == false,
+              let decision = session.review?.decision, decision.needsPayment,
+              let group = try groupForBilling(groupID, in: db) else { return [] }
+        let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
+        return group.members.filter { $0.id != decision.payerID && $0.isActive(on: today) }
+    }
+
+    func groupForBilling(_ groupID: UUID, in db: Database) throws -> ClientGroup? {
+        try GroupRecords.groups(in: db).first { $0.id == groupID }
+            ?? GroupRecords.disbandedGroups(in: db).first { $0.id == groupID }
     }
 
     private func groupAttendeePayments(_ attendees: Set<UUID>, in session: GroupAttendanceSession,
                                        snapshot: LedgerSnapshot, applyingPersonalSessionFor applying: UUID?,
-                                       additionalOwnSessions: Set<UUID>)
+                                       additionalOwnSessions: Set<UUID>, selfChargingMembers: Set<UUID>?, payerID: UUID?)
         -> [UUID: GroupAttendeePayment] {
         let previous = session.review?.decision
         let ownSessions = Set(session.scheduledDropIns.compactMap { dropIn -> UUID? in
@@ -284,10 +345,19 @@ extension PracticeStore {
             let recorded = previous?.attendeePayments[clientID]
             if let applying, applying != clientID {
                 payments[clientID] = recorded
+            } else if let selfChargingMembers, session.roster.members.contains(where: { $0.id == clientID }),
+                      recorded != .noCharge, previous?.attendeeIDs.contains(clientID) != true ||
+                        (recorded != nil) != selfChargingMembers.contains(clientID) {
+                if previous?.attendeeIDs.contains(clientID) != true && snapshot.noChargeClientIDs.contains(clientID) {
+                    payments[clientID] = .noCharge
+                } else if selfChargingMembers.contains(clientID), clientID != payerID {
+                    payments[clientID] = personalSession(for: clientID, in: session, snapshot: snapshot)
+                }
             } else if previous?.attendeeIDs.contains(clientID) == true {
                 switch recorded {
                 case .needsPayment where applying == clientID:
-                    payments[clientID] = personalSession(for: clientID, in: session, snapshot: snapshot)
+                    payments[clientID] = personalSession(for: clientID, in: session, snapshot: snapshot,
+                                                         reserving: previous?.purchaseID)
                 case .prepaid where session.review?.hasPackageConflict == true:
                     payments[clientID] = personalSession(for: clientID, in: session, snapshot: snapshot)
                 default:
@@ -302,15 +372,22 @@ extension PracticeStore {
     }
 
     private func personalSession(for clientID: UUID, in session: GroupAttendanceSession,
-                                 snapshot: LedgerSnapshot) -> GroupAttendeePayment {
-        let purchase = snapshot.eligiblePersonalPurchase(clientID: clientID, duration: session.appointment.time.duration,
-                                                         excluding: session.id)
+                                 snapshot: LedgerSnapshot, reserving reservedID: UUID? = nil) -> GroupAttendeePayment {
+        let purchase = GroupPurchaseRecord.eligiblePurchase(in: snapshot.soloPurchases[clientID, default: []],
+            ownerID: clientID, duration: session.appointment.time.duration, headcount: 1) { record in
+                snapshot.remainingCredit(in: record, excluding: session.id) - (record.id == reservedID ? 1 : 0)
+            }
         return purchase.map { .prepaid($0.id) } ?? .needsPayment
     }
 
     func packageOwnerName(_ purchaseID: UUID?, snapshot: LedgerSnapshot, in db: Database) throws -> String? {
         guard let id = purchaseID, let owner = snapshot.byID[id]?.clientID else { return nil }
         return try Self.client(withID: owner, in: db).name
+    }
+
+    private func paymentOwnerName(_ decision: GroupAttendanceDecision?, snapshot: LedgerSnapshot, db: Database) throws -> String? {
+        if let payerID = decision?.payerID { return try Self.client(withID: payerID, in: db).name }
+        return try packageOwnerName(decision?.purchaseID, snapshot: snapshot, in: db)
     }
 
     private func package(for decision: GroupAttendanceDecision?, snapshot: LedgerSnapshot) -> GroupPackage? {

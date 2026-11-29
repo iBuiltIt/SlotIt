@@ -19,6 +19,7 @@ struct GroupAttendanceEditor: View {
     @State private var useSmallerPackage: Bool?
     @State private var clearing = false
     @State private var ownSessions: Set<UUID> = []
+    @State private var memberSelfCharges: Set<UUID>
     @State private var preview: GroupAttendancePreview?
     @State private var notice: String?
     @State private var error: String?
@@ -31,6 +32,11 @@ struct GroupAttendanceEditor: View {
         self.recordSolo = recordSolo
         let expectedRegulars = session.roster.members.filter { !session.plannedAway.contains(.client($0.id)) }
         _attendees = State(initialValue: session.review?.decision?.attendeeIDs ?? Set(expectedRegulars.map(\.id)))
+        let savedPayments = session.review?.decision?.attendeePayments ?? [:]
+        _memberSelfCharges = State(initialValue: Set(session.roster.members.compactMap { member in
+            guard let payment = savedPayments[member.id], payment != .noCharge else { return nil }
+            return member.id
+        }))
         let savedGuests = session.review?.decision?.guestCount ?? 0
         let scheduledGuests = session.scheduledDropIns.filter { $0.person == .guest }.prefix(savedGuests)
         _checkedScheduledGuests = State(initialValue: Set(scheduledGuests.map(\.id)))
@@ -116,6 +122,7 @@ struct GroupAttendanceEditor: View {
         .onChange(of: useSmallerPackage) { reload() }
         .onChange(of: clearing) { reload() }
         .onChange(of: ownSessions) { reload() }
+        .onChange(of: memberSelfCharges) { refreshSelection() }
         .saveError($error)
     }
 
@@ -165,8 +172,22 @@ struct GroupAttendanceEditor: View {
                 ForEach(session.roster.members) { member in
                     let name = practice.clients.first { $0.id == member.id }?.name ?? member.name
                     VStack(alignment: .leading, spacing: 2) {
-                        Toggle(attendanceLabel(name, for: .client(member.id)), isOn: selection(for: member.id))
-                            .toggleStyle(.checkbox)
+                        HStack {
+                            Toggle(attendanceLabel(name, for: .client(member.id)), isOn: selection(for: member.id))
+                                .toggleStyle(.checkbox)
+                            Spacer()
+                            if showsMemberSelfCharge(member.id) {
+                                Toggle("Charge Self", isOn: Binding(
+                                    get: { memberSelfCharges.contains(member.id) },
+                                    set: { enabled in
+                                        if enabled { memberSelfCharges.insert(member.id) }
+                                        else { memberSelfCharges.remove(member.id) }
+                                    }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .accessibilityLabel("Charge Self for \(name)")
+                            }
+                        }
                         if let detail = practice.clientSidebarDetails[member.id] {
                             Text(detail).font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
                         }
@@ -195,6 +216,14 @@ struct GroupAttendanceEditor: View {
         .disabled(clearing)
     }
 
+    private func showsMemberSelfCharge(_ memberID: UUID) -> Bool {
+        guard let group = session.appointment.group, attendees.contains(memberID),
+              session.review?.decision?.attendeePayments[memberID] != .noCharge,
+              !practice.noChargeClientIDs.contains(memberID) else { return false }
+        let payer = session.review?.decision?.payerID ?? practice.groups.first { $0.id == group.id }?.ownerID
+        return payer != memberID || memberSelfCharges.contains(memberID)
+    }
+
     private func attendanceLabel(_ name: String, for id: PlannedAttendeeID) -> String {
         session.plannedAway.contains(id) ? "\(name) · Planned away" : name
     }
@@ -215,13 +244,13 @@ struct GroupAttendanceEditor: View {
                     Spacer()
                     if session.review?.decision?.attendeeIDs.contains(client.id) != true,
                        !practice.noChargeClientIDs.contains(client.id) {
-                        Toggle("Use Own Sessions", isOn: Binding(
+                        Toggle("Charge Self", isOn: Binding(
                             get: { ownSessions.contains(client.id) },
                             set: { enabled in
                                 if enabled { ownSessions.insert(client.id) } else { ownSessions.remove(client.id) }
                             }
                         )).toggleStyle(.checkbox)
-                        .accessibilityLabel("Use Own Sessions for \(client.name)")
+                        .accessibilityLabel("Charge Self for \(client.name)")
                     }
                     Button("Remove") { attendees.remove(client.id) }
                         .accessibilityLabel("Remove drop-in \(client.name)")
@@ -280,12 +309,16 @@ struct GroupAttendanceEditor: View {
             return "Use 1 session from \(source).\(overage)"
         }
         if let returning {
-            let suffix = decision.needsPayment ? " Mark the visit Needs Payment." : ""
+            let suffix = decision.needsPayment ? " \(unpaidMessage(preview))" : ""
             return "\(returning).\(suffix)"
         }
         return decision.needsPayment
-            ? "Needs Payment. No eligible prepaid session will be used."
+            ? unpaidMessage(preview)
             : decision.headcount == 0 ? "No one attended. No sessions will be used." : (session.appointment.group == nil ? "No host sessions will be used." : "No group sessions will be used.")
+    }
+
+    private func unpaidMessage(_ preview: GroupAttendancePreview) -> String {
+        preview.selectedOwnerName.map { "\($0) needs payment for this visit." } ?? "Needs Payment."
     }
 
     private func refreshSelection() {
@@ -302,7 +335,9 @@ struct GroupAttendanceEditor: View {
         do {
             preview = try practice.store.previewGroupAttendance(selection, guestCount: clearing ? 0 : attendingGuestCount,
                 useSmallerPackage: clearing ? nil : useSmallerPackage,
-                additionalOwnSessions: clearing ? [] : ownSessions.intersection(attendees), in: session)
+                additionalOwnSessions: clearing ? [] : ownSessions.intersection(attendees),
+                selfChargingMembers: session.appointment.group == nil ? nil : (clearing ? [] : memberSelfCharges.intersection(attendees)),
+                in: session)
             notice = nil
         } catch {
             preview = nil

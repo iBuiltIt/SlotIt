@@ -124,6 +124,7 @@ public final class PracticeStore {
         }
         migrator.registerMigration(ScheduledDropIns.historyMigration, migrate: ScheduledDropIns.migrateHistory)
         migrator.registerMigration(StandingEditOperations.migration, migrate: StandingEditOperations.migrate)
+        migrator.registerMigration(GroupRecords.ownershipMigration, migrate: GroupRecords.migrateOwnership)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -148,7 +149,8 @@ public final class PracticeStore {
             if !applied.contains(ScheduledDropIns.soloMigration) { return ScheduledDropIns.soloMigration }
             if !applied.contains(standingRecurrenceMigration) { return standingRecurrenceMigration }
             if !applied.contains(ScheduledDropIns.historyMigration) { return ScheduledDropIns.historyMigration }
-            return applied.contains(StandingEditOperations.migration) ? nil : StandingEditOperations.migration
+            if !applied.contains(StandingEditOperations.migration) { return StandingEditOperations.migration }
+            return applied.contains(GroupRecords.ownershipMigration) ? nil : GroupRecords.ownershipMigration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
@@ -254,6 +256,11 @@ public final class PracticeStore {
             return current
         }
         guard current.revisionID == expectedRevisionID else { throw ScheduleError.clientProfileChanged }
+        let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
+        if current.client.isActive(on: today), !profile.client.isActive(on: today),
+           try GroupRecords.groups(in: db).contains(where: { $0.ownerID == clientID }) {
+            throw ClientGroupError.transferGroupOwnershipFirst
+        }
         try PracticeDataRecords.append(profile, replacing: current.revisionID, in: db)
         try saveFileLocations(fileLocations, clientID: clientID, in: db)
         let retainedFiles = Set(profile.details.references.filter { $0.target == .desktopFile }.map(\.id))

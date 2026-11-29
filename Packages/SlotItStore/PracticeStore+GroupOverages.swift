@@ -7,6 +7,7 @@ public struct GroupOverageVisit: Equatable, Identifiable, Sendable {
     public let time: AppointmentTime
     public let headcount: Int
     public let chargedPackage: GroupPackage
+    public let payerName: String?
     public let needsReview: Bool
     public let replacement: GroupPackage?
     public let replacementOwnerName: String?
@@ -100,7 +101,12 @@ extension PracticeStore {
         switch account {
         case .group(let id):
             let members = try currentGroupMembers(id, in: db)
-            let eligible = open.flatMap { snapshot.groupCredit(for: $0.0.roster, currentMembers: members) }
+            let eligible = open.flatMap { visit, _ in
+                if let payerID = visit.decision?.payerID ?? visit.decision?.purchaseID.flatMap({ snapshot.byID[$0]?.clientID }) {
+                    return snapshot.soloPurchases[payerID, default: []]
+                }
+                return snapshot.groupCredit(for: visit.roster, currentMembers: members)
+            }
             purchases = Array(Dictionary(eligible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }).values)
         case .personal(let id):
             purchases = snapshot.soloPurchases[id, default: []]
@@ -116,6 +122,7 @@ extension PracticeStore {
         let cutoff = now()
         for (previous, review) in open {
             guard let decision = previous.decision, case .open(let covered) = decision.overage else { continue }
+            let payerID = decision.payerID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID }
             let id = previous.appointmentID
             let booking = bookings[id]
             let sameOwner = previous.soloHostID.map { booking?.group == nil && booking?.clientID == $0 }
@@ -128,7 +135,8 @@ extension PracticeStore {
             if canResolve, selectedIDs?.contains(id) != false, let booking {
                 selection.insert(id)
                 let eligible = purchases.filter {
-                    $0.purchase.groupID == account.id ||
+                    if let payerID, previous.soloHostID == nil { return $0.purchase.groupID == payerID }
+                    return $0.purchase.groupID == account.id ||
                         (previous.soloHostID == nil && permitsSharedCredit($0, group: previous.roster))
                 }
                 let nextPurchase = resolution == .applyPrepaidSession
@@ -140,7 +148,8 @@ extension PracticeStore {
                         attendeeIDs: decision.attendeeIDs, purchaseID: nextPurchase?.id ?? decision.purchaseID,
                         guestCount: decision.guestCount ?? 0,
                         overage: resolution == .waive ? .waived(coveredPeople: covered) : nil,
-                        attendeePayments: decision.attendeePayments
+                        attendeePayments: decision.attendeePayments,
+                        payerID: previous.soloHostID == nil ? payerID : nil
                     )
                     let operation = GroupAttendanceOperation(appointmentID: id, roster: previous.roster,
                                                              scheduled: previous.scheduled, bookingHeads: booking.headIDs,
@@ -160,15 +169,17 @@ extension PracticeStore {
                     balanceChanges[package, default: 0] -= 1
                 }
             }
+            let payer = try packageOwnerName(decision.purchaseID, snapshot: snapshot, in: db)
             visits.append(GroupOverageVisit(id: id, time: previous.scheduled, headcount: decision.billedHeadcount,
-                                            chargedPackage: charged, needsReview: !canResolve, replacement: replacement,
+                                            chargedPackage: charged, payerName: payer, needsReview: !canResolve, replacement: replacement,
                                             replacementOwnerName: replacementOwnerName))
         }
 
-        let balancesAfter = purchases.reduce(into: balanceChanges) { balances, record in
+        let oneAccount = Set(purchases.map { $0.purchase.groupID }).count <= 1
+        let balancesAfter = oneAccount ? purchases.reduce(into: balanceChanges) { balances, record in
             let package = record.purchase.package
             if balances[package] != nil { balances[package, default: 0] += balance(record) }
-        }
+        } : [:]
         return GroupOveragePreview(account: account, resolution: resolution, selectedIDs: selection,
                                     visits: visits, balancesAfter: balancesAfter, changes: changes)
     }

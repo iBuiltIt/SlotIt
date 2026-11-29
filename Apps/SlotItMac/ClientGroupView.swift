@@ -5,17 +5,16 @@ import SlotItStore
 struct ClientGroupSection: View {
     let practice: CalendarPractice
     let client: Client
+    let group: ClientGroup?
     let archived: Bool
     let edits: InlineGroupEdits
     let pricing: SessionPricing?
     let openPurchaseHistory: (UUID) -> Void
     let openSessions: (SessionsScope) -> Void
-    let openGroup: (UUID) -> Void
 
     @State private var error: String?
 
-    private var group: ClientGroup? { practice.group(for: client.id) }
-    private var key: UUID { edits.key(for: client, in: practice) }
+    private var key: UUID { group?.id ?? client.id }
 
     var body: some View {
         Group {
@@ -29,50 +28,111 @@ struct ClientGroupSection: View {
         .saveError($error)
     }
 
-    private var pastGroups: [ClientGroup] {
-        practice.disbandedGroups.filter { $0.members.contains(where: { $0.id == client.id }) }
-    }
-
     private var savedGroup: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Group").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !archived {
+                    if let group, edits.drafts[key]?.hasChanges != true {
+                        DisbandGroupButton(practice: practice, group: group, label: "Disband") { edits.close(group.id) }
+                    }
                     if edits.drafts[key] != nil {
                         Button("Resume Group Edit", action: openEditor)
                     } else if group != nil {
-                        Button("Edit Group…", action: openEditor)
+                        Button("Edit", action: openEditor).accessibilityLabel("Edit Group")
                     } else if practice.groupCandidates.contains(where: { $0.id == client.id }) {
                         Button("Create Group…", action: openEditor)
                     }
                 }
             }
             if let group {
-                HStack {
-                    Button("View Group") { openGroup(group.id) }
-                    Button("Group Sessions") { openSessions(.group(group.id)) }
-                }
-                GroupSummary(practice: practice, group: group, pricing: pricing)
+                Button(group.roster.name) { openSessions(.group(group.id)) }
+                    .buttonStyle(.link).accessibilityHint("Open the group schedule")
+                GroupSummary(practice: practice, group: group, pricing: pricing, canTransferOwner: !archived)
                 GroupPackagesView(practice: practice, group: group, memberID: client.id, archived: archived,
+                                  offersGroupPurchase: false,
                                   openPurchaseHistory: { openPurchaseHistory(group.id) })
-                if edits.drafts[key]?.hasChanges != true {
-                    DisbandGroupButton(practice: practice, group: group) { edits.close(group.id) }
-                }
-            }
-            if !pastGroups.isEmpty {
-                Menu("Past Groups") {
-                    ForEach(pastGroups) { group in Button(group.roster.name) { openGroup(group.id) } }
-                }
             }
         }
     }
 
     private func openEditor() {
         do {
-            try edits.open(for: client, in: practice)
+            try edits.open(for: client, group: group, in: practice)
         } catch {
             self.error = "SlotIt couldn’t open the pricing settings. Try opening the group editor again."
+        }
+    }
+}
+
+struct GroupOwnerRow: View {
+    let practice: CalendarPractice
+    let group: ClientGroup
+    let canTransfer: Bool
+    @State private var showsTransfer = false
+
+    var body: some View {
+        HStack {
+            LabeledContent("Owner", value: group.owner?.name ?? "Choose an owner")
+            if canTransfer, group.members.contains(where: { $0.id != group.ownerID && !practice.isArchived($0) }) {
+                Button(group.ownerID == nil ? "Choose Owner" : "Transfer") { showsTransfer = true }
+                    .accessibilityLabel(group.ownerID == nil ? "Choose Owner" : "Transfer Group Ownership")
+            }
+        }
+        .sheet(isPresented: $showsTransfer) { GroupOwnerTransfer(practice: practice, group: group) }
+    }
+}
+
+private struct GroupOwnerTransfer: View {
+    let practice: CalendarPractice
+    let group: ClientGroup
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: UUID?
+    @State private var requestID = UUID()
+    @State private var error: String?
+
+    private var choices: [Client] {
+        group.members.filter { $0.id != group.ownerID && practice.groupCandidates.contains($0) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(group.ownerID == nil ? "Choose Group Owner" : "Transfer Group Ownership")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            Text(group.roster.name)
+            Picker("Owner", selection: $selection) {
+                Text("Choose a member").tag(nil as UUID?)
+                ForEach(choices) { member in
+                    let detail = practice.clientSidebarDetails[member.id]
+                    Text(detail.map { "\(member.name) (\($0))" } ?? member.name).tag(Optional(member.id))
+                }
+            }
+            Text("The owner pays for group visits that don’t have a payer yet.").foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(group.ownerID == nil ? "Set Owner" : "Transfer Ownership", action: save)
+                    .keyboardShortcut(.defaultAction).disabled(selection == nil)
+            }
+        }
+        .padding(22)
+        .frame(width: 410)
+        .task {
+            guard group.ownerID == nil, let founder = try? practice.store.suggestedGroupOwnerID(for: group.id),
+                  choices.contains(where: { $0.id == founder }) else { return }
+            selection = founder
+        }
+        .saveError($error)
+    }
+
+    private func save() {
+        guard let selection else { return }
+        do {
+            try practice.transferGroupOwnership(group, to: selection, id: requestID)
+            dismiss()
+        } catch {
+            self.error = saveMessage(error)
         }
     }
 }
@@ -80,11 +140,13 @@ struct ClientGroupSection: View {
 struct DisbandGroupButton: View {
     let practice: CalendarPractice
     let group: ClientGroup
+    var label = "Disband Group…"
     var onDisband: () -> Void = {}
     @State private var showingReview = false
 
     var body: some View {
-        Button("Disband Group…") { showingReview = true }
+        Button(label) { showingReview = true }
+            .accessibilityLabel("Disband Group")
             .sheet(isPresented: $showingReview) {
                 GroupDisbandReview(practice: practice, group: group, onDisband: onDisband)
             }
@@ -230,6 +292,7 @@ struct InlineGroupDraft {
     private let originalDuration: Int?
     var planID: UUID?
     var duration: Int?
+    var name: String
     var additions: [UUID] = []
     var removedMemberID: UUID?
     var useWeeklySchedule = false
@@ -244,6 +307,7 @@ struct InlineGroupDraft {
         originalDuration = offer.pricing.durations.first { $0 == offer.defaultDuration }
         planID = originalPlanID
         duration = originalDuration
+        name = offer.group?.defaults.name ?? ""
     }
 
     var title: String { group?.roster.name ?? "a new group for \(client.name)" }
@@ -251,7 +315,7 @@ struct InlineGroupDraft {
     var memberCount: Int { members.filter { $0.id != removedMemberID }.count + additions.count }
     var hasChanges: Bool {
         useWeeklySchedule || removedMemberID != nil || !additions.isEmpty ||
-            planID != originalPlanID || duration != originalDuration
+            planID != originalPlanID || duration != originalDuration || name != (group?.defaults.name ?? "")
     }
     var canSave: Bool {
         hasChanges && memberCount >= (group == nil ? 2 : 1) && memberCount <= pricing.maximumPeople &&
@@ -266,15 +330,11 @@ final class InlineGroupEdits {
 
     var destination: InlineGroupDraft? { destinationID.flatMap { drafts[$0] } }
 
-    func key(for client: Client, in practice: CalendarPractice) -> UUID {
-        practice.group(for: client.id)?.id ?? client.id
-    }
-
-    func open(for client: Client, in practice: CalendarPractice) throws {
-        let group = practice.group(for: client.id)
+    func open(for client: Client, group: ClientGroup?, in practice: CalendarPractice) throws {
         let id = group?.id ?? client.id
         if drafts[id] == nil {
-            let offer = try practice.store.groupPurchaseOffer(for: client.id)
+            let account = group.map { PackagePurchaseAccount.group($0.id) } ?? .personal(client.id)
+            let offer = try practice.store.packagePurchaseOffer(for: account)
             guard offer.group?.id == group?.id else { throw ClientGroupError.groupChanged }
             let handover = group == nil ? try practice.store.groupScheduleHandover(for: client.id) : nil
             drafts[id] = InlineGroupDraft(client: client, offer: offer, scheduleHandover: handover)
@@ -292,8 +352,6 @@ final class InlineGroupEdits {
         let message: String?
         if draft.members.contains(where: { $0.id == clientID }) || draft.additions.contains(clientID) {
             message = "\(client.name) is already on the member list."
-        } else if let group = practice.group(for: clientID) {
-            message = "\(client.name) already belongs to \(group.roster.name)."
         } else if !client.isActive(on: AppointmentTime.dayKey(now, in: practice.calendar)) {
             message = "\(client.name) must be active to join a group."
         } else if draft.memberCount >= draft.pricing.maximumPeople {
@@ -312,7 +370,7 @@ final class InlineGroupEdits {
 
     func save(_ id: UUID, in practice: CalendarPractice) {
         guard let draft = drafts[id], draft.canSave, let planID = draft.planID, let duration = draft.duration else { return }
-        let defaults = GroupDefaults(planID: planID, duration: duration)
+        let defaults = GroupDefaults(planID: planID, duration: duration, name: draft.name)
         do {
             if let group = draft.group {
                 try practice.saveGroup(group, defaults: defaults, adding: draft.additions, removing: draft.removedMemberID)
@@ -360,7 +418,9 @@ struct InlineGroupEditor: View {
                     HStack {
                         memberLabel(member, detail: details[member.id])
                         Spacer()
-                        if draft.members.count > 1 {
+                        if member.id == draft.group?.ownerID {
+                            Text("Owner").foregroundStyle(.secondary)
+                        } else if draft.members.count > 1 {
                             Button(pendingRemoval ? "Keep" : "Remove") {
                                 draft.removedMemberID = pendingRemoval ? nil : member.id
                                 draft.message = nil
@@ -404,7 +464,7 @@ struct InlineGroupEditor: View {
             .groupMemberDropTarget()
 
             if draft.removedMemberID != nil {
-                Text("Booked visits keep their rosters. The weekly schedule and unused prepaid sessions stay with the group.")
+                Text("Booked visits keep their rosters. Each member keeps their prepaid sessions.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -423,6 +483,7 @@ struct InlineGroupEditor: View {
                 }
             }
 
+            TextField("Group name (optional)", text: $draft.name)
             Picker("Pricing plan", selection: $draft.planID) {
                 if draft.planID == nil { Text("Choose a plan").tag(nil as UUID?) }
                 ForEach(draft.pricing.plans) { Text($0.name).tag(Optional($0.id)) }

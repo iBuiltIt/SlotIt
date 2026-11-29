@@ -15,12 +15,14 @@ public struct GroupEditReceipt: Equatable, Sendable {
         public let revisionID: UUID
         public let defaults: GroupDefaults
         public let memberIDs: [UUID]
+        public let ownerID: UUID?
 
         init(_ group: ClientGroup) {
             groupID = group.id
             revisionID = group.revisionID
             defaults = group.defaults
             memberIDs = group.members.map(\.id)
+            ownerID = group.ownerID
         }
     }
 
@@ -33,6 +35,26 @@ enum GroupRecords {
     static let membershipMigration = "client-group-membership-history"
     static let rosterMigration = "client-group-revision-rosters"
     static let handoverMigration = "client-group-schedule-handover"
+    static let ownershipMigration = "group-ownership-and-overlapping-memberships"
+
+    static func migrateOwnership(_ db: Database) throws {
+        try db.execute(sql: """
+            ALTER TABLE client_group_revision ADD COLUMN owner_id TEXT REFERENCES client_revision(client_id);
+            CREATE TABLE group_membership (
+                group_id TEXT NOT NULL REFERENCES client_group(id),
+                client_id TEXT NOT NULL REFERENCES client_revision(client_id),
+                position INTEGER NOT NULL,
+                added_revision_id TEXT REFERENCES client_group_revision(id),
+                PRIMARY KEY (group_id, client_id),
+                UNIQUE (group_id, position)
+            );
+            INSERT INTO group_membership (group_id, client_id, position, added_revision_id)
+                SELECT group_id, client_id, position, added_revision_id FROM client_group_member;
+            DROP TABLE client_group_member;
+            ALTER TABLE group_membership RENAME TO client_group_member;
+            CREATE INDEX client_group_memberships_by_client ON client_group_member(client_id);
+            """)
+    }
 
     static func migrateScheduleHandover(_ db: Database) throws {
         try db.execute(sql: """
@@ -115,17 +137,27 @@ enum GroupRecords {
                 let id: UUID = row["group_id"]
                 guard let members = byGroup[id] else { return nil }
                 return ClientGroup(id: id, revisionID: row["id"], members: members,
-                                   defaults: try JSONDecoder().decode(GroupDefaults.self, from: row["defaults"]))
+                                   defaults: try JSONDecoder().decode(GroupDefaults.self, from: row["defaults"]),
+                                   ownerID: row["owner_id"])
             }
     }
 
     static func disbandedGroups(in db: Database) throws -> [ClientGroup] {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT terminal.group_id, prior.id, prior.defaults FROM client_group_revision terminal
-            JOIN client_group_revision prior ON prior.id = terminal.predecessor_id
-            WHERE NOT EXISTS (SELECT 1 FROM client_group_revision child WHERE child.predecessor_id = terminal.id)
-              AND NOT EXISTS (SELECT 1 FROM client_group_member member WHERE member.group_id = terminal.group_id)
-            ORDER BY terminal.group_id
+            WITH RECURSIVE disbanded(group_id, owner_id, revision_id) AS (
+                SELECT terminal.group_id, terminal.owner_id, terminal.predecessor_id
+                FROM client_group_revision terminal
+                WHERE NOT EXISTS (SELECT 1 FROM client_group_revision child WHERE child.predecessor_id = terminal.id)
+                  AND NOT EXISTS (SELECT 1 FROM client_group_member member WHERE member.group_id = terminal.group_id)
+                UNION ALL
+                SELECT disbanded.group_id, COALESCE(disbanded.owner_id, revision.owner_id), revision.predecessor_id
+                FROM disbanded JOIN client_group_revision revision ON revision.id = disbanded.revision_id
+                WHERE NOT EXISTS (SELECT 1 FROM client_group_revision_member member WHERE member.revision_id = revision.id)
+            )
+            SELECT disbanded.group_id, revision.id, revision.defaults, COALESCE(disbanded.owner_id, revision.owner_id) AS owner_id
+            FROM disbanded JOIN client_group_revision revision ON revision.id = disbanded.revision_id
+            WHERE EXISTS (SELECT 1 FROM client_group_revision_member member WHERE member.revision_id = revision.id)
+            ORDER BY disbanded.group_id
             """)
         return try rows.map { row in
             let members = try Row.fetchAll(db, sql: """
@@ -134,7 +166,8 @@ enum GroupRecords {
                 WHERE member.revision_id = ? ORDER BY member.position
                 """, arguments: [row["id"] as UUID]).map(PracticeDataRecords.client)
             return ClientGroup(id: row["group_id"], revisionID: row["id"], members: members,
-                               defaults: try JSONDecoder().decode(GroupDefaults.self, from: row["defaults"]))
+                               defaults: try JSONDecoder().decode(GroupDefaults.self, from: row["defaults"]),
+                               ownerID: row["owner_id"])
         }
     }
 
@@ -148,11 +181,18 @@ enum GroupRecords {
             """, arguments: [groupID]) == true
     }
 
+    static func headID(for groupID: UUID, in db: Database) throws -> UUID? {
+        try UUID.fetchOne(db, sql: """
+            SELECT head.id FROM client_group_revision head WHERE head.group_id = ?
+              AND NOT EXISTS (SELECT 1 FROM client_group_revision child WHERE child.predecessor_id = head.id)
+            """, arguments: [groupID])
+    }
+
     static func appendRevision(_ defaults: GroupDefaults, groupID: UUID, predecessor: UUID?,
                                adding memberIDs: [UUID], removing memberID: UUID? = nil,
-                               replacingRoster: Bool = false, id: UUID = UUID(), in db: Database) throws {
-        try db.execute(sql: "INSERT INTO client_group_revision VALUES (?, ?, ?, ?)",
-                       arguments: [id, groupID, predecessor, try JSONEncoder().encode(defaults)])
+                               replacingRoster: Bool = false, ownerID: UUID?, id: UUID = UUID(), in db: Database) throws {
+        try db.execute(sql: "INSERT INTO client_group_revision (id, group_id, predecessor_id, defaults, owner_id) VALUES (?, ?, ?, ?, ?)",
+                       arguments: [id, groupID, predecessor, try JSONEncoder().encode(defaults), ownerID])
         if replacingRoster {
             try db.execute(sql: "DELETE FROM client_group_member WHERE group_id = ?", arguments: [groupID])
         } else if let memberID {
@@ -196,6 +236,16 @@ enum GroupRecords {
             revision.map { $0["client_id"] as UUID } == expected
         }
     }
+
+    static func hasRecordedMember(_ clientID: UUID, in groupID: UUID, db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (
+                SELECT 1 FROM client_group_revision_member member
+                JOIN client_group_revision revision ON revision.id = member.revision_id
+                WHERE revision.group_id = ? AND member.client_id = ?
+            )
+            """, arguments: [groupID, clientID]) == true
+    }
 }
 
 extension PracticeStore {
@@ -205,6 +255,16 @@ extension PracticeStore {
 
     public func disbandedClientGroups() throws -> [ClientGroup] {
         try db.read { try GroupRecords.disbandedGroups(in: $0) }
+    }
+
+    public func suggestedGroupOwnerID(for groupID: UUID) throws -> UUID? {
+        try db.read { db in
+            try UUID.fetchOne(db, sql: """
+                SELECT member.client_id FROM client_group_revision_member member
+                JOIN client_group_revision revision ON revision.id = member.revision_id
+                WHERE revision.group_id = ? AND revision.predecessor_id IS NULL AND member.position = 0
+                """, arguments: [groupID])
+        }
     }
 
     @discardableResult
@@ -223,7 +283,7 @@ extension PracticeStore {
             let id = UUID()
             try db.execute(sql: "INSERT INTO client_group VALUES (?)", arguments: [id])
             try GroupRecords.appendRevision(defaults, groupID: id, predecessor: nil,
-                                            adding: memberIDs, in: db)
+                                            adding: memberIDs, ownerID: memberIDs.first, in: db)
             let group = try clientGroup(id, in: db)
             if let handover {
                 for slot in handover.slots {
@@ -266,13 +326,39 @@ extension PracticeStore {
             if let memberID {
                 guard current.members.contains(where: { $0.id == memberID }) else { throw ClientGroupError.groupChanged }
                 guard current.members.count > 1 else { throw ClientGroupError.keepGroupMember }
+                guard current.ownerID != memberID else { throw ClientGroupError.transferGroupOwnershipFirst }
             }
+            guard Set(memberIDs).isDisjoint(with: current.members.map(\.id)) else { throw ClientGroupError.selectMembers }
             let memberCount = current.members.filter { $0.id != memberID }.count + memberIDs.count
             try defaults.validate(pricing: sessionPricing(in: db).settings,
                                   memberCount: memberCount)
             try validateNewMembers(memberIDs, in: db)
             try GroupRecords.appendRevision(defaults, groupID: groupID, predecessor: current.revisionID,
-                                            adding: memberIDs, removing: memberID, in: db)
+                                            adding: memberIDs, removing: memberID, ownerID: current.ownerID, in: db)
+            let saved = try clientGroup(groupID, in: db)
+            return (saved, .init(before: .init(current), after: .init(saved)))
+        }
+        if let receipt { recording?(receipt) }
+        return saved
+    }
+
+    public func transferGroupOwnership(groupID: UUID, expectedRevisionID: UUID, to ownerID: UUID,
+                                       id: UUID = UUID(), recording: ((GroupEditReceipt) -> Void)? = nil) throws -> ClientGroup {
+        let (saved, receipt): (ClientGroup, GroupEditReceipt?) = try db.write { db in
+            let active = try GroupRecords.groups(in: db).first { $0.id == groupID }
+            guard let current = try active ?? GroupRecords.disbandedGroups(in: db).first(where: { $0.id == groupID }),
+                  let headID = try GroupRecords.headID(for: groupID, in: db) else { throw ClientGroupError.groupChanged }
+            if current.ownerID == ownerID, headID == id { return (current, nil) }
+            guard current.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
+            if current.ownerID == ownerID { return (current, nil) }
+            guard active != nil || current.ownerID == nil else { throw ClientGroupError.groupChanged }
+            guard current.members.contains(where: { $0.id == ownerID }) else { throw ClientGroupError.chooseGroupOwner }
+            try validateNewMembers([ownerID], in: db)
+            try GroupRecords.appendRevision(current.defaults, groupID: groupID, predecessor: headID,
+                                            adding: [], ownerID: ownerID, id: id, in: db)
+            if active == nil, let saved = try GroupRecords.disbandedGroups(in: db).first(where: { $0.id == groupID }) {
+                return (saved, nil)
+            }
             let saved = try clientGroup(groupID, in: db)
             return (saved, .init(before: .init(current), after: .init(saved)))
         }
@@ -288,9 +374,12 @@ extension PracticeStore {
             guard GroupEditReceipt.Revision(current) == expected else { throw ClientGroupError.groupChanged }
             let memberIDs = Set(expected.memberIDs)
             try validateNewMembers(target.memberIDs.filter { !memberIDs.contains($0) }, in: db)
-            try target.defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: target.memberIDs.count)
+            if let ownerID = target.ownerID, ownerID != expected.ownerID { try validateNewMembers([ownerID], in: db) }
+            if target.defaults != expected.defaults || target.memberIDs != expected.memberIDs {
+                try target.defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: target.memberIDs.count)
+            }
             try GroupRecords.appendRevision(target.defaults, groupID: current.id, predecessor: current.revisionID,
-                                            adding: target.memberIDs, replacingRoster: true, in: db)
+                                            adding: target.memberIDs, replacingRoster: true, ownerID: target.ownerID, in: db)
             let saved = try clientGroup(current.id, in: db)
             return (saved, .init(saved))
         }
@@ -303,7 +392,6 @@ extension PracticeStore {
         for id in memberIDs {
             let client = try Self.client(withID: id, in: db)
             guard client.isActive(on: today) else { throw ClientGroupError.memberUnavailable }
-            guard try !Self.hasClientGroup(id, in: db) else { throw ClientGroupError.memberAlreadyGrouped }
         }
     }
 
@@ -347,8 +435,4 @@ extension PracticeStore {
         return group
     }
 
-    static func hasClientGroup(_ id: UUID, in db: Database) throws -> Bool {
-        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM client_group_member WHERE client_id = ?)",
-                          arguments: [id]) == true
-    }
 }

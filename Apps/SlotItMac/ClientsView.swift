@@ -287,7 +287,7 @@ struct ClientsView: View {
 
     private func showsDestinationInline(for client: Client?, id: UUID) -> Bool {
         guard let client else { return false }
-        return groupEdits.key(for: client, in: practice) == id
+        return client.id == id || practice.groups(for: client.id).contains { $0.id == id }
     }
 
     private func destinationBanner(_ draft: InlineGroupDraft, id: UUID, viewedClient: Client?) -> some View {
@@ -618,7 +618,8 @@ private struct ClientProfileView: View {
     @State private var error: String?
     @State private var referenceError: String?
 
-    private var isSolo: Bool { practice.group(for: client.id) == nil }
+    private var groups: [ClientGroup] { practice.groups(for: client.id) }
+    private var isSolo: Bool { groups.isEmpty }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -672,22 +673,25 @@ private struct ClientProfileView: View {
                 if let identity = practice.clientSidebarDetails[client.id] {
                     Text(identity).font(.callout).foregroundStyle(.secondary)
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack { profileActions }
-                    VStack(alignment: .leading) { profileActions }
-                }
-                balance
-                if isSolo {
-                    GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived)
-                } else {
-                    GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived,
-                                      personal: true)
-                }
+                GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived,
+                                  openPurchaseHistory: openPurchaseHistory,
+                                  openSessionLog: { openSessions(.person(client.id)) })
                 Divider()
-                if draft == nil || groupEdits.destinationID == groupEdits.key(for: client, in: practice) {
-                    ClientGroupSection(practice: practice, client: client, archived: archived, edits: groupEdits,
-                                       pricing: pricing, openPurchaseHistory: openGroupPurchaseHistory,
-                                       openSessions: openSessions, openGroup: openGroup)
+                if draft == nil || groupEdits.destinationID == client.id || groups.contains(where: { $0.id == groupEdits.destinationID }) {
+                    ForEach(groups) { group in
+                        groupSection(group)
+                        Divider()
+                    }
+                    if !archived || isSolo {
+                        if isSolo { groupSection(nil) }
+                        else { creationSection }
+                    }
+                    let pastGroups = practice.disbandedGroups.filter { $0.members.contains(where: { $0.id == client.id }) }
+                    if !pastGroups.isEmpty {
+                        Menu("Past Groups") {
+                            ForEach(pastGroups) { group in Button(group.roster.name) { openGroup(group.id) } }
+                        }
+                    }
                     Divider()
                 }
                 if let profile {
@@ -745,44 +749,22 @@ private struct ClientProfileView: View {
         return { save(draft) }
     }
 
-    @ViewBuilder
-    private var profileActions: some View {
-        Button(isSolo ? "Sessions" : "Personal Sessions") { openSessions(.person(client.id)) }
-        Button(isSolo ? "Purchase History" : "Personal Purchase History") { openPurchaseHistory() }
+    private func groupSection(_ group: ClientGroup?) -> some View {
+        ClientGroupSection(practice: practice, client: client, group: group, archived: archived,
+                           edits: groupEdits, pricing: pricing, openPurchaseHistory: openGroupPurchaseHistory,
+                           openSessions: openSessions)
     }
 
     @ViewBuilder
-    private var balance: some View {
-        if let balance = practice.sessionBalances[client.id] {
-            if balance.purchased != 0 || balance.usedQuarterUnits != 0 {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Earlier Sessions").font(.subheadline.weight(.semibold))
-                    HStack(spacing: 12) {
-                        stat("Bought", value: balance.purchased.formatted())
-                        stat("Used", value: sessionCountText(balance.usedQuarterUnits))
-                        stat("Remaining", value: sessionCountText(balance.remainingQuarterUnits))
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Earlier sessions")
-                }
-            }
-        } else {
-            HStack {
-                Text("Balance unavailable").foregroundStyle(.secondary)
-                Button("Try Again") { practice.refreshBalance(for: client.id) }
+    private var creationSection: some View {
+        if groupEdits.destinationID == client.id, groupEdits.drafts[client.id] != nil {
+            groupSection(nil)
+        } else if practice.groupCandidates.contains(where: { $0.id == client.id }) {
+            Button(groupEdits.drafts[client.id] == nil ? "Create Group…" : "Resume New Group") {
+                do { try groupEdits.open(for: client, group: nil, in: practice) }
+                catch { self.error = saveMessage(error) }
             }
         }
-    }
-
-    private func stat(_ label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(value)
     }
 
     private func profileDetails(_ details: ClientDetails) -> some View {
@@ -1251,14 +1233,14 @@ struct PersonalPurchaseHistoryView: View {
     }
 
     private var title: String {
-        practice.group(for: clientID) == nil ? "Purchase History" : "Personal Purchase History"
+        "Session History"
     }
 
     private func load() {
-        let log = try? practice.store.sessionLog(for: clientID)
+        let log = try? practice.store.sessionLog(for: clientID, includingCharges: true)
         entries = log?.filter {
             switch $0.activity {
-            case .purchase, .packagePurchase, .refund, .packageCreditMove: true
+            case .purchase, .packagePurchase, .refund, .packageCreditMove, .sessionCharge: true
             case .visit, .groupVisit, .groupOverageAdjustment: false
             }
         }
@@ -1332,13 +1314,21 @@ struct SessionHistoryRow: View {
                 }
                 return ("Attended", "\(detail) · \(payment)")
             }
+            let payer = decision.payerID.flatMap { id in practice.clients.first { $0.id == id }?.name }
             if case .open(let covered) = decision.overage {
-                return ("Attended · Overage", "\(detail) · \(decision.billedHeadcount) host-paid · \(covered) covered · \(decision.billedHeadcount - covered) extra\(guestDetail)")
+                let billed = payer.map { "\($0) covers \(decision.billedHeadcount)" } ?? "\(decision.billedHeadcount) host-paid"
+                return ("Attended · Overage", "\(detail) · \(billed) · \(covered) covered · \(decision.billedHeadcount - covered) extra\(guestDetail)")
             }
-            let payment = decision.needsPayment ? " · Needs Payment" : (decision.overage == nil ? "" : " · Overage waived")
+            let payment = if decision.needsPayment { payer.map { " · \($0) needs payment" } ?? " · Needs Payment" }
+                else { decision.overage == nil ? "" : " · Overage waived" }
             return ("Attended", detail + guestDetail + payment)
         case .groupOverageAdjustment(let adjustment):
             return (adjustment.replacement == nil ? "Overage Waived" : "Overage Settled", adjustment.summary)
+        case .sessionCharge(let visit, let package, let payment, let needsReview):
+            let title = if needsReview { "Charge needs review" }
+                else if payment == .needsPayment { "Needs Payment" }
+                else { "1 session used" }
+            return (title, "\(package.label) · \(visit)")
         case .visit(let decision):
             let time = decision.actual ?? decision.scheduled
             let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())

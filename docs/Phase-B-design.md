@@ -623,8 +623,8 @@ See [revised group and package direction](#revised-group-and-package-direction).
 
 ### Personal Session Log
 
-The owner approved this change on November 29. In **Clients**, open a
-person’s **Sessions** or **Personal Sessions** to find their **Session Log**.
+In **Clients**, open **Log** under **Sessions** to find the client’s
+**Session Log**.
 It shows visits they attended, including named drop-ins. A visit booked
 for one person is labeled **Solo**, including when a guest joins. A group
 visit shows the name saved with its booked roster. Membership changes
@@ -638,11 +638,11 @@ no-show has no entry in the personal Session Log.
 
 ### Revised group and package direction
 
-- Keep separate client profiles and individual attendance logs. Each client
-  belongs to at most one regular group at a time. Solo clients use the same
-  scheduling model with one person. A group has a schedule, shared
-  preferences, pricing plan, and default duration. A person owns each new
-  purchase. Open the group’s purchase form from any member’s profile.
+- Keep separate client profiles and individual attendance logs. A client can
+  belong to several groups and can also book solo visits. Each group has a
+  schedule, a pricing plan, a default duration, and an owner. Use the group’s
+  optional name or the name derived from its members. A person owns each new
+  purchase. [Group ownership and client cards](#group-ownership-and-client-cards)
 - Configure offered durations, named pricing plans, the maximum people per
   session, and a total session price for each plan, duration, and headcount.
   A blank price leaves that combination unavailable for purchase. An explicit
@@ -687,9 +687,9 @@ start with the first configured option and the solo weekly form starts at
 option when creating a group or buying sessions. The saved duration can
 still prefill a weekly appointment.
 
-Every member's card shows the group's pricing plan and default session
-length. Personal defaults stay saved and hidden during membership. Leaving
-a group restores the member's own defaults, including any blank fields.
+Every member's card shows the group's pricing plan. The group editor shows
+its default session length. Personal defaults stay saved and apply to
+personal purchase quotes and solo appointments.
 [Mac verification](status.md#mac-solo-and-group-defaults)
 
 The owner approved creation from clients without solo standing slots on
@@ -700,8 +700,8 @@ with **⌘Return**, or drag a client into **Members**. Plain Return opens a
 profile and keeps the named destination visible. Show distinguishing details
 for same-name clients. Keep staged changes until Save or Cancel and include
 changed group drafts in the shared Quit warning. New members share the
-group’s weekly schedule and packages. A new weekly appointment starts with
-the group's default session length if unused prepaid credit covers the
+group’s weekly schedule. A new weekly appointment starts with the group's
+default session length if the owner's unused prepaid credit covers the
 current roster at that length. Otherwise use the nearest eligible prepaid
 length, choosing the shorter one on a tie. With no eligible credit, start
 with the group default. The duration stays editable. The group’s default
@@ -720,11 +720,10 @@ identity. [Mac verification](status.md#hand-over-a-solo-weekly-schedule)
 
 The owner approved staging one member's removal in **Edit Group…**.
 Keep at least one existing member. A saved removal preserves booked
-rosters, attendance history, and confirmation. The same group retains
-the weekly schedule and unused prepaid sessions at their purchased
-duration and headcount, including when one member remains. Unbooked
-visits use the current roster and packages follow the existing eligibility
-rules. [Mac verification](status.md#remove-a-group-member)
+rosters, attendance history, and confirmation. The group retains the weekly
+schedule and each person retains their prepaid sessions. Unbooked visits
+use the current roster and attendance uses the group owner’s credit.
+[Mac verification](status.md#remove-a-group-member)
 
 #### First Mac package purchase slice
 
@@ -745,8 +744,8 @@ currency and its minor units. Recorded amounts and currency stay with each
 purchase. Earlier entries without a currency are CAD. Daily payment totals
 keep different currencies separate.
 
-The original purchase flow below describes legacy group-owned receipts.
-New purchases use the [person-owned flow](#person-owned-session-purchases).
+The first purchase slice describes legacy group-owned receipts. Current
+cards use the [person-owned flow](#person-owned-session-purchases).
 
 **Record Purchase** saved the group, date, plan and quoted terms, and added
 whole sessions to the balance for that duration and headcount. Show the same
@@ -761,14 +760,11 @@ and the quote and saved purchase show **Included Tax** and **Before Tax**.
 
 #### Person-owned session purchases
 
-Choose **Purchased by** when recording a group purchase. The buyer owns
-the sessions and sees the receipt in their **Purchase History**. The
-group’s pricing supplies the quote. A group visit can use eligible credit
-from a person who is both a current member and on the booked roster.
-Choose by sufficient headcount and then by purchase date, and show the
-owner of the selected credit before attendance is saved. A person keeps
-their unused sessions when membership ends. Their eligible packages can
-cover later visits, including in a new group.
+Open **Buy** on a client card and use their personal pricing or one of their
+groups’ pricing plans. The client owns each purchase and sees the receipt
+in **History**. A person keeps their unused sessions when membership ends
+and can use eligible credit for later visits. The group owner is the default
+payer for new group attendance.
 
 Use **Assign Existing Group Sessions…** in Group Packages to choose a
 package and assign unused sessions to a client. The old receipt and
@@ -785,6 +781,46 @@ retain the facts of competing requests and show an unapplied move as
 needing review. A move competing for a session already claimed by
 settled attendance cannot allocate that credit to its recipient.
 [Mac verification](status.md#mac-person-owned-session-purchases)
+
+#### Group ownership and client cards
+
+The client card opens with **Sessions**. **Log** opens the client’s schedules
+and attendance log. **History** shows purchases, transfers, and visit
+charges on their account, including visits they paid for while absent.
+**Buy** uses the client as buyer. **Transfer** moves unused personal credit.
+**Available Sessions** lists that client’s usable balances by duration and
+headcount. Each **Group** section opens its schedule from the group name and
+shows its owner, pricing plan, and members. **Disband** and **Edit** act on
+that group. The profile and its edit action follow the groups.
+
+Creating a group makes the client who opened **Create Group** its first owner.
+Use **Transfer** beside **Owner** to select another active member. Transfer
+before removing or archiving an active owner, or disband the group. A group
+created before ownership requires confirmation before its first new group
+charge. **Choose Owner** suggests the active founder when available.
+An optional custom name is part of the group edit. An empty name uses the
+member-based label. Booked visits and attendance history use the saved roster
+and label. Owners and package balances belong to their respective group and
+client IDs, so memberships may overlap.
+
+At first attendance, the current owner covers the attendees and guests billed
+to the group, including a visit the owner missed. **Charge Self** bills the
+named attendee’s own account. **No Charge** continues to take precedence.
+Use credit at the visit length for the exact billed headcount, then the next
+higher eligible headcount and oldest purchase. With no eligible credit, save
+**Needs Payment** against the selected payer. The preview gives the payer’s
+name. A smaller same-duration package can be chosen explicitly as an overage.
+Weekly duration suggestions use the default payer’s available credit.
+
+The attendance record saves the payer even when payment is due. Ownership
+changes apply to visits whose payer has yet to be recorded. Corrections,
+payment application, and overage settlement use the recorded payer. From
+**Review Payment**, **Change Payer** moves an unpaid group charge to an active
+member for that visit. **Apply Prepaid Session** is a separate confirmation.
+Recheck attendance and payment at save, preserve competing ledger edits for
+review, and apply each successful debit once. Legacy group-owned purchases
+and their charges remain available for historical review and assignment.
+[Mac verification](status.md#mac-client-cards-and-group-owners)
 
 #### Disband a group
 
@@ -861,8 +897,8 @@ November 26. From a finished group booking, **Add Drop-in…** opens attendance
 with a searchable client list and **Add Guest**. The trainer can also add
 drop-ins from **Record Attendance…** or **Edit Attendance…**. A named
 drop-in gets a Session Log entry. Guests count toward attendance and appear
-on the visit. The attendance and debit belong to that date, and the group
-owns the debit.
+on the visit. The attendance and debit belong to that date. A saved
+group charge draws from the visit’s recorded payer.
 
 Use the exact booked length and actual headcount, then the closest larger
 package as before. When neither can cover the visit, **Needs Payment** is
@@ -952,7 +988,7 @@ can check anyone who came. Package charges use the saved attendance.
 
 #### Personal sessions and no-charge clients
 
-Choose **Use Own Sessions** on a named one-time attendee or in their
+Choose **Charge Self** on a named one-time attendee or in their
 recurring schedule. Show the forecast shortfall using current personal
 package credit at each visit's duration. Attendance checks the credit
 again and records a personal debit or **Needs Payment** for that attendee.
@@ -977,10 +1013,9 @@ still needs attention. Review the booked length, billed headcount for each
 balance, the session already used, and any credit available to apply.
 
 **Record Purchase…** opens the usual purchase form with the visit’s length
-and the number of people billed to that account. The purchase goes to the
-booked group, the solo host’s own balance, or the named attendee’s own
-balance. A later group membership change leaves the account attached to
-the original visit. Recording a purchase adds credit to that account.
+and the number of people billed to that account. The purchase adds credit
+to the recorded payer’s balance. A later group membership change leaves
+that account attached to the original visit.
 Choose **Apply Prepaid Session** to use credit on the visit after reviewing
 the result. Each balance can be settled separately.
 

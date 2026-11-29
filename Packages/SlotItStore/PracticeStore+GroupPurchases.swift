@@ -69,12 +69,13 @@ extension PracticeStore {
         Set(try UUID.fetchAll(db, sql: "SELECT client_id FROM client_group_member WHERE group_id = ?", arguments: [id]))
     }
 
-    /// Current credit the group can draw on, including a member's eligible balance.
+    /// Current credit available to the group's default payer.
     public func groupPackageBalances(groupID: UUID) throws -> [GroupPackage: Int] {
         try db.read { db in
             let group = try clientGroup(groupID, in: db)
             let snapshot = try ledgerSnapshot(db)
-            let records = snapshot.groupCredit(for: group.roster, currentMembers: Set(group.members.map(\.id)))
+            guard let owner = group.ownerID else { return [:] }
+            let records = snapshot.soloPurchases[owner, default: []]
             return packageBalances(records) { snapshot.remainingCredit(in: $0) }
         }
     }
@@ -211,10 +212,10 @@ extension PracticeStore {
         case .account(let explicit):
             account = explicit
         case .member(let memberID, let personal):
-            let groupID = personal ? nil : try UUID.fetchOne(
+            let groupIDs = personal ? [] : try UUID.fetchAll(
                 db, sql: "SELECT group_id FROM client_group_member WHERE client_id = ?", arguments: [memberID]
             )
-            account = groupID.map(PackagePurchaseAccount.group) ?? .personal(memberID)
+            account = groupIDs.count == 1 ? .group(groupIDs[0]) : .personal(memberID)
         }
         switch account {
         case .group(let groupID):

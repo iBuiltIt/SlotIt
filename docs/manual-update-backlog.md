@@ -15,6 +15,17 @@ unless that work is included in the approved slice.
 
 ## Open items
 
+### MAN-036 — Client card and group ownership
+
+2026-11-29 · [Group ownership and client cards](Phase-B-design.md#group-ownership-and-client-cards)
+
+Show the Sessions actions, personal balances by duration and headcount,
+and two groups on one client card. Include a named group and a member-based
+name, the Owner transfer, Charge Self, and an unpaid visit moved to another
+member through Review Payment. Show where the new payer applies credit and
+where their charge appears in History. Refresh the Clients, Calendar,
+scheduled attendee, and payment examples with fake records.
+
 ### MAN-035 — Disband Group
 
 2026-11-29 · [Disband a group](Phase-B-design.md#disband-a-group)

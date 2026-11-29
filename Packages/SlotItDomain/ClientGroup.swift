@@ -4,15 +4,19 @@ public enum ClientGroupError: Error, Equatable {
     case selectMembers, keepGroupMember, memberUnavailable, memberAlreadyGrouped, memberHasStandingAppointments
     case capacityExceeded, selectPlan, selectDuration, groupChanged
     case scheduleHandoverChanged, groupDisbandNeedsReview
+    case chooseGroupOwner, transferGroupOwnershipFirst
 }
 
 public struct GroupDefaults: Equatable, Codable, Sendable {
     public let planID: UUID
     public let duration: Int
+    public let name: String?
 
-    public init(planID: UUID, duration: Int) {
+    public init(planID: UUID, duration: Int, name: String? = nil) {
         self.planID = planID
         self.duration = duration
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.name = trimmed?.isEmpty == false ? trimmed : nil
     }
 
     public func validate(pricing: SessionPricing, memberCount: Int) throws {
@@ -28,16 +32,20 @@ public struct ClientGroup: Identifiable, Equatable, Sendable {
     public let revisionID: UUID
     public let members: [Client]
     public let defaults: GroupDefaults
+    public let ownerID: UUID?
 
-    public init(id: UUID, revisionID: UUID, members: [Client], defaults: GroupDefaults) {
+    public init(id: UUID, revisionID: UUID, members: [Client], defaults: GroupDefaults, ownerID: UUID?) {
         self.id = id
         self.revisionID = revisionID
         self.members = members
         self.defaults = defaults
+        self.ownerID = ownerID
     }
 
+    public var owner: Client? { members.first { $0.id == ownerID } }
+
     public var roster: GroupRoster {
-        GroupRoster(id: id, members: members.map { .init(id: $0.id, name: $0.nickname ?? $0.name) })
+        GroupRoster(id: id, members: members.map { .init(id: $0.id, name: $0.nickname ?? $0.name) }, customName: defaults.name)
     }
 }
 
@@ -57,11 +65,13 @@ public struct GroupRoster: Identifiable, Equatable, Codable, Sendable {
 
     public let id: UUID
     public let members: [Member]
+    public let customName: String?
 
-    public init(id: UUID, members: [Member]) {
+    public init(id: UUID, members: [Member], customName: String? = nil) {
         self.id = id
         self.members = members
+        self.customName = customName
     }
 
-    public var name: String { members.map(\.name).joined(separator: " & ") }
+    public var name: String { customName ?? members.map(\.name).joined(separator: " & ") }
 }

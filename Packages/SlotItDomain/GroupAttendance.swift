@@ -31,6 +31,7 @@ public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
     public let purchaseID: UUID?
     public let guestCount: Int?
     public let overage: GroupAttendanceOverage?
+    public let payerID: UUID?
     private let individualPayments: [UUID: GroupAttendeePayment]?
 
     public var headcount: Int { attendeeIDs.count + (guestCount ?? 0) }
@@ -40,11 +41,13 @@ public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
     public var attendeesNeedingPayment: Set<UUID> { Set(attendeePayments.filter { $0.value == .needsPayment }.keys) }
 
     public init(attendeeIDs: Set<UUID>, purchaseID: UUID?, guestCount: Int = 0,
-                overage: GroupAttendanceOverage? = nil, attendeePayments: [UUID: GroupAttendeePayment] = [:]) {
+                overage: GroupAttendanceOverage? = nil, attendeePayments: [UUID: GroupAttendeePayment] = [:],
+                payerID: UUID? = nil) {
         self.attendeeIDs = attendeeIDs
         self.purchaseID = purchaseID
         self.guestCount = guestCount == 0 ? nil : guestCount
         self.overage = overage
+        self.payerID = payerID
         individualPayments = attendeePayments.isEmpty ? nil : attendeePayments
     }
 }
@@ -58,10 +61,12 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
     public let decision: GroupAttendanceDecision?
     public let overageResolution: GroupOverageResolution?
     public let soloHostID: UUID?
+    public let reassignedPayer: Bool?
 
     public init(appointmentID: UUID, roster: GroupRoster, scheduled: AppointmentTime, bookingHeads: Set<UUID>,
                 predecessors: Set<UUID> = [], decision: GroupAttendanceDecision?,
-                overageResolution: GroupOverageResolution? = nil, soloHostID: UUID? = nil) {
+                overageResolution: GroupOverageResolution? = nil, soloHostID: UUID? = nil,
+                reassignedPayer: Bool? = nil) {
         self.appointmentID = appointmentID
         self.roster = roster
         self.scheduled = scheduled
@@ -70,6 +75,7 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         self.decision = decision
         self.overageResolution = overageResolution
         self.soloHostID = soloHostID
+        self.reassignedPayer = reassignedPayer
     }
 
     public func matchesBooking(_ revision: BookingOperation) -> Bool {
@@ -79,7 +85,8 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
     }
 
     public func matchesPurchase(_ purchase: GroupPackagePurchase) -> Bool {
-        guard let decision, purchase.groupID == roster.id, purchase.package.duration == scheduled.duration else { return false }
+        guard let decision, decision.payerID == nil, purchase.groupID == roster.id,
+              purchase.package.duration == scheduled.duration else { return false }
         if let overage = decision.overage { return purchase.package.people == overage.coveredPeople }
         return purchase.package.people >= decision.billedHeadcount
     }
@@ -93,6 +100,7 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
             return false
         }
         if let soloHostID { return purchase.groupID == soloHostID }
+        if let payerID = decision.payerID { return purchase.groupID == payerID }
         return permitsSharedCredit(record, group: roster)
     }
 
@@ -105,6 +113,7 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
               case .open(let covered) = previous.overage,
               decision.attendeeIDs == previous.attendeeIDs, decision.guestCount == previous.guestCount,
               decision.attendeePayments == previous.attendeePayments,
+              previous.payerID == nil || decision.payerID == previous.payerID,
               roster == prior.roster, scheduled == prior.scheduled else { return false }
         switch overageResolution {
         case .applyPrepaidSession:
@@ -112,6 +121,13 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         case .waive:
             return decision.overage == .waived(coveredPeople: covered) && decision.purchaseID == previous.purchaseID
         }
+    }
+
+    public func reassignsUnpaidVisit(from prior: GroupAttendanceOperation) -> Bool {
+        guard reassignedPayer == true, let decision, let previous = prior.decision,
+              decision.needsPayment, previous.needsPayment, let payerID = decision.payerID, payerID != previous.payerID else { return false }
+        return decision.attendeeIDs == previous.attendeeIDs && decision.guestCount == previous.guestCount &&
+            decision.attendeePayments == previous.attendeePayments && roster == prior.roster && scheduled == prior.scheduled
     }
 }
 
@@ -214,7 +230,7 @@ public struct GroupAttendanceProjection: Sendable {
     package mutating func markPersonalPackageConflicts(_ purchaseIDs: Set<UUID>) {
         for id in reviews.keys where reviews[id]?.decision?.attendeePayments.values.contains(where: {
             $0.purchaseID.map(purchaseIDs.contains) == true
-        }) == true || (reviews[id]?.settled?.soloHostID != nil && reviews[id]?.decision?.purchaseID.map(purchaseIDs.contains) == true) {
+        }) == true || reviews[id]?.decision?.purchaseID.map(purchaseIDs.contains) == true {
             reviews[id]?.hasPackageConflict = true
         }
     }

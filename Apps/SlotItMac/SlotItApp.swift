@@ -617,8 +617,6 @@ final class CalendarPractice {
 
     var activeClients: [Client] { clients.filter { !isArchived($0) } }
 
-    var soloClients: [Client] { activeClients.filter { group(for: $0.id) == nil } }
-
     func appointmentDuration(for participant: BookingParticipant, weekly: Bool) -> String {
         switch participant {
         case .client(let client):
@@ -633,13 +631,14 @@ final class CalendarPractice {
         }
     }
 
-    func group(for clientID: UUID) -> ClientGroup? {
-        groups.first { $0.members.contains { $0.id == clientID } }
+    func groups(for clientID: UUID) -> [ClientGroup] {
+        groups.filter { $0.members.contains { $0.id == clientID } }
+            .sorted { $0.roster.name.localizedStandardCompare($1.roster.name) == .orderedAscending }
     }
 
     var groupCandidates: [Client] {
         let today = AppointmentTime.dayKey(.now, in: calendar)
-        return soloClients.filter { $0.isActive(on: today) }
+        return activeClients.filter { $0.isActive(on: today) }
     }
 
     func createGroup(memberIDs: [UUID], defaults: GroupDefaults, handingOver handover: GroupScheduleHandover?) throws {
@@ -659,21 +658,39 @@ final class CalendarPractice {
     func saveGroup(_ group: ClientGroup, defaults: GroupDefaults, adding memberIDs: [UUID], removing memberID: UUID?) throws {
         let saved = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
                                                   defaults: defaults, adding: memberIDs, removing: memberID) { receipt in
-            self.registerSessionEdit("Edit Group", resource: .group(group.id), before: receipt.before, after: receipt.after) {
-                practice, target, expected in
-                do {
-                    let restored = try practice.store.restoreGroupEdit(target, ifCurrent: expected)
-                    practice.refreshGroup(restored.group)
-                    return restored.revision
-                } catch ClientGroupError.groupChanged {
-                    if let current = try? practice.store.clientGroups().first(where: { $0.id == expected.groupID }) {
-                        practice.refreshGroup(current)
-                    }
-                    throw SavedBookingEditError.changed
-                }
-            }
+            self.recordGroupEdit("Edit Group", receipt)
         }
         refreshGroup(saved)
+    }
+
+    func transferGroupOwnership(_ group: ClientGroup, to clientID: UUID, id: UUID) throws {
+        do {
+            let saved = try store.transferGroupOwnership(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                         to: clientID, id: id) { receipt in
+                self.recordGroupEdit("Transfer Group Ownership", receipt)
+            }
+            refreshGroup(saved)
+        } catch ClientGroupError.groupChanged {
+            if let latest = try? store.clientGroups().first(where: { $0.id == group.id }) { refreshGroup(latest) }
+            if let latest = try? store.disbandedClientGroups() { disbandedGroups = latest }
+            throw ClientGroupError.groupChanged
+        }
+    }
+
+    private func recordGroupEdit(_ name: String, _ receipt: GroupEditReceipt) {
+        registerSessionEdit(name, resource: .group(receipt.before.groupID), before: receipt.before, after: receipt.after) {
+            practice, target, expected in
+            do {
+                let restored = try practice.store.restoreGroupEdit(target, ifCurrent: expected)
+                practice.refreshGroup(restored.group)
+                return restored.revision
+            } catch ClientGroupError.groupChanged {
+                if let current = try? practice.store.clientGroups().first(where: { $0.id == expected.groupID }) {
+                    practice.refreshGroup(current)
+                }
+                throw SavedBookingEditError.changed
+            }
+        }
     }
 
     func disbandGroup(_ preview: GroupDisbandPreview, id: UUID) throws {
@@ -689,7 +706,9 @@ final class CalendarPractice {
 
     private func refreshGroup(_ saved: ClientGroup) {
         groups = groups.map { $0.id == saved.id ? saved : $0 }
+        disbandedGroups = disbandedGroups.map { $0.id == saved.id ? saved : $0 }
         updateStandingGroup(saved)
+        refreshPackageBalances()
     }
 
     private func updateStandingGroup(_ group: ClientGroup) {
@@ -873,10 +892,10 @@ final class CalendarPractice {
         appointments = appointments.map {
             $0.client.id == client.id ? Appointment(id: $0.id, client: client, time: $0.time, group: $0.group) : $0
         }
-        if let group = group(for: client.id) {
+        for group in groups(for: client.id) {
             let updated = ClientGroup(id: group.id, revisionID: group.revisionID,
                                       members: group.members.map { $0.id == client.id ? client : $0 },
-                                      defaults: group.defaults)
+                                      defaults: group.defaults, ownerID: group.ownerID)
             groups = groups.map { $0.id == updated.id ? updated : $0 }
             updateStandingGroup(updated)
         }
@@ -1313,6 +1332,8 @@ func saveMessage(_ error: Error) -> String {
         case .groupChanged: "The group has changed. Reopen the form to review the current group."
         case .scheduleHandoverChanged: "The weekly schedule or start date changed. Reopen Create Group to review it."
         case .groupDisbandNeedsReview: "Assign remaining group sessions and resolve visits that need review."
+        case .chooseGroupOwner: "Choose an active group owner on the group card before recording a group charge."
+        case .transferGroupOwnershipFirst: "Transfer the groups this client owns before removing or archiving them."
         }
     }
     switch error as? AttendanceError {

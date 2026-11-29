@@ -28,6 +28,10 @@ public struct VisitPaymentLine: Identifiable, Sendable {
     public let availableOwnerName: String?
     public let settlement: Settlement?
     public let waiver: GroupOveragePreview?
+    public var alternatePayers: [Client] = []
+    public var payerChangeSession: GroupAttendanceSession? = nil
+    public var requiresPayer: Bool = false
+    public var pricingPlanID: UUID? = nil
     public var id: ID { ID(account: account, isHost: isHost) }
 }
 
@@ -87,8 +91,12 @@ extension PracticeStore {
         var lines: [VisitPaymentLine] = []
         let length = session.appointment.time.duration
         if decision.billedHeadcount > 0 {
-            let account = session.appointment.group.map { PackagePurchaseAccount.group($0.id) }
+            let groupAccount = session.appointment.group.map { PackagePurchaseAccount.group($0.id) }
                 ?? .personal(session.appointment.client.id)
+            let group = try session.appointment.group.flatMap { try groupForBilling($0.id, in: db) }
+            let defaultOwner = decision.needsPayment && decision.payerID == nil ? group?.owner : nil
+            let account = (decision.payerID ?? defaultOwner?.id).map(PackagePurchaseAccount.personal) ?? groupAccount
+            let requiresPayer = session.appointment.group != nil && decision.needsPayment && decision.payerID == nil && defaultOwner == nil
             let required = GroupPackage(duration: length, people: decision.billedHeadcount)
             let used = paymentPackage(decision.purchaseID, snapshot: snapshot)
             let status: VisitPaymentLine.Status
@@ -99,13 +107,13 @@ extension PracticeStore {
             switch decision.overage {
             case .open:
                 status = .overage
-                let apply = try groupOveragePreview(account: account, resolution: .applyPrepaidSession,
+                let apply = try groupOveragePreview(account: groupAccount, resolution: .applyPrepaidSession,
                                                     selecting: [session.id], snapshot: snapshot, bookings: bookings, in: db)
                 let replacement = apply.visits.first { $0.id == session.id }
                 available = replacement?.replacement
                 availableOwnerName = replacement?.replacementOwnerName
                 settlement = apply.resolvedIDs.contains(session.id) ? .overage(apply) : nil
-                let waive = try groupOveragePreview(account: account, resolution: .waive, selecting: [session.id],
+                let waive = try groupOveragePreview(account: groupAccount, resolution: .waive, selecting: [session.id],
                                                     snapshot: snapshot, bookings: bookings, in: db)
                 waiver = waive.resolvedIDs.contains(session.id) ? waive : nil
             case .waived:
@@ -114,7 +122,7 @@ extension PracticeStore {
                 settlement = nil
             case nil:
                 status = decision.needsPayment ? .needsPayment : .covered
-                if decision.needsPayment {
+                if decision.needsPayment && !requiresPayer {
                     let apply = try groupAttendancePreview(decision.attendeeIDs, guestCount: decision.guestCount ?? 0,
                         useSmallerPackage: nil, in: session, snapshot: snapshot, appliesPrepaidSession: true,
                         additionalOwnSessions: [], db: db)
@@ -126,10 +134,15 @@ extension PracticeStore {
                     settlement = nil
                 }
             }
-            let chargedOwner = try packageOwnerName(decision.purchaseID, snapshot: snapshot, in: db)
-            lines.append(.init(account: account, name: chargedOwner ?? session.appointment.displayName, isHost: true,
+            let chargedOwner = try decision.payerID.map { try Self.client(withID: $0, in: db).name }
+                ?? packageOwnerName(decision.purchaseID, snapshot: snapshot, in: db)
+            let alternatePayers = try alternateGroupPayers(in: session, db: db)
+            lines.append(.init(account: account, name: chargedOwner ?? defaultOwner?.name ?? session.appointment.displayName, isHost: true,
                                required: required, status: status, used: used, available: available,
-                               availableOwnerName: availableOwnerName, settlement: settlement, waiver: waiver))
+                               availableOwnerName: availableOwnerName, settlement: settlement, waiver: waiver,
+                               alternatePayers: alternatePayers,
+                               payerChangeSession: alternatePayers.isEmpty ? nil : session, requiresPayer: requiresPayer,
+                               pricingPlanID: group?.defaults.planID))
         }
         let personalLines = try decision.attendeePayments.map { id, payment -> VisitPaymentLine in
             let client = try Self.client(withID: id, in: db)

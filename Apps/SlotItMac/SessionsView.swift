@@ -36,10 +36,11 @@ struct GroupHomeView: View {
                         Button("Group Sessions") { openSessions(group.id) }
                     }
                     let pricing = try? practice.store.sessionPricing().settings
-                    GroupSummary(practice: practice, group: group, pricing: pricing, openPerson: openPerson)
+                    GroupSummary(practice: practice, group: group, pricing: pricing, openPerson: openPerson,
+                                 canTransferOwner: active != nil || group.ownerID == nil)
                     GroupPackagesView(practice: practice, group: group, memberID: member.id,
                                       archived: active == nil || group.members.allSatisfy(practice.isArchived),
-                                      disbanded: active == nil, openPurchaseHistory: { openHistory(group.id) })
+                                      openPurchaseHistory: { openHistory(group.id) })
                     if active != nil && canDisband {
                         DisbandGroupButton(practice: practice, group: group, onDisband: onDisband)
                     }
@@ -59,20 +60,21 @@ struct GroupSummary: View {
     let group: ClientGroup
     let pricing: SessionPricing?
     var openPerson: ((UUID) -> Void)?
+    var canTransferOwner = false
 
     var body: some View {
         let details = practice.clientSidebarDetails
         VStack(alignment: .leading, spacing: 8) {
+            GroupOwnerRow(practice: practice, group: group, canTransfer: canTransferOwner)
+            LabeledContent("Pricing plan", value: pricing?.plans.first { $0.id == group.defaults.planID }?.name ?? "Unavailable")
+            Text("Members").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let openPerson {
-                Text("Members").font(.subheadline.weight(.semibold))
                 ForEach(group.members) { member in
                     Button(name(member, details: details)) { openPerson(member.id) }.buttonStyle(.link)
                 }
             } else {
-                LabeledContent("Members", value: group.members.map { name($0, details: details) }.joined(separator: ", "))
+                ForEach(group.members) { member in Text(name(member, details: details)) }
             }
-            LabeledContent("Pricing plan", value: pricing?.plans.first { $0.id == group.defaults.planID }?.name ?? "Unavailable")
-            LabeledContent("Default session length", value: "\(group.defaults.duration) minutes")
         }
     }
 
@@ -283,7 +285,7 @@ struct SessionsView: View {
 
     private var title: String {
         switch scope {
-        case .person(let id): practice.group(for: id) == nil ? "Sessions" : "Personal Sessions"
+        case .person: "Session Log"
         case .group: "Group Sessions"
         }
     }
@@ -534,7 +536,7 @@ struct SessionsView: View {
                     switch $0.activity {
                     case .visit(let decision): decision.kind == .attended
                     case .groupVisit, .groupOverageAdjustment: true
-                    case .purchase, .packagePurchase, .refund, .packageCreditMove: false
+                    case .purchase, .packagePurchase, .refund, .packageCreditMove, .sessionCharge: false
                     }
                 }
             case .group: []

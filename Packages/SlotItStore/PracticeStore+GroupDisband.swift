@@ -55,7 +55,7 @@ extension PracticeStore {
             }
             try GroupRecords.appendRevision(latest.group.defaults, groupID: latest.group.id,
                                             predecessor: latest.group.revisionID, adding: [],
-                                            replacingRoster: true, id: id, in: db)
+                                            replacingRoster: true, ownerID: latest.group.ownerID, id: id, in: db)
         }
     }
 

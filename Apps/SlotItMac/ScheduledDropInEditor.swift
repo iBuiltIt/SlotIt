@@ -319,14 +319,14 @@ private struct PlannedAttendeesEditor: View {
                     if practice.noChargeClientIDs.contains(id) {
                         Text("No Charge").font(.caption).foregroundStyle(.secondary)
                     } else if plan == nil {
-                        Toggle("Use Own Sessions", isOn: Binding(get: { person.usesOwnSessions }, set: { enabled in
+                        Toggle("Charge Self", isOn: Binding(get: { person.usesOwnSessions }, set: { enabled in
                             guard let index = draft.oneTime.firstIndex(where: { $0.id == person.id }) else { return }
                             draft.oneTime[index] = PlannedDropIn(id: person.id, person: person.person, usesOwnSessions: enabled)
                         }))
                         .toggleStyle(.checkbox)
-                        .accessibilityLabel("Use Own Sessions for \(name)")
+                        .accessibilityLabel("Charge Self for \(name)")
                     } else if person.usesOwnSessions {
-                        Text("Use Own Sessions").font(.caption).foregroundStyle(.secondary)
+                        Text("Charge Self").font(.caption).foregroundStyle(.secondary)
                     }
                     if let shortage = personalShortage(for: person, plan: plan) {
                         sessionShortfallLabel(shortage)
@@ -554,7 +554,7 @@ private struct ScheduledDropInEditor: View {
                 if practice.noChargeClientIDs.contains(id) {
                     Text("No Charge").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Toggle("Use Own Sessions", isOn: $usesOwnSessions).toggleStyle(.checkbox)
+                    Toggle("Charge Self", isOn: $usesOwnSessions).toggleStyle(.checkbox)
                     if usesOwnSessions, let plan {
                         let shortage = practice.personalSessionShortfall(clientID: id, durations: plan.visits.map { $0.time.duration })
                         if shortage > 0 { sessionShortfallLabel(shortage) }

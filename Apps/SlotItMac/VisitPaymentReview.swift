@@ -10,6 +10,7 @@ struct VisitPaymentReview: View {
     @State private var lines: [VisitPaymentLine] = []
     @State private var purchase: PurchaseRequest?
     @State private var waiver: VisitPaymentLine?
+    @State private var reassign: VisitPaymentLine?
     @State private var loading = true
     @State private var loadFailed = false
     @State private var notice: String?
@@ -55,9 +56,12 @@ struct VisitPaymentReview: View {
         .task { load() }
         .sheet(item: $purchase) { request in
             GroupPurchaseEditor(practice: practice, account: request.line.account, offer: request.offer,
-                                package: request.line.required) {
+                                package: request.line.required, pricingPlanID: request.line.pricingPlanID) {
                 load(message: "Purchase recorded. Review the available credit for this visit.")
             }
+        }
+        .sheet(item: $reassign) { line in
+            ChangeVisitPayer(practice: practice, line: line) { message in load(message: message) }
         }
         .alert("Waive Overage?", isPresented: Binding(get: { waiver != nil }, set: { if !$0 { waiver = nil } }),
                presenting: waiver) { line in
@@ -92,12 +96,15 @@ struct VisitPaymentReview: View {
                     if let settlement = line.settlement {
                         Button("Apply Prepaid Session") { settle(settlement) }
                             .accessibilityLabel("Apply Prepaid Session for \(line.name)")
-                    } else {
+                    } else if !line.requiresPayer {
                         Button("Record Purchase…") { openPurchase(for: line) }
                             .accessibilityLabel("Record Purchase for \(line.name)")
                     }
                     if line.waiver != nil {
                         Button("Waive Overage…") { waiver = line }
+                    }
+                    if !line.alternatePayers.isEmpty {
+                        Button(line.requiresPayer ? "Choose Payer…" : "Change Payer…") { reassign = line }
                     }
                 }
             }
@@ -108,7 +115,7 @@ struct VisitPaymentReview: View {
         let title: String
         switch line.account {
         case .group, .groupBuyer: title = "Group visit"
-        case .personal: title = line.isHost ? "Host balance" : "Personal balance"
+        case .personal: title = line.isHost && appointment.group != nil ? "Group visit" : "Personal balance"
         }
         guard line.status != .noCharge else { return title }
         let count = line.required.people
@@ -127,6 +134,7 @@ struct VisitPaymentReview: View {
         case .covered:
             return line.used.map { "Used 1 session from \($0.label)." } ?? "Payment applied."
         case .needsPayment:
+            if line.requiresPayer { return "Choose who pays for this visit." }
             return available.map { "Available to apply · 1 session from \($0)." }
                 ?? "No eligible prepaid sessions."
         case .overage:
@@ -178,6 +186,60 @@ struct VisitPaymentReview: View {
             load(message: "The visit or its sessions changed. Review the updated payment.")
         } catch BookingError.appointmentChanged {
             load(message: "The visit changed. Review the updated payment.")
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+}
+
+private struct ChangeVisitPayer: View {
+    let practice: CalendarPractice
+    let line: VisitPaymentLine
+    let onSave: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var payerID: UUID?
+    @State private var requestID = UUID()
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Change Payer").font(.headline).accessibilityAddTraits(.isHeader)
+            LabeledContent("Current payer", value: line.name)
+            Picker("New payer", selection: $payerID) {
+                Text("Choose a member").tag(nil as UUID?)
+                ForEach(line.alternatePayers) { client in
+                    let detail = practice.clientSidebarDetails[client.id]
+                    Text(detail.map { "\(client.name) (\($0))" } ?? client.name).tag(Optional(client.id))
+                }
+            }
+            Text("Move the unpaid \(line.required.label) charge for this visit.")
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Change Payer", action: save).keyboardShortcut(.defaultAction).disabled(payerID == nil)
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
+        .saveError($error)
+    }
+
+    private func save() {
+        guard let payerID, let session = line.payerChangeSession else { return }
+        do {
+            let preview = try practice.store.previewGroupPayerChange(to: payerID, in: session)
+            switch try practice.saveGroupAttendance(preview, in: session, id: requestID) {
+            case .recorded:
+                onSave("Payer changed. Review the available credit for this visit.")
+            case .review:
+                onSave("The visit changed. Review the updated payment.")
+            }
+            dismiss()
+        } catch AttendanceError.outcomeChanged {
+            onSave("The visit changed. Review the updated payment.")
+            dismiss()
         } catch {
             self.error = saveMessage(error)
         }

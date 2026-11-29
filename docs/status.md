@@ -7,6 +7,31 @@ appointments. The iPhone sync proof of concept remains separate.
 
 ## Next Mac slices
 
+### Mac client cards and group owners
+
+Client cards show **Log**, **History**, **Buy**, **Transfer**, and the
+client’s available sessions. A client can appear in several groups.
+Each group has an owner and can have a custom name. **Charge Self** uses
+the attendee’s own balance. Transfer group ownership to set the default
+payer for visits that still need one. Use **Change Payer** in **Review
+Payment** to move a recorded unpaid visit to another member.
+
+On November 29, the isolated Mac walkthrough used fake records in
+`dev.slotit.KeyboardVerification`. It confirmed the suggested founding
+owner for an existing group and created a second, named group on the same
+card. Calendar search found the custom name. The attendance preview showed
+the Charge Self shortfall. A saved unpaid visit kept its original payer
+after the group transferred. Review Payment moved it to the new owner,
+recorded fake prepaid credit, and applied a single debit. The charge appeared
+in the new payer’s History, and Edit Attendance kept the debit after relaunch.
+The client’s Buy form let the same buyer use the group’s pricing.
+
+The Mac verification build, 141 product tests, and 42 prototype tests passed.
+The store checks covered the membership migration, a stale payer preview,
+rollback and retry, competing claims across groups, and recorded names
+after a rename. VoiceOver speech and signed sync remain unverified.
+[Behavior contract](Phase-B-design.md#group-ownership-and-client-cards)
+
 ### Mac Disband Group
 
 Open **Disband Group…** from a member or group card. Review the repeating
