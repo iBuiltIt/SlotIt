@@ -1,20 +1,9 @@
-# SlotIt Phase B design
+# SlotIt product design
 
-**Workflow proposals and acceptance reference · 2026-11-24**
-
-Product defaults are provisional unless identified as approved. Discuss each
-decision with the owner before implementing the behavior that relies on it.
-The [working agreement](../AGENTS.md#discuss-get-go-build-iterate) governs
-when to start a slice. The [approved restore amendment](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24)
-is a production architecture decision with signed validation pending.
-
-**Approved sequencing · 2026-11-25.** Work on the Mac first. Defer all iPhone
-app work, including design and signed Mac–iPhone verification, until the
-owner has tried the Mac app and says it meets the practice's needs.
-
-SlotIt gives one professional a stable weekly calendar, a record of dated changes and attendance, and an auditable prepaid balance. The Mac is the administration workspace. The iPhone is the day-to-day companion and can save changes while offline or while the Mac is off.
-
-Phase A's verdict was **Fit to harden later**. Automatic sync was active on both signed development builds. In the November 24 run, the iPhone edit reached the open Mac process when its window came forward, and the Mac edit reached the open iPhone when Wi-Fi returned after a brief interval on 5G. Both directions passed without relaunch. Passive delivery to an awake, background Mac and delivery over cellular alone remain unverified. Earlier conflict and duplicate-charge device runs had a Wi-Fi isolation caveat. Fresh-zone reinstall and the restore retest with an unsent create passed in their tested configurations. Use those results as evidence for the design and the outstanding cases below as future validation work. [November 24 results and gate history](PoC-findings.md)
+This document holds workflow contracts, provisional choices, and acceptance
+cases. Check [status](status.md) for scope and approvals before using a design
+as an implementation brief. [ADR-001](ADR-001-shared-engine-persistence-and-sync.md)
+governs architecture.
 
 ## 1. Workflows
 
@@ -49,67 +38,23 @@ Viewing a weekly occurrence or opening an editor leaves the schedule and
 ledger unchanged. A saved move, lock, or attendance outcome can create
 the dated booking. An attendance save commits the dated booking and
 outcome together. Skipping writes a cancellation for that occurrence.
-Other dates follow the repeating schedule. The Calendar toolbar has no
-weekly booking step. Visits previously saved with **Book a Week** stay
-on the calendar and use the same dated visit actions.
+Other dates follow the repeating schedule.
 
-The first Mac standing slice below describes the earlier Calendar flow.
+**Book This Visit** commits an occurrence from its standing schedule. A
+move keeps the original occurrence ID. An overlapping dated booking takes
+precedence over an unbooked occurrence.
 
-The first Mac standing slice uses a first date and local start time to show
-one weekly slot from that date onward. **Book this visit** commits one
-occurrence. A dated move retains the original occurrence identity, including
-across days. An overlapping dated booking takes precedence and blocks
-booking the standing visit at that time. The longer-term behavior below
-covers effective-dated changes, exceptions, and additional selection actions.
-The Mac UI walkthrough verified the noon move and the following week's
-unbooked 3 p.m. visit after relaunch. The start-time fields' macOS
-accessibility values differed from their visible times during the run.
-[Verification](status.md#standing-weekly-appointments)
+Use **Edit Date & Time…** and **This and Future Repeats** to revise a series
+from a selected visit. Review any booked dates and time locks affected by
+the change. Earlier visits keep their times. Each edited repeat retains
+its occurrence identity. A booked, moved, or skipped occurrence uses its
+place in the series. [Series editing](#mac-calendar-sessions-and-purchase-follow-up)
 
-On the Mac, right-click a gray solo or group card and choose **Edit This
-and Future Weekly Visits…**. Choose a first date in the selected
-Monday–Sunday week or later, and set the new start time. The review shows
-the last earlier weekly slot when available, the selected slot, the new
-weekly time, and relevant booked visits in the new first week. Saving
-replaces the schedule from the selected week and keeps any scheduled end.
-Each week retains its occurrence identity as the weekday or time changes.
-Earlier weeks keep their original times. Booked visits keep their saved
-dates, times, rosters, and confirmations. A booked, moved, or skipped
-occurrence uses up its place in that week, leaving no extra proposal.
-The change applies to Calendar.
-[Verification](status.md#mac-edit-weekly-visits)
-
-On a solo client’s card or either member’s group card, **Weekly
-Appointments** shows each weekly time, its duration, start date, and any
-cutoff. **New Appointment…** starts with the client or group from
-that card and selects **Weekly**. **Visits…** opens next to a weekly time. Pick any date in the
-Monday–Sunday week or step through adjacent weeks. The review shows the
-visit’s date, time, status, and available actions. It makes no changes
-when you open it or switch weeks.
-
-- A moved booking appears in its original week with the actual booked date
-  and time. **Edit Date & Time…**, **Lock Time**, **Unlock Time**, and
-  **Cancel This Visit…** apply to that booking only. The store rechecks
-  the booking and any recorded attendance when saving. A locked or
-  attended visit keeps its time.
-- **Book This Visit** saves one eligible occurrence with its roster.
-  **Skip This Visit…** frees the time for one unbooked date. **Restore
-  Visit** brings back a skipped proposal with its original identity.
-  **Restore Booking** reinstates a cancelled booking at the last booked
-  time after checking availability. A blocked time shows its reason.
-- A finished visit offers the same attendance actions as Calendar for its
-  roster and saved outcome. **Record Attendance…** opens the roster when a
-  solo visit has a planned attendee or absence. The save checks the plans
-  again so a stale shortcut cannot bypass the roster or debit a package.
-- Under **Weekly Schedule**, **Edit This and Future Weekly Visits…** and
-  **End Weekly Repeats…** start from the selected week. Both keep existing
-  bookings. **Remove Schedule and Cancel Future Bookings…** reviews and
-  removes the whole series, including earlier revisions and already-ended
-  schedules. It cancels booked visits from today onward, including
-  confirmed visits, and preserves past visits and today’s recorded
-  attendance. The review uses the bookings’ current dates in the practice
-  time zone and rechecks conflicts before saving.
-[Verification](status.md#mac-weekly-schedules-on-client-cards)
+Use Calendar or the [person’s Session Log](#personal-session-log) for dated
+visit actions. Restore a skipped occurrence with its original identity.
+Restore a cancelled booking at its last booked time after checking
+availability. Check the booking, roster, attendance outcome, and applicable
+conflicts again before committing a change.
 
 - A standing slot has a client, weekday, exact local start, duration, and effective dates. Give each slot its own stable identity. Record hard availability windows separately from preferred windows. Fixed slots are ineligible for suggestions. Preferred and flexible slots are eligible within known availability. If availability is unknown, use a manual dated move. Start with explicit time ranges for preferences and availability. Named periods can follow when their meanings are agreed.
 - Working hours default to 08:00–22:00 on all seven days. Expand proposals only for the requested date range. A candidate must fit inside working hours and the client's constraints for its whole duration. Treat existing bookings, holds, blocks, and valid standing proposals as occupied when offering space to another client. A collision between standing candidates is shown as unplaced until the owner fixes it. Keep tentative capacity visibly distinct from committed capacity.
@@ -131,42 +76,21 @@ when you open it or switch weeks.
 
 In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from automatic suggestions. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
 
-The first vacancy backend takes one absence and one moving standing slot with
-explicit availability and preference windows. Each suggestion identifies the
-vacated standing visit and fits the moving visit inside the vacant interval,
-availability, preference, and default working hours. Preview and acceptance
-share the same eligibility checks. Acceptance rechecks the chosen dates in a
-single transaction and writes each new appointment operation with its local
-outbox entry. A stale selection rolls back the batch. A retry for an unchanged
-accepted booking reuses the booking. See the
-[first-slice evidence and remaining checks](status.md#temporary-vacancy-backend).
+The vacancy engine checks the full destination against the vacated
+interval, saved availability, working hours, and existing claims. Client
+availability accepts one hard window per weekday and an optional preferred
+window. With only a hard window, an earlier finish can qualify. Unknown
+availability yields no suggestion. Preview and acceptance share eligibility
+checks. Revalidate selected moves inside one transaction, roll back a stale
+batch, and reuse an unchanged accepted booking on retry.
 
-The saved-input backend accepts an inclusive whole-day client absence in the
-practice time zone and one hard window per client and weekday, with a separate
-optional preference. With a hard window alone, a selected standing slot can
-be suggested for an earlier finish. Unknown availability yields no suggestion.
-Acceptance rereads the saved inputs inside the booking transaction. Absence
-review is derived from the current dates and bookings, so withdrawing the
-absence clears its review flags while preserving the dated bookings.
-Scheduling record edits append a local operation and an outbox entry in one
-transaction. [Verification](status.md#saved-client-absences-and-weekly-availability)
-
-The saved-input backend also accepts a partial-day absence on one civil
-date. The end is exclusive and may be midnight at the end of that date.
-An overlap suppresses the entire unbooked visit or flags the entire dated
-booking for review. Visits that only touch an endpoint stay eligible.
-Partial-day records share the existing withdrawal and local outbox path.
-[Verification](status.md#partial-day-client-absences)
-
-A partial-day trainer block uses the same one-date, exclusive-end interval
-for the whole practice. Manual bookings, standing commits, dated moves, and
-vacancy acceptance check the full destination interval inside the write
-transaction. A blocked standing visit appears as needing a new time.
-Already booked visits stay occupied and appear in the trainer block review
-list. Moving a booking out of blocked time or withdrawing the last overlapping
-block clears the review. Block creation and withdrawal each save a local
-operation and its outbox entry atomically.
-[Verification](status.md#partial-day-trainer-blocks)
+A whole-day absence uses inclusive civil dates. A partial-day absence or
+trainer block uses one practice-local date with an exclusive end, which can
+be midnight. Overlap suppresses unbooked occurrences and flags dated
+bookings for review. An interval that touches only an endpoint remains
+eligible. Booked visits keep their time occupied. Withdrawing the last
+overlapping exception clears its flag and preserves explicit moves and
+cancellations. Exception edits save with their pending sync operations.
 
 The client profile backend stores contact details, an optional date-only
 birthday, notes, labelled web and
@@ -189,9 +113,8 @@ sidebar and each filter by name or nickname as the owner types. The add
 button is available in Active. Archive takes effect on the practice-local date.
 Restore reopens scheduling from the restoration date. Dates spent archived
 stay excluded from standing proposals. Archived clients remain accessible
-with their profile, Session Log, and Purchase Log. The workspace navigation
-stays at the top while viewing either log, including when it is empty. The Purchase Log shows
-purchase entries newest first, using the same ledger as the Session Log.
+with their profile, [Session Log](#personal-session-log), and **Purchases**.
+Workspace navigation stays at the top of both views, including when empty.
 
 Practice hours default to 08:00–22:00 every day. A saved weekday can have
 split hours or be closed. The entire visit must fit the applicable hours,
@@ -200,11 +123,9 @@ Bookings affected by changed hours keep occupying their times and appear in
 the practice hours review list. Profile and hours edits append a revision
 and a pending sync entry together. The additive migration takes a
 self-contained SQLite snapshot before upgrading existing stores.
-[Verification](status.md#client-records-and-practice-hours)
 
-The November 24 owner decision sets the selected standing booking limit at
-seven consecutive practice-local dates per action and excludes confirmed
-visits from automatic move suggestions. The vacancy workflow can propose
+Cap batch booking at seven consecutive practice-local dates. Exclude
+confirmed visits from automatic move suggestions. The vacancy workflow can propose
 moves for unbooked occurrences or scheduled standing bookings still at their
 usual time. Acceptance rechecks confirmation and occupancy in the write
 transaction. Moving preserves the original occurrence and its confirmation
@@ -217,34 +138,27 @@ replay stages a change until its predecessors arrive. Identical standing
 commits coalesce, competing schedule effects hold their times, and distinct
 overlapping bookings remain visible. Resolution names every current
 competing change and the chosen intent. Confirmation on the winning branch
-still applies to that schedule effect. Mac lifecycle controls and signed
-CloudKit validation are future milestones.
-[Verification](status.md#booking-lifecycle-and-schedule-conflicts)
+still applies to that schedule effect.
 
 ## 3. Attendance and prepaid sessions
-
-The [billing and daily-value slice](backend-development-plan.md#3-record-attendance-and-calculate-charges-and-daily-value)
-covers client rates, guest overrides, and how recorded outcomes change the
-day's estimated value.
 
 Keep schedule, confirmation, and outcome visible as distinct facts. A past appointment is Unrecorded until the owner chooses an outcome. Default eligible bulk reconciliation to dated, uncancelled, conflict-free bookings whose scheduled end has passed. A past proposal can be booked and reconciled in one explicit action. Store actual start/duration when supplied, along with the scheduled time known when attendance was recorded. Preserve that context across a later schedule resolution.
 
 | Outcome or ledger action | Recommended result |
 | --- | --- |
-| Attended | Debit one session per visit regardless of duration. Balance warnings appear at one session or less remaining and at zero or below. Allow a negative balance so attendance can be recorded before payment. |
+| Attended | Use the recorded payer’s eligible session package by duration and billed headcount. Save **Needs Payment** when package credit is missing. No-charge attendees use zero credit. See [payer and package selection](#group-ownership-and-client-cards). |
 | On-time client cancellation or professional cancellation | Record the reason and zero debit. |
 | Late client cancellation or no-show | Classify explicitly. Default to zero debit. A practice setting can allow a one-session charge for either reason, and the trainer selects the charge on the individual visit. Capture the reported cancellation time when known. |
-| Purchase or refund | Record the payment date, session count, actual amount, and optional listed rate and note. This slice uses CAD in integer cents. Preview the refund amount and remaining balance. Cap refunds at the original purchase's available amounts and the client's available prepaid sessions, and route incompatible concurrent refunds to review. Defer instalments, tax accounting, invoices, expiry, and package allocation. |
+| Purchase or refund | Record the payment date, session count, actual amount, and optional listed rate and note. Use recorded currency and amounts in minor units. Preview the refund amount and remaining balance. Cap refunds at the original purchase's available amounts and the client's available prepaid sessions, and route incompatible concurrent refunds to review. |
 | Undo or correction | Append a linked correction that reverses the prior applied effect and, where needed, substitutes the correct outcome and charge. Show what changed, why, and the net balance effect. Never edit a historical entry or the balance field. |
 
 An outcome and its charge intent commit together locally, including zero-charge outcomes. A schedule cancellation alone never debits the ledger. Where the owner records a cancellation outcome during the same save, it is an explicit ledger decision with the observed appointment context. Use a single outcome operation carrying its charge intent so a remote device never applies half of that decision. Within the ledger stream, use the ADR debit key `appt:<id>:reason:<reason>` for initial debits. Identical concurrent decisions apply once. Incompatible reasons, including an attended/uncharged no-show pair, or differing quantities for the same key apply zero appointment debit until reviewed. Corrections and resolutions are causal successors with explicit links to the entries they settle, so reinstating a charge after a reversal does not reuse the original effect as a second debit. Store the policy version and quantity chosen at the time. A later policy revision applies prospectively. Genuine purchases have independent IDs, even when their values match. Attendance count and balance derive from settled outcomes and applied entries respectively.
 
-The November 24 backend batch uses the applicable visit rate for daily value.
-The practice rate starts at zero until entered. A client rate overrides the
-practice rate. For a visit with a guest, price and extra usage each resolve
-from visit, client, and practice terms in that order. Extra usage can be
-zero, a quarter, a half, or one session. A charged missed visit uses the
-regular visit rate. Attendance keeps its observed schedule, actual time when
+Daily value uses the applicable visit rate. The practice rate starts at zero
+until entered. A client rate overrides it. The unit-based ledger path
+resolves guest price and extra usage from visit, client, and practice terms
+in that order. Extra usage can be zero, a quarter, a half, or one session.
+A charged missed visit uses the regular visit rate. Attendance keeps its observed schedule, actual time when
 provided, and the price and usage applied at recording. Daily value assigns
 attendance to its actual date when known. Discounted payments and refunds
 affect cash collected on their transaction dates. The local read APIs expose
@@ -256,23 +170,11 @@ Scheduling a cancellation alone writes no outcome or debit. Choosing an
 outcome during cancellation writes both local operations and their outbox
 entries together.
 
-[SQLite and replay verification](status.md#attendance-prepaid-sessions-and-daily-value)
-
-After a booked or confirmed visit ends, its Mac calendar card has
-**Attended** and **No Show** in the right-click menu. Either choice saves
-immediately after the store validates the booking. **Attended** debits the
-applicable session usage and **No Show** debits zero. The card shows the
-outcome alongside its booking status. If the menu grows, revisit grouping
-the choices in an **Attendance** submenu. [Mac verification](status.md#mac-visit-attendance)
-
-On a Mac visit with a settled **Attended** outcome, **Clear attendance**
-returns the charged sessions. A recorded **No Show** can be changed to
-**Attended** or cleared. The label shows the net session change, including
-recorded guest usage. The selected action saves immediately. The store
-checks the booking, the current outcome, and the displayed impact before
-appending a linked correction with an audit note. Clearing lets the
-trainer choose a new outcome.
-[Mac verification](status.md#mac-attendance-corrections)
+Use **Record Attendance…** for finished visits and correct a saved outcome
+from the visit’s actions. The preview shows credit used or returned. The
+store rechecks booking, attendance, and the displayed effect before
+appending a linked correction. Clearing an outcome makes the visit eligible
+for a new outcome after validation.
 
 ### When a booking returns after a cancellation outcome
 
@@ -294,7 +196,7 @@ All synced business facts use an immutable record envelope with op UUID as recor
 | Client revision and reference | Client UUID, display/contact fields, notes, start and inactive dates. References have a UUID, kind, label and URL or desktop-only locator metadata. Client deactivation is an effective-dated revision. The client links to zero or more patterns, appointments, and ledger entries. |
 | Pattern revision | Pattern UUID, client ID, effective range, weekday, civil start, zone, duration, flexibility, preferred windows and hard availability. Each revision carries the effective timeline for that slot, including retirement. |
 | Exception operation | Exception UUID, practice or client scope, civil start/end, zone, reason, action (set or withdraw), predecessors. Editing is a new set. Competing live intervals or withdraw-versus-edit show a conflict and conservatively block the union of applicable set intervals until resolved. |
-| Appointment operation | Appointment UUID, kind (create, move, cancel, reinstate, resolve), slot/cause, origin (manual or pattern ID and original civil date), optional exception reference and explanation. Manual UUIDv4. Generated UUIDv5 uses the ADR namespace and `pattern:<PatternID>:date:<YYYY-MM-DD>` even after a move. |
+| Appointment operation | Appointment UUID, kind (create, move, cancel, reinstate, resolve), slot/cause, origin (manual or pattern ID and original civil date), optional exception reference and explanation. Manual UUIDv4. Generated UUIDv5 uses the standing series and its stable occurrence key. See [ADR-001’s domain boundary](ADR-001-shared-engine-persistence-and-sync.md#domain-boundary-needed-for-sync). |
 | Confirmation operation | Appointment ID, confirmed schedule effect (date, start, zone, duration and its op provenance), authoring time and optional channel. Identical concurrent confirmations coalesce for display. An unconfirm operation withdraws the confirmation operations it observed. A separately recorded agreement remains active when it was outside that set. A newly settled slot after a move or time dispute requires explicit confirmation of the current version unless that version was confirmed on the winning causal branch. Returning to a previously used slot does not revive an older confirmation. |
 | Outcome and ledger operations | Appointment and client IDs for attendance, classification, actual and observed scheduled time, charge reason, units and policy version. Purchase/refund/adjustment entries carry effective date, signed units, money in minor units where applicable, currency, reason and correction refs. A clear-outcome correction names the settled outcome decision it supersedes and has zero replacement debit. Resolves reference every current competing entry. |
 | Local only | Rebuilt appointment, confirmation, outcome, client balance and conflict projections. Outbox, account/zone binding, CloudKit system fields and serialized engine state, restore journal, accepted account and generation binding, acknowledged baseline metadata, quarantine, file-access grants, and redacted recent errors. Local derived balances can be discarded and rebuilt. |
@@ -316,79 +218,43 @@ Store sensitive payload fields, including personal information, scheduling detai
 
 ### Approved design for cloud-bound Replace
 
-Use a **new, never-reused CloudKit data-zone ID for each generation**. Keep a single `PracticeHead` record in a stable private control zone. The head contains practice ID, phase, generation number, data-zone ID, and the expected baseline digest/count. In Staging and Cutover it also records the attempt ID and the full prior Active binding, if any. The prior binding includes zone ID, generation, and baseline digest/count. Keep the most recent attempt disposition and the highest allocated generation on the head. Every transition compares the server change tag and checks the expected phase, attempt and bindings. Allocate a fresh generation and zone ID for each new attempt, including after an abort. The head coordinates recovery and routing. Business facts remain immutable and sync through `CKSyncEngine`.
-
-A queued upload is bound to its original account, generation, and full record ID, including zone ID. Retries retain that destination. The adapter drops old pending sends on adoption and never recreates a retired zone. An in-flight request can reach the old zone before retirement, or fail after retirement. Its record ID cannot address the replacement zone. This is the transport fence. Head verification remains necessary for routing, with the distinct data-zone IDs protecting the gap between verification and send. [CloudKit record IDs](https://developer.apple.com/documentation/cloudkit/ckrecord/id/init(recordname:zoneid:)) · [CloudKit conditional saves](https://developer.apple.com/documentation/cloudkit/ckmodifyrecordsoperation/recordsavepolicy/ifserverrecordunchanged)
-
-The baseline is exactly the snapshot operations uploaded with a baseline marker for the target generation. Preserve each source operation ID and immutable payload. Normal edits in that generation carry its upload generation and no baseline marker. Compute SHA-256 over the RFC 8785 canonical UTF-8 JSON array of immutable operation envelopes ordered by lowercase UUID. Include unknown optional payload fields and exclude transport metadata such as baseline markers and system fields. Count distinct op IDs. Verify only baseline-marked records against the manifest, then validate and apply later operations from that generation separately. A zero-operation baseline is valid with an explicit manifest matching the count and digest of the empty array. [JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
-
-1. **Claim Staging.** A fresh install reads the bound account’s head. An Active head directs it to the verified generation. A Staging or Cutover head directs it to wait for recovery or publication. A successful lookup with no head on an unbound install, or a verified Uninitialized head, allows the owner to explicitly start setup or import. A previously bound installation that loses its head keeps its local practice and outbox and pauses sends for recovery. For Replace, preview the verified snapshot, balance and pending local changes. Offer a verified pre-restore export. Persist the exact snapshot and journal before conditionally claiming Staging under the bound account. Store the attempt, target, expected baseline and previous binding in the server head so another Mac can recover without the journal.
-2. **Prepare the target.** Pause ordinary sends on the initiating Mac. Upload the baseline with the original operation IDs, save the immutable `PracticeGeneration` manifest after the operations are acknowledged, and verify the complete staged baseline against the head. A Mac signed in to the original account can explicitly resume the attempt with the exact verified snapshot or with the complete staged baseline already on the server. If only the manifest is missing, verify the complete staged operation set against the head’s expected hash and count before writing the manifest. Staging never grants authority to retire the prior zone.
-3. **Abort safely before cutover.** If the source Mac or snapshot is lost and staging cannot finish, an owner-authorized Mac can verify that the prior zone still exists and its saved binding and baseline are intact. Conditionally change that exact Staging head back to the prior Active binding and record the aborted attempt. For first setup with no prior zone, conditionally return to Uninitialized instead. A missing or unverifiable prior zone blocks reactivation. A failed or ambiguous conditional write requires rereading the head before acting. After a verified abort to the same generation, peers resume their existing practice and outbox without quarantining same-generation work. Ignore the abandoned target and clean it up separately. Its zone ID stays retired from allocation.
-4. **Commit cutover before retiring anything.** After verifying the staged baseline and manifest, conditionally transition the exact Staging head to **Cutover**, preserving the attempt and both bindings. The server-committed Cutover head is the point of no return. Send the old-zone deletion only after confirming the server holds Cutover for that attempt and its exact prior zone. Before this transition, even an already-running staging worker has no retirement authority. If abort wins the change-tag race, the worker must stop. If Cutover wins, abort is rejected even if deletion has yet to start. A lost acknowledgement requires rereading the server head. Process-local intent or a cached Staging head grants no delete authority.
-5. **Recover forward from Cutover.** An authorized Mac on the original account can resume from the head and verified staged baseline without the initiator’s journal or snapshot. Confirm the exact attempt and target before retrying. Retire only the zone named by the prior binding. Confirm retirement in the bound account before conditionally publishing Active for the verified target. For initialization there is no old zone to retire. A matching Active head after an ambiguous publish means publication already succeeded. If the staged baseline is missing or fails verification, keep the practice paused and retain local copies. Require an explicit recovery from a verified snapshot under a new conditional attempt with a fresh generation and zone ID. Carry forward the prohibition on reactivating the old zone. Recovery from a different backup requires its own preview and confirmation. Keep a recovering Mac’s available snapshot and journal until local adoption succeeds.
-6. **Adopt atomically.** A peer with verified evidence of restore shows its previous projection as stale and pauses local edits. It reads the head on launch and reconnect, so adoption does not depend on receiving a deletion event. After replacement, verify the Active binding, manifest and complete baseline. Recheck the head before atomically adopting the new projection, quarantining prior operations absent from the verified new log, and clearing their pending sends. Never retarget or replay quarantine automatically. A regular reinstall downloads acknowledged cloud work. An export can recover unsent work.
-
-The approved production design supersedes the fixed-zone Phase A procedure. Signed CloudKit validation remains pending. Run A7, A9–A11 and signed D5/D7 as part of the approved sync and recovery work in the dedicated development environment. The signed restore checks gate advancement of the signed sync milestone and schema promotion. Distinguish deliberate purge, unexpected missing zone, and encryption-key reset. Keep local data and require explicit authorization for recovery uploads to a fresh generation. [Approved ADR-001 restore protocol](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24)
+Follow [the rotating-zone protocol in ADR-001](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24).
+On Mac, preview the snapshot, balance and pending local changes before
+Replace. Offer a verified pre-restore export. Show the prior projection
+as stale until the app verifies an abort to the same generation or
+adopts the replacement. An export can recover pending local changes.
 
 ## 7. Owner decisions
 
-Confirm or change a provisional default when its slice comes up.
+Settle these choices when their slices come up.
 
-| Priority | Decision | Recommended default and tradeoff |
-| --- | --- | --- |
-| Before standing rule changes | How should a weekday revision with an extra visit in the transition week be reviewed? | Preview both visits and require explicit acceptance before committing the additional visit. The backend already applies this review when a dated move leaves a separate standing proposal on the destination day. The owner approved the seven-date batch limit and exclusion of confirmed visits from automatic suggestions on November 24. |
-| Before standing schedule and exceptions | Which constraints should the first calendar enforce? | One practice zone, real availability ranges, inclusive dated absences, and review of existing bookings when exceptions change. Use dated blocks first. Add weekly repeating professional blocks in the initial usable target only if the trainer needs them regularly. |
-| Before the affected iPhone work | Which actions belong on the phone? | Add, move, cancel, confirm, show contacts and balance, record outcomes, and resolve dated schedule conflicts. A Mac-only conflict resolution option reduces phone UI work but can leave the trainer unable to release a held slot while away from the Mac. Keep policy, purchases, refunds, and ledger dispute resolution on Mac. Limit phone export to pending-work recovery at sign-out, with verification of the original account. |
-| Before release criteria | How fresh must the schedule be while either app is in the background? | Require no-relaunch delivery after foregrounding or Wi-Fi return under the tested conditions and provide Sync Now. Measure background Mac and cellular-only iPhone separately. Accept best-effort passive delivery with honest status unless the workflow requires a background freshness guarantee. A hard requirement would reopen the sync design if device results miss it. |
-| Before Mac acceptance | Which Mac workflows meet the trainer's daily needs? | Use working Mac slices to review manual workflow parity, dated history, ledger, and recovery. Decide whether suggestions, dedicated reports, linked references, or mail drafts are needed. The owner explicitly decides when the Mac app meets the practice's needs. |
-| Before production release | What evidence is required for real-client use? | Complete the applicable account, recovery, and signed sync checks. Keep formal invoices, taxes, template language, and automatic sending for a later design. |
-
-Existing ADR decisions remain in force for the first release, including one practice per Apple ID, phone attendance that can charge, the minimum OS versions, device protection without an app passphrase, protected retention of pending work on sign-out, and the deferred license/distribution choice.
-
-**Remaining scope decisions.** Confirm iPhone conflict resolution and sign-out export scope when those slices come up. Keep schedule and ledger reducers independent, sync business facts as immutable operations, and require separate authorization for schema promotion. The brief proposes suggestions, dedicated reports, and reference opening in the MVP. Review the [roadmap workflows](#9-roadmap-workflows) when choosing slices. The first daily-use scope remains an owner decision.
+| When | Decision |
+| --- | --- |
+| Mac scheduling exceptions | Decide whether repeating professional blocks are needed alongside dated blocks. |
+| Mac daily-use acceptance | Decide which remaining scheduling, renewal, reporting, or communication work the trainer needs. |
+| iPhone scope | Confirm dated schedule conflict resolution and the sign-out export flow. Keep purchases, refunds, and ledger disputes on Mac. |
+| Sync acceptance | Decide what background and cellular freshness the practice needs. Compare against signed measurements and the foreground catch-up path. |
+| Distribution | Choose licensing and distribution before iOS submission. See [ADR-001](ADR-001-shared-engine-persistence-and-sync.md#distribution-decisions). |
 
 ## 8. Milestones and acceptance
 
-The [backend development plan](backend-development-plan.md) sets the order
-through the Mac UI design handoff. Build and check each agreed slice after Go.
-The [current status](status.md) records the working slice and next steps.
-A failure in a data integrity check blocks relying on that behavior until it
-is fixed and verified.
+Check each approved slice through its normal entry point and the relevant
+failure cases. Use the [representative practice harness](building.md#representative-practice-verification)
+when a change affects practice-scale performance or store recovery.
 
-| Working increment | Evidence required |
-| --- | --- |
-| Existing local Mac calendar | See the dated booking, standing appointment, and bundled Help results in [project status](status.md). |
-| Client and scheduling backend | Check stable occurrence identity, civil time, commitment, absence handling, vacancy suggestions, and booked history with the relevant domain and local-store cases below. |
-| Attendance, ledger, and daily value backend | Check confirmation, explicit outcomes, client and guest charging, corrections, and daily value through the Swift packages. The November 24 representative run verified these workflows and measured the main reads at 30 clients. [Evidence](status.md#representative-practice-verification) |
-| Mac UI design and implementation | Start with the owner's design handoff and use the [roadmap workflows](#9-roadmap-workflows) to choose slices. Verify the approved workflows through the app, including accessible date/time entry and attendance and charge review. |
-| Owner acceptance of the Mac app | The owner tries the agreed Mac workflows and confirms the app meets the practice's needs. This is the gate for starting iPhone work. |
-| iPhone companion and signed two-device sync | After owner acceptance of the Mac app, use fake clients and a separate development environment. Verify a dated edit, accurate status, immutable operations, account isolation, real-offline conflicts, and generation fencing. The signed account and restore cases below are required before advancing this milestone. |
-| Recovery and real-client readiness | Run a verified backup and restore drill through the app and check account controls, privacy copy, and owner-selected daily-use cases. |
-| Further product increments | Check reference opening, dedicated reports, or communication against the relevant cases when included in a slice. |
+Mac acceptance requires the owner to try the agreed daily workflows and
+confirm the app meets the practice's needs. It gates iPhone work and
+signed product sync. Use physical devices, fake clients, and the
+dedicated development environment for signed checks. Complete signed account isolation and recovery before
+advancing the signed sync milestone.
 
-**Schema promotion.** Close ADR gates 1–9 on the production-shaped design in
-the dedicated development environment. Use signed physical devices for device
-checks. Record the D2 background and cellular results against the owner's
-freshness criteria. Obtain separate authorization to promote. Before putting
-real client data into the promoted environment, run a smoke test there with
-fake clients.
-
-### ADR gate evidence and closure
-
-The [PoC gate results](PoC-findings.md#gates) distinguish fixture, partial device, and signed device evidence. Each planned case below blocks promotion. Gates 4, 6, 7, and 8 also block advancement of the signed sync milestone.
-
-| ADR gate | Evidence so far | Required closure |
-| --- | --- | --- |
-| 1. Pure reducers and stable occurrence identity | Pure PoC fixtures passed. | A1 and A5 with the production domain package. |
-| 2. Schedule conflict and held-slot refusal | Move/cancel converged on devices with a Wi-Fi isolation caveat. Held-slot refusal was unverified. | D3 with isolated devices. Preserve both holds and reject a new local save once they are visible. |
-| 3. Idempotent debit | Device outcomes matched with the same isolation caveat. | D3 with both outboxes pending before reconnect. Apply a duplicate charge once and withhold conflicting charges until resolved. |
-| 4. Restore without replay | Restore retest with one unsent create passed after iPhone relaunch. | A7, A10, A11, D5 and D7. Verify incomplete restore, interruption, old-zone isolation, lost-initiator recovery and no replay. Exercise zone-not-found recovery in fixtures. |
-| 5. Additive compatibility | Local migration passed. No mixed-build device run. | D4 on old/new signed builds. Exchange and preserve an optional field in both directions. |
-| 6. Account isolation | Local checks only. | D4 with real sign-out and two test Apple IDs. Verify no cross-account uploads or display of the previous practice. |
-| 7. Immutable operation transport | PoC code rule passed. CloudKit evidence was incomplete. | Inspect D1 CloudKit records at the signed sync milestone and verify again in D3. A move appends an op while the create stays intact. Appointment and balance projections have no upload mapping. |
-| 8. Adoption without a deletion event | Device coverage was an unsent create after relaunch. Fixtures covered unsent move and attendance. | A9 and D5 with unsent move and attendance and no reliance on a deletion event, for a running peer and a relaunch. Obsolete operations stay out of the replacement zone. |
-| 9. Independent schedule and ledger resolution | PoC fixtures passed. Signed device test remained open. | A5, A8 and D3. Resolve in both orders and verify each resolution leaves the other projection intact. |
+Before real-client use, demonstrate account isolation, device protection,
+and a verified export and restore through the app. Finish the signed
+cases below, including immutable operation transport, adoption without a
+deletion event, and independent schedule and ledger resolution. Compare
+background and cellular delivery with the owner’s freshness criteria.
+Use separate owner authorization for production schema promotion, then
+smoke-test the promoted environment with fake clients.
 
 ### Automated domain and local-store cases
 
@@ -399,7 +265,7 @@ Use fixed clocks and test both operation arrival orders for concurrent cases. Nu
 | A1 | **Standing stability and commitment (1, 5, 21).** View four weeks of Mon/Wed/Fri twice on both projections. Expect the same slots and occurrence IDs and an unchanged log. Explicitly commit one week. Change the client's preference and the standing start from next week. The confirmed dated visit retains its time and ID. Each later eligible uncommitted occurrence follows the effective standing revision. Changing weekday midweek previews both visits and requires explicit acceptance before committing the extra visit. Commit the same proposal offline on two stores. One logical booking. Different committed times for that same occurrence produce one held conflict. |
 | A2 | **Absence and withdrawal (2, 6).** Enter a four-Wednesday noon absence for client A. The eligible noon proposals vanish only for those dates. A committed noon appointment remains visible and occupied until moved or cancelled. Add a partial-day professional block cutting into the middle of a 90-minute visit. It creates review needs for the entire affected booking and rejects a new overlapping save. Withdraw the block and absence. Eligible projections return and prior explicit moves/cancellations remain. |
 | A3 | **Move, confirm, cancel and reinstate (5, 16).** Confirm Stefan's Wednesday at 15:00, move it to Thursday at noon, and verify the old confirmation is historical and Wednesday does not regenerate. Reconfirm, then cancel. The slot is free and the record stays in history. Reinstate after checking collisions. A 90-minute slot touching another interval at its endpoint is allowed. A slot overlapping by one minute is refused. A cross-date move that leaves a separate standing visit on the destination day requires explicit acceptance even when the visits do not overlap. |
-| A4 | **Outcome and balance (7, 8, 9, 13).** Seed a ten-session purchase. Advance the clock past a visit and verify zero charge. Record a 90-minute attendance and expect 9. Record an on-time cancellation, professional cancellation and default no-show and expect 9. Correct the attendance to an uncharged outcome and expect 10, with both entries visible. Enable the proposed charge policy for a later no-show and expect 9 without any retroactive debit. Refund two eligible units and expect 7. Verify exact-date lookup uses actual time if supplied, with scheduled context retained. Repeat on an empty balance and expect attendance and an explicit −1. |
+| A4 | **Outcome and balance (7, 8, 9, 13).** Seed a ten-session purchase. Advance the clock past a visit and verify zero charge. Record a 90-minute attendance and expect 9. Record an on-time cancellation, professional cancellation and default no-show and expect 9. Correct the attendance to an uncharged outcome and expect 10, with both entries visible. Enable the proposed charge policy for a later no-show and expect 9 without any retroactive debit. Refund two eligible units and expect 7. Verify exact-date lookup uses actual time if supplied, with scheduled context retained. Repeat with no eligible prepaid package and expect attendance, **Needs Payment**, and zero debit until an eligible session is applied. |
 | A5 | **Causal convergence and correction (8, 17, 21).** Apply concurrent move/move, move/cancel, two distinct bookings claiming one slot, client active/inactive edits, and concurrent pattern revisions in both orders. Expect the specified holds, visible conflicts, suspended expansion and preserved histories. A resolve omitting a maximal competing op is refused. Deliver duplicate attended, conflicting units for the same reason, attended vs. uncharged no-show, and incompatible refunds/corrections. Verify one debit for duplicates and unresolved inconsistent effects held for review. Resolve schedule and ledger in both sequences and verify each affects its own projection. |
 | A6 | **Civil time (15).** Expand Wednesday 15:00 before and after DST in Europe/Amsterdam and see 15:00 locally in both weeks despite differing UTC offsets. Reject 02:30 in the spring-forward gap. Resolve 2026-11-01 01:30 in America/New_York to the earlier occurrence (UTC−04:00). A device zone change does not alter the intended appointment. |
 | A7 | **Durability and format (12, 14, 19, 21).** Interrupt a local write and retry, verifying that the ledger intent and outbox are atomic. Migrate an older database with an unknown optional field and round-trip it. Export pending work and restore original IDs on an empty install. Reject unsupported formats and corrupted hashes without altering the open practice. Run restore with an intentionally empty verified baseline and reject an unmarked empty fetch. Verify post-restore edits do not invalidate the baseline. Reject changed payloads with the same IDs and verify an identical digest across arrival orders and unknown optional-field round trips. |
@@ -414,7 +280,7 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 
 | ID | Exercise and expected result |
 | --- | --- |
-| D1 | **No-relaunch workflow (16, 18).** Reproduce the November 24 delivery conditions using a saved dated move from iPhone to Mac, then a Mac edit to iPhone. Foreground the open Mac and restore iPhone Wi-Fi as in the recorded conditions. Expect the receiving device to show the same ID and intended slot, no extra booking, and unchanged standing rule. Save and sync a phone edit with the Mac off, then confirm the Mac fetches it when back. Check that a sender acknowledgement does not claim remote delivery. |
+| D1 | **No-relaunch workflow (16, 18).** Reproduce the [prototype delivery conditions](PoC-findings.md#two-device-live-sync-test-2026-11-24) using a saved dated move from iPhone to Mac, then a Mac edit to iPhone. Foreground the open Mac and restore iPhone Wi-Fi as in the recorded conditions. Expect the receiving device to show the same ID and intended slot, no extra booking, and unchanged standing rule. Save and sync a phone edit with the Mac off, then confirm the Mac fetches it when back. Verify in the development zone that each move appends an operation, the create remains unchanged, and projections have no upload mapping. Check that a sender acknowledgement does not claim remote delivery. |
 | D2 | **Passive and cellular delivery (18).** With Mac awake, app open and window backgrounded, send from iPhone and observe receiver logs for ten minutes without activating the Mac, making an explicit fetch, or relaunching. Record delivery time or time-out, then foreground and verify catch-up in the same process. Repeat in the other direction with iPhone Wi-Fi disabled, cellular data allowed, and the app in the foreground on a working cellular connection. Keep activation and manual refresh out of the observation window. Ten minutes is a test observation bound. Decide release implications against the owner's freshness requirement. |
 | D3 | **Real-offline conflicts and ledger (8, 17).** On disconnected devices move a 12:00 visit to 16:00 on Mac and cancel it on iPhone. Reconnect and expect a single unresolved appointment with holds at 12:00 and 16:00. Try to book a second person in either hold. Save must fail after both holds are visible. Test an unseen remote race separately and verify both bookings remain visible with an overlap flag. Resolve against both intents and verify convergence. Repeat separate runs with duplicate attended and attended vs. no-show. Verify one charge and no charge pending review respectively. Create both a schedule and ledger conflict on one booking and resolve each independently on real devices. Check the charged-cancellation case from A8 in the Mac ledger and iPhone day view. |
 | D4 | **Availability, interruption, account, and mixed versions (13, 18).** Disconnect during a send, restart, and get one op and one dated row. Exercise an ordinary offline cold start, iCloud disabled or unavailable, and full quota. Use fault fixtures for errors that cannot be staged on hardware. Verify local saves survive relaunch and pending work catches up on the same generation once available. Reinstall after acknowledgement and recover the booking. Exercise real sign-out with an empty outbox, pending-work Export and Discard, and a second test Apple ID. Verify that only the original account can reopen or export its protected practice, cancelled or failed export preserves pending work, and no prior-account records appear on or upload to the other account. Exercise old and new signed builds exchanging an added optional field in both directions, preserving it through export. |
@@ -432,14 +298,9 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 
 ### Mac Calendar, Sessions, and purchase follow-up
 
-The owner approved this batch on November 27. The earlier Mac walkthroughs
-below use the controls and behavior available in their builds.
-
 - Opening Clients keeps keyboard search available with the focus outline
-  around the search field. **Purchase History** includes purchases and their
-  refunds. **Group Purchase History** opens in the workspace and uses Back.
-  The [personal Session Log](#personal-session-log) shows attended visits
-  and attendance adjustments.
+  around the search field. Use the card’s [Session Log](#personal-session-log)
+  for visits and **Purchases** for the person’s account history.
 - **Buy Sessions…** keeps the unit price and quote visible while editing
   quantity. An empty or invalid count displays zero totals and disables
   **Record Purchase**. The unit price and discount start with the configured
@@ -455,7 +316,7 @@ below use the controls and behavior available in their builds.
   displayed calendar date. Ending the series reviews saved bookings from
   that date, including locked bookings, before cancelling them. Recorded
   attendance and past visits remain available. Earlier upcoming repeats keep
-  their schedule and the Sessions view shows its last remaining visit.
+  their schedule.
 - **Edit Date & Time…** offers **This Visit** and **This and Future Repeats**
   for a repeating visit. The second choice revises the rule and reschedules
   its selected and future bookings together. An elapsed visit can anchor a
@@ -463,16 +324,10 @@ below use the controls and behavior available in their builds.
   any affected time locks. A changed locked time needs to be locked again
   after agreement on the new time. Preserve booking identities, saved rosters,
   and prior revisions. A stale or conflicting review saves no part of the batch.
-- A group member can keep and add their own repeating visits. Personal and
-  group **Sessions** show the corresponding schedules and can both open
-  **New Appointment…**. Use **Needs Attendance** to review finished visits
-  with no recorded outcome, including visits that ended earlier today,
-  and **Skipped and Cancelled** for recovery where available. On a client’s
-  **Log**, **Needs Attendance** also shows booked group visits with that
-  client in the saved roster. Session Log rows retain attendance and payment
-  actions. The former **Visits…** sheet is
-  retired. **View** on a named planned attendee opens their profile. The
-  group name opens its card. Back restores the same planned-attendee draft.
+- A group member can keep and add personal repeating visits. **New
+  Appointment…** in the Session Log opens the shared booking editor.
+  **View** on a named planned attendee opens their profile. The group name
+  opens its member list. Back restores the same planned-attendee draft.
 - **New Appointment…** supports **Once**, **Every Week**, **Every 2 Weeks**,
   and monthly repeats by date or weekday occurrence. The first visit sets the
   anchor in the practice time zone. A month without that date or ordinal weekday
@@ -506,27 +361,20 @@ checks with the owner.
    Calendar to finding, editing, and saving an existing fake client,
    then browse Archived, add a client, and return to Calendar without a
    mouse. Check multiple matches, no matches, disabled actions, and
-   **⌘[** and **⌘]** history. [Verification status](status.md#mac-keyboard-driving)
-2. **Edit menu and saved profile Undo / Redo.** The Edit menu shows
-   **Undo Edit Profile** and **Redo Edit Profile** when available, with
-   **⌘Z** and **⇧⌘Z**. History covers saved edits to existing profiles in
-   the current Mac workspace. Text editing keeps ordinary text undo and
-   redo. Finish the visible profile draft before using saved history.
-   Changes to profile data append checked revisions and outbox entries.
-   The same transaction restores affected device-local file links.
-   If a newer edit prevents a reversal, leave it in place, explain the
-   conflict, and clear history for that client. An interrupted write
-   preserves the history entry so it can retry.
-   A changed profile save clears Redo. Archiving or restoring a client
-   clears that client's history. Booking and ledger changes keep profile
-   history available. Client creation, archive and restore, bookings,
-   attendance, and purchases are outside saved Undo / Redo in this slice.
-   Attendance and payment changes follow the linked correction and refund
-   rules.
+   **⌘[** and **⌘]** history.
+2. **Saved Undo and Redo.** The Edit menu names the available action.
+   Use **⌘Z** and **⇧⌘Z**. Text editing has its own undo history. The app
+   keeps up to 100 saved edits per launch, including profile edits, archive
+   and restore, edits to existing groups, pricing, bookings and series,
+   and planned attendees. A new saved edit clears Redo. Reversal appends
+   checked revisions and outbox entries. Profile reversal restores affected
+   device-local file links in the same transaction. Invalidate stale
+   history when a later edit prevents reversal. A failed write can be
+   retried. Use attendance correction and purchase refund flows for those
+   changes.
    Check labels and availability, successive edits, a new edit after Undo,
    text-field undo, a stale revision, and a failed outbox write. Reopen
    the store and verify the last successful change and its outbox entry.
-   [Verification status](status.md#mac-saved-profile-undo-and-redo)
 
 ### Mac calendar selection and deletion
 
@@ -535,28 +383,20 @@ opens the date and time editor for an editable booking. Right-click offers
 **Edit Date & Time…** where available and keeps the existing visit actions.
 Dragging an editable booking still moves it through the existing review.
 
-Press Delete on a selected card or choose **Delete Appointment…** from
-its menu. The confirmation shows the client or group, date, and time.
-Return chooses **Keep Appointment**, and Escape closes the dialog. For a
-booked visit, **Delete Appointment** removes that date from the calendar
-and frees its time. Visits with recorded attendance or a pending attendance
-review must be cleared or resolved first.
-
-For a gray solo or group proposal, **Skip This Visit** removes only that
-date. A dated cancellation and its reason stay in booking history.
-**End Weekly Appointments From This Date** stops unbooked proposals
-from the selected practice-local date onward.
-Earlier dates and all saved bookings keep their history. The group’s
-**Weekly Appointments** displays the cutoff. Ending a series and skipping
-a visit leave session balances alone.
+Press Delete on a selected card or choose **Delete…** from its menu. The
+confirmation shows who, when, and whether ending the series is available.
+Return and Escape dismiss with **Cancel**. **Delete This Visit** skips a
+proposal or cancels a dated booking, releasing that time. Resolve or clear
+recorded attendance before deleting its visit. **End Series From This
+Date…** reviews affected bookings, including locked bookings. Ending or
+skipping preserves recorded attendance and payment.
 
 Check the selection outline and all three editing gestures, both ways to
 open the confirmation, both ways to keep the visit, and disappearance
 after deletion and relaunch. For solo and group proposals, check that a
-skipped date leaves the following week available, then end the series and
-check that later proposals disappear while saved visits remain confirmed.
+skipped date leaves the following repeat available. When ending a series,
+check that later proposals disappear and the chosen bookings are cancelled.
 Check a booked visit with recorded attendance.
-[Verification status](status.md#mac-calendar-selection-and-deletion)
 
 ### Mac profile draft safeguards
 
@@ -574,86 +414,84 @@ the first changed draft. An open editor with no changes needs no warning.
 **Create Client** opens a blank card in the right pane. The client list and
 search remain available. Return in search opens a client while the new card
 remains under **New Client Drafts**. Only **Save Client** creates the client
-record. The owner approved this arrangement on November 26.
-[Mac verification](status.md#mac-create-client)
+record.
 
 With two fake clients, edit one profile and switch to the other. Verify
 the pencil remains, the warning includes the hidden draft, and reviewing
 returns to it. Save or cancel each draft and verify the pencil and warning
 clear. Check that neither quit nor close silently discards changed drafts.
-[Verification status](status.md#mac-profile-draft-safeguards)
 
-### Session pricing, purchases, and client history
+### Purchase quote acceptance
 
-The Mac app and earlier pricing proposal below describe the client-based
-model. The owner clarified the direction for future work on November 25.
-See [revised group and package direction](#revised-group-and-package-direction).
-
-- **Clients** opens in the main Mac window with a client list and the
-  selected profile and session balance. Edit name, nickname, address,
-  phone, email, and notes in place. **Session Log** opens purchases, applied
-  refunds, and recorded visit outcomes in a separate view. **⌘[** and
-  **⌘]** traverse the calendar, profiles, and log in visited order.
-  **Add Sessions…** opens a purchase dialog for the selected client. The
-  booking editor and booked card show the current remaining balance once
-  the client has a purchase. The card tint blends from the accent color at
-  five or more sessions toward red at one or fewer.
-  [Mac verification](status.md#mac-clients-and-session-log)
-
-- Let the trainer add, edit, and remove named session types with a duration
-  and price. A catalog can include 60- and 90-minute singles and doubles
-  at regular or grandfathered rates. Copy a session type into a client
-  profile and allow client-specific terms, including a zero price. Define
-  how a client can pick up later catalog changes. Preserve the terms
-  recorded on past purchases and visits.
-- Configure purchase discounts by quantity. For example, 10–19 sessions get
-  10% off and 20 or more get 12% off. Quote 20 sessions at $100 each for
-  $1,760. Cancel the quote and verify zero ledger changes. Save the paid
-  purchase and verify the amount, applied rate and discount, and 20 added
-  sessions exactly once.
-- For the planned purchase pricing dialog, **Charge** is the total the
-  client pays, including tax. Use the practice's configured sales-tax rate
-  to show the amount before tax and the included tax. An $810.00 charge
-  with 12% included tax shows $723.21 before tax and $86.79 in tax. Preserve
-  the rate and breakdown recorded with the purchase. Gym fees are outside
-  this scope.
-- Carry full name and nickname, address, email, multiple phone numbers,
-  and a preferred contact method (email, call, or text) into the client
-  profile. Show bought, used, and remaining sessions from the ledger.
-  Include actual date, time, and duration, optional visit notes, and a
-  one-visit charge adjustment in the attendance history. Keep client file
-  and web references available from the relevant work views.
+Verify a discounted purchase in fake data. At $100 each with 12% off,
+20 sessions total $1,760. Cancelling the quote makes no ledger change.
+Saving records the terms and adds the sessions once. With 12% tax included,
+an $810.00 charge shows $723.21 before tax and $86.79 in tax. Changing the
+pricing plan or tax later leaves recorded amounts intact. [Pricing and packages](#revised-group-and-package-direction)
 
 ### Personal Session Log
 
-In **Clients**, open **Log** under **Sessions** to find the client’s
-**Session Log**.
-It shows visits they attended, including named drop-ins. A visit booked
-for one person is labeled **Solo**, including when a guest joins. A group
-visit shows the name saved with its booked roster. Membership changes
-leave that label and the original attendance intact. Correcting attendance
-updates the log for each person whose attendance changed.
+[Slice status](status.md#mac-client-card-and-session-log)
 
-**Group Sessions** shows the shared schedule and its visit actions.
-Record or correct a group outcome from the visit in Calendar. A recorded
-no-show has no entry in the personal Session Log.
-[Mac verification](status.md#mac-personal-session-log)
+**History** on the client card opens one **Session Log** headed by the
+view title and the client’s name. Put the filter selector and search field
+on the left and **New Appointment** on the right. **History** is the
+default filter.
+
+| Filter | Visits and order | Actions |
+| --- | --- | --- |
+| **History** | Visits the person attended, including named drop-ins, newest first. | Edit attendance or review payment where applicable. |
+| **Scheduled** | Upcoming and in-progress visits, earliest first, starting with today. Mark repeating visits. | View planned attendees, edit the date and time, and use applicable booking actions. |
+| **Needs Attention** | Visits with an unresolved issue, newest first. Show the reason, such as missing attendance, payment due, or a booking conflict. Include visits that finished earlier today. | Open the applicable attendance, payment, or booking review. |
+| **Skipped and Cancelled** | Skipped and cancelled visits, newest first. | Restore where available. |
+
+Each row shows start date, start time, duration, the group name when
+applicable, the charge column, and an **Actions** menu. Use the actual time
+and duration when recorded and the saved group name for historical visits.
+Keep one row per visit in a result. An attended visit with an open issue
+can appear in both **History** and **Needs Attention**.
+
+Search the person’s visits by date, attendee, group, status, or repeating
+versus one-off. A selected filter limits the search. **All Sessions** clears
+that limit. A full date can find a repeating visit beyond the initial range.
+Use **Show Earlier Repeats** or **Show Later Repeats** to browse more dates.
+Recorded no-shows appear in **Skipped and Cancelled** as **No-show**.
+
+**Charged** shows **Yes** if the person’s balance was debited for the visit
+and **No** if it was untouched, including a no-charge visit or one someone
+else covered. Hover over **Yes** for the number of sessions deducted and
+the package used. VoiceOver reads the same detail. If payment is still due
+and there was no debit, show **No** and flag **Needs Payment** on the row
+in **Needs Attention**.
+**Scheduled** uses **Expected Charge** and forecasts Yes or No from the
+planned attendees and payer.
+
+Show missing attendance in the logs of people attached to the visit.
+Recording it from any of those rows updates the same visit and refreshes
+the affected logs. Show payment and overage issues in the recorded payer’s
+**Needs Attention**, even if they were absent or group ownership changed.
+Build the list from the existing booking, recurrence, attendance, attendee
+plan, and ledger records. Opening, filtering, and searching are read-only.
+
+The Mac walkthrough uses fake solo and group visits. Check the four
+filters, search inside and across them, and a visit moving from **Scheduled**
+through **Needs Attention** to **History**. Verify owner-paid, self-paid,
+no-charge, and unpaid rows, hover details, VoiceOver, and payer review after
+an ownership change. Follow the group name to a member’s card and back.
 
 ### Revised group and package direction
 
 - Keep separate client profiles and individual attendance logs. A client can
   belong to several groups and can also book solo visits. Each group has a
   schedule, a pricing plan, a default duration, and an owner. Use the group’s
-  optional name or the name derived from its members. A person owns each new
-  purchase. [Group ownership and client cards](#group-ownership-and-client-cards)
+  optional name or the name derived from its members. Purchases and prepaid
+  balances belong to people. [Group ownership and client cards](#group-ownership-and-client-cards)
 - Configure offered durations, named pricing plans, the maximum people per
   session, and a total session price for each plan, duration, and headcount.
   A blank price leaves that combination unavailable for purchase. An explicit
   zero sets a free session price. Quantity discounts use consecutive bands
-  with an open-ended final band. The owner confirmed the example of 0–9 at
-  0%, 10–19 at 10%, 20–29 at 12%, and 30 or more at 15%. The trainer enters
-  their own prices and discounts in [Mac pricing settings](status.md#mac-pricing-settings),
-  which the owner tried and accepted on November 26.
+  with an open-ended final band. Example tiers are 0–9 at 0%, 10–19 at 10%, 20–29 at 12%, and 30 or more at 15%. The trainer enters
+  their own prices and discounts in **Settings**.
 - A purchase adds sessions for a specific duration and headcount and keeps
   the plan and quoted price, discount, charge, and tax breakdown. The form
   defaults to the group's plan, duration, and current headcount. The trainer
@@ -665,18 +503,16 @@ no-show has no entry in the personal Session Log.
   attendance entry only to each attendee's personal log.
 - Settle which packages to use after a plan change or when several purchases
   qualify, what happens when no package covers the visit, and how one-off
-  attendees pay and count toward the host group's debit. See the Mac slices
+  attendees pay and count toward the recorded payer’s debit. See the Mac slices
   below for decisions on package selection, uncovered visits, and membership
   changes.
 
-#### First Mac group slice
+#### Group setup and membership
 
 From an active client's card, create a group by selecting other ungrouped
-clients within the practice's capacity. Show the group members, pricing
-plan, default session length for purchases, and weekly schedule from each card.
-Edit the defaults and add members from any member's card. Add the group's weekly
-appointments and book one occurrence from the day calendar under the
-members' names. Keep each booked date and its roster stable.
+clients within the practice's capacity. Use the [group section](#group-ownership-and-client-cards)
+to find the members or edit the group. Add group repeats through **New
+Appointment…**. Keep each booked date and its roster stable.
 
 On a solo client card, set or clear the pricing plan and default session
 length independently in **Edit Profile** or **New Client**. Both fields
@@ -693,12 +529,10 @@ still prefill a weekly appointment.
 Every member's card shows the group's pricing plan. The group editor shows
 its default session length. Personal defaults stay saved and apply to
 personal purchase quotes and solo appointments.
-[Mac verification](status.md#mac-solo-and-group-defaults)
 
-The owner approved creation from clients without solo standing slots on
-November 26. The existing individual dated bookings stay on the calendar.
-The owner approved inline **Create Group…** and **Edit Group…** with the
-searchable sidebar as the member source. Add from the highlighted result
+Clients without solo standing slots can create a group and keep their
+individual dated bookings. Inline **Create Group…** and **Edit Group…**
+use the searchable sidebar as the member source. Add from the highlighted result
 with **⌘Return**, or drag a client into **Members**. Plain Return opens a
 profile and keeps the named destination visible. Show distinguishing details
 for same-name clients. Keep staged changes until Save or Cancel and include
@@ -710,72 +544,42 @@ length, choosing the shorter one on a tie. With no eligible credit, start
 with the group default. The duration stays editable. The group’s default
 session length also applies to purchase quotes. Booked dates keep their
 saved time, duration, and roster.
-[Mac verification](status.md#mac-client-groups-and-standing-visits)
 
-The owner approved **Use this weekly schedule** in **Create Group…** on
-the solo client's card. The draft shows the weekly times, durations, and
+Choose **Use this weekly schedule** in **Create Group…** on the solo
+client's card to bring its schedule into the group. The draft shows the weekly times, durations, and
 the start date. Create the group and transfer the schedule together. Before
 the next practice-local day, proposals remain solo. Starting that day,
 unbooked occurrences use the group roster at their original times and
 durations. Existing booked visits stay solo with their confirmation and
 attendance history. Moved visits and skipped dates keep their occurrence
-identity. [Mac verification](status.md#hand-over-a-solo-weekly-schedule)
+identity.
 
-The owner approved staging one member's removal in **Edit Group…**.
+Stage a member’s removal in **Edit Group…**.
 Keep at least one existing member. A saved removal preserves booked
 rosters, attendance history, and confirmation. The group retains the weekly
 schedule and each person retains their prepaid sessions. Unbooked visits
 use the current roster and attendance uses the group owner’s credit.
-[Mac verification](status.md#remove-a-group-member)
-
-#### First Mac package purchase slice
-
-Open **Buy Sessions…** from either member's card. Show the shared group and
-its plan. Prefill today, the group's default duration, the current member
-count, and one session. Let the trainer change the date, quantity, duration,
-and people covered by each session for this purchase. Calculate the quote
-from the plan's total price for that combination and the quantity discount.
-An empty price blocks recording that combination. An explicit zero is valid.
-
-**Settings > Currency** starts at CAD. The pop-up uses the Mac's
-localized currency names and symbols offline. Typing highlights the first
-name or code with the given prefix. A pause longer than 0.6 seconds
-starts a new prefix. **⌘S** saves the Settings draft. Changing currency
-keeps the entered price numbers. If a price has more precision than the
-chosen currency supports, edit it before saving. New quotes use the saved
-currency and its minor units. Recorded amounts and currency stay with each
-purchase. Earlier entries without a currency are CAD. Daily payment totals
-keep different currencies separate.
-
-The first purchase slice describes legacy group-owned receipts. Current
-cards use the [person-owned flow](#person-owned-session-purchases).
-
-**Record Purchase** saved the group, date, plan and quoted terms, and added
-whole sessions to the balance for that duration and headcount. Show the same
-package balances and purchase history from both cards. Recheck the quote on
-save and show any changed price before recording. Verify that cancelling
-writes nothing, retry adds the purchase once, and later pricing changes keep
-the original purchase amounts. Each **Group Purchase History** row has its
-own button to show or hide purchase details. On November 26 the owner approved including
-the practice-wide tax rate. The rate starts at zero. **Charge** includes tax,
-and the quote and saved purchase show **Included Tax** and **Before Tax**.
-[Mac verification](status.md#mac-group-package-purchases)
 
 #### Person-owned session purchases
 
 Open **Buy** on a client card and use their personal pricing or one of their
 groups’ pricing plans. The client owns each purchase and sees the receipt
-in **History**. A person keeps their unused sessions when membership ends
+in **Purchases**. A person keeps their unused sessions when membership ends
 and can use eligible credit for later visits. The group owner is the default
 payer for new group attendance.
 
-Use **Assign Existing Group Sessions…** in Group Packages to choose a
-package and assign unused sessions to a client. The old receipt and
-past charges stay in the original group history and the recipient sees
-the assignment in their Purchase History. Use **Transfer Sessions…**
-from a personal package balance to move unused sessions to another
-active client. The sender and recipient see the same movement as
-**Transfer Out** and **Transfer In**. Both operations preserve duration
+**Settings > Currency** starts at CAD. The localized list supports typing
+a name or code prefix, with a pause longer than 0.6 seconds starting a
+new prefix. **⌘S** saves the Settings draft. Changing currency keeps the
+entered price numbers. Edit a price that exceeds the new currency’s
+precision before saving. New quotes use the saved currency and its minor
+units. Purchases retain their recorded currency and amounts. Daily payment
+totals keep currencies separate. The quote and receipt show the configured
+tax breakdown.
+
+Use **Transfer Sessions…** from a personal package balance to move unused
+sessions to another active client. The sender and recipient see the same
+movement as **Transfer Out** and **Transfer In**. Both preserve duration
 and headcount. They move session credit with zero cash collected.
 
 Each move records one immutable ledger entry and its outbox entry in the
@@ -783,18 +587,19 @@ same transaction. Recheck the balance before saving. Replayed movements
 retain the facts of competing requests and show an unapplied move as
 needing review. A move competing for a session already claimed by
 settled attendance cannot allocate that credit to its recipient.
-[Mac verification](status.md#mac-person-owned-session-purchases)
 
 #### Group ownership and client cards
 
-The client card opens with **Sessions**. **Log** opens the client’s schedules
-and attendance log. **History** shows purchases, transfers, and visit
-charges on their account, including visits they paid for while absent.
+The client card opens with **Sessions**. **History** opens the client’s
+[Session Log](#personal-session-log). **Purchases** opens the person’s
+existing account view. Its detailed workflow is for a later discussion.
 **Buy** uses the client as buyer. **Transfer** moves unused personal credit.
 **Available Sessions** lists that client’s usable balances by duration and
-headcount. Each **Group** section opens its schedule from the group name and
-shows its owner, pricing plan, and members. **Disband** and **Edit** act on
-that group. The profile and its edit action follow the groups.
+headcount. Each **Group** section has **Disband** and **Edit** in its
+header, followed by the linked group name, **Owner**, and **Pricing plan**.
+The group name opens a member list. A member’s name opens their client
+card. Show group visits in the relevant people’s Session Logs. The profile
+and its edit action follow the groups.
 
 Creating a group makes the client who opened **Create Group** its first owner.
 Use **Transfer** beside **Owner** to select another active member. Transfer
@@ -803,8 +608,8 @@ created before ownership requires confirmation before its first new group
 charge. **Choose Owner** suggests the active founder when available.
 An optional custom name is part of the group edit. An empty name uses the
 member-based label. Booked visits and attendance history use the saved roster
-and label. Owners and package balances belong to their respective group and
-client IDs, so memberships may overlap.
+and label. Each group has its own owner selection. Each prepaid balance
+belongs to the person who owns the sessions, across all their memberships.
 
 At first attendance, the current owner covers the attendees and guests billed
 to the group, including a visit the owner missed. **Charge Self** bills the
@@ -821,17 +626,14 @@ payment application, and overage settlement use the recorded payer. From
 **Review Payment**, **Change Payer** moves an unpaid group charge to an active
 member for that visit. **Apply Prepaid Session** is a separate confirmation.
 Recheck attendance and payment at save, preserve competing ledger edits for
-review, and apply each successful debit once. Legacy group-owned purchases
-and their charges remain available for historical review and assignment.
-[Mac verification](status.md#mac-client-cards-and-group-owners)
+review, and apply each successful debit once.
+[Slice status](status.md#mac-client-card-and-session-log)
 
 #### Disband a group
 
-Open **Disband Group…** from a member’s card or the group card. The review
-lists the repeating schedules to end and booked visits to cancel, including
-locked visits. Resolve a flagged visit in Calendar before continuing. Assign
-remaining legacy sessions by package from the review. Each assignment saves
-when confirmed and appears in the recipient’s Purchase History.
+Open **Disband Group…** from a member’s card. The review lists the repeating
+schedules to end and booked visits to cancel, including locked visits.
+Resolve a flagged visit in Calendar before continuing.
 
 Disbanding cancels group bookings that have yet to start and ends future
 group repeats. Earlier visits and visits in progress stay on Calendar.
@@ -841,21 +643,16 @@ the group end with the group. They can be booked again as a new personal
 schedule from the former member’s card.
 
 Save the cancellations, schedule cutoffs, and final membership revision
-in one transaction, with a fresh review if any of those details or the
-unassigned balance changes. **Past Groups** opens the disbanded group’s
-purchase history. If a later attendance correction returns a legacy
-session to that group, assign the recovered credit there.
-[Mac verification](status.md#mac-disband-group)
+in one transaction, with a fresh review if any of those details changes.
 
 #### Mac solo package purchases and sales tax
 
-The owner approved using **Buy Sessions…** on solo profiles on November 26.
 Use the same form and quote rules as group purchases, with one person as
 the initial headcount. For a solo client, start from the first configured
 plan and duration and allow a different offered plan or package for the
 purchase. Keep earlier purchases, refunds, and debits at their original
 terms. Show the earlier balance on the profile and show both kinds of
-purchase in **Purchase Log**.
+purchase in **Purchases**.
 
 Solo visits draw from packages at the booked duration using the same
 eligibility order as group visits. Earlier credit remains usable if no
@@ -864,15 +661,14 @@ can be marked **Needs Payment** and a later eligible purchase can be applied
 to its attendance. Solo packages are personal credit and stay visible on
 the profile if the client joins a group.
 
-The owner also approved **Included in price** in **Settings > Sales Tax**.
-Current and earlier settings start checked. Apply the quantity discount,
+**Included in price** under **Settings > Sales Tax** defaults to checked. Apply the quantity discount,
 then either extract the included tax or add tax to the discounted amount.
 Snapshot the tax setting and amounts for each newly recorded purchase.
 Verify both modes with a discounted quote, recheck a stale quote after a
 tax edit, and verify that reopening preserves old and new purchases and
-their balances. [Mac verification](status.md#mac-solo-package-purchases-and-sales-tax)
+their balances.
 
-#### First Mac group attendance slice
+#### Group attendance
 
 From a finished group booking, open **Record Attendance…** using the booked
 roster with everyone checked. Uncheck anyone who missed the visit. Preview
@@ -884,19 +680,15 @@ eligible purchase. Show which package will be used before saving.
 Record the attendee list and one group debit together when a package
 covers the visit. Only attendees get individual history entries.
 Corrections and clearing update the history and balance together. With
-everyone unchecked, save **No Show** without a debit. On November 26, the
-owner approved saving attendance as **Needs Payment** when no eligible
-package exists and leaving prepaid balances alone.
-The native Mac walkthrough passed the covered visit, **Needs Payment**, and
-attendance correction cases. [Mac verification](status.md#mac-group-attendance)
+everyone unchecked, save **No Show** without a debit. Save attendance as
+**Needs Payment** when no eligible package exists and leave balances alone.
 
 From an unpaid visit, open [Review Payment](#review-payment) to preview
 and apply a qualifying session using the recorded attendees.
 
 #### One-off drop-ins and group overage
 
-The owner approved one-off drop-ins and clearing overages from Packages on
-November 26. From a finished group booking, **Add Drop-in…** opens attendance
+From a finished group booking, **Add Drop-in…** opens attendance
 with a searchable client list and **Add Guest**. The trainer can also add
 drop-ins from **Record Attendance…** or **Edit Attendance…**. A named
 drop-in gets a Session Log entry. Guests count toward attendance and appear
@@ -908,24 +700,16 @@ package as before. When neither can cover the visit, **Needs Payment** is
 the default. The trainer can explicitly use the largest available smaller
 package of the same length, taking the oldest credit at that size. Show
 the actual, covered, and extra headcounts. Calendar marks the visit
-**Overage**, and Packages shows the number of visits still open.
-
-**Review Overage…** starts with the available visits selected and applies
-eligible credit in chronological order. Preview the return and replacement
-for each visit and show the resulting balances. Visits without matching
-credit stay open. **Waive Overage** closes selected visits and keeps their
-existing charges. The save appends the adjustments and pending sync
-operations in one local transaction. Review a fresh preview when attendance
-or available credit changes. The Session Log and the group's **Overage
-History** show the visit and adjustment dates. Attendance and booking
-identity are preserved when settling or waiving.
-
-[Mac verification](status.md#mac-drop-ins-and-overage)
+**Overage**. Open [Review Payment](#review-payment) from the affected
+visit in the payer’s **Needs Attention** to apply qualifying credit or
+waive the overage. Recheck attendance and credit on save. Keep the visit’s
+attendance and booking identity and commit the payment change with its
+pending sync operation.
 
 #### Scheduled drop-ins
 
-Open **Planned Attendees…** from a weekly Calendar visit or the weekly
-**Visits…** review on a client card. Choose **Add Recurring Attendee**, pick
+Open **Planned Attendees…** from a repeating visit in Calendar or the
+Session Log. Choose **Add Recurring Attendee**, pick
 a client or **Guest**, and set a visit count or inclusive end date. The
 selected visit sets the start. For a moved booking, use its original weekly
 date and show the moved date in the preview. Review the dates before saving.
@@ -948,12 +732,11 @@ retain their history. In an editable visit, ending is part of the same
 draft as other changes. After attendance is recorded on a weekly visit,
 **Planned Attendees…** opens the recurring plans directly. Ending a plan
 still rechecks the schedule and commits with its local outbox entry.
-[Mac verification](status.md#mac-scheduled-drop-ins)
 
 #### Planned attendees
 
-Open **Planned Attendees…** from Calendar or the corresponding Sessions
-list. Once a one-off solo or group visit ends, use **Record Attendance…**
+Open **Planned Attendees…** from Calendar or the person’s Session Log.
+Once a one-off solo or group visit ends, use **Record Attendance…**
 to enter who came. Repeating visits still offer access to attendee plans.
 The date and time appear on their own line below the client or group name.
 **Group members**
@@ -989,7 +772,6 @@ The change saves the planned attendees and pending sync operation
 together. A stale review must be reopened. **Record Attendance** starts all
 planned drop-ins and regular members marked away unchecked. The trainer
 can check anyone who came. Package charges use the saved attendance.
-[Mac verification](status.md#mac-planned-attendees)
 
 #### Personal sessions and no-charge clients
 
@@ -1012,10 +794,10 @@ operation. Competing claims are preserved for review.
 
 #### Review Payment
 
-Open **Review Payment…** from a finished Calendar visit or from a dated
-visit in **Visits…** when a host package, personal session, or overage
-still needs attention. Review the booked length, billed headcount for each
-balance, the session already used, and any credit available to apply.
+Open **Review Payment…** from a finished Calendar visit or from the recorded
+payer’s **Needs Attention** when a payment or overage remains open. Review
+the booked length, billed headcount for each balance, the session already
+used, and any credit available to apply.
 
 **Record Purchase…** opens the usual purchase form with the visit’s length
 and the number of people billed to that account. The purchase adds credit
@@ -1026,25 +808,24 @@ the result. Each balance can be settled separately.
 
 For an overage, applying credit returns the smaller session and uses one
 session that covers the full billed headcount. **Waive Overage…** keeps the
-session already used. Packages continues to offer batch group overage
-review. Applying credit preserves booked times, recorded attendance,
-and earlier charges on the other balances. Review again if the visit or
+session already used. Applying credit preserves booked times, recorded
+attendance, and earlier charges on the other balances. Review again if the visit or
 available credit changes before saving. Retrying a save debits once.
 
 In the native acceptance case, open the same unpaid visit from Calendar
-and Clients. Cancel a purchase and check that both shortfalls remain.
+and the recorded payer’s Session Log. Cancel a purchase and check that
+both shortfalls remain.
 Record credit, apply it to each balance separately, and relaunch to check
 attendance and package history.
-[Mac walkthrough and store verification](status.md#mac-visit-payment-review)
 
 ### First-pass scheduling and manual changes
 
 - Choose **New Appointment…** in Calendar or press **⌘N**. The form starts on
-  the calendar date. Search for a client or an existing group, then choose
-  **Once** or **Weekly**. Group members can have one-time appointments on
+  the calendar date. Search for a client or an existing group, then choose a
+  one-time or repeating appointment. Group members can have one-time appointments on
   their own. Choose their group explicitly for a shared weekly appointment.
-  A client card opens the same editor with its client or group already chosen
-  and **Weekly** selected. Both ways in use a typed 24-hour start time.
+  The Session Log opens the same editor with its client already selected.
+  Both ways in use a typed 24-hour start time.
   Start with the chosen client’s session length, the group's default for a
   one-time booking, or the eligible package length for a weekly group.
   Preserve a start time or duration entered explicitly when changing the
@@ -1053,7 +834,7 @@ attendance and package history.
   member’s availability, then saves the group ID and roster with the dated
   booking and pending sync operation. Future roster changes leave that
   booked roster in place. Use **Planned Attendees…** on the visit to add
-  guests. [Mac verification](status.md#mac-new-appointment)
+  guests.
 - Define how the first pass places flexible visits using weekday preferences,
   availability, durations, standing reservations, and working hours. Try a
   day with fixed visits, several flexible windows, and a trainer blackout.
@@ -1076,10 +857,10 @@ attendance and package history.
   it would displace one. Holds, recorded outcomes, trainer blocks, standing
   reservations, practice hours, and client availability are checked before
   any change is saved. Cross-date moves and duration edits use the single-visit
-  rules. [Mac verification](status.md#mac-day-timeline-and-visit-insertion)
+  rules.
 - The Mac day timeline has a right-click menu with **Lock Time** or
   **Unlock Time** for a visit. The iPhone tap menu and drag
-  resizing remain future slices. [Mac verification](status.md#mac-visit-confirmation-menu)
+  resizing remain future slices.
 - Carry forward easy entry and review of trainer blackouts for part of a
   day, a full day, or a range of dates. Show affected visits so the trainer
   can review and move or cancel them.
@@ -1110,7 +891,7 @@ attendance and package history.
 
 - Carry calendar and list views into design. Decide which views, details, and
   editing actions belong on each device. Use the shared offline data and
-  existing signed product sync checks for selected companion workflows.
+  planned signed product sync checks for selected companion workflows.
 - Make web links usable from either device and make direct desktop file
   opening available when the Mac can access the file. Use the planned
   relink action when a desktop file is unavailable.

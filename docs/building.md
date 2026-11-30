@@ -71,7 +71,8 @@ The disposable prototype declares macOS 14 and iOS 17 as minimum targets.
   `SlotItPoCIOS.xcodeproj` with scheme `SlotItPoCIOS` in Xcode. For CloudKit
   checks, use signed development builds on a Mac and physical iPhone with the
   appropriate iCloud and push capabilities and the same test account.
-- The [first handoff](PoC-handoff-2026-11-07.md#builds-and-commands) records
-  commands for the original hardware. Use the destination and signing team
-  for the current setup. The [findings](PoC-findings.md) describe the evidence
-  and limits of those runs.
+- Use the current destination and development signing team. Ensure both
+  signed apps have the development push entitlement before testing
+  automatic delivery. Follow the [signed acceptance cases](Phase-B-design.md#signed-mac-and-iphone-cases)
+  for product work and consult the [prototype findings](PoC-findings.md)
+  for the delivery conditions already observed.

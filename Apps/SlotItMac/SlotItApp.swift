@@ -208,7 +208,8 @@ private enum WorkspaceRoute: Equatable {
     case personalPurchaseHistory(UUID)
     case groupPurchaseHistory(UUID)
     case group(UUID)
-    case sessions(SessionsScope)
+    case pastGroup(UUID)
+    case sessions(UUID)
     case plannedAttendees(UUID)
 }
 
@@ -250,13 +251,16 @@ struct WorkspaceView: View {
             case .groupPurchaseHistory(let groupID):
                 GroupPurchaseHistoryView(practice: practice, groupID: groupID).id(groupID)
             case .group(let groupID):
-                GroupHomeView(practice: practice, groupID: groupID, openPerson: { open(.clients($0)) },
-                              openSessions: { open(.sessions(.group($0))) },
-                              openHistory: { open(.groupPurchaseHistory($0)) },
-                              canDisband: groupEdits.drafts[groupID]?.hasChanges != true,
-                              onDisband: { groupEdits.close(groupID) }).id(groupID)
-            case .sessions(let scope):
-                SessionsView(practice: practice, scope: scope, openPlanning: openPlannedAttendees).id(scope)
+                GroupMembersView(practice: practice, groupID: groupID, openPerson: { open(.clients($0)) }).id(groupID)
+            case .pastGroup(let groupID):
+                PastGroupView(practice: practice, groupID: groupID, openPerson: { open(.clients($0)) },
+                              openHistory: { open(.groupPurchaseHistory(groupID)) }).id(groupID)
+            case .sessions(let clientID):
+                SessionsView(practice: practice, clientID: clientID, openPlanning: openPlannedAttendees,
+                             openCalendar: { date in
+                                 day = date
+                                 open(.calendar)
+                             }).id(clientID)
             case .plannedAttendees:
                 EmptyView()
             }
@@ -297,7 +301,7 @@ struct WorkspaceView: View {
                            selectClient: { open(.clients($0)) }, profileDraft: draft(for:),
                            openPurchaseHistory: { open(.personalPurchaseHistory($0)) },
                            openSessions: { open(.sessions($0)) }, openGroup: { open(.group($0)) },
-                           openGroupPurchaseHistory: { open(.groupPurchaseHistory($0)) })
+                           openPastGroup: { open(.pastGroup($0)) })
     }
 
     private var activePlanning: WorkspacePlanning? {
@@ -480,8 +484,8 @@ struct WorkspaceView: View {
             if let client = practice.clients.first(where: { $0.id == id }) {
                 clientList = practice.isArchived(client) ? .archived : .active
             }
-        case .personalPurchaseHistory(let id), .sessions(.person(let id)): lastClientID = id
-        case .calendar, .newClient, .groupPurchaseHistory, .group, .sessions(.group), .plannedAttendees: break
+        case .personalPurchaseHistory(let id), .sessions(let id): lastClientID = id
+        case .calendar, .newClient, .groupPurchaseHistory, .group, .pastGroup, .plannedAttendees: break
         }
         route = destination
     }

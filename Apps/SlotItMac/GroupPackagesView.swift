@@ -7,7 +7,6 @@ struct GroupPackagesView: View {
     let group: ClientGroup?
     let memberID: UUID
     let archived: Bool
-    var offersGroupPurchase = true
     var openPurchaseHistory: (() -> Void)? = nil
     var openSessionLog: (() -> Void)? = nil
 
@@ -50,9 +49,6 @@ struct GroupPackagesView: View {
                     if let openPurchaseHistory, hasLegacyPurchases {
                         Button("Group Purchase History", action: openPurchaseHistory)
                     }
-                    if offersGroupPurchase, !archived {
-                        Button("Buy Sessions…", action: openPurchase)
-                    }
                     if unassigned.values.contains(where: { $0 > 0 }) {
                         ForEach(unassigned.keys.filter { unassigned[$0, default: 0] > 0 }
                             .sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
@@ -93,8 +89,8 @@ struct GroupPackagesView: View {
 
     @ViewBuilder
     private var sessionActions: some View {
-        if let openSessionLog { Button("Log", action: openSessionLog).accessibilityLabel("Session Log") }
-        if let openPurchaseHistory { Button("History", action: openPurchaseHistory).accessibilityLabel("Session History") }
+        if let openSessionLog { Button("History", action: openSessionLog).accessibilityHint("Open the session log") }
+        if let openPurchaseHistory { Button("Purchases", action: openPurchaseHistory) }
         Button("Buy", action: openPurchase).accessibilityLabel("Buy Sessions").disabled(archived)
         Button("Transfer") { showsCreditMove = true }
             .accessibilityLabel("Transfer Sessions")

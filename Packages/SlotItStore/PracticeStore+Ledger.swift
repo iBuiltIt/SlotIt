@@ -212,7 +212,7 @@ extension PracticeStore {
         }
     }
 
-    private func attendanceReview(for booking: BookingState, snapshot: LedgerSnapshot) -> AttendanceReview {
+    func attendanceReview(for booking: BookingState, snapshot: LedgerSnapshot) -> AttendanceReview {
         let outcome = snapshot.outcomes[booking.id]
         return AttendanceReview(decision: outcome?.decision, headIDs: outcome?.headIDs ?? [],
                                 hasLedgerConflict: outcome?.needsResolution == true || snapshot.soloPackageConflicts.contains(booking.id),

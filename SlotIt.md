@@ -143,10 +143,9 @@ A client profile holds:
 - First and last names, with an editable nickname that defaults to the first name for greetings. Address line 1, address line 2, city, postal code or ZIP, email, phone, and multiline notes.
 - Start date and archive history. The Mac Clients view has searchable Active and Archived lists. Archiving stops new standing proposals and keeps dated bookings, attendance, and payment history. Restoring makes the client active again.
 - One or more recurring appointment rules, with the ability to add/remove a row (`[+]`).
-- Session/payment account information: purchases, dates, amounts, remaining balance, and transactions.
-- A personal Session History with purchases, transfers, and charges. Assign unused legacy group credit to a person and show transfers in both people’s histories. Each person’s Session Log shows the visits they attended, labeled Solo or with the group name saved for that visit.
-- A client can join several groups. Each group has an optional name and an owner who pays for group-billed attendance. The founding client is the first owner. Ownership can be transferred to another active member and applies to visits whose payer has yet to be saved. Review Payment can move an existing unpaid group charge to another member. [Group ownership and client cards](docs/Phase-B-design.md#group-ownership-and-client-cards)
-- Dated appointment and attendance history.
+- **Purchases** opens the person’s account history. Each person owns their purchases and prepaid balance. Transfers appear in both people’s account histories.
+- **History** opens one searchable [Session Log](docs/Phase-B-design.md#personal-session-log) for the person. It includes attended visits, upcoming appointments, visits that need attention, and skipped or cancelled visits. The charge column shows whether that person’s balance was charged.
+- A client can join several groups. Each group has an optional name and an owner who is the default payer for group-billed attendance. The group name opens the member list. Ownership changes apply to visits whose payer has yet to be saved. **Review Payment** can move an existing unpaid charge to another member. [Group ownership and client cards](docs/Phase-B-design.md#group-ownership-and-client-cards)
 - Files and external URL references (zero to many), with optional descriptive labels.
 - Possibly client-level reminder/notification preferences in a later version.
 
@@ -228,7 +227,7 @@ Attendance history should support querying specific dates, ranges, counts, durat
 
 ### Session charging rules
 
-- Completed appointments generally debit the client's purchased balance.
+- Completed appointments generally debit the recorded payer’s purchased balance. The group owner is the default payer for group-billed attendees, and a self-paying attendee uses their own balance.
 - On-time cancellation generally does not.
 - Late cancellation and no-show charging must be configurable or explicitly decided before implementation.
 - Undoing/correcting an attendance decision must preserve accounting consistency and a traceable correction.
@@ -525,9 +524,9 @@ Use these cases to check the relevant slices:
 ## 19. How we build
 
 Discuss one usable change at a time, get an explicit **Go**, then build,
-verify, and try it. Record decisions and actual results in [docs](docs/README.md).
-Capture manual work as user-facing behavior changes and use warm, plain English
-in the app and its Help. [Working agreement](AGENTS.md)
+verify, and try it. Keep [status](docs/status.md) current and record durable
+decisions in the relevant contracts. Keep Help work in the backlog as
+user-facing behavior changes. [Working agreement](AGENTS.md)
 
 ---
 

@@ -9,8 +9,7 @@ struct ClientGroupSection: View {
     let archived: Bool
     let edits: InlineGroupEdits
     let pricing: SessionPricing?
-    let openPurchaseHistory: (UUID) -> Void
-    let openSessions: (SessionsScope) -> Void
+    let openGroup: (UUID) -> Void
 
     @State private var error: String?
 
@@ -47,12 +46,10 @@ struct ClientGroupSection: View {
                 }
             }
             if let group {
-                Button(group.roster.name) { openSessions(.group(group.id)) }
-                    .buttonStyle(.link).accessibilityHint("Open the group schedule")
-                GroupSummary(practice: practice, group: group, pricing: pricing, canTransferOwner: !archived)
-                GroupPackagesView(practice: practice, group: group, memberID: client.id, archived: archived,
-                                  offersGroupPurchase: false,
-                                  openPurchaseHistory: { openPurchaseHistory(group.id) })
+                Button(group.roster.name) { openGroup(group.id) }
+                    .buttonStyle(.link).accessibilityHint("View group members")
+                GroupOwnerRow(practice: practice, group: group, canTransfer: !archived)
+                LabeledContent("Pricing plan", value: pricing?.plans.first { $0.id == group.defaults.planID }?.name ?? "Unavailable")
             }
         }
     }

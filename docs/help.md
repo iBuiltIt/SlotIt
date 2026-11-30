@@ -1,14 +1,12 @@
 # Help and the user manual
 
-SlotIt for Mac bundles an offline manual from `manual/`. The first topic
-covers adding a client, booking and moving an appointment, and finding it
-again. Reuse this source when the iPhone app adds Help.
+SlotIt for Mac bundles offline Help from `manual/`. Reuse this source when
+the iPhone app adds Help.
 
 ## In the app
 
-- Open **SlotIt Help** from the Mac Help menu. The contents page links to
-  the first topic. Use the same topics on iPhone, with platform-specific
-  steps where the controls differ.
+- Open **SlotIt Help** from the Mac Help menu. Use the same topics on
+  iPhone, with platform-specific steps where the controls differ.
 - Start with a contents page and stable topic and section identifiers. Add
   contextual links where Help can explain an actual decision or recovery
   step. Returning from Help should preserve the current screen and edits.

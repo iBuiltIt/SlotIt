@@ -3623,3 +3623,80 @@ private extension PracticeStore {
         return operation
     }
 }
+
+@Test func sessionVisitsJoinAttendanceChargesAndPlansWithoutCreatingBookings() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    let pair = GroupPackage(duration: 90, people: 2)
+    let single = GroupPackage(duration: 90, people: 1)
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name, prices: [
+        .init(duration: 90, people: 1, cents: 7_500), .init(duration: 90, people: 2, cents: 10_000)
+    ])
+    try practice.setPricing(in: store, plans: [plan])
+    let owner = try store.addClient(name: "Alex Example")
+    let partner = try store.addClient(name: "Blair Example")
+    let free = try store.addClientProfile(name: "Casey Example", details: .init(noCharge: true)).client
+    let dropIn = try store.addClient(name: "Dana Example")
+    let unrelated = try store.addClient(name: "Jamie Example")
+    let group = try store.createClientGroup(memberIDs: [owner.id, partner.id, free.id],
+        defaults: .init(planID: plan.id, duration: 90, name: "Morning Partners"))
+
+    for (client, package) in [(owner, pair), (dropIn, single)] {
+        let account = PackagePurchaseAccount.personal(client.id)
+        let quote = try #require(store.packagePurchaseOffer(for: account).quote(package, sessions: 1, date: "2026-11-26"))
+        try store.recordPackagePurchase(quote, for: account)
+    }
+
+    let paid = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                              at: practice.time("2026-12-01", duration: 90))
+    let planForPaid = try store.reviewPlannedAttendees(for: .booking(paid))
+    let selfPayingDropIn = PlannedDropIn(person: .client(dropIn.id), usesOwnSessions: true)
+    try store.savePlannedAttendees([], oneTimeDropIns: [selfPayingDropIn], review: planForPaid, id: UUID())
+    let attended = try store.groupAttendanceSession(for: paid)
+    let preview = try store.previewGroupAttendance([owner.id, partner.id, free.id, dropIn.id], in: attended)
+    _ = try store.saveGroupAttendance(preview, in: attended)
+
+    let unpaid = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                                at: practice.time("2026-12-02", duration: 90))
+    let paymentDue = try store.groupAttendanceSession(for: unpaid)
+    let unpaidPreview = try store.previewGroupAttendance([partner.id], in: paymentDue)
+    _ = try store.saveGroupAttendance(unpaidPreview, in: paymentDue)
+
+    let transferred = try store.transferGroupOwnership(groupID: group.id, expectedRevisionID: group.revisionID, to: partner.id)
+    let upcoming = try practice.time("2026-12-17", duration: 90)
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: transferred.revisionID, startingAt: upcoming)
+    let proposal = try #require(slot.visit(on: upcoming.start))
+    let upcomingPlan = try store.reviewPlannedAttendees(for: .proposal(proposal))
+    try store.savePlannedAttendees([.client(owner.id)], oneTimeDropIns: [selfPayingDropIn, .init(person: .guest)],
+                                   review: upcomingPlan, id: UUID())
+    let bookings = try store.bookingStates()
+    let ledger = try store.ledgerHistory()
+
+    func row(_ id: UUID, for client: Client) throws -> SessionVisit {
+        try #require(store.sessionVisits(for: client.id, projecting: [upcoming.start]).first { $0.id == id })
+    }
+
+    let paidOwner = try row(paid.id, for: owner)
+    #expect(paidOwner.attended && paidOwner.groupName == "Morning Partners")
+    #expect(paidOwner.attendeeNames == [owner.name, partner.name, free.name, dropIn.name])
+    #expect(paidOwner.charges.map(\.package) == [pair])
+    #expect(try row(paid.id, for: partner).charges.isEmpty)
+    #expect(try row(paid.id, for: free).charges.isEmpty)
+    #expect(try row(paid.id, for: dropIn).charges.map(\.package) == [single])
+
+    let unpaidOwner = try row(unpaid.id, for: owner)
+    #expect(!unpaidOwner.attended && unpaidOwner.charges.isEmpty)
+    #expect(unpaidOwner.issues == [.needsPayment])
+    #expect(try row(unpaid.id, for: partner).issues.isEmpty)
+
+    let forecast = try row(proposal.id, for: partner)
+    #expect(forecast.isRepeating && forecast.charges.isEmpty)
+    #expect(forecast.expectedCharges.map(\.package) == [pair])
+    #expect(forecast.attendeeNames == [partner.name, free.name, dropIn.name])
+    #expect(forecast.guestCount == 1)
+    #expect(try row(proposal.id, for: owner).expectedCharges.isEmpty)
+    #expect(try row(proposal.id, for: dropIn).expectedCharges.map(\.package) == [single])
+    #expect(try store.sessionVisits(for: unrelated.id, projecting: [upcoming.start]).isEmpty)
+    #expect(try store.bookingStates() == bookings)
+    #expect(try store.ledgerHistory() == ledger)
+}

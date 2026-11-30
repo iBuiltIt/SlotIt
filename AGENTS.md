@@ -27,14 +27,27 @@ account to sync and each works from a local copy.
   `dev.slotit.KeyboardVerification` for Mac verification builds. Before
   replacing or relaunching SlotIt, terminate any running instance with
   the same bundle identifier without warning or confirmation.
-- Settle product decisions when they affect the slice. Keep open questions and
-  unfinished checks in [status](docs/status.md) and the relevant contract.
-  Run checks before relying on the behavior they cover. An unresolved release
-  check can coexist with development on fake data.
-- Update status and the relevant contract in the same change when a milestone,
-  decision, or verification result changes. Say what ran and what remains
-  unverified. Record user-visible changes in the
-  [manual update backlog](docs/manual-update-backlog.md).
+- Settle product decisions when they affect the slice. Run checks before
+  relying on the behavior they cover. An unresolved release check can coexist
+  with development on fake data.
+
+## Keep project docs current
+
+- [Status](docs/status.md) must always be current. Keep only what the next
+  agent needs to understand the project and carry the work forward. Include
+  the current focus, approval state, material blockers, open decisions, and
+  verification that affects what can be relied on.
+- Update status in the same change whenever a fact in it becomes stale or
+  the next agent needs a new fact. This includes meaningful changes to app
+  capabilities, approved scope, blockers, or verification. Replace obsolete
+  facts and remove resolved items when they stop affecting current work.
+- Keep durable decisions and acceptance criteria in their contracts. Keep
+  verification details only when they guide a future check or decision.
+  Use version history for implementation chronology. Remove superseded or
+  duplicated material from the docs when it has no current use.
+- Record Help work made necessary by user-visible changes in the
+  [manual update backlog](docs/manual-update-backlog.md). Keep that backlog
+  focused on work still needed in bundled Help.
 
 ## Data and behavior to protect
 
@@ -63,16 +76,15 @@ account to sync and each works from a local copy.
   consequence the user needs. Skip restatements of facts that still hold
   unless they affect the current choice. See [user-facing language](docs/user-facing-language.md).
 - The production apps bundle [offline Help](docs/help.md) from one manual
-  source. Log changes as app work proceeds. Edit the manual and refresh
-  pictures in an owner-authorized manual pass, or when explicitly included in
-  the agreed slice. Verify the result in the bundled Help before closing its
-  backlog entry.
+  source. Edit the manual and refresh pictures in an owner-authorized manual
+  pass, or when explicitly included in the agreed slice. Verify the result
+  in bundled Help before closing its backlog entry.
 
 ## Where information belongs
 
-- `SlotIt.md` holds the product brief. `docs/` holds status, decisions,
-  build guidance, and acceptance evidence. Use relative links and keep
-  historical notes labelled.
+- `SlotIt.md` holds the product brief. `docs/` holds current status,
+  contracts, build guidance, and evidence that informs future work. Use
+  relative links.
 - `SlotIt.xcodeproj` builds the product Mac app in `Apps/SlotItMac/`.
   `Packages/` holds its shared Swift domain, store, and tests. The
   `SlotItPoC` projects and targets hold the sync prototype.

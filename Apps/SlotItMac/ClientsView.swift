@@ -170,9 +170,9 @@ struct ClientsView: View {
     let selectClient: (UUID?) -> Void
     let profileDraft: (UUID) -> Binding<ClientProfileDraft?>
     let openPurchaseHistory: (UUID) -> Void
-    let openSessions: (SessionsScope) -> Void
+    let openSessions: (UUID) -> Void
     let openGroup: (UUID) -> Void
-    let openGroupPurchaseHistory: (UUID) -> Void
+    let openPastGroup: (UUID) -> Void
     @Environment(\.pricingSettingsRevision) private var pricingSettingsRevision
     @State private var pricing: SessionPricing?
     @State private var highlightedClientID: UUID? = nil
@@ -259,7 +259,7 @@ struct ClientsView: View {
                                   canEditUsingShortcut: matchingClients.contains { $0.id == client.id },
                                   draft: profileDraft(client.id), openPurchaseHistory: { openPurchaseHistory(client.id) },
                                   openSessions: openSessions, openGroup: openGroup,
-                                  openGroupPurchaseHistory: openGroupPurchaseHistory,
+                                  openPastGroup: openPastGroup,
                                   didChangeArchive: { archived in
                                       if archived {
                                           selectClient(nil)
@@ -607,9 +607,9 @@ private struct ClientProfileView: View {
     let canEditUsingShortcut: Bool
     @Binding var draft: ClientProfileDraft?
     let openPurchaseHistory: () -> Void
-    let openSessions: (SessionsScope) -> Void
+    let openSessions: (UUID) -> Void
     let openGroup: (UUID) -> Void
-    let openGroupPurchaseHistory: (UUID) -> Void
+    let openPastGroup: (UUID) -> Void
     let didChangeArchive: (Bool) -> Void
     @State private var profile: ClientProfile?
     @State private var loadFailed = false
@@ -675,7 +675,7 @@ private struct ClientProfileView: View {
                 }
                 GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived,
                                   openPurchaseHistory: openPurchaseHistory,
-                                  openSessionLog: { openSessions(.person(client.id)) })
+                                  openSessionLog: { openSessions(client.id) })
                 Divider()
                 if draft == nil || groupEdits.destinationID == client.id || groups.contains(where: { $0.id == groupEdits.destinationID }) {
                     ForEach(groups) { group in
@@ -689,7 +689,7 @@ private struct ClientProfileView: View {
                     let pastGroups = practice.disbandedGroups.filter { $0.members.contains(where: { $0.id == client.id }) }
                     if !pastGroups.isEmpty {
                         Menu("Past Groups") {
-                            ForEach(pastGroups) { group in Button(group.roster.name) { openGroup(group.id) } }
+                            ForEach(pastGroups) { group in Button(group.roster.name) { openPastGroup(group.id) } }
                         }
                     }
                     Divider()
@@ -751,8 +751,7 @@ private struct ClientProfileView: View {
 
     private func groupSection(_ group: ClientGroup?) -> some View {
         ClientGroupSection(practice: practice, client: client, group: group, archived: archived,
-                           edits: groupEdits, pricing: pricing, openPurchaseHistory: openGroupPurchaseHistory,
-                           openSessions: openSessions)
+                           edits: groupEdits, pricing: pricing, openGroup: openGroup)
     }
 
     @ViewBuilder
