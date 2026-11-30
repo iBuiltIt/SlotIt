@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SessionPricingError: Error, Equatable {
-    case invalidDuration, invalidCapacity, invalidPlan, invalidPrice, invalidDiscountBands
+    case invalidDuration, invalidCapacity, invalidPlan, invalidDefaultPlan, invalidPrice, invalidDiscountBands
     case invalidTaxRate, invalidCurrency, settingsChanged
 }
 
@@ -88,6 +88,7 @@ public struct SessionPricing: Equatable, Codable, Sendable {
     public let maximumPeople: Int
     public let plans: [Plan]
     public let discounts: [DiscountBand]
+    private let selectedDefaultPlanID: UUID?
     // Keep the stored rate key for older pricing revisions.
     private let includedTaxBasisPoints: Int?
 
@@ -95,16 +96,18 @@ public struct SessionPricing: Equatable, Codable, Sendable {
     private let billingCurrency: BillingCurrency?
 
     public var currency: BillingCurrency { billingCurrency ?? .canadianDollar }
+    public var defaultPlanID: UUID? { selectedDefaultPlanID ?? plans.first?.id }
     public var taxIncludedInPrice: Bool { addsTaxToPrice != true }
     public var taxBasisPoints: Int { includedTaxBasisPoints ?? 0 }
 
-    public init(durations: [Int] = [], maximumPeople: Int = 1, plans: [Plan] = [],
+    public init(durations: [Int] = [], maximumPeople: Int = 1, plans: [Plan] = [], defaultPlanID: UUID? = nil,
                 discounts: [DiscountBand] = [DiscountBand(maximumSessions: nil, basisPoints: 0)],
                 taxBasisPoints: Int = 0, taxIncludedInPrice: Bool = true,
                 currency: BillingCurrency = .canadianDollar) {
         self.durations = durations
         self.maximumPeople = maximumPeople
         self.plans = plans
+        selectedDefaultPlanID = defaultPlanID
         self.discounts = discounts
         includedTaxBasisPoints = taxBasisPoints == 0 ? nil : taxBasisPoints
         addsTaxToPrice = taxIncludedInPrice ? nil : true
@@ -126,6 +129,9 @@ public struct SessionPricing: Equatable, Codable, Sendable {
         let names = plans.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
         guard !names.contains(""), Set(names).count == plans.count, Set(plans.map(\.id)).count == plans.count
         else { throw SessionPricingError.invalidPlan }
+        if let selectedDefaultPlanID, !plans.contains(where: { $0.id == selectedDefaultPlanID }) {
+            throw SessionPricingError.invalidDefaultPlan
+        }
         for plan in plans {
             var headcountsByDuration: [Int: Set<Int>] = [:]
             for price in plan.prices {

@@ -149,6 +149,7 @@ struct PricingSettingsView: View {
                             let id = plan.id
                             draft.plans.removeAll { $0.id == id }
                             if selectedPlan == id { selectedPlan = draft.plans.first?.id }
+                            if draft.defaultPlanID == id { draft.defaultPlanID = draft.plans.first?.id }
                         } label: {
                             Image(systemName: "minus.circle")
                         }
@@ -160,7 +161,14 @@ struct PricingSettingsView: View {
                 Button("Add Plan") {
                     let plan = PricingDraft.Plan()
                     draft.plans.append(plan)
+                    if draft.defaultPlanID == nil { draft.defaultPlanID = plan.id }
                     selectedPlan = plan.id
+                }
+                if !draft.plans.isEmpty {
+                    Picker("Default price plan", selection: $draft.defaultPlanID) {
+                        ForEach(draft.plans) { Text($0.displayName).tag(Optional($0.id)) }
+                    }
+                    .help("New clients start with this plan.")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -351,6 +359,8 @@ struct PricingSettingsView: View {
             message = "Enter a whole number of people, starting at 1."
         } catch SessionPricingError.invalidPlan {
             message = "Give each pricing plan a different name."
+        } catch SessionPricingError.invalidDefaultPlan {
+            message = "Choose an available default price plan."
         } catch SessionPricingError.invalidPrice {
             let digits = draft.currency.fractionDigits
             let precision = switch digits {
@@ -545,6 +555,7 @@ private struct PricingDraft: Equatable {
     var taxPercentage = "0"
     var taxIncludedInPrice = true
     var plans: [Plan] = []
+    var defaultPlanID: UUID?
     var discounts = [Band(percentage: "0")]
 
     var capacity: Int? {
@@ -560,6 +571,7 @@ private struct PricingDraft: Equatable {
         maximumPeople = String(pricing.maximumPeople)
         taxIncludedInPrice = pricing.taxIncludedInPrice
         taxPercentage = Self.decimalText(pricing.taxBasisPoints, fractionalDigits: 0...2, locale: locale)
+        defaultPlanID = pricing.defaultPlanID
         plans = pricing.plans.map { plan in
             Plan(id: plan.id, name: plan.name, prices: Dictionary(uniqueKeysWithValues: plan.prices.map { price in
                 (PriceSlot(minutes: price.duration, people: price.people),
@@ -576,6 +588,7 @@ private struct PricingDraft: Equatable {
     mutating func keepSavedValues(_ pricing: SessionPricing, locale: Locale) {
         let normalized = PricingDraft(pricing, locale: locale)
         plans = normalized.plans
+        defaultPlanID = normalized.defaultPlanID
         for index in discounts.indices {
             discounts[index].maximum = normalized.discounts[index].maximum
             discounts[index].percentage = normalized.discounts[index].percentage
@@ -633,7 +646,8 @@ private struct PricingDraft: Equatable {
             else { throw SessionPricingError.invalidDiscountBands }
             return SessionPricing.DiscountBand(maximumSessions: maximum, basisPoints: rate)
         }
-        return SessionPricing(durations: durations, maximumPeople: capacity, plans: plans, discounts: discounts,
+        return SessionPricing(durations: durations, maximumPeople: capacity, plans: plans,
+                              defaultPlanID: defaultPlanID, discounts: discounts,
                               taxBasisPoints: tax, taxIncludedInPrice: taxIncludedInPrice, currency: currency)
     }
 

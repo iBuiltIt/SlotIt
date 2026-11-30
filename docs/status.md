@@ -39,12 +39,19 @@ the picker and keeps the selected date.
 
 ### Client-owned pricing plans
 
-The owner confirmed the client pricing and layout changes. The client card
-opens with the **Sessions** heading. **Default price plan** is in **Profile**,
-directly above **No Charge** when editing. **Buy Sessions** uses the buyer’s
-plan, with a one-off plan override and a package-size picker. Group payment
-quotes use the current owner’s plan. The Mac walkthrough checked that saving
-the profile changes the next purchase’s default.
+The owner accepted saving each client’s **Price plan** at creation. New
+clients start on the **Default price plan** chosen in Settings. Existing
+clients who followed the practice default receive their current plan as an
+assignment. **Edit Profile** can change that assignment. **Buy Sessions**
+quotes the current rates for the buyer’s plan and offers a one-off override.
+Group payment quotes use the current owner’s plan.
+
+The isolated Mac walkthrough checked that an existing fallback client kept
+its assigned plan after a default change, a manually reassigned client kept
+its chosen plan, and a new client received the new default. Raising the
+original plan by 20% changed both buyers’ quotes from $75 to $90. The
+earlier receipt still showed $75. Store tests checked rollback and retry
+when saving the existing assignments was interrupted.
 
 In the isolated Mac build, Avery Demo’s card plan quoted $84 for two
 people. A one-off plan recorded a $100 receipt in Avery’s **Purchases**.
@@ -117,11 +124,11 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build, 150 product tests, and 42 prototype tests passed
-  on November 29. Store tests covered drop-in payment from both issue
-  states, a stale rate quote, a duplicate save, and rollback between purchase
-  and application. Sleep tests checked the practice-midnight wake and
-  a new payment issue while attendance was asleep.
+- The isolated Mac build and 152 product tests passed on November 30.
+  The 42 prototype tests passed on November 29. Store tests covered drop-in
+  payment from both issue states, a stale rate quote, a duplicate save, and
+  rollback between purchase and application. Sleep tests checked the
+  practice-midnight wake and a new payment issue while attendance was asleep.
 - Development data is disposable. Reset incompatible local databases and
   use fake clients in separate development environments. Upgrade migrations
   for existing databases begin when the owner declares SlotIt released.

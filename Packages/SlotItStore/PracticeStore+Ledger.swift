@@ -291,7 +291,7 @@ extension PracticeStore {
             let before = SessionPricingSnapshot(settings: current.settings, revisionID: current.revisionID)
             if before.revisionID != nil, before.settings == pricing { return (before, before) }
             guard before.revisionID == expectedRevisionID else { throw SessionPricingError.settingsChanged }
-            return (before, try appendSessionPricing(pricing, using: snapshot, in: db))
+            return (before, try appendSessionPricing(pricing, replacing: before.settings, using: snapshot, in: db))
         }
     }
 
@@ -302,14 +302,18 @@ extension PracticeStore {
             let current = try sessionPricing(from: snapshot)
             guard current.revisionID == expected.revisionID, current.settings == expected.settings
             else { throw SessionPricingError.settingsChanged }
-            return try appendSessionPricing(desired.settings, using: snapshot, in: db)
+            return try appendSessionPricing(desired.settings, replacing: current.settings, using: snapshot, in: db)
         }
     }
 
-    private func appendSessionPricing(_ pricing: SessionPricing, using snapshot: LedgerSnapshot, in db: Database) throws
+    private func appendSessionPricing(_ pricing: SessionPricing, replacing previous: SessionPricing,
+                                      using snapshot: LedgerSnapshot, in db: Database) throws
         -> SessionPricingSnapshot {
         let predecessors = Set(snapshot.billingHeads(for: .sessionPricing).map(\.id))
         let entry = try appendBilling(.sessionPricing(pricing), clientID: nil, predecessors: predecessors, in: db)
+        if let planID = previous.defaultPlanID ?? pricing.defaultPlanID {
+            try PracticeDataRecords.assignUnassignedPricePlans(to: planID, in: db)
+        }
         return SessionPricingSnapshot(settings: pricing, revisionID: entry.id)
     }
 

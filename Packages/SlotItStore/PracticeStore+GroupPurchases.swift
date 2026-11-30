@@ -250,8 +250,8 @@ extension PracticeStore {
     }
 
     func groupPricingPlanID(for group: ClientGroup, pricing: SessionPricing, in db: Database) throws -> UUID? {
-        guard let ownerID = group.ownerID else { return group.defaults.planID ?? pricing.plans.first?.id }
+        guard let ownerID = group.ownerID else { return group.defaults.planID ?? pricing.defaultPlanID }
         let owner = try PracticeDataRecords.profile(for: ownerID, in: db)
-        return owner.details.soloPricingPlanID ?? pricing.plans.first?.id
+        return owner.details.soloPricingPlanID
     }
 }

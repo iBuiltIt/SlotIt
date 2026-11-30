@@ -165,6 +165,13 @@ public final class PracticeStore {
         }
         guard let zoneID, let zone = TimeZone(identifier: zoneID) else { throw ScheduleError.invalidTime }
         timeZone = zone
+        try db.write { db in
+            do {
+                try PracticeDataRecords.assignUnassignedPricePlans(to: sessionPricing(in: db).settings.defaultPlanID, in: db)
+            } catch AttendanceError.billingTermsNeedReview {
+                // Leave profiles available while the pricing conflict is waiting for review.
+            }
+        }
     }
 
     @discardableResult
@@ -175,15 +182,19 @@ public final class PracticeStore {
     @discardableResult
     public func addClientProfile(name: String, details: ClientDetails = ClientDetails(),
                                  fileLocations: [UUID: ClientFileLocation] = [:]) throws -> ClientProfile {
-        let profile = try makeProfile(clientID: UUID(), name: name, details: details)
         try validateFileLocations(fileLocations, for: details)
-        try db.write { db in
+        return try db.write { db in
+            var details = details
+            if details.soloPricingPlanID == nil {
+                details.soloPricingPlanID = try sessionPricing(in: db).settings.defaultPlanID
+            }
+            let profile = try makeProfile(clientID: UUID(), name: name, details: details)
             try db.execute(sql: "INSERT INTO client_revision (id, client_id, name) VALUES (?, ?, ?)",
                            arguments: [profile.revisionID, profile.client.id, profile.client.name])
             try PracticeDataRecords.append(profile, in: db)
             try saveFileLocations(fileLocations, clientID: profile.client.id, in: db)
+            return profile
         }
-        return profile
     }
 
     public func clientProfile(id: UUID) throws -> ClientProfile {

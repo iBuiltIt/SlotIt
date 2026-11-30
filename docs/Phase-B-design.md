@@ -558,8 +558,15 @@ clients within the practice's capacity. Use the [group section](#group-ownership
 to find the members or edit the group. Add group repeats through **New
 Appointment…**. Keep each booked date and its roster stable.
 
-Set **Default price plan** in **Edit Profile**, above **No Charge**. The
-practice default uses the first configured plan.
+Choose the **Default price plan** in **Settings > Pricing Plans**. **New
+Client** preselects that plan by name in **Price plan**, above **No Charge**.
+Saving assigns the practice default at that moment or the plan chosen in
+the form. Changing the practice default applies to new assignments. Change
+an existing assignment in **Edit Profile**. Existing clients who followed
+the practice default receive their current plan as a saved assignment.
+Clients created before pricing is set receive a plan when the first default
+is saved. If a saved plan is removed from pricing, the profile shows
+**Unavailable** until a plan is chosen.
 Set the default session length on a solo client’s profile to prefill
 **Buy Sessions…** and solo weekly appointments. **Create Group…** starts
 with the founding client’s default length and lets the trainer choose a
@@ -614,10 +621,14 @@ Double-click a purchase marked with a chevron, or click the chevron, to open
 its saved pricing plan and price, discount, charge, and tax breakdown. Show
 the saved count as **Sessions** between **Price per Session** and **Subtotal**.
 
-In the Mac walkthrough, save a default plan in the buyer’s profile and open **Buy**.
-Choose a two-person package and a one-off plan with a different price. Check
-the receipt in the buyer’s **Purchases**, then reopen **Buy** and check the
-buyer’s default plan. Change the owner’s plan and transfer ownership to a
+In the Mac walkthrough, create two clients on the practice default and
+reassign one in **Edit Profile**. Change the practice default and create a
+third client. Check all three assignments. Add another client on the
+original plan and raise its rate by 20%. Check the new quotes for both
+clients on that plan and the original amount on an earlier receipt.
+Choose a two-person package and a one-off plan with a different price.
+Check the receipt in **Purchases**, then reopen **Buy** and check the
+buyer’s assigned plan. Change the owner’s plan and transfer ownership to a
 member with another plan. Check the next group payment quote at each step
 and check that the saved visit keeps its recorded payer.
 

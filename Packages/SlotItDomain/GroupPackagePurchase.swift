@@ -52,12 +52,11 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
         plan = pricing.plans.first { $0.id == pricingPlanID }
     }
 
-    public init(soloClient: Client, pricing: SessionPricing, soloPricingPlanID: UUID? = nil, soloSessionLength: Int? = nil) {
+    public init(soloClient: Client, pricing: SessionPricing, soloPricingPlanID: UUID?, soloSessionLength: Int? = nil) {
         group = nil
         buyer = soloClient
         self.pricing = pricing
-        let planID = soloPricingPlanID ?? pricing.plans.first?.id
-        plan = pricing.plans.first { $0.id == planID }
+        plan = pricing.plans.first { $0.id == soloPricingPlanID }
         let sessionLength = soloSessionLength ?? pricing.durations.first
         defaultDuration = pricing.durations.first { $0 == sessionLength }
     }

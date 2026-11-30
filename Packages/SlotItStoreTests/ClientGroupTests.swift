@@ -753,14 +753,13 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     try practice.setPricing(in: store, plans: [grandfathered, originals])
     let jack = try store.addClient(name: "Jack Example")
     let jackProfile = try store.clientProfile(id: jack.id)
-    #expect(jackProfile.details.soloPricingPlanID == nil)
+    #expect(jackProfile.details.soloPricingPlanID == grandfathered.id)
     #expect(jackProfile.details.soloSessionLength == nil)
     let jackDetails = ClientDetails(soloPricingPlanID: originals.id, soloSessionLength: 90)
     let savedJack = try store.updateClientProfile(clientID: jack.id, expectedRevisionID: jackProfile.revisionID,
                                                   name: jack.name, details: jackDetails)
-    let karenDetails = karenHasDefaults ? ClientDetails(soloPricingPlanID: grandfathered.id, soloSessionLength: 60)
-        : ClientDetails()
-    let karen = try store.addClientProfile(name: "Karen Example", details: karenDetails).client
+    let karenDetails = ClientDetails(soloPricingPlanID: grandfathered.id, soloSessionLength: karenHasDefaults ? 60 : nil)
+    let karen = try store.addClientProfile(name: "Karen Example", details: karenHasDefaults ? karenDetails : ClientDetails()).client
 
     let soloOffer = try store.groupPurchaseOffer(for: jack.id)
     #expect(soloOffer.plan == originals)

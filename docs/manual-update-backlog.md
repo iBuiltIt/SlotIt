@@ -7,11 +7,11 @@ items and remove work verified in the app. Follow the
 
 ## Clients, groups, and Session Log
 
-Cover creating and editing a client, setting **Default price plan** in
-**Profile**, archive and restore, files and links,
-keyboard navigation, saved edits, and unsaved drafts. Show finding people
-with matching names, adding members in the group editor, transferring
-ownership, and disbanding while keeping personal balances and past visits.
+Cover creating and editing a client, assigning a **Price plan**, archive and
+restore, files and links, keyboard navigation, saved edits, and unsaved
+drafts. Show finding people with matching names, adding members in the group
+editor, transferring ownership, and disbanding while keeping personal
+balances and past visits.
 [Client and group contract](Phase-B-design.md#group-ownership-and-client-cards)
 
 Show **History** opening the [Session Log](Phase-B-design.md#personal-session-log),
@@ -60,6 +60,7 @@ applying a session in one save, and including a drop-in at no charge.
 
 ## Settings
 
-Show first-launch Settings, pricing plans, durations and headcounts,
+Show first-launch Settings, how **Default price plan** sets the plan for
+new clients, how rate edits apply to new quotes, durations and headcounts,
 quantity discounts, currency and sales tax, and the shortcut to save.
 Use fake purchase examples and retain the original terms on receipts.

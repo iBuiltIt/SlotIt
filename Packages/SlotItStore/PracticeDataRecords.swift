@@ -82,6 +82,20 @@ enum PracticeDataRecords {
         try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [profile.revisionID])
     }
 
+    static func assignUnassignedPricePlans(to defaultPlanID: @autoclosure () throws -> UUID?, in db: Database) throws {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT * FROM current_client WHERE json_extract(CAST(details AS TEXT), '$.soloPricingPlanID') IS NULL
+            """)
+        guard !rows.isEmpty, let planID = try defaultPlanID() else { return }
+        for row in rows {
+            let current = try profile(row)
+            var details = current.details
+            details.soloPricingPlanID = planID
+            let assigned = ClientProfile(client: current.client, details: details, revisionID: UUID())
+            try append(assigned, replacing: current.revisionID, in: db)
+        }
+    }
+
     static func hours(in db: Database) throws -> PracticeHours {
         let rows = try Row.fetchAll(db, sql: """
             SELECT weekday, windows FROM practice_hours_op

@@ -4,6 +4,98 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test func clientPlansStayAssignedWhenThePracticeDefaultChangesAndQuotesUseCurrentRates() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "Practice.sqlite")
+    let store = try PracticeStore(url: database, initialTimeZone: .gmt)
+    let package = GroupPackage(duration: 60, people: 1)
+    let date = "2026-11-30"
+    let regular = SessionPricing.Plan(name: "Regular", prices: [.init(duration: 60, people: 1, cents: 10_000)])
+    let special = SessionPricing.Plan(name: "Special", prices: [.init(duration: 60, people: 1, cents: 8_000)])
+    let newDefault = SessionPricing.Plan(name: "New rate", prices: [.init(duration: 60, people: 1, cents: 13_000)])
+
+    var revision = try store.saveSessionPricing(SessionPricing(durations: [60], plans: [regular]),
+                                                expectedRevisionID: nil)
+    let first = try store.addClientProfile(name: "Avery Example")
+    let second = try store.addClientProfile(name: "Casey Example")
+    #expect(first.details.soloPricingPlanID == regular.id)
+    #expect(second.details.soloPricingPlanID == regular.id)
+    let firstAccount = PackagePurchaseAccount.personal(first.client.id)
+    let originalOffer = try store.packagePurchaseOffer(for: firstAccount)
+    let receipt = try #require(originalOffer.quote(package, sessions: 1, date: date))
+    #expect(receipt.sessionPrice == 10_000)
+    #expect(try store.recordPackagePurchase(receipt, for: firstAccount, id: UUID()) == .recorded)
+
+    revision = try store.saveSessionPricing(SessionPricing(durations: [60], plans: [regular, special]),
+                                            expectedRevisionID: revision)
+    var details = second.details
+    details.soloPricingPlanID = special.id
+    let reassigned = try store.updateClientProfile(clientID: second.client.id, expectedRevisionID: second.revisionID,
+                                                   name: second.client.name, details: details)
+    revision = try store.saveSessionPricing(SessionPricing(durations: [60], plans: [regular, special, newDefault],
+                                                           defaultPlanID: newDefault.id), expectedRevisionID: revision)
+    let reopened = try PracticeStore(url: database)
+    #expect(try reopened.sessionPricing().settings.defaultPlanID == newDefault.id)
+    #expect(try reopened.clientProfile(id: first.client.id) == first)
+    #expect(try reopened.clientProfile(id: second.client.id) == reassigned)
+    let third = try reopened.addClientProfile(name: "Finley Example")
+    #expect(third.details.soloPricingPlanID == newDefault.id)
+    let fourth = try reopened.addClientProfile(name: "Gale Example", details: ClientDetails(soloPricingPlanID: regular.id))
+    #expect(fourth.details.soloPricingPlanID == regular.id)
+
+    let raised = SessionPricing.Plan(id: regular.id, name: regular.name,
+                                    prices: [.init(duration: 60, people: 1, cents: 12_000)])
+    try reopened.saveSessionPricing(SessionPricing(durations: [60], plans: [raised, special, newDefault],
+                                                  defaultPlanID: newDefault.id), expectedRevisionID: revision)
+    for (client, plan, rate) in [(first.client, regular, 12_000), (second.client, special, 8_000),
+                                 (third.client, newDefault, 13_000), (fourth.client, regular, 12_000)] {
+        let offer = try store.packagePurchaseOffer(for: .personal(client.id))
+        #expect(offer.plan?.id == plan.id)
+        #expect(offer.quote(package, sessions: 1, date: date)?.sessionPrice == rate)
+    }
+    #expect(try reopened.soloPackages(clientID: first.client.id).history.map(\.purchase) == [receipt])
+}
+
+@Test func existingFallbackAssignmentsAreSavedAtomicallyAndOnlyOnce() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "Practice.sqlite")
+    let store = try PracticeStore(url: database, initialTimeZone: .gmt)
+    let regular = SessionPricing.Plan(name: "Regular")
+    let special = SessionPricing.Plan(name: "Special")
+    let fallback = try store.addClientProfile(name: "Avery Example", details: ClientDetails(notes: "Keep this note"))
+    let explicit = try store.addClientProfile(name: "Casey Example", details: ClientDetails(soloPricingPlanID: special.id))
+    let oldPricing = SessionPricing(plans: [regular, special])
+    let oldRevision = LedgerEntry(clientID: nil, recordedAt: .now, fact: .billing(.init(change: .sessionPricing(oldPricing))))
+    try store.replayLedgerEntries([oldRevision])
+    #expect(try store.clientProfile(id: fallback.client.id).details.soloPricingPlanID == nil)
+
+    let db = try DatabaseQueue(path: database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_plan_assignment BEFORE INSERT ON practice_data_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    let switchedDefault = SessionPricing(plans: [regular, special], defaultPlanID: special.id)
+    #expect(throws: DatabaseError.self) { try store.saveSessionPricing(switchedDefault, expectedRevisionID: oldRevision.id) }
+    #expect(throws: DatabaseError.self) { try PracticeStore(url: database) }
+    #expect(try store.sessionPricing().revisionID == oldRevision.id)
+    #expect(try store.clientProfile(id: fallback.client.id) == fallback)
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_plan_assignment") }
+
+    let reopened = try PracticeStore(url: database)
+    let assigned = try reopened.clientProfile(id: fallback.client.id)
+    #expect(assigned.details.soloPricingPlanID == regular.id)
+    #expect(assigned.details.notes == fallback.details.notes)
+    #expect(assigned.revisionID != fallback.revisionID)
+    #expect(try reopened.clientProfile(id: explicit.client.id) == explicit)
+    try reopened.saveSessionPricing(switchedDefault, expectedRevisionID: oldRevision.id)
+    #expect(try PracticeStore(url: database).clientProfile(id: fallback.client.id) == assigned)
+    #expect(try db.read {
+        try UUID.fetchAll($0, sql: "SELECT client_op_id FROM practice_data_outbox ORDER BY rowid")
+    } == [fallback.revisionID, explicit.revisionID, assigned.revisionID])
+}
+
 @Test func buyingATwoPersonPackageUsesTheBuyersPlanAndKeepsAOneOffOverride() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -124,7 +216,8 @@ import Testing
     let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 90_000)])
     let pricing = SessionPricing(durations: [60], plans: [plan],
                                  discounts: [.init(maximumSessions: nil, basisPoints: 800)], currency: currency)
-    let offer = GroupPurchaseOffer(soloClient: Client(id: UUID(), name: "Jamie Example"), pricing: pricing)
+    let offer = GroupPurchaseOffer(soloClient: Client(id: UUID(), name: "Jamie Example"), pricing: pricing,
+                                   soloPricingPlanID: plan.id)
     let package = GroupPackage(duration: 60, people: 1)
     let date = "2026-11-27"
     let rate = try #require(offer.quote(package, sessions: 2, date: date,

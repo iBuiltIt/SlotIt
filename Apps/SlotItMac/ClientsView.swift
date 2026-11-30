@@ -648,6 +648,9 @@ private struct ClientProfileView: View {
         }
         .task { load() }
         .onChange(of: practice.clientProfileRevisions[client.id]) { load() }
+        .onChange(of: pricing?.defaultPlanID) {
+            if profile?.details.soloPricingPlanID == nil { load() }
+        }
         .focusedSceneValue(\.clientProfileActions, ClientProfileActions(edit: editCommand, save: saveCommand))
         .alert("Archive \(client.name)?", isPresented: $confirmingArchive, presenting: profile) { profile in
             Button("Cancel", role: .cancel) {}
@@ -794,7 +797,7 @@ private struct ClientProfileView: View {
                 if isSolo {
                     detail("Default session length", details.soloSessionLength.map { "\($0) minutes" })
                 }
-                detail("Default price plan", defaultPricePlanName(for: details))
+                detail("Price plan", pricePlanName(for: details))
                 if details.noCharge == true { detail("Billing", "No Charge") }
                 detail("Address", formattedAddress(details))
                 detail("Phone", details.phone)
@@ -807,8 +810,8 @@ private struct ClientProfileView: View {
         }
     }
 
-    private func defaultPricePlanName(for details: ClientDetails) -> String {
-        guard let id = details.soloPricingPlanID else { return practicePricePlanLabel(pricing) }
+    private func pricePlanName(for details: ClientDetails) -> String {
+        guard let id = details.soloPricingPlanID else { return "No plan" }
         return pricing?.plans.first { $0.id == id }?.name ?? "Unavailable"
     }
 
@@ -897,10 +900,6 @@ private struct ClientProfileView: View {
     }
 }
 
-private func practicePricePlanLabel(_ pricing: SessionPricing?) -> String {
-    pricing?.plans.first.map { "Default (\($0.name))" } ?? "No pricing plans"
-}
-
 private struct ClientProfileFields: View {
     private enum Field: Hashable {
         case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, notes
@@ -973,10 +972,20 @@ private struct ClientProfileFields: View {
 
     private var pricePlanEditor: some View {
         let plans = pricing?.plans ?? []
-        return focus(.pricingPlan, Picker("Default price plan", selection: $fields.details.soloPricingPlanID) {
-            Text(practicePricePlanLabel(pricing)).tag(nil as UUID?)
-            if let saved = fields.details.soloPricingPlanID, !plans.contains(where: { $0.id == saved }) {
-                Text("Unavailable").tag(Optional(saved))
+        let initialPlanID = fields.clientID == nil ? pricing?.defaultPlanID : nil
+        // A new draft previews the default. The store assigns it when the client is saved.
+        let selection = Binding<UUID?> {
+            fields.details.soloPricingPlanID ?? initialPlanID
+        } set: { id in
+            if id != initialPlanID || fields.details.soloPricingPlanID != nil {
+                fields.details.soloPricingPlanID = id
+            }
+        }
+        return focus(.pricingPlan, Picker("Price plan", selection: selection) {
+            if let id = selection.wrappedValue {
+                if !plans.contains(where: { $0.id == id }) { Text("Unavailable").tag(Optional(id)) }
+            } else {
+                Text(plans.isEmpty ? "No pricing plans" : "Choose a plan").tag(nil as UUID?)
             }
             ForEach(plans) { Text($0.name).tag(Optional($0.id)) }
         })
