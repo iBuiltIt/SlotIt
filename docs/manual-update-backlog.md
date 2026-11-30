@@ -40,9 +40,10 @@ on the Day view card. Explain how appointment length and group size affect
 the count.
 Show **Save Repeating Appointment** saving the first dated visit, and
 show its **Needs Attention** row if the first date has passed.
-Show the review for booked dates and time locks. Include the practice-hours
-and overlap checks, keyboard date entry, and editing personal and
-group repeats. Show adding one-time and recurring attendees or guests,
+Show how to change **Repeats** under **This and Future Repeats**. Show the review
+with the old and new patterns, the new first date, booked moves, and time locks.
+Include the practice-hours and overlap checks, keyboard date entry, and editing
+personal and group repeats. Show adding one-time and recurring attendees or guests,
 editing a plan, marking someone away, and using Back to return to a draft.
 [Calendar actions](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) · [Planned attendees](Phase-B-design.md#planned-attendees)
 

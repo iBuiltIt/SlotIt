@@ -1186,6 +1186,7 @@ struct BookingEditor: View {
     @State private var highlightedParticipant: BookingParticipant.ID?
     @State private var durationEdited = false
     @State private var scope = EditScope.thisVisit
+    @State private var revisedRecurrence: StandingRecurrence?
     @FocusState private var focusExactTime: Bool
     @FocusState private var focusParticipantSearch: Bool
 
@@ -1212,14 +1213,18 @@ struct BookingEditor: View {
     }
 
     private var selectedRecurrence: StandingRecurrence? {
-        if let revisionTarget { return revisionTarget.slot.recurrence }
+        if let revisionTarget { return revisedRecurrence ?? revisionTarget.slot.recurrence }
         return draft.isNew && draft.isStanding ? draft.recurrence : nil
     }
 
     private var recurrenceSelection: Binding<StandingRecurrence?> {
-        Binding(get: { draft.isStanding ? draft.recurrence : nil }, set: { recurrence in
-            draft.isStanding = recurrence != nil
-            if let recurrence { draft.recurrence = recurrence }
+        Binding(get: { selectedRecurrence }, set: { recurrence in
+            if draft.isNew {
+                draft.isStanding = recurrence != nil
+                if let recurrence { draft.recurrence = recurrence }
+            } else {
+                revisedRecurrence = recurrence
+            }
         })
     }
 
@@ -1245,20 +1250,14 @@ struct BookingEditor: View {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             if draft.isNew { participantPicker }
             Form {
-                if draft.isNew {
-                    Picker("Repeats", selection: recurrenceSelection) {
-                        Text("Once").tag(StandingRecurrence?.none)
-                        Text("Every Week").tag(Optional(StandingRecurrence.weekly))
-                        Text("Every 2 Weeks").tag(Optional(StandingRecurrence.everyOtherWeek))
-                        Text("Monthly on This Date").tag(Optional(StandingRecurrence.monthlyDate))
-                        Text("Monthly on This Weekday").tag(Optional(StandingRecurrence.monthlyWeekday))
+                if !draft.isNew {
+                    if let visit = revisionTarget {
+                        LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
+                    } else if let group = draft.group {
+                        LabeledContent("Group", value: group.name)
+                    } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
+                        LabeledContent("Client", value: client.name)
                     }
-                } else if let visit = revisionTarget {
-                    LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
-                } else if let group = draft.group {
-                    LabeledContent("Group", value: group.name)
-                } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
-                    LabeledContent("Client", value: client.name)
                 }
                 if draft.seriesEdit != nil {
                     Picker("Apply Changes To", selection: $scope) {
@@ -1268,6 +1267,15 @@ struct BookingEditor: View {
                     if draft.isLocked && scope == .thisVisit {
                         Text("Unlock this visit in Calendar before moving it on its own.")
                             .foregroundStyle(.secondary)
+                    }
+                }
+                if draft.isNew || revisionTarget != nil {
+                    Picker("Repeats", selection: recurrenceSelection) {
+                        if draft.isNew { Text("Once").tag(StandingRecurrence?.none) }
+                        Text("Every Week").tag(Optional(StandingRecurrence.weekly))
+                        Text("Every 2 Weeks").tag(Optional(StandingRecurrence.everyOtherWeek))
+                        Text("Monthly on This Date").tag(Optional(StandingRecurrence.monthlyDate))
+                        Text("Monthly on This Weekday").tag(Optional(StandingRecurrence.monthlyWeekday))
                     }
                 }
                 if let remaining = sessionsRemaining {
@@ -1516,6 +1524,7 @@ struct BookingEditor: View {
             let time = try AppointmentTime(day: draft.day, minuteOfDay: (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
                                            zone: practice.store.timeZone, duration: Int(draft.duration) ?? 0)
             standingPreview = try practice.store.previewStandingRevision(from: visit, startingAt: time,
+                                                                       recurrence: selectedRecurrence,
                                                                        movingBookedVisits: draft.seriesEdit != nil)
             return
         } else if draft.appointmentID != nil || draft.occurrenceToMove != nil {
@@ -1548,15 +1557,19 @@ private struct StandingRevisionReview: View {
             Text("Review Repeating Schedule").font(.headline).accessibilityAddTraits(.isHeader)
             Text(preview.name)
             if let previous = preview.previousTime {
-                LabeledContent("Previous repeat", value: formatted(previous))
+                reviewDetail("Previous repeat", value: formatted(previous))
             }
-            if let time = preview.selected.time {
-                LabeledContent("Changing from", value: formatted(time))
+            if let time = preview.selected.time, time != preview.firstTime {
+                reviewDetail("Changing from", value: formatted(time))
             }
-            LabeledContent("New schedule starts", value: formatted(preview.firstTime))
+            reviewDetail("Current repeats", value: repeatLabel(preview.selected.slot.recurrence,
+                                                              at: preview.selected.slot.firstTime))
+            reviewDetail("New repeats", value: repeatLabel(preview.recurrence, at: preview.firstTime))
+            reviewDetail("New schedule starts", value: formatted(preview.firstTime))
             if preview.movesBookedVisits {
+                Text("Future repeats will follow the new schedule.")
                 bookedChanges
-                if preview.firstTime.end <= .now {
+                if min(preview.selected.time?.end ?? preview.firstTime.end, preview.firstTime.end) <= .now {
                     Text("Visits that have already ended keep their booked times.").foregroundStyle(.secondary)
                 }
             } else {
@@ -1596,13 +1609,15 @@ private struct StandingRevisionReview: View {
     private var bookedChanges: some View {
         let moves = preview.bookedChanges.filter { $0.originalTime != $0.appointment.time }
         if !moves.isEmpty {
-            Text("Booked Visits to Move").font(.subheadline.weight(.semibold))
+            Text("Booked Visits to Move (\(moves.count))")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(moves) { move in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(formatted(move.originalTime))
-                            Text("Moves to \(formatted(move.appointment.time))").fontWeight(.semibold)
+                            Text("From \(formatted(move.originalTime))")
+                            Text("To \(formatted(move.appointment.time))").fontWeight(.semibold)
                             if move.wasLocked {
                                 Text("The time will unlock.").foregroundStyle(.secondary)
                             }
@@ -1613,7 +1628,22 @@ private struct StandingRevisionReview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: min(CGFloat(moves.count) * 74, 205))
+        } else {
+            Text("No booked visits to move.").foregroundStyle(.secondary)
         }
+    }
+
+    private func reviewDetail(_ label: String, value: String) -> some View {
+        LabeledContent(label, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(value))
+    }
+
+    private func repeatLabel(_ recurrence: StandingRecurrence, at time: AppointmentTime) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = time.zone
+        return recurrence.label(for: time.start, calendar: calendar)
     }
 
     private func formatted(_ time: AppointmentTime) -> String {
@@ -1694,7 +1724,9 @@ func weeklyScheduleSaveMessage(_ error: Error) -> String {
     case .unresolvedConflict:
         return "Resolve the booking conflict before changing this schedule."
     case .standingRevisionMissingDate:
-        return "The new schedule has no date for a booked visit. Choose a different first date."
+        return "The new schedule has no date for a booked visit. Choose a different repeat pattern or first date."
+    case .standingRevisionUnchanged:
+        return "Choose a different repeat pattern, date, start time, or duration."
     case .standingRevisionDate:
         return "Choose a first date for this repeat or later, before the schedule ends."
     default:

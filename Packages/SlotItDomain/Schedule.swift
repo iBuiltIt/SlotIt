@@ -335,6 +335,18 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
                recurrence: series?.recurrence ?? recurrence, firstCycleIndex: cycleIndex(on: day))
     }
 
+    package func nextOccurrence(atOrAfterCycle index: Int) -> Date? {
+        let calendar = Self.weekCalendar(in: firstTime.zone)
+        let cycle = max(index, firstCycleIndex(in: calendar))
+        // Every supported rule repeats within eight calendar periods.
+        for candidate in cycle...(cycle + 8) {
+            if let occurrence = occurrence(inCycle: candidate) {
+                return permits(occurrence, in: calendar) ? occurrence : nil
+            }
+        }
+        return nil
+    }
+
     public func nextOccurrence(onOrAfter day: Date) -> Date? {
         nextOccurrence(onOrAfter: day, includingEnded: false)
     }

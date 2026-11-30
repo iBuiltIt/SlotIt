@@ -23,13 +23,19 @@ public struct StandingRevisionPreview: Equatable, Sendable {
     public let selected: StandingVisit
     public let previousTime: AppointmentTime?
     public let firstTime: AppointmentTime
+    public var recurrence: StandingRecurrence { replacement.recurrence }
     public let name: String
     public let savedVisits: [SavedVisit]
     public let firstWeekAlreadyHandled: Bool
     public let movesBookedVisits: Bool
     public let bookedChanges: [BookedChange]
 
-    fileprivate let affectedSlots: [StandingSlot]
+    fileprivate struct Cutoff: Equatable, Sendable {
+        let slot: StandingSlot
+        let civilDate: String
+    }
+
+    fileprivate let cutoffs: [Cutoff]
     fileprivate let endsBefore: String?
     fileprivate let owner: StandingSlot
     fileprivate let replacement: StandingSlot
@@ -70,11 +76,12 @@ extension PracticeStore {
     }
 
     public func previewStandingRevision(from selected: StandingVisit, startingAt time: AppointmentTime,
+                                        recurrence: StandingRecurrence? = nil,
                                         movingBookedVisits: Bool = false)
         throws -> StandingRevisionPreview {
         try db.read {
-            try standingRevision(from: selected, startingAt: time, movingBookedVisits: movingBookedVisits,
-                                 slots: standingSlots(in: $0), in: $0)
+            try standingRevision(from: selected, startingAt: time, recurrence: recurrence,
+                                 movingBookedVisits: movingBookedVisits, slots: standingSlots(in: $0), in: $0)
         }
     }
 
@@ -83,7 +90,7 @@ extension PracticeStore {
         try writeStandingEdit(capture) { db, capture in
             let slots = try standingSlots(in: db)
             if let saved = slots.first(where: { $0.id == id }) {
-                guard saved.firstTime == preview.firstTime,
+                guard saved.firstTime == preview.firstTime, saved.recurrence == preview.recurrence,
                       try Bool.fetchOne(db, sql: """
                           SELECT EXISTS (SELECT 1 FROM standing_slot_revision
                           WHERE replacement_id = ? AND source_id = ? AND effective_date = ?)
@@ -92,8 +99,9 @@ extension PracticeStore {
                 return slots
             }
             guard try standingRevision(from: preview.selected, startingAt: preview.firstTime,
+                                       recurrence: preview.recurrence,
                                        movingBookedVisits: preview.movesBookedVisits, slots: slots, in: db) == preview,
-                  let source = preview.affectedSlots.first(where: { $0.id == preview.selected.slot.id }) else {
+                  let source = preview.cutoffs.first(where: { $0.slot.id == preview.selected.slot.id })?.slot else {
                 throw BookingError.appointmentChanged
             }
             let moves = preview.bookedChanges.filter { $0.originalTime != $0.appointment.time }
@@ -107,7 +115,7 @@ extension PracticeStore {
                 INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [id, source.client.id, time.civilDate, time.minuteOfDay, time.duration, groupID,
-                                  preview.replacement.recurrence.rawValue])
+                                  preview.recurrence.rawValue])
             try db.execute(sql: """
                 INSERT INTO client_group_schedule_handover
                 SELECT ?, revision_id, effective_date FROM client_group_schedule_handover WHERE standing_id = ?
@@ -117,9 +125,8 @@ extension PracticeStore {
                 VALUES (?, ?, ?, ?, ?)
                 """, arguments: [id, source.id, source.seriesID, preview.selected.civilDate,
                                   preview.replacement.series?.firstCycleIndex])
-            let selectedDay = try standingDay(preview.selected.civilDate)
-            for slot in preview.affectedSlots {
-                try appendStandingEnd(slot.id, before: cutoff(for: slot, at: selectedDay), revisionID: id, in: db)
+            for cutoff in preview.cutoffs {
+                try appendStandingEnd(cutoff.slot.id, before: cutoff.civilDate, revisionID: id, in: db)
             }
             for change in moves {
                 try appendBooking(change.appointment, kind: .move, after: change.predecessors,
@@ -156,9 +163,9 @@ extension PracticeStore {
             let slot = try revalidateStandingSelection(selected, on: day, in: slots)
             let before = try standingEditBefore(seriesID: slot.seriesID, capture: capture, in: db)
             var effects: [UUID] = []
-            for current in affectedStandingSlots(for: slot, from: day, in: slots) {
+            for cutoff in standingCutoffs(for: slot, from: day, in: slots) {
                 let id = UUID()
-                try appendStandingEnd(current.id, before: cutoff(for: current, at: day), id: id, in: db)
+                try appendStandingEnd(cutoff.slot.id, before: cutoff.civilDate, id: id, in: db)
                 effects.append(id)
             }
             try captureStandingEdit(seriesID: slot.seriesID, effects: effects, before: before, capture: capture, in: db)
@@ -166,7 +173,8 @@ extension PracticeStore {
         }
     }
 
-    private func standingRevision(from selected: StandingVisit, startingAt time: AppointmentTime, movingBookedVisits: Bool,
+    private func standingRevision(from selected: StandingVisit, startingAt time: AppointmentTime,
+                                  recurrence: StandingRecurrence?, movingBookedVisits: Bool,
                                   slots: [StandingSlot], in db: Database) throws -> StandingRevisionPreview {
         let selectedDay = try standingDay(selected.civilDate)
         let source = try revalidateStandingSelection(selected, on: selectedDay, in: slots)
@@ -181,17 +189,22 @@ extension PracticeStore {
         case .weekly, .everyOtherWeek: weekStart
         case .monthlyDate, .monthlyWeekday: calendar.dateInterval(of: .month, for: selectedDay)?.start ?? selectedDay
         }
-        guard time.civilDate >= AppointmentTime.dayKey(earliest, in: calendar) else {
+        let previous = slots.lazy.filter { $0.seriesID == source.seriesID }.compactMap { slot in
+            slot.previousOccurrence(before: selectedDay).flatMap { slot.visit(on: $0) }
+        }.max { $0.civilDate < $1.civilDate }
+        guard time.civilDate >= AppointmentTime.dayKey(earliest, in: calendar),
+              previous.map({ $0.civilDate < time.civilDate }) != false else {
             throw BookingError.standingRevisionDate
         }
-        let affected = affectedStandingSlots(for: source, from: selectedDay, in: slots)
-        let owner = affected.max { $0.firstTime.start < $1.firstTime.start } ?? source
+        let cutoffs = standingCutoffs(for: source, from: selectedDay, in: slots)
+        let owner = cutoffs.map(\.slot).max { $0.firstTime.start < $1.firstTime.start } ?? source
         if let group = owner.group, try GroupRecords.isDisbanded(group.id, in: db) {
             throw BookingError.appointmentChanged
         }
         let series = source.seriesForRevision(from: selectedDay)
+        let recurrence = recurrence ?? source.recurrence
         let unbounded = StandingSlot(id: source.id, client: source.client, firstTime: time, group: owner.group,
-                                     groupStartsOn: owner.groupStartsOn, series: series, recurrence: source.recurrence)
+                                     groupStartsOn: owner.groupStartsOn, series: series, recurrence: recurrence)
         let endsBefore = try owner.endsBefore.flatMap { end in
             let day = try standingDay(end)
             let previous = owner.previousOccurrence(before: day)
@@ -203,7 +216,7 @@ extension PracticeStore {
         guard endsBefore.map({ time.civilDate < $0 }) != false else { throw BookingError.standingRevisionDate }
         let replacement = StandingSlot(id: source.id, client: source.client, firstTime: time, group: owner.group,
                                        groupStartsOn: owner.groupStartsOn, endsBefore: endsBefore, series: series,
-                                       recurrence: source.recurrence)
+                                       recurrence: recurrence)
         guard let firstVisit = replacement.visit(on: time.start), firstVisit.slot.isActive(on: firstVisit.civilDate)
         else { throw ScheduleError.clientInactive }
 
@@ -218,26 +231,24 @@ extension PracticeStore {
             let name = try state.group?.name ?? Self.client(withID: state.clientID, in: db).name
             return .init(id: state.id, name: name, times: times)
         }
-        let previousTime = slots.lazy.filter { $0.seriesID == source.seriesID }.compactMap { slot in
-            slot.previousOccurrence(before: selectedDay).flatMap { slot.visit(on: $0)?.time }
-        }.max { $0.start < $1.start }
-        let bookedChanges = try movingBookedVisits ? bookedRevisionChanges(slots: slots, affected: affected,
+        let bookedChanges = try movingBookedVisits ? bookedRevisionChanges(slots: slots, cutoffs: cutoffs,
             source: source, selectedDay: selectedDay, replacement: replacement,
             bookings: bookings, in: db) : []
-        guard time != selected.time || bookedChanges.contains(where: { $0.originalTime != $0.appointment.time }) else {
+        guard recurrence != source.recurrence || time != selected.time ||
+                bookedChanges.contains(where: { $0.originalTime != $0.appointment.time }) else {
             throw BookingError.standingRevisionUnchanged
         }
-        return StandingRevisionPreview(selected: selected, previousTime: previousTime, firstTime: time,
+        return StandingRevisionPreview(selected: selected, previousTime: previous?.time, firstTime: time,
                                        name: firstVisit.slot.displayName,
                                        savedVisits: savedVisits.sorted {
                                            ($0.times[0].start, $0.id.uuidString) < ($1.times[0].start, $1.id.uuidString)
                                        },
                                        firstWeekAlreadyHandled: bookings.contains { $0.id == firstVisit.id },
                                        movesBookedVisits: movingBookedVisits, bookedChanges: bookedChanges,
-                                       affectedSlots: affected, endsBefore: endsBefore, owner: owner, replacement: replacement)
+                                       cutoffs: cutoffs, endsBefore: endsBefore, owner: owner, replacement: replacement)
     }
 
-    private func bookedRevisionChanges(slots: [StandingSlot], affected: [StandingSlot], source: StandingSlot,
+    private func bookedRevisionChanges(slots: [StandingSlot], cutoffs: [StandingRevisionPreview.Cutoff], source: StandingSlot,
                                        selectedDay: Date, replacement: StandingSlot,
                                        bookings: [BookingState], in db: Database) throws -> [StandingRevisionPreview.BookedChange] {
         let seriesSlots = Dictionary(uniqueKeysWithValues: slots.filter { $0.seriesID == source.seriesID }.map { ($0.id, $0) })
@@ -264,12 +275,11 @@ extension PracticeStore {
                          originalTime: original, wasLocked: booking.phase == .confirmed, predecessors: booking.headIDs,
                          confirmationIDs: booking.confirmationIDs, parent: parent)
         }.sorted { ($0.originalTime.start, $0.id.uuidString) < ($1.originalTime.start, $1.id.uuidString) }
-        let affectedIDs = Set(affected.map(\.id))
+        let endDates = Dictionary(uniqueKeysWithValues: cutoffs.map { ($0.slot.id, $0.civilDate) })
         let revisedSlots = slots.map { slot in
-            guard affectedIDs.contains(slot.id) else { return slot }
-            let end = cutoff(for: slot, at: selectedDay)
+            guard let end = endDates[slot.id] else { return slot }
             return StandingSlot(id: slot.id, client: slot.client, firstTime: slot.firstTime, group: slot.group,
-                                groupStartsOn: slot.groupStartsOn, endsBefore: min(end, slot.endsBefore ?? end),
+                                groupStartsOn: slot.groupStartsOn, endsBefore: end,
                                 series: slot.series, deletedOn: slot.deletedOn, recurrence: slot.recurrence)
         } + [replacement]
         let moves = changes.filter { $0.originalTime != $0.appointment.time }
@@ -305,16 +315,15 @@ extension PracticeStore {
         return slot
     }
 
-    private func affectedStandingSlots(for source: StandingSlot, from day: Date, in slots: [StandingSlot]) -> [StandingSlot] {
+    private func standingCutoffs(for source: StandingSlot, from day: Date, in slots: [StandingSlot])
+        -> [StandingRevisionPreview.Cutoff] {
         let calendar = StandingSlot.weekCalendar(in: timeZone)
-        let boundary = source.recurrence == .weekly ? StandingSlot.date(for: 2, inWeekOf: day, calendar: calendar) : day
-        return slots.filter { $0.seriesID == source.seriesID && $0.hasVisits(onOrAfter: boundary) }
-    }
-
-    private func cutoff(for slot: StandingSlot, at day: Date) -> String {
-        let calendar = StandingSlot.weekCalendar(in: timeZone)
-        let occurrence = slot.recurrence == .weekly ? slot.occurrenceDay(inWeekOf: day) : day
-        return max(slot.firstTime.civilDate, AppointmentTime.dayKey(occurrence, in: calendar))
+        let cycle = source.cycleIndex(on: day)
+        return slots.compactMap { slot in
+            guard slot.seriesID == source.seriesID, let occurrence = slot.nextOccurrence(atOrAfterCycle: cycle)
+            else { return nil }
+            return .init(slot: slot, civilDate: AppointmentTime.dayKey(occurrence, in: calendar))
+        }
     }
 
     func appendStandingEnd(_ slotID: UUID, before date: String, id: UUID = UUID(),

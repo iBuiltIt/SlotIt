@@ -4,6 +4,115 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test func changingOnlyTheRepeatPatternReviewsAndMovesBookedVisits() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try fixture.time("2026-12-07")
+    let anchor = try fixture.time("2026-12-14")
+    let bookedTime = try fixture.time("2026-12-21")
+    let skippedTime = try fixture.time("2026-12-28")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    let selected = try #require(slot.visit(on: anchor.start))
+    let anchorBooking = try store.lockStandingVisit(selected)
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: bookedTime.start)
+    try store.confirm(appointmentID: booked.id)
+    try store.cancelStandingVisit(slotID: slot.id, on: skippedTime.start, reason: "Skipped for testing")
+
+    let review = try store.previewStandingRevision(from: selected, startingAt: anchor,
+                                                   recurrence: .everyOtherWeek, movingBookedVisits: true)
+    let alternate = try store.previewStandingRevision(from: selected, startingAt: anchor,
+                                                      recurrence: .monthlyDate, movingBookedVisits: true)
+    let movedTime = try fixture.time("2026-12-28")
+    let moves = review.bookedChanges.filter { $0.originalTime != $0.appointment.time }
+    #expect(review.recurrence == .everyOtherWeek)
+    #expect(review.firstTime == anchor)
+    #expect(review.previousTime == first)
+    #expect(moves.map(\.id) == [booked.id])
+    #expect(moves.map(\.originalTime) == [bookedTime])
+    #expect(moves.map(\.appointment.time) == [movedTime])
+    #expect(moves.map(\.wasLocked) == [true])
+    #expect(try store.appointments() == [anchorBooking, booked])
+    #expect(try store.standingSlots() == [slot])
+
+    let request = UUID()
+    var receipt: StandingEditReceipt?
+    let saved = try store.saveStandingRevision(review, id: request, capture: { receipt = $0 })
+    let reopened = try fixture.open()
+    #expect(try reopened.saveStandingRevision(review, id: request) == saved)
+    #expect(throws: BookingError.appointmentChanged) {
+        try reopened.saveStandingRevision(alternate, id: request)
+    }
+    let moved = try #require(try reopened.appointments().last)
+    #expect(moved.id == booked.id)
+    #expect(moved.time == movedTime)
+    #expect(try reopened.bookingStates().first { $0.id == booked.id }?.phase == .scheduled)
+    #expect(try reopened.bookingStates().first { $0.id == anchorBooking.id }?.phase == .confirmed)
+    #expect(try reopened.editableStandingOccurrence(for: moved)?.slot.recurrence == .everyOtherWeek)
+    #expect(try reopened.projectedStandingVisits(on: first.start).first?.id == slot.visit(on: first.start)?.id)
+    #expect(try reopened.projectedStandingVisits(on: bookedTime.start).isEmpty)
+    let movedSkip = try fixture.time("2027-01-11")
+    #expect(try reopened.projectedStandingVisits(on: movedSkip.start).isEmpty)
+    let nextRepeat = try fixture.time("2027-01-25")
+    #expect(try reopened.projectedStandingVisits(on: nextRepeat.start).first?.time == nextRepeat)
+
+    let undone = try store.restoreStandingEdit(#require(receipt), undo: true)
+    #expect(try reopened.appointments() == [anchorBooking, booked])
+    #expect(try reopened.standingSlots() == [slot])
+    _ = try store.restoreStandingEdit(undone, undo: false)
+    #expect(try reopened.standingSlots() == saved)
+    #expect(try reopened.appointments() == [anchorBooking, moved])
+}
+
+@Test(arguments: [StandingRecurrence.monthlyDate, .monthlyWeekday])
+func editingAChangedMonthlySeriesKeepsEarlierWeeklyRepeats(recurrence: StandingRecurrence) throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let earlier = try fixture.time("2026-12-07")
+    let anchor = try fixture.time("2026-12-14")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: earlier)
+    let selected = try #require(slot.visit(on: anchor.start))
+    let review = try store.previewStandingRevision(from: selected, startingAt: anchor,
+                                                   recurrence: recurrence, movingBookedVisits: true)
+    _ = try store.saveStandingRevision(review, id: UUID())
+
+    let revised = try #require(try store.projectedStandingVisits(on: anchor.start).first)
+    #expect(revised.id == selected.id)
+    #expect(revised.slot.recurrence == recurrence)
+    let january = try fixture.time(recurrence == .monthlyDate ? "2027-01-14" : "2027-01-11")
+    #expect(try store.projectedStandingVisits(on: january.start).first?.time == january)
+    let tooEarly = try fixture.time("2026-12-06")
+    #expect(throws: BookingError.standingRevisionDate) {
+        try store.previewStandingRevision(from: revised, startingAt: tooEarly,
+                                          recurrence: .weekly, movingBookedVisits: true)
+    }
+    let backToWeekly = try store.previewStandingRevision(from: revised, startingAt: anchor,
+                                                        recurrence: .weekly, movingBookedVisits: true)
+    _ = try store.saveStandingRevision(backToWeekly, id: UUID())
+    #expect(try store.projectedStandingVisits(on: earlier.start).first?.slot.id == slot.id)
+    let nextWeek = try fixture.time("2026-12-21")
+    #expect(try store.projectedStandingVisits(on: nextWeek.start).first?.id == slot.visit(on: nextWeek.start)?.id)
+}
+
+@Test func changingToAMonthlyPatternWithNoDestinationPreservesTheBooking() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let anchor = try fixture.time("2027-01-31")
+    let bookedTime = try fixture.time("2027-02-07")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: anchor)
+    let booked = try store.bookStandingVisit(slotID: slot.id, on: bookedTime.start)
+    let selected = try #require(slot.visit(on: anchor.start))
+
+    #expect(throws: BookingError.standingRevisionMissingDate) {
+        try store.previewStandingRevision(from: selected, startingAt: anchor,
+                                          recurrence: .monthlyDate, movingBookedVisits: true)
+    }
+    #expect(try store.appointments() == [booked])
+    #expect(try store.standingSlots() == [slot])
+}
+
 @Test func reschedulingRepeatsMovesBookedOccurrencesAtomicallyAcrossWeeks() throws {
     let fixture = try SeriesChangeFixture()
     let store = try fixture.open()

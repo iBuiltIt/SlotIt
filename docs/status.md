@@ -8,6 +8,22 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Changing the repeat pattern
+
+Owner-approved and ready to try in the isolated Mac build. In **Edit Date &
+Time…**, choose **This and Future Repeats**, then change **Repeats**. The review
+shows the current and new patterns, the new start, every booked move, and
+any time locks that saving will clear.
+
+The Mac walkthrough changed **Cadence Demo** from weekly to every two weeks
+at 4:30 p.m. Cancelling kept the locked December 7 booking. Saving moved it
+to December 14 and cleared its lock. Undo restored the weekly series, and
+the final review is open for the owner to try. The recurrence labels and
+booked move were visible in the accessibility tree. Store tests covered
+both monthly patterns, preserved visit identities, retry, Undo and Redo,
+and a monthly pattern with no date for an existing booking.
+[Series editing](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
+
 ### Appointment start time entry
 
 The owner tried and accepted shorthand in the Mac **Start time** field.
@@ -152,8 +168,9 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build and 158 product tests passed on November 30.
-  The 42 prototype tests passed on November 30. Store tests covered drop-in
+- The isolated Mac build and Swift test suite passed on November 30.
+  Swift reported 161 product tests and 42 prototype tests. The opt-in
+  performance check was skipped. Store tests covered drop-in
   payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the
   practice-midnight wake and a new payment issue while attendance was asleep.

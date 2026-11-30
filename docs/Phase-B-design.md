@@ -52,10 +52,11 @@ Attendance…**. Later dates follow the series until booked. Undo and Redo
 apply to the series and first booking together while the edit remains valid.
 
 Use **Edit Date & Time…** and **This and Future Repeats** to revise a series
-from a selected visit. Review any booked dates and time locks affected by
-the change. Earlier visits keep their times. Each edited repeat retains
-its occurrence identity. A booked, moved, or skipped occurrence uses its
-place in the series. [Series editing](#mac-calendar-sessions-and-purchase-follow-up)
+from a selected visit. Change its repeat pattern, date, time, or duration.
+Review the new pattern and any booked dates and time locks affected by the
+change. Earlier visits keep their times. Each edited repeat retains its
+occurrence identity. A booked, moved, or skipped occurrence uses its place
+in the series. [Series editing](#mac-calendar-sessions-and-purchase-follow-up)
 
 Use Calendar or the [person’s Session Log](#personal-session-log) for dated
 visit actions. Restore a skipped occurrence with its original identity.
@@ -332,12 +333,16 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
   attendance and past visits remain available. Earlier upcoming repeats keep
   their schedule.
 - **Edit Date & Time…** offers **This Visit** and **This and Future Repeats**
-  for a repeating visit. The second choice revises the rule and reschedules
-  its selected and future bookings together. An elapsed visit can anchor a
-  revised schedule and retains its historical booking. Review dated moves and
-  any affected time locks. A changed locked time needs to be locked again
-  after agreement on the new time. Preserve booking identities, saved rosters,
-  and prior revisions. A stale or conflicting review saves no part of the batch.
+  for a repeating visit. Under **This and Future Repeats**, **Repeats** offers
+  weekly, every two weeks, monthly by date, and monthly by weekday. A change
+  to the repeat pattern can be saved on its own. **Review Changes** shows the
+  current and new patterns, the new first date, each booked visit's old and
+  new time, and any time locks that saving will clear. **Save Changes** applies
+  the new rule and the reviewed booking moves together. An elapsed visit can
+  anchor a revised schedule and retains its historical booking. Preserve booking
+  identities, saved rosters, and prior revisions. If the new pattern has no date
+  for a booked visit, or the review becomes stale or has a conflict, save no
+  part of the batch.
 - A group member can keep and add personal repeating visits. **New
   Appointment…** in the Session Log opens the shared booking editor.
   **View** on a named planned attendee opens their profile. The group name
