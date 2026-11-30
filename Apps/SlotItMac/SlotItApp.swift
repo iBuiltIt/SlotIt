@@ -975,25 +975,25 @@ final class CalendarPractice {
             }
     }
 
-    func addStandingSlot(_ draft: BookingDraft) throws -> StandingSlot {
+    func saveRepeatingAppointment(_ draft: BookingDraft) throws -> Appointment {
         let time = try appointmentTime(for: draft)
-        let slot: StandingSlot
+        let saved: (slot: StandingSlot, firstVisit: Appointment)
         switch draft.participant {
         case .group(let group):
-            slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID,
-                                                 startingAt: time, recurrence: draft.recurrence,
-                                                 capture: recordStandingEdit("Add Repeating Appointment"))
+            saved = try store.bookRepeatingAppointment(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                        startingAt: time, recurrence: draft.recurrence, id: draft.id,
+                                                        capture: recordStandingEdit("Add Repeating Appointment"))
         case .client(let client):
-            slot = try store.addStandingSlot(clientID: client.id, startingAt: time, recurrence: draft.recurrence,
-                                            capture: recordStandingEdit("Add Repeating Appointment"))
+            saved = try store.bookRepeatingAppointment(clientID: client.id, startingAt: time, recurrence: draft.recurrence,
+                                                        id: draft.id, capture: recordStandingEdit("Add Repeating Appointment"))
         case nil:
             throw ScheduleError.clientUnavailable
         }
-        if !standingSlots.contains(where: { $0.id == slot.id }) {
-            standingSlots.append(slot)
-            visitPlanningChanged()
+        if !standingSlots.contains(where: { $0.id == saved.slot.id }) {
+            standingSlots.append(saved.slot)
         }
-        return slot
+        update(saved.firstVisit)
+        return saved.firstVisit
     }
 
     func bookStandingVisit(_ visit: StandingVisit) throws {

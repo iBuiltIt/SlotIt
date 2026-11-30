@@ -80,22 +80,15 @@ struct SessionsView: View {
 
     @State private var visits: [SessionVisit]?
     @State private var daysAhead = 90
-    @State private var daysBack = 30
     @State private var filter = VisitFilter.history
     @State private var search = ""
     @State private var loadFailed = false
     @State private var draft: BookingDraft?
-    @State private var attendance: AttendanceRequest?
+    @State private var attendance: GroupAttendanceSession?
     @State private var payment: Appointment?
     @State private var deletion: SessionVisit?
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var error: String?
-
-    private struct AttendanceRequest: Identifiable {
-        let session: GroupAttendanceSession
-        let target: PlannedAttendeesTarget
-        var id: UUID { session.id }
-    }
 
     private enum VisitFilter: String, CaseIterable {
         case history = "History"
@@ -194,12 +187,9 @@ struct SessionsView: View {
         .sheet(item: $draft, onDismiss: reload) { value in
             BookingEditor(practice: practice, draft: value) { _ in reload() }
         }
-        .sheet(item: $attendance, onDismiss: reload) { request in
-            GroupAttendanceEditor(practice: practice, session: request.session, mode: .attendance) { kind in
-                switch request.target {
-                case .booking(let appointment): try practice.recordAttendance(kind, for: appointment)
-                case .proposal(let visit): try practice.recordAttendance(kind, for: visit)
-                }
+        .sheet(item: $attendance, onDismiss: reload) { session in
+            GroupAttendanceEditor(practice: practice, session: session, mode: .attendance) { kind in
+                try practice.recordAttendance(kind, for: session.appointment)
             }
         }
         .sheet(item: $payment, onDismiss: reload) { appointment in
@@ -250,20 +240,12 @@ struct SessionsView: View {
                 }
             }
 
-            if includesProjections {
+            if filter == .scheduled || filter == .all {
                 HStack {
-                    if filter != .scheduled {
-                        Button("Show Earlier Repeats") {
-                            daysBack += 30
-                            reload()
-                        }
-                    }
                     Spacer()
-                    if filter != .attention {
-                        Button("Show Later Repeats") {
-                            daysAhead += 90
-                            reload()
-                        }
+                    Button("Show Later Repeats") {
+                        daysAhead += 90
+                        reload()
                     }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 7)
@@ -355,6 +337,7 @@ struct SessionsView: View {
     }
 
     private func categories(for row: SessionVisit, asOf now: Date) -> Set<VisitFilter> {
+        if case .proposal = row.source, row.time.end <= now { return [] }
         var filters: Set<VisitFilter> = []
         if row.attended { filters.insert(.history) }
         if row.wasRemoved && row.isParticipant { filters.insert(.removed) }
@@ -436,8 +419,6 @@ struct SessionsView: View {
         case .proposal(let visit):
             if row.issues.contains(.needsNewTime) {
                 Button("Edit Date & Time…") { draft = .edit(visit) }
-            } else if row.time.end <= now {
-                Button("Record Attendance…") { openAttendance(.proposal(visit)) }
             } else {
                 Button("Planned Attendees…") { openAttendees(.proposal(visit), slot: visit.slot) }
                 Button("Book This Visit") { perform { try practice.bookStandingVisit(visit) } }
@@ -512,7 +493,9 @@ struct SessionsView: View {
                                       hasSoloOutcome: practice.legacySoloAttendanceIDs.contains(appointment.id),
                                       corrections: { practice.attendanceCorrections(for: appointment) },
                                       record: { kind in perform { try practice.recordAttendance(kind, for: appointment) } },
-                                      openGroup: { _ in openAttendance(.booking(appointment)) },
+                                      openGroup: { _ in
+                                          perform { attendance = try practice.store.groupAttendanceSession(for: appointment) }
+                                      },
                                       correct: { preview, id in perform { try practice.correctAttendance(preview, id: id) } },
                                       reviewPayment: mayPay ? { payment = appointment } : nil, prefersEditor: true)
     }
@@ -533,16 +516,6 @@ struct SessionsView: View {
         perform { openPlanning(try PlannedAttendeesSheet.open(target, recurringSlot: slot, practice: practice)) }
     }
 
-    private func openAttendance(_ target: PlannedAttendeesTarget) {
-        perform {
-            let session = switch target {
-            case .booking(let appointment): try practice.store.groupAttendanceSession(for: appointment)
-            case .proposal(let visit): try practice.store.groupAttendanceSession(for: visit)
-            }
-            attendance = AttendanceRequest(session: session, target: target)
-        }
-    }
-
     private func remove(_ row: SessionVisit) {
         perform {
             switch row.source {
@@ -557,11 +530,15 @@ struct SessionsView: View {
     }
 
     private func reload() {
-        let today = calendar.startOfDay(for: .now)
+        let now = Date.now
+        let today = calendar.startOfDay(for: now)
         var days: [Date] = []
         if includesProjections {
-            days = (-daysBack..<daysAhead).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
-            if let searchDay { days.append(searchDay) }
+            // An in-progress visit can start on an earlier day and run for up to 24 hours.
+            let earliestDay = calendar.startOfDay(for: now.addingTimeInterval(-24 * 60 * 60))
+            let firstOffset = calendar.dateComponents([.day], from: today, to: earliestDay).day ?? 0
+            days = (firstOffset..<daysAhead).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            if let searchDay, searchDay >= earliestDay { days.append(searchDay) }
         }
         do {
             visits = try practice.store.sessionVisits(for: clientID, projecting: days)

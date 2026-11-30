@@ -43,8 +43,8 @@ public struct SessionVisit: Identifiable, Equatable, Sendable {
 }
 
 extension PracticeStore {
-    /// Booked visits are available across all dates. Expand standing occurrences only
-    /// on the requested dates, using the same schedule and attendee plans as Calendar.
+    /// Bookings are available across all dates. Project only standing visits that
+    /// have yet to finish, using the same schedule and attendee plans as Calendar.
     public func sessionVisits(for clientID: UUID, projecting days: [Date]) throws -> [SessionVisit] {
         let cutoff = now()
         return try db.read { db in
@@ -154,7 +154,7 @@ extension PracticeStore {
                 let available = schedule.visits(on: day, during: absences).map { ($0, false) }
                 let blocked = schedule.visitsNeedingNewTime(on: day, during: absences).map { ($0, true) }
                 return try (available + blocked).compactMap { visit, blocked -> SessionVisit? in
-                    guard let time = visit.time, !blocked || time.end > cutoff else { return nil }
+                    guard let time = visit.time, time.end > cutoff else { return nil }
                     let group = visit.slot.group
                     return try row(id: visit.id, source: .proposal(visit), roster: group?.roster ?? .solo(visit.slot.client),
                                    groupName: group?.roster.name, time: time, repeating: true,

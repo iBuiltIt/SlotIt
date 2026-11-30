@@ -405,28 +405,28 @@ extension PracticeStore {
                                      capture: ((StandingEditReceipt) -> Void)? = nil) throws -> StandingSlot {
         guard time.zone == timeZone else { throw ScheduleError.invalidTime }
         return try writeStandingEdit(capture) { db, capture in
-            let group = try clientGroup(groupID, in: db)
-            guard group.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
-            guard let first = group.members.first, group.members.allSatisfy({ $0.isActive(on: time.civilDate) })
-            else { throw ClientGroupError.memberUnavailable }
-            if let existing = try standingSlots(in: db, for: first.id).first(where: {
-                $0.group?.id == group.id && $0.firstTime == time && $0.recurrence == recurrence &&
+            let slot = try newGroupStandingSlot(groupID: groupID, expectedRevisionID: expectedRevisionID,
+                                                startingAt: time, recurrence: recurrence, id: UUID(), in: db)
+            if let existing = try standingSlots(in: db, for: slot.client.id).first(where: {
+                $0.group?.id == groupID && $0.firstTime == time && $0.recurrence == recurrence &&
                     $0.hasVisits(onOrAfter: time.start)
             }) {
                 return existing
             }
-            // Legacy booking rows retain a required client link. The group owns this slot.
-            let slot = StandingSlot(id: UUID(), client: first, firstTime: time, group: group, recurrence: recurrence)
             let before = try standingEditBefore(seriesID: slot.id, capture: capture, in: db)
-            try db.execute(sql: """
-                INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [slot.id, first.id, time.civilDate, time.minuteOfDay, time.duration, groupID,
-                                  recurrence.rawValue])
-            try db.execute(sql: "INSERT INTO client_group_outbox (standing_id) VALUES (?)", arguments: [slot.id])
+            try insertStandingSlot(slot, in: db)
             try captureStandingEdit(seriesID: slot.id, effects: [slot.id], before: before, capture: capture, in: db)
             return slot
         }
+    }
+
+    func newGroupStandingSlot(groupID: UUID, expectedRevisionID: UUID, startingAt time: AppointmentTime,
+                              recurrence: StandingRecurrence, id: UUID, in db: Database) throws -> StandingSlot {
+        let group = try clientGroup(groupID, in: db)
+        guard group.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
+        guard let first = group.members.first, group.members.allSatisfy({ $0.isActive(on: time.civilDate) })
+        else { throw ClientGroupError.memberUnavailable }
+        return StandingSlot(id: id, client: first, firstTime: time, group: group, recurrence: recurrence)
     }
 
     func clientGroup(_ id: UUID, in db: Database) throws -> ClientGroup {

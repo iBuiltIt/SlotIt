@@ -3663,8 +3663,12 @@ private extension PracticeStore {
     _ = try store.saveGroupAttendance(unpaidPreview, in: paymentDue)
 
     let transferred = try store.transferGroupOwnership(groupID: group.id, expectedRevisionID: group.revisionID, to: partner.id)
+    let elapsed = try practice.time("2026-12-03", duration: 90)
+    let bookedTime = try practice.time("2026-12-10", duration: 90)
     let upcoming = try practice.time("2026-12-17", duration: 90)
-    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: transferred.revisionID, startingAt: upcoming)
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: transferred.revisionID, startingAt: elapsed)
+    let elapsedProposal = try #require(slot.visit(on: elapsed.start))
+    let finishedBooking = try store.bookStandingVisit(slotID: slot.id, on: bookedTime.start)
     let proposal = try #require(slot.visit(on: upcoming.start))
     let upcomingPlan = try store.reviewPlannedAttendees(for: .proposal(proposal))
     try store.savePlannedAttendees([.client(owner.id)], oneTimeDropIns: [selfPayingDropIn, .init(person: .guest)],
@@ -3689,6 +3693,12 @@ private extension PracticeStore {
     #expect(unpaidOwner.issues == [.needsPayment])
     #expect(try row(unpaid.id, for: partner).issues.isEmpty)
 
+    let past = try store.sessionVisits(for: partner.id, projecting: [elapsed.start, bookedTime.start])
+    #expect(past.allSatisfy { $0.id != elapsedProposal.id })
+    let finished = try #require(past.first { $0.id == finishedBooking.id })
+    #expect(finished.source == .booking(try #require(bookings.first { $0.id == finishedBooking.id })))
+    #expect(finished.outcome == nil && finished.isRepeating && finished.time == bookedTime)
+
     let forecast = try row(proposal.id, for: partner)
     #expect(forecast.isRepeating && forecast.charges.isEmpty)
     #expect(forecast.expectedCharges.map(\.package) == [pair])
@@ -3699,4 +3709,98 @@ private extension PracticeStore {
     #expect(try store.sessionVisits(for: unrelated.id, projecting: [upcoming.start]).isEmpty)
     #expect(try store.bookingStates() == bookings)
     #expect(try store.ledgerHistory() == ledger)
+}
+
+@Test(arguments: [false, true])
+func savingRepeatingAppointmentBooksItsFirstVisitAtomically(isGroup: Bool) throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    let peer = try practice.open(asOf: "2026-12-15")
+    try practice.setPricing(in: store)
+    let client = try store.addClient(name: "Jamie Example")
+    let partner = try store.addClient(name: "Robin Example")
+    let group = isGroup ? try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: practice.defaults) : nil
+    let first = try practice.time("2026-12-14")
+    let next = try practice.time(isGroup ? "2026-12-28" : "2026-12-21")
+    let recurrence: StandingRecurrence = isGroup ? .everyOtherWeek : .weekly
+    let requestID = UUID()
+
+    func save(in target: PracticeStore, capture: ((StandingEditReceipt) -> Void)? = nil)
+        throws -> (slot: StandingSlot, firstVisit: Appointment) {
+        if let group {
+            return try target.bookRepeatingAppointment(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                       startingAt: first, recurrence: recurrence, id: requestID, capture: capture)
+        }
+        return try target.bookRepeatingAppointment(clientID: client.id, startingAt: first, recurrence: recurrence,
+                                                   id: requestID, capture: capture)
+    }
+
+    let other = try store.addClient(name: "Avery Example")
+    let occupied = try peer.book(clientID: other.id, at: first)
+    #expect(throws: ScheduleError.overlap(client: other.name)) { try save(in: store) }
+    #expect(try peer.standingSlots().isEmpty)
+    #expect(try peer.appointments() == [occupied])
+    try peer.cancel(appointmentID: occupied.id, reason: "Test reservation")
+
+    let db = try DatabaseQueue(path: practice.database.path)
+    let outboxTable = isGroup ? "client_group_outbox" : "personal_standing_slot_outbox"
+    func outboxCounts() throws -> [Int] {
+        try db.read { db in
+            try [outboxTable, "appointment_outbox"].map { table in
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table)") ?? 0
+            }
+        }
+    }
+    let before = try outboxCounts()
+    try db.write {
+        try $0.execute(sql: """
+            CREATE TRIGGER reject_first_repeat_booking BEFORE INSERT ON appointment_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try save(in: store) }
+    #expect(try peer.standingSlots().isEmpty)
+    #expect(try peer.appointments().isEmpty)
+    #expect(try outboxCounts() == before)
+    try db.write { try $0.execute(sql: "DROP TRIGGER reject_first_repeat_booking") }
+
+    let ledgerBefore = try peer.ledgerHistory()
+    var receipt: StandingEditReceipt?
+    let saved = try save(in: store) { receipt = $0 }
+    let retry = try save(in: peer) { _ in Issue.record("A retry must not register a second edit.") }
+    #expect(retry.firstVisit == saved.firstVisit)
+    #expect(try peer.standingSlots() == [saved.slot])
+    #expect(try peer.appointments() == [saved.firstVisit])
+    #expect(saved.firstVisit.time == first)
+    #expect(saved.firstVisit.group == group?.roster)
+    #expect(try peer.bookingHistory(appointmentID: saved.firstVisit.id).map(\.kind) == [.create])
+    #expect(try peer.projectedStandingVisits(on: first.start).isEmpty)
+    #expect(try peer.projectedStandingVisits(on: next.start).compactMap(\.time) == [next])
+    #expect(try outboxCounts() == before.map { $0 + 1 })
+    #expect(try peer.ledgerHistory() == ledgerBefore)
+
+    let participants = group?.members ?? [client]
+    for member in participants {
+        let pending = try #require(try peer.sessionVisits(for: member.id, projecting: []).first)
+        #expect(pending.id == saved.firstVisit.id && pending.time == first)
+        #expect(pending.isRepeating && pending.isParticipant && pending.outcome == nil)
+        #expect(pending.charges.isEmpty)
+    }
+
+    let undone = try store.restoreStandingEdit(#require(receipt), undo: true)
+    #expect(try peer.standingSlots().isEmpty)
+    #expect(try peer.appointments().isEmpty)
+    let redone = try store.restoreStandingEdit(undone, undo: false)
+    #expect(try peer.standingSlots() == [saved.slot])
+    #expect(try peer.appointments() == [saved.firstVisit])
+
+    let session = try peer.groupAttendanceSession(for: saved.firstVisit)
+    let attendance = try peer.previewGroupAttendance(Set(participants.map(\.id)), in: session)
+    _ = try peer.saveGroupAttendance(attendance, in: session)
+    #expect(try peer.sessionVisits(for: client.id, projecting: []).first?.attended == true)
+    #expect(throws: SavedBookingEditError.recordedAttendance(saved.firstVisit.id)) {
+        try store.restoreStandingEdit(redone, undo: true)
+    }
+    #expect(try peer.standingSlots() == [saved.slot])
+    #expect(try peer.appointments() == [saved.firstVisit])
 }

@@ -14,7 +14,8 @@ ownership, and disbanding while keeping personal balances and past visits.
 [Client and group contract](Phase-B-design.md#group-ownership-and-client-cards)
 
 Show **History** opening the [Session Log](Phase-B-design.md#personal-session-log),
-the filters and search, a repeating visit, and a finished same-day visit.
+the filters and search, an upcoming repeat, and a saved booking that
+finished earlier the same day.
 Include the charge tooltip and **Review Payment…** in the payer’s **Needs
 Attention**. Show the group name opening the members list and **Purchases**
 opening the account history.
@@ -22,6 +23,8 @@ opening the account history.
 ## Calendar, repeats, and attendees
 
 Refresh booking, moving, locking, skipping, restoring, and ending a series.
+Show **Save Repeating Appointment** saving the first dated visit, and
+show its **Needs Attention** row if the first date has passed.
 Show the review for booked dates and time locks. Include the practice-hours
 and overlap checks, keyboard date and time entry, and editing personal and
 group repeats. Show adding one-time and recurring attendees or guests,

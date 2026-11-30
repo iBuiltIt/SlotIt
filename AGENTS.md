@@ -64,6 +64,8 @@ account to sync and each works from a local copy.
   zones for restore. Verified exports are the backup path. Keep development
   records and containers separate from production. Use fake clients in tests,
   logs, and screenshots.
+- Reset incompatible local development databases until the owner declares
+  SlotIt released. Add upgrade migrations for existing databases after that.
 - Check the affected failure paths, especially interrupted saves, retries,
   concurrent edits, account switches, and recovery when the change touches
   them. Use signed hardware evidence for sync claims. Get separate approval

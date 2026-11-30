@@ -392,11 +392,7 @@ public final class PracticeStore {
             let client = try Self.client(withID: clientID, in: db)
             let slot = StandingSlot(id: UUID(), client: client, firstTime: time, recurrence: recurrence)
             let before = try standingEditBefore(seriesID: slot.id, capture: capture, in: db)
-            try db.execute(
-                sql: "INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, recurrence) VALUES (?, ?, ?, ?, ?, ?)",
-                arguments: [slot.id, clientID, time.civilDate, time.minuteOfDay, time.duration, recurrence.rawValue]
-            )
-            try db.execute(sql: "INSERT INTO personal_standing_slot_outbox VALUES (?)", arguments: [slot.id])
+            try insertStandingSlot(slot, in: db)
             try captureStandingEdit(seriesID: slot.id, effects: [slot.id], before: before, capture: capture, in: db)
             return slot
         }
@@ -404,6 +400,20 @@ public final class PracticeStore {
 
     public func standingSlots(for clientID: UUID? = nil) throws -> [StandingSlot] {
         try db.read { try standingSlots(in: $0, for: clientID) }
+    }
+
+    func insertStandingSlot(_ slot: StandingSlot, in db: Database) throws {
+        let time = slot.firstTime
+        try db.execute(sql: """
+            INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [slot.id, slot.client.id, time.civilDate, time.minuteOfDay, time.duration,
+                              slot.group?.id, slot.recurrence.rawValue])
+        if slot.group == nil {
+            try db.execute(sql: "INSERT INTO personal_standing_slot_outbox VALUES (?)", arguments: [slot.id])
+        } else {
+            try db.execute(sql: "INSERT INTO client_group_outbox (standing_id) VALUES (?)", arguments: [slot.id])
+        }
     }
 
     @discardableResult

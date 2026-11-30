@@ -107,6 +107,50 @@ public struct BookingMovePreview: Equatable, Sendable {
 }
 
 extension PracticeStore {
+    public func bookRepeatingAppointment(clientID: UUID, startingAt time: AppointmentTime,
+                                         recurrence: StandingRecurrence = .weekly, id: UUID = UUID(),
+                                         capture: ((StandingEditReceipt) -> Void)? = nil)
+        throws -> (slot: StandingSlot, firstVisit: Appointment) {
+        try bookRepeatingAppointment(startingAt: time, capture: capture) { db in
+            let client = try Self.client(withID: clientID, in: db)
+            return StandingSlot(id: id, client: client, firstTime: time, recurrence: recurrence)
+        }
+    }
+
+    public func bookRepeatingAppointment(groupID: UUID, expectedRevisionID: UUID, startingAt time: AppointmentTime,
+                                         recurrence: StandingRecurrence = .weekly, id: UUID = UUID(),
+                                         capture: ((StandingEditReceipt) -> Void)? = nil)
+        throws -> (slot: StandingSlot, firstVisit: Appointment) {
+        try bookRepeatingAppointment(startingAt: time, capture: capture) { db in
+            try newGroupStandingSlot(groupID: groupID, expectedRevisionID: expectedRevisionID, startingAt: time,
+                                     recurrence: recurrence, id: id, in: db)
+        }
+    }
+
+    private func bookRepeatingAppointment(startingAt time: AppointmentTime, capture: ((StandingEditReceipt) -> Void)?,
+                                          makeSlot: (Database) throws -> StandingSlot)
+        throws -> (slot: StandingSlot, firstVisit: Appointment) {
+        guard time.zone == timeZone else { throw ScheduleError.invalidTime }
+        return try writeStandingEdit(capture) { db, capture in
+            let slot = try makeSlot(db)
+            guard let first = slot.visit(on: time.start), first.time == time else { throw ScheduleError.invalidTime }
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM standing_slot WHERE id = ?)", arguments: [slot.id]) == true {
+                guard let saved = try standingSlots(in: db).first(where: { $0.id == slot.id }),
+                      saved.client.id == slot.client.id, saved.group?.roster == slot.group?.roster,
+                      saved.firstTime == time, saved.recurrence == slot.recurrence,
+                      let booking = try bookingStates(in: db).first(where: { $0.id == first.id }),
+                      booking.canEdit, booking.time == time, booking.group == slot.group?.roster,
+                      booking.overlappingBookingIDs.isEmpty else { throw BookingError.appointmentChanged }
+                return (saved, Appointment(id: booking.id, client: saved.client, time: time, group: booking.group))
+            }
+            let before = try standingEditBefore(seriesID: slot.id, bookings: [first.id], capture: capture, in: db)
+            try insertStandingSlot(slot, in: db)
+            let booked = try commit(first, requireSelectedTime: true, in: db)
+            try captureStandingEdit(seriesID: slot.id, effects: [slot.id], before: before, capture: capture, in: db)
+            return (slot, booked)
+        }
+    }
+
     public func bookingStates() throws -> [BookingState] {
         try db.read { try bookingStates(in: $0) }
     }

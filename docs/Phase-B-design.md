@@ -44,6 +44,13 @@ Other dates follow the repeating schedule.
 move keeps the original occurrence ID. An overlapping dated booking takes
 precedence over an unbooked occurrence.
 
+**Save Repeating Appointment** saves the series and its selected first
+date as a dated booking in one transaction. That date must pass normal
+booking checks for the save to succeed. If the first visit has ended, find
+it in the Session Log’s **Needs Attention** and choose **Record
+Attendance…**. Later dates follow the series until booked. Undo and Redo
+apply to the series and first booking together while the edit remains valid.
+
 Use **Edit Date & Time…** and **This and Future Repeats** to revise a series
 from a selected visit. Review any booked dates and time locks affected by
 the change. Earlier visits keep their times. Each edited repeat retains
@@ -442,7 +449,7 @@ default filter.
 | --- | --- | --- |
 | **History** | Visits the person attended, including named drop-ins, newest first. | Edit attendance or review payment where applicable. |
 | **Scheduled** | Upcoming and in-progress visits, earliest first, starting with today. Mark repeating visits. | View planned attendees, edit the date and time, and use applicable booking actions. |
-| **Needs Attention** | Visits with an unresolved issue, newest first. Show the reason, such as missing attendance, payment due, or a booking conflict. Include visits that finished earlier today. | Open the applicable attendance, payment, or booking review. |
+| **Needs Attention** | Visits with an unresolved issue, newest first. Show the reason, such as missing attendance, payment due, or a booking conflict. Include saved bookings that finished earlier today. | Open the applicable attendance, payment, or booking review. |
 | **Skipped and Cancelled** | Skipped and cancelled visits, newest first. | Restore where available. |
 
 Each row shows start date, start time, duration, the group name when
@@ -453,9 +460,11 @@ can appear in both **History** and **Needs Attention**.
 
 Search the person’s visits by date, attendee, group, status, or repeating
 versus one-off. A selected filter limits the search. **All Sessions** clears
-that limit. A full date can find a repeating visit beyond the initial range.
-Use **Show Earlier Repeats** or **Show Later Repeats** to browse more dates.
-Recorded no-shows appear in **Skipped and Cancelled** as **No-show**.
+that limit. Finished visits come from saved records across all dates.
+Generate standing occurrences while they are upcoming or in progress. A
+full date search or **Show Later Repeats** can reach future occurrences
+beyond the initial range. Recorded no-shows appear in **Skipped and
+Cancelled** as **No-show**.
 
 **Charged** shows **Yes** if the person’s balance was debited for the visit
 and **No** if it was untouched, including a no-charge visit or one someone
@@ -466,7 +475,7 @@ in **Needs Attention**.
 **Scheduled** uses **Expected Charge** and forecasts Yes or No from the
 planned attendees and payer.
 
-Show missing attendance in the logs of people attached to the visit.
+Show missing attendance in the logs of people attached to the saved booking.
 Recording it from any of those rows updates the same visit and refreshes
 the affected logs. Show payment and overage issues in the recorded payer’s
 **Needs Attention**, even if they were absent or group ownership changed.
@@ -474,8 +483,9 @@ Build the list from the existing booking, recurrence, attendance, attendee
 plan, and ledger records. Opening, filtering, and searching are read-only.
 
 The Mac walkthrough uses fake solo and group visits. Check the four
-filters, search inside and across them, and a visit moving from **Scheduled**
-through **Needs Attention** to **History**. Verify owner-paid, self-paid,
+filters, search inside and across them, and a booked visit moving from
+**Scheduled** through **Needs Attention** to **History**. Verify that an
+elapsed, unbooked repeat has no row. Verify owner-paid, self-paid,
 no-charge, and unpaid rows, hover details, VoiceOver, and payer review after
 an ownership change. Follow the group name to a member’s card and back.
 

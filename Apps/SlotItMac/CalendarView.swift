@@ -1454,7 +1454,7 @@ struct BookingEditor: View {
             }
             savedDate = try practice.saveMove(preview)
         } else if draft.isStanding {
-            savedDate = try practice.addStandingSlot(draft).firstTime.start
+            savedDate = try practice.saveRepeatingAppointment(draft).time.start
         } else {
             savedDate = try practice.save(draft).time.start
         }
