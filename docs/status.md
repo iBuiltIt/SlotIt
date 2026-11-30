@@ -24,6 +24,9 @@ alternating row backgrounds and no row separators.
 The walkthrough checked both transfer directions and the amount em dash on
 Avery Demo’s and Parker Demo’s cards. Double-clicking a purchase amount or
 clicking a purchase chevron opened the matching saved breakdown.
+The owner approved adding **Sessions** to **Purchase Details**. The isolated
+Mac walkthrough checked that a saved two-session purchase shows **2** between
+**Price per Session** and **Subtotal**, matching the table.
 [Purchases and transfers](Phase-B-design.md#person-owned-session-purchases)
 
 ### Day view date navigation

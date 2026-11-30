@@ -859,11 +859,15 @@ struct GroupPurchaseHistoryView: View {
 
 struct PackagePurchaseAmounts: View {
     let purchase: GroupPackagePurchase
+    var showsSessionCount = false
     @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(spacing: 6) {
             PackageDetailRow(label: "Price per Session", value: packageMoney(purchase.sessionPrice))
+            if showsSessionCount {
+                PackageDetailRow(label: "Sessions", value: purchase.sessions.formatted(.number.locale(locale)))
+            }
             PackageDetailRow(label: "Subtotal", value: packageMoney(purchase.subtotal))
             PackageDetailRow(label: "Discount", value: packageMoney(purchase.discount))
             PackagePurchaseTotals(purchase: purchase, currency: purchase.currency, taxBasisPoints: purchase.taxBasisPoints,

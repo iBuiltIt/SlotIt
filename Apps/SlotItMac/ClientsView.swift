@@ -1429,7 +1429,7 @@ private struct PurchaseReceiptView: View {
             }
             PackageDetailRow(label: "Pricing plan", value: purchase.planName)
             Divider()
-            PackagePurchaseAmounts(purchase: purchase)
+            PackagePurchaseAmounts(purchase: purchase, showsSessionCount: true)
             Divider()
             Button("Close") { dismiss() }
                 .keyboardShortcut(.cancelAction)

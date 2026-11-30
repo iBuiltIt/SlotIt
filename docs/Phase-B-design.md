@@ -611,7 +611,8 @@ owner is the default payer for new group attendance.
 backgrounds like **History** and no row separators. Its columns are
 **Activity**, **Sessions**, **Duration**, **People**, **Amount**, and **Date**.
 Double-click a purchase marked with a chevron, or click the chevron, to open
-its saved pricing plan and price, discount, charge, and tax breakdown.
+its saved pricing plan and price, discount, charge, and tax breakdown. Show
+the saved count as **Sessions** between **Price per Session** and **Subtotal**.
 
 In the Mac walkthrough, save a default plan in the buyer’s profile and open **Buy**.
 Choose a two-person package and a one-off plan with a different price. Check
