@@ -8,6 +8,15 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Group sessions remaining
+
+The owner confirmed the booking form and Day view card show the group
+owner’s unused sessions for the appointment length and roster size. In
+the isolated Mac walkthrough, **Demo Partners** showed 7 sessions at 60
+minutes and 0 at 73 minutes. Saving at 60 minutes kept the count at 7 on
+the card and in the reopened form. The demo booking is visible on
+November 30 at 09:00.
+
 ### Day view appointment start
 
 The owner confirmed the Day view change works as expected. Right-click
@@ -63,7 +72,7 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build, 147 product tests, and 42 prototype tests passed
+- The isolated Mac build, 148 product tests, and 42 prototype tests passed
   on November 29. Store tests covered drop-in payment from both issue
   states, a stale rate quote, a duplicate save, and rollback between purchase
   and application. Sleep tests checked the practice-midnight wake and

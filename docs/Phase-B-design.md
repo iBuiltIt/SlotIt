@@ -647,6 +647,11 @@ member-based label. Booked visits and attendance history use the saved roster
 and label. Each group has its own owner selection. Each prepaid balance
 belongs to the person who owns the sessions, across all their memberships.
 
+The booking form and Day view card show how many of the group owner’s
+unused sessions match the appointment length and cover the roster size.
+The count includes packages for larger groups. Booked cards use the saved
+roster, and the booking form updates the count when the duration changes.
+
 At first attendance, the current owner covers the attendees and guests billed
 to the group, including a visit the owner missed. **Charge Self** bills the
 named attendee’s own account. **No Charge** continues to take precedence.
@@ -888,6 +893,11 @@ drop-in count, cash and session balances, and a retry after interruption.
   one-time booking, or the eligible package length for a weekly group.
   Preserve a start time or duration entered explicitly when changing the
   person, group, or repeat choice.
+- For a two-person group, give its owner unused packages for two and three
+  people at the appointment length, plus a solo package and a package at
+  another length. Check the form and saved card show the sum of the two
+  eligible packages. Change the duration to one with no eligible credit
+  and check the form shows zero.
 - A one-time group appointment checks the current group revision and each
   member’s availability, then saves the group ID and roster with the dated
   booking and pending sync operation. Future roster changes leave that

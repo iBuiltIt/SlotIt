@@ -37,7 +37,7 @@ struct BookingDraft: Identifiable {
     var isStanding = false
     var originalTime: AppointmentTime?
     var participant: BookingParticipant?
-    var groupName: String?
+    var group: GroupRoster?
     var standingRevision: StandingVisit?
     var standingMove: StandingMoveSelection?
     var occurrenceToMove: StandingVisit?
@@ -56,13 +56,13 @@ struct BookingDraft: Identifiable {
     static func edit(_ appointment: Appointment, standing: StandingVisit? = nil, locked: Bool = false) -> Self {
         Self(appointmentID: appointment.id, clientID: appointment.client.id, day: appointment.time.start,
              clockTime: clock(appointment.time), duration: String(appointment.time.duration),
-             originalTime: appointment.time, groupName: appointment.group?.name, seriesEdit: standing, isLocked: locked)
+             originalTime: appointment.time, group: appointment.group, seriesEdit: standing, isLocked: locked)
     }
 
     static func edit(_ occurrence: StandingVisit) -> Self? {
         guard let time = occurrence.time else { return nil }
         return Self(clientID: occurrence.slot.client.id, day: time.start, clockTime: clock(time),
-                    duration: String(time.duration), originalTime: time, groupName: occurrence.slot.group?.roster.name,
+                    duration: String(time.duration), originalTime: time, group: occurrence.slot.group?.roster,
                     occurrenceToMove: occurrence, seriesEdit: occurrence)
     }
 
@@ -192,7 +192,7 @@ struct CalendarView: View {
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
                            plannedVisitIDs: Set(plannedDropIns.keys).union(plannedAway.keys),
-                           remainingSoloSessions: practice.soloSessionsRemaining,
+                           sessionsRemaining: practice.sessionsRemaining,
                            dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
                            bookedStandingStarts: bookedStandingStarts,
                            proposals: proposals, clientReferences: practice.clientReferences,
@@ -481,7 +481,7 @@ private struct DayTimeline: View {
     let sharedAttendanceIDs: Set<UUID>
     let legacySoloAttendanceIDs: Set<UUID>
     let plannedVisitIDs: Set<UUID>
-    let remainingSoloSessions: (UUID, Int?) -> Int?
+    let sessionsRemaining: (UUID?, GroupRoster?, Int?) -> Int?
     let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
     let openPlannedAttendees: (PlannedAttendeesTarget, StandingSlot?) -> Void
@@ -538,10 +538,8 @@ private struct DayTimeline: View {
         var proposal: StandingVisit?
         var blockingClient: String?
         var name: String { appointment?.displayName ?? proposal?.slot.displayName ?? client.name }
-        var roster: GroupRoster { appointment?.group ?? proposal?.slot.group?.roster ?? .solo(client) }
-        var balanceClientID: UUID? {
-            appointment?.group == nil && proposal?.slot.group == nil ? client.id : nil
-        }
+        var group: GroupRoster? { appointment?.group ?? proposal?.slot.group?.roster }
+        var roster: GroupRoster { group ?? .solo(client) }
     }
 
     private struct Placement: Identifiable {
@@ -928,7 +926,7 @@ private struct DayTimeline: View {
     }
 
     private func remaining(for card: Card) -> Int? {
-        card.balanceClientID.flatMap { remainingSoloSessions($0, card.time.duration) }
+        sessionsRemaining(card.client.id, card.group, card.time.duration)
     }
 
     private func bookingTint(_ remaining: Int?) -> Color {
@@ -1254,8 +1252,8 @@ struct BookingEditor: View {
                     }
                 } else if let visit = revisionTarget {
                     LabeledContent(visit.slot.group == nil ? "Client" : "Group", value: visit.slot.displayName)
-                } else if let name = draft.groupName {
-                    LabeledContent("Group", value: name)
+                } else if let group = draft.group {
+                    LabeledContent("Group", value: group.name)
                 } else if let client = practice.clients.first(where: { $0.id == draft.clientID }) {
                     LabeledContent("Client", value: client.name)
                 }
@@ -1269,8 +1267,7 @@ struct BookingEditor: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if let id = soloBalanceClientID,
-                   let remaining = practice.soloSessionsRemaining(for: id, duration: Int(draft.duration)) {
+                if let remaining = sessionsRemaining {
                     LabeledContent("Sessions remaining", value: sessionCountText(remaining))
                 }
                 if let current = draft.standingMove?.appointment.time {
@@ -1352,12 +1349,20 @@ struct BookingEditor: View {
         .saveError($error)
     }
 
-    private var soloBalanceClientID: UUID? {
+    private var sessionsRemaining: Int? {
+        let duration = Int(draft.duration)
         if draft.isNew {
-            if case .client(let client) = draft.participant, !isChoosingParticipant { return client.id }
-            return nil
+            guard !choosesParticipant, let participant = draft.participant else { return nil }
+            switch participant {
+            case .client(let client):
+                return practice.sessionsRemaining(for: client.id, group: nil, duration: duration)
+            case .group(let group):
+                return practice.sessionsRemaining(for: nil, group: group.roster, duration: duration)
+            }
         }
-        return draft.standingRevision == nil && draft.groupName == nil ? draft.clientID : nil
+        let group = revisionTarget?.slot.group?.roster ?? draft.group
+        let clientID = draft.standingRevision == nil ? draft.clientID : nil
+        return practice.sessionsRemaining(for: clientID, group: group, duration: duration)
     }
 
     private var participantMatches: [BookingParticipant] {

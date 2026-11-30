@@ -976,7 +976,16 @@ final class CalendarPractice {
         }
     }
 
-    func soloSessionsRemaining(for clientID: UUID, duration: Int?) -> Int? {
+    func sessionsRemaining(for clientID: UUID?, group roster: GroupRoster?, duration: Int?) -> Int? {
+        guard let roster else { return clientID.flatMap { soloSessionsRemaining(for: $0, duration: duration) } }
+        let group = groups.first { $0.id == roster.id } ?? disbandedGroups.first { $0.id == roster.id }
+        guard let ownerID = group?.ownerID, let duration, (1...1440).contains(duration) else { return nil }
+        let sessions = GroupPackage.remainingSessions(duration: duration, headcount: roster.members.count,
+                                                      balances: soloPackageBalances[ownerID, default: [:]])
+        return 4 * sessions
+    }
+
+    private func soloSessionsRemaining(for clientID: UUID, duration: Int?) -> Int? {
         let legacy = sessionBalances[clientID].flatMap { $0.purchased > 0 ? $0.remainingQuarterUnits : nil }
         guard let duration, let packages = soloPackageBalances[clientID] else { return legacy }
         let eligible = packages.filter { $0.key.duration == duration }

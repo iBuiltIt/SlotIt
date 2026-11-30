@@ -1255,6 +1255,19 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(try reopened.dailyValue(on: date).paymentsByCurrency == [.canadianDollar: 8_000, yen: 80])
 }
 
+@Test func remainingGroupSessionsMatchTheVisitLengthAndCoverTheRoster() {
+    let balances: [GroupPackage: Int] = [
+        .init(duration: 60, people: 1): 10,
+        .init(duration: 60, people: 2): 4,
+        .init(duration: 60, people: 3): 2,
+        .init(duration: 45, people: 2): 7,
+    ]
+    #expect(GroupPackage.remainingSessions(duration: 60, headcount: 2, balances: balances) == 6)
+    #expect(GroupPackage.remainingSessions(duration: 60, headcount: 3, balances: balances) == 2)
+    #expect(GroupPackage.remainingSessions(duration: 45, headcount: 2, balances: balances) == 7)
+    #expect(GroupPackage.remainingSessions(duration: 75, headcount: 2, balances: balances) == 0)
+}
+
 @Test func weeklyDurationPrefersTheNearestPrepaidLengthThatCoversTheRoster() {
     let short = GroupPackage(duration: 45, people: 2)
     let long = GroupPackage(duration: 75, people: 3)

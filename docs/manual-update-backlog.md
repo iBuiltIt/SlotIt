@@ -29,6 +29,9 @@ opening the account history.
 Refresh booking, moving, locking, skipping, restoring, and ending a series.
 Show right-clicking an empty time in Day view and choosing **New Appointment…**
 to prefill the start time to the nearest 15 minutes.
+Show the group owner’s eligible sessions remaining in the booking form and
+on the Day view card. Explain how appointment length and group size affect
+the count.
 Show **Save Repeating Appointment** saving the first dated visit, and
 show its **Needs Attention** row if the first date has passed.
 Show the review for booked dates and time locks. Include the practice-hours

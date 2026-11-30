@@ -9,6 +9,10 @@ public struct GroupPackage: Hashable, Codable, Sendable {
         self.people = people
     }
 
+    public static func remainingSessions(duration: Int, headcount: Int, balances: [Self: Int]) -> Int {
+        balances.filter { $0.key.duration == duration && $0.key.people >= headcount }.values.reduce(0, +)
+    }
+
     public static func preferredWeeklyDuration(defaultMinutes: Int, headcount: Int, balances: [Self: Int]) -> Int {
         balances.filter { $0.key.people >= headcount && $0.value > 0 }.keys.map(\.duration).min {
             (abs($0 - defaultMinutes), $0) < (abs($1 - defaultMinutes), $1)
