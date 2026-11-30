@@ -8,10 +8,6 @@ public struct SessionVisit: Identifiable, Equatable, Sendable {
         case proposal(StandingVisit)
     }
 
-    public enum Issue: Equatable, Sendable {
-        case bookingConflict, needsNewTime, attendanceReview, needsPayment, overage
-    }
-
     public struct Charge: Equatable, Sendable {
         public let quarterUnits: Int
         public let package: GroupPackage?
@@ -32,138 +28,256 @@ public struct SessionVisit: Identifiable, Equatable, Sendable {
     public let outcome: AttendanceKind?
     public let attendeeNames: [String]
     public let guestCount: Int
-    public let issues: [Issue]
+    public let issues: [SessionAttention.Kind]
     public let charges: [Charge]
     public let expectedCharges: [Charge]
+    fileprivate let attention: [SessionAttention]
 
     public var wasRemoved: Bool {
         guard case .booking(let booking) = source else { return false }
         return booking.phase == .cancelled || outcome == .noShow || outcome?.isCancellation == true
     }
+
+    public func attentionIssues(at date: Date) -> [SessionAttention] {
+        if case .proposal = source, time.end <= date { return [] }
+        return attention.filter { issue in
+            switch issue.kind {
+            case .needsAttendance: time.end <= date
+            case .needsNewTime: time.end > date
+            default: true
+            }
+        }
+    }
 }
 
 extension PracticeStore {
+    public static let sessionProjectionDays = 90
+
+    public func sessionProjectionDates(asOf date: Date, daysAhead: Int = PracticeStore.sessionProjectionDays) -> [Date] {
+        let calendar = sessionCalendar
+        let today = calendar.startOfDay(for: date)
+        // An in-progress visit can have started on an earlier civil day and last up to 24 hours.
+        let earliest = calendar.startOfDay(for: date.addingTimeInterval(-24 * 60 * 60))
+        let firstOffset = calendar.dateComponents([.day], from: today, to: earliest).day ?? 0
+        return (firstOffset..<daysAhead).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+    }
+
     /// Bookings are available across all dates. Project only standing visits that
     /// have yet to finish, using the same schedule and attendee plans as Calendar.
     public func sessionVisits(for clientID: UUID, projecting days: [Date]) throws -> [SessionVisit] {
         let cutoff = now()
+        return try db.read { try sessionVisits(for: clientID, projecting: days, asOf: cutoff, in: $0)[clientID] ?? [] }
+    }
+
+    public func sessionAttentionSummary() throws -> (clientIDs: Set<UUID>, refreshAt: Date) {
+        let cutoff = now()
+        let calendar = sessionCalendar
+        let nextDay = calendar.dateInterval(of: .day, for: cutoff)?.end ?? cutoff.addingTimeInterval(60)
+        let days = sessionProjectionDates(asOf: cutoff)
         return try db.read { db in
-            let bookings = try bookingStates(in: db)
-            let ledger = try ledgerSnapshot(db)
-            let clients = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.client)
-            let people = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
-            guard people[clientID] != nil else { throw ScheduleError.clientUnavailable }
-            let owners = Dictionary(uniqueKeysWithValues: try GroupRecords.groups(in: db).compactMap { group in
-                group.ownerID.map { (group.id, $0) }
-            })
-            let recurring = try recurringDropIns(in: db, bookingStates: bookings)
-            let slots = try standingSlots(in: db)
-            let hours = try PracticeDataRecords.hours(in: db)
-            let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
-            let absences = try ClientScheduleRecords(in: db, zone: timeZone).absences.values.map(\.absence)
-            let schedule = StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks, practiceHours: hours,
-                                            bookingStates: bookings)
-
-            func row(id: UUID, source: SessionVisit.Source, roster: GroupRoster, groupName: String?, time: AppointmentTime,
-                     repeating: Bool, soloHostID: UUID?, booking: BookingState? = nil, blocked: Bool = false)
-                throws -> SessionVisit? {
-                let saved = try PlannedAttendeeRecords.current(for: id, in: db)
-                let dropIns = PlannedDropIn.attendees(oneTime: saved.dropIns,
-                    recurring: recurring[id, default: []].filter { !saved.removedRecurring.contains($0.id) }, roster: roster)
-                let regularIDs = Set(roster.members.map(\.id))
-                let plannedClients = dropIns.compactMap { dropIn -> UUID? in
-                    if case .client(let id) = dropIn.person { return id }
-                    return nil
+            let rows = try sessionVisits(projecting: days, asOf: cutoff, in: db)
+            var clientIDs = Set<UUID>()
+            var refreshAt = nextDay
+            for (clientID, visits) in rows {
+                for visit in visits {
+                    if visit.time.end > cutoff && !visit.attention.isEmpty {
+                        refreshAt = min(refreshAt, visit.time.end)
+                    }
+                    for issue in visit.attentionIssues(at: cutoff) {
+                        if let wake = issue.sleepUntil, issue.isSleeping(at: cutoff) {
+                            refreshAt = min(refreshAt, wake)
+                        } else {
+                            clientIDs.insert(clientID)
+                        }
+                    }
                 }
-                let attached = regularIDs.union(plannedClients)
-                let isParticipant = attached.contains(clientID)
+            }
+            return (clientIDs, refreshAt)
+        }
+    }
 
-                let solo = booking.map { attendanceReview(for: $0, snapshot: ledger) }
-                let shared = ledger.groupAttendance.reviews[id]
-                let decision = shared?.decision
-                let recordedPayer = decision?.payerID ?? shared?.settled?.soloHostID ??
-                    decision?.purchaseID.flatMap { ledger.byID[$0]?.clientID }
-                let actualIDs = decision?.attendeeIDs ?? (solo?.decision?.kind == .attended ? regularIDs : [])
-                guard isParticipant || actualIDs.contains(clientID) || recordedPayer == clientID else { return nil }
+    public func setSessionAttention(_ expected: SessionAttention, for clientID: UUID, on visit: SessionVisit,
+                                    sleepUntil date: Date?) throws {
+        let calendar = sessionCalendar
+        try db.write { db in
+            let cutoff = now()
+            let wakeDay: String?
+            if let date {
+                guard calendar.startOfDay(for: date) > cutoff else { throw SessionAttentionError.chooseFutureDate }
+                wakeDay = AppointmentTime.dayKey(date, in: calendar)
+            } else {
+                wakeDay = nil
+            }
+            let days: [Date]
+            switch visit.source {
+            case .booking: days = []
+            case .proposal: days = [visit.time.start]
+            }
+            let rows = try sessionVisits(for: clientID, projecting: days, asOf: cutoff, matching: visit.id, in: db)
+            guard let current = rows[clientID]?.first?.attentionIssues(at: cutoff).first(where: { $0.key == expected.key }),
+                  current == expected, current.isSleeping(at: cutoff) == (date == nil) else {
+                throw SessionAttentionError.issueChanged
+            }
+            try SessionAttentionRecords.append(current, wakeDay: wakeDay, in: db)
+        }
+    }
 
-                var issues: [SessionVisit.Issue] = []
-                if let booking, booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
-                    issues.append(.bookingConflict)
-                } else if blocked || (booking?.canEdit == true && time.end > cutoff &&
-                          (!hours.allows(time) || blocks.contains { $0.overlaps(time) } ||
-                           regularIDs.contains { people[$0]?.isActive(on: time.civilDate) == false } ||
-                           absences.contains { absence in regularIDs.contains { absence.overlaps(clientID: $0, time: time) } })) {
-                    issues.append(.needsNewTime)
-                }
-                if solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true ||
-                    solo?.hasActiveCancellation == true || shared?.needsReview == true {
-                    issues.append(.attendanceReview)
-                }
-                if let decision, recordedPayer == clientID, case .open = decision.overage { issues.append(.overage) }
+    private var sessionCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar
+    }
+
+    private func sessionVisits(for clientID: UUID? = nil, projecting days: [Date], asOf cutoff: Date,
+                               matching visitID: UUID? = nil, in db: Database) throws -> [UUID: [SessionVisit]] {
+        let bookings = try bookingStates(in: db)
+        let ledger = try ledgerSnapshot(db)
+        let clients = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.client)
+        let people = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
+        if let clientID, people[clientID] == nil { throw ScheduleError.clientUnavailable }
+        let owners = Dictionary(uniqueKeysWithValues: try GroupRecords.groups(in: db).compactMap { group in
+            group.ownerID.map { (group.id, $0) }
+        })
+        let recurring = try recurringDropIns(in: db, bookingStates: bookings)
+        let slots = try standingSlots(in: db)
+        let hours = try PracticeDataRecords.hours(in: db)
+        let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
+        let absences = try ClientScheduleRecords(in: db, zone: timeZone).absences.values.map(\.absence)
+        let schedule = StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks, practiceHours: hours,
+                                        bookingStates: bookings)
+        let savedAttention = try SessionAttentionRecords.current(in: db, calendar: sessionCalendar)
+        var visitsByClient: [UUID: [SessionVisit]] = [:]
+        var seen = Set<UUID>()
+
+        func addRows(id: UUID, source: SessionVisit.Source, roster: GroupRoster, groupName: String?, time: AppointmentTime,
+                     repeating: Bool, soloHostID: UUID?, booking: BookingState? = nil, blocked: Bool = false) throws {
+            guard (visitID == nil || visitID == id), seen.insert(id).inserted else { return }
+            let saved = try PlannedAttendeeRecords.current(for: id, in: db)
+            let dropIns = PlannedDropIn.attendees(oneTime: saved.dropIns,
+                recurring: recurring[id, default: []].filter { !saved.removedRecurring.contains($0.id) }, roster: roster)
+            let regularIDs = Set(roster.members.map(\.id))
+            let plannedClients = dropIns.compactMap { dropIn -> UUID? in
+                if case .client(let id) = dropIn.person { return id }
+                return nil
+            }
+            let attached = regularIDs.union(plannedClients)
+
+            let solo = booking.map { attendanceReview(for: $0, snapshot: ledger) }
+            let shared = ledger.groupAttendance.reviews[id]
+            let decision = shared?.decision
+            let recordedPayer = decision?.payerID ?? shared?.settled?.soloHostID ??
+                decision?.purchaseID.flatMap { ledger.byID[$0]?.clientID }
+            let actualIDs = decision?.attendeeIDs ?? (solo?.decision?.kind == .attended ? regularIDs : [])
+            var relevantPeople = attached.union(actualIDs)
+            if let recordedPayer { relevantPeople.insert(recordedPayer) }
+            if let clientID { relevantPeople.formIntersection([clientID]) }
+            guard !relevantPeople.isEmpty else { return }
+
+            var sharedIssues: [SessionAttention.Kind] = []
+            if let booking, booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
+                sharedIssues.append(.bookingConflict)
+            } else if blocked || (booking?.canEdit == true && time.end > cutoff &&
+                      (!hours.allows(time) || blocks.contains { $0.overlaps(time) } ||
+                       regularIDs.contains { people[$0]?.isActive(on: time.civilDate) == false } ||
+                       absences.contains { absence in regularIDs.contains { absence.overlaps(clientID: $0, time: time) } })) {
+                sharedIssues.append(.needsNewTime)
+            }
+            if solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true ||
+                solo?.hasActiveCancellation == true || shared?.needsReview == true {
+                sharedIssues.append(.attendanceReview)
+            }
+            let plannedIDs = attached.filter { !saved.away.contains(.client($0)) }
+            let plannedGuests = dropIns.count { $0.person == .guest && !saved.away.contains($0.attendeeID) }
+            let hasOutcome = decision != nil || solo?.decision != nil
+            let outcome: AttendanceKind? = decision.map { $0.headcount == 0 ? .noShow : .attended } ?? solo?.decision?.kind
+            let soloGuestAttended = solo?.decision?.kind == .attended && (try? ledger.visitGuest(id).attending) == true
+            let actualGuests = decision?.guestCount ?? (soloGuestAttended ? 1 : 0)
+            let allowExpectedCharge = !hasOutcome && booking?.phase != .cancelled && time.end > cutoff
+
+            let attendees = hasOutcome && outcome == .attended ? actualIDs : plannedIDs
+            let rosterNames = Dictionary(uniqueKeysWithValues: (shared?.settled?.roster ?? roster).members.map { ($0.id, $0.name) })
+            let names = attendees.compactMap { rosterNames[$0] ?? people[$0]?.name }.sorted()
+            let sharedOutcome = decision == nil ? nil : shared?.settled
+            let bookingContext = booking.map { Self.attentionContext($0.headIDs) } ??
+                "\(time.civilDate):\(time.minuteOfDay):\(time.duration)"
+            let outcomeContext = Self.attentionContext((solo?.headIDs ?? []).union(shared?.headIDs ?? []))
+            let overlapContext = Self.attentionContext(booking?.overlappingBookingIDs ?? [])
+            let wasRemoved = booking?.phase == .cancelled || outcome == .noShow || outcome?.isCancellation == true
+
+            for person in relevantPeople {
+                let isParticipant = attached.contains(person)
+                var issues = sharedIssues
+                if let decision, recordedPayer == person, case .open = decision.overage { issues.append(.overage) }
                 if (isParticipant && solo?.decision?.packagePayment == .needsPayment) ||
-                    (recordedPayer == clientID && decision?.needsPayment == true) ||
-                    decision?.attendeePayments[clientID] == .needsPayment {
+                    (recordedPayer == person && decision?.needsPayment == true) ||
+                    decision?.attendeePayments[person] == .needsPayment {
                     issues.append(.needsPayment)
                 }
-
+                var kinds = issues
+                if booking != nil && isParticipant && outcome == nil && !wasRemoved { kinds.append(.needsAttendance) }
+                let attention = kinds.map { kind in
+                    let context: String
+                    switch kind {
+                    case .bookingConflict: context = "\(bookingContext)|\(overlapContext)"
+                    case .needsNewTime: context = bookingContext
+                    case .attendanceReview, .needsPayment, .overage, .needsAttendance:
+                        context = "\(bookingContext)|\(outcomeContext)"
+                    }
+                    let key = SessionAttention.Key(visitID: id, kind: kind,
+                        subject: kind.isPersonSpecific ? person.uuidString : "", context: context)
+                    return savedAttention[key] ?? SessionAttention(key: key, revisionID: nil, sleepUntil: nil)
+                }
                 var charges: [SessionVisit.Charge] = []
-                if ledger.outcomeClients[id] == clientID, let outcome = solo?.decision, outcome.quarterUnits > 0 {
+                if ledger.outcomeClients[id] == person, let outcome = solo?.decision, outcome.quarterUnits > 0 {
                     let package = outcome.packagePayment?.purchaseID.flatMap { ledger.credits.records[$0]?.purchase.package }
                     charges.append(.init(quarterUnits: outcome.quarterUnits, package: package))
                 }
-                let purchaseIDs = [recordedPayer == clientID ? decision?.purchaseID : nil,
-                                   decision?.attendeePayments[clientID]?.purchaseID]
+                let purchaseIDs = [recordedPayer == person ? decision?.purchaseID : nil,
+                                   decision?.attendeePayments[person]?.purchaseID]
                 for purchaseID in purchaseIDs.compactMap({ $0 }) {
                     if let package = ledger.credits.records[purchaseID]?.purchase.package {
                         charges.append(.init(package: package))
                     }
                 }
-
-                let plannedIDs = attached.filter { !saved.away.contains(.client($0)) }
-                let plannedGuests = dropIns.count { $0.person == .guest && !saved.away.contains($0.attendeeID) }
-                let hasOutcome = decision != nil || solo?.decision != nil
-                let outcome: AttendanceKind? = decision.map { $0.headcount == 0 ? .noShow : .attended } ?? solo?.decision?.kind
-                let soloGuestAttended = solo?.decision?.kind == .attended && (try? ledger.visitGuest(id).attending) == true
-                let actualGuests = decision?.guestCount ?? (soloGuestAttended ? 1 : 0)
-                let allowExpectedCharge = !hasOutcome && booking?.phase != .cancelled && time.end > cutoff
-                let expected = allowExpectedCharge ? expectedSessionCharges(for: clientID, payer: soloHostID ?? owners[roster.id],
+                let expected = allowExpectedCharge ? expectedSessionCharges(for: person, payer: soloHostID ?? owners[roster.id],
                     duration: time.duration, planned: plannedIDs, guests: plannedGuests,
                     dropIns: dropIns, noCharge: ledger.noChargeClientIDs) : []
-
-                let attendees = hasOutcome && outcome == .attended ? actualIDs : plannedIDs
-                let rosterNames = Dictionary(uniqueKeysWithValues: (shared?.settled?.roster ?? roster).members.map { ($0.id, $0.name) })
-                let names = attendees.compactMap { rosterNames[$0] ?? people[$0]?.name }.sorted()
-                let sharedOutcome = decision == nil ? nil : shared?.settled
-                return SessionVisit(id: id, source: source, time: solo?.decision?.actual ?? sharedOutcome?.scheduled ??
+                let row = SessionVisit(id: id, source: source, time: solo?.decision?.actual ?? sharedOutcome?.scheduled ??
                     solo?.decision?.scheduled ?? time,
                     groupName: sharedOutcome.flatMap { $0.soloHostID == nil ? $0.roster.name : nil } ?? groupName,
                     isRepeating: repeating, isParticipant: isParticipant,
-                    attended: actualIDs.contains(clientID), outcome: outcome,
+                    attended: actualIDs.contains(person), outcome: outcome,
                     attendeeNames: names, guestCount: hasOutcome ? actualGuests : plannedGuests,
-                    issues: issues, charges: charges, expectedCharges: expected)
+                    issues: issues, charges: charges, expectedCharges: expected, attention: attention)
+                visitsByClient[person, default: []].append(row)
             }
+        }
 
-            let saved = try bookings.compactMap { booking -> SessionVisit? in
-                guard let head = booking.heads.first, let host = people[booking.clientID] else { return nil }
-                return try row(id: booking.id, source: .booking(booking), roster: head.group ?? .solo(host),
-                               groupName: head.group?.name, time: booking.time ?? booking.heldTimes.first ?? head.time,
-                               repeating: head.standingSlotID != nil,
-                               soloHostID: head.group == nil ? host.id : nil, booking: booking)
-            }
-            let projected = try Set(days).flatMap { day in
+        for booking in bookings where visitID == nil || booking.id == visitID {
+            guard let head = booking.heads.first, let host = people[booking.clientID] else { continue }
+            try addRows(id: booking.id, source: .booking(booking), roster: head.group ?? .solo(host),
+                           groupName: head.group?.name, time: booking.time ?? booking.heldTimes.first ?? head.time,
+                           repeating: head.standingSlotID != nil,
+                           soloHostID: head.group == nil ? host.id : nil, booking: booking)
+        }
+        if visitID.map(seen.contains) != true {
+            for day in Set(days) {
                 let available = schedule.visits(on: day, during: absences).map { ($0, false) }
                 let blocked = schedule.visitsNeedingNewTime(on: day, during: absences).map { ($0, true) }
-                return try (available + blocked).compactMap { visit, blocked -> SessionVisit? in
-                    guard let time = visit.time, time.end > cutoff else { return nil }
+                for (visit, blocked) in available + blocked {
+                    guard let time = visit.time, time.end > cutoff else { continue }
                     let group = visit.slot.group
-                    return try row(id: visit.id, source: .proposal(visit), roster: group?.roster ?? .solo(visit.slot.client),
-                                   groupName: group?.roster.name, time: time, repeating: true,
-                                   soloHostID: group == nil ? visit.slot.client.id : nil, blocked: blocked)
+                    try addRows(id: visit.id, source: .proposal(visit), roster: group?.roster ?? .solo(visit.slot.client),
+                                groupName: group?.roster.name, time: time, repeating: true,
+                                soloHostID: group == nil ? visit.slot.client.id : nil, blocked: blocked)
                 }
             }
-            var seen = Set<UUID>()
-            return (saved + projected).filter { seen.insert($0.id).inserted }
         }
+        return visitsByClient
+    }
+
+    private static func attentionContext(_ ids: Set<UUID>) -> String {
+        ids.map(\.uuidString).sorted().joined(separator: ",")
     }
 
     private func expectedSessionCharges(for clientID: UUID, payer: UUID?, duration: Int, planned: Set<UUID>,

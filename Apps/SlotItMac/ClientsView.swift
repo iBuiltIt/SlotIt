@@ -415,6 +415,7 @@ struct ClientsView: View {
                         }
                         ForEach(matchingClients) { client in
                             let hasDraft = profileDraft(client.id).wrappedValue != nil
+                            let needsAttention = practice.attentionClientIDs.contains(client.id)
                             Button {
                                 highlightedClientID = nil
                                 selectClient(client.id)
@@ -428,6 +429,7 @@ struct ClientsView: View {
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    if needsAttention { AttentionDot() }
                                     if hasDraft {
                                         Image(systemName: "pencil")
                                             .foregroundStyle(.secondary)
@@ -449,7 +451,8 @@ struct ClientsView: View {
                                 }
                             }
                             .accessibilityAddTraits(client.id == clientID ? .isSelected : [])
-                            .accessibilityValue(hasDraft ? "Profile edit open" : "")
+                            .accessibilityValue([needsAttention ? "Needs Attention" : nil, hasDraft ? "Profile edit open" : nil]
+                                .compactMap { $0 }.joined(separator: ", "))
                             .accessibilityActions {
                                 if let destinationID = groupEdits.destinationID, let destination = groupEdits.destination {
                                     Button("Add to \(destination.title)") {

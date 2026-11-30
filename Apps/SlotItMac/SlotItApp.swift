@@ -223,6 +223,7 @@ private struct WorkspacePlanning: Identifiable {
 struct WorkspaceView: View {
     let practice: CalendarPractice
     let profileDraftGuard: ProfileDraftGuard
+    @Environment(\.scenePhase) private var scenePhase
     @State private var day = Date.now
     @State private var route = WorkspaceRoute.calendar
     @State private var back: [WorkspaceRoute] = []
@@ -235,6 +236,12 @@ struct WorkspaceView: View {
     @State private var clientSearch = ""
     @State private var clientSearchRequest = 0
     @State private var planningHistory: [UUID: WorkspacePlanning] = [:]
+
+    private struct AttentionRefresh: Equatable {
+        let visits: Int
+        let balances: Int
+        let phase: ScenePhase
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -282,6 +289,10 @@ struct WorkspaceView: View {
         .focusedSceneValue(\.workspaceNavigation, workspaceNavigation)
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
+        .task(id: AttentionRefresh(visits: practice.visitPlanningRevision,
+                                   balances: practice.packageBalanceRevision, phase: scenePhase)) {
+            await practice.refreshSessionAttention()
+        }
     }
 
     private var clientsWorkspace: some View {
@@ -384,9 +395,15 @@ struct WorkspaceView: View {
             Button("Calendar", systemImage: "calendar") { open(.calendar) }
                 .help("Calendar (⌘1)")
                 .disabled(route == .calendar)
-            Button("Clients", systemImage: "person.2") { openClients() }
-                .help("Clients (⌘2)")
-                .disabled(isClients)
+            Button(action: openClients) {
+                HStack(spacing: 5) {
+                    Label("Clients", systemImage: "person.2")
+                    if !practice.attentionClientIDs.isEmpty { AttentionDot() }
+                }
+            }
+            .accessibilityValue(practice.attentionClientIDs.isEmpty ? "" : "Needs Attention")
+            .help("Clients (⌘2)")
+            .disabled(isClients)
             Spacer()
         }
         .controlSize(.small)
@@ -552,6 +569,7 @@ final class CalendarPractice {
     private(set) var packageBalanceRevision = 0
     private(set) var pricingSettingsRevision = 0
     private(set) var visitPlanningRevision = 0
+    private(set) var attentionClientIDs: Set<UUID> = []
     private(set) var clientProfileRevisions: [UUID: UUID] = [:]
     private var undoEdits: [SessionUndoEntry] = []
     private var redoEdits: [SessionUndoEntry] = []
@@ -909,6 +927,7 @@ final class CalendarPractice {
                                 groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore,
                                 series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence)
         }
+        visitPlanningChanged()
     }
 
     func openReference(_ reference: ClientReference, clientID: UUID) -> String? {
@@ -1088,6 +1107,26 @@ final class CalendarPractice {
 
     func visitPlanningChanged() {
         visitPlanningRevision += 1
+    }
+
+    func refreshSessionAttention() async {
+        while !Task.isCancelled {
+            let refreshAt: Date
+            if let summary = try? store.sessionAttentionSummary() {
+                attentionClientIDs = summary.clientIDs
+                refreshAt = summary.refreshAt
+            } else {
+                refreshAt = Date.now.addingTimeInterval(60)
+            }
+            do { try await Task.sleep(for: .seconds(max(0, refreshAt.timeIntervalSinceNow))) }
+            catch { return }
+        }
+    }
+
+    func setSessionAttention(_ issue: SessionAttention, for clientID: UUID, on visit: SessionVisit,
+                             sleepUntil: Date?) throws {
+        try store.setSessionAttention(issue, for: clientID, on: visit, sleepUntil: sleepUntil)
+        visitPlanningChanged()
     }
 
     func recordPricingEdit(before: SessionPricingSnapshot, after: SessionPricingSnapshot) {
@@ -1323,6 +1362,12 @@ extension View {
 }
 
 func saveMessage(_ error: Error) -> String {
+    if let attentionError = error as? SessionAttentionError {
+        return switch attentionError {
+        case .chooseFutureDate: "Choose tomorrow or a later date."
+        case .issueChanged: "This issue has changed. Open the visit’s Actions menu again."
+        }
+    }
     if let groupError = error as? ClientGroupError {
         return switch groupError {
         case .selectMembers: "Choose at least one other client for the group."

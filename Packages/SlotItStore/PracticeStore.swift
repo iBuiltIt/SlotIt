@@ -125,6 +125,7 @@ public final class PracticeStore {
         migrator.registerMigration(ScheduledDropIns.historyMigration, migrate: ScheduledDropIns.migrateHistory)
         migrator.registerMigration(StandingEditOperations.migration, migrate: StandingEditOperations.migrate)
         migrator.registerMigration(GroupRecords.ownershipMigration, migrate: GroupRecords.migrateOwnership)
+        migrator.registerMigration(SessionAttentionRecords.migration, migrate: SessionAttentionRecords.migrate)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -150,7 +151,8 @@ public final class PracticeStore {
             if !applied.contains(standingRecurrenceMigration) { return standingRecurrenceMigration }
             if !applied.contains(ScheduledDropIns.historyMigration) { return ScheduledDropIns.historyMigration }
             if !applied.contains(StandingEditOperations.migration) { return StandingEditOperations.migration }
-            return applied.contains(GroupRecords.ownershipMigration) ? nil : GroupRecords.ownershipMigration
+            if !applied.contains(GroupRecords.ownershipMigration) { return GroupRecords.ownershipMigration }
+            return applied.contains(SessionAttentionRecords.migration) ? nil : SessionAttentionRecords.migration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)

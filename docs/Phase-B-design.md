@@ -449,7 +449,7 @@ default filter.
 | --- | --- | --- |
 | **History** | Visits the person attended, including named drop-ins, newest first. | Edit attendance or review payment where applicable. |
 | **Scheduled** | Upcoming and in-progress visits, earliest first, starting with today. Mark repeating visits. | View planned attendees, edit the date and time, and use applicable booking actions. |
-| **Needs Attention** | Visits with an unresolved issue, newest first. Show the reason, such as missing attendance, payment due, or a booking conflict. Include saved bookings that finished earlier today. | Open the applicable attendance, payment, or booking review. |
+| **Needs Attention** | Visits with an unresolved issue that is awake, newest first. Show the reason, such as missing attendance, payment due, or a booking conflict. Include saved bookings that finished earlier today. | Open the applicable attendance, payment, or booking review, or choose **Sleep Until…**. |
 | **Skipped and Cancelled** | Skipped and cancelled visits, newest first. | Restore where available. |
 
 Each row shows start date, start time, duration, the group name when
@@ -482,12 +482,33 @@ the affected logs. Show payment and overage issues in the recorded payer’s
 Build the list from the existing booking, recurrence, attendance, attendee
 plan, and ledger records. Opening, filtering, and searching are read-only.
 
+Show a small red dot on **Clients** in the Calendar toolbar when a client
+needs attention. Mark that client’s list row and the **History** button on
+their card. The dots use the same issues as the Session Log, across saved
+visits and the default range of upcoming repeats. Expose **Needs Attention**
+as an accessibility value.
+
+Choose **Sleep Until…** from the row’s **Actions** menu and select tomorrow
+or a later date. If there are several issues, choose which one to sleep.
+Shared issues such as unrecorded group attendance sleep for everyone on
+the visit. Payment and overage issues sleep for the affected account.
+Other awake issues still contribute to the dots and the filter. **All
+Sessions** shows the sleeping issue and wake date and offers **Wake Now**.
+If the issue is still open at the start of the selected date in the
+practice’s time zone, it returns to **Needs Attention**. Save Sleep and
+Wake Now with their pending sync intent. These actions leave the booking,
+attendance, and ledger intact.
+
 The Mac walkthrough uses fake solo and group visits. Check the four
 filters, search inside and across them, and a booked visit moving from
 **Scheduled** through **Needs Attention** to **History**. Verify that an
 elapsed, unbooked repeat has no row. Verify owner-paid, self-paid,
 no-charge, and unpaid rows, hover details, VoiceOver, and payer review after
 an ownership change. Follow the group name to a member’s card and back.
+Follow all three dots to a finished visit. Put it to sleep, confirm it
+stays out of **Needs Attention** after relaunch, and wake it from **All
+Sessions**. Check a new issue while the first sleeps and the return of
+an unresolved issue on its wake date.
 
 ### Revised group and package direction
 

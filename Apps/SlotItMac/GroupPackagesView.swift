@@ -89,7 +89,17 @@ struct GroupPackagesView: View {
 
     @ViewBuilder
     private var sessionActions: some View {
-        if let openSessionLog { Button("History", action: openSessionLog).accessibilityHint("Open the session log") }
+        if let openSessionLog {
+            let needsAttention = practice.attentionClientIDs.contains(memberID)
+            Button(action: openSessionLog) {
+                HStack(spacing: 5) {
+                    Text("History")
+                    if needsAttention { AttentionDot() }
+                }
+            }
+            .accessibilityValue(needsAttention ? "Needs Attention" : "")
+            .accessibilityHint("Open the session log")
+        }
         if let openPurchaseHistory { Button("Purchases", action: openPurchaseHistory) }
         Button("Buy", action: openPurchase).accessibilityLabel("Buy Sessions").disabled(archived)
         Button("Transfer") { showsCreditMove = true }

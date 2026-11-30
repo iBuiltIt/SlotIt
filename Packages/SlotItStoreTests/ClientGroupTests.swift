@@ -3711,6 +3711,104 @@ private extension PracticeStore {
     #expect(try store.ledgerHistory() == ledger)
 }
 
+@Test func sleepingGroupAttendanceKeepsTheAttentionTrailCurrentAcrossRelaunchAndWake() throws {
+    let practice = GroupPractice()
+    let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+    func time(_ day: String, _ minute: Int) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: day, minuteOfDay: minute, zone: zone, duration: 60)
+    }
+    var clock = try time("2026-12-15", 840).start
+    func open() throws -> PracticeStore {
+        try PracticeStore(url: practice.database, initialTimeZone: zone, now: { clock })
+    }
+    let store = try open()
+    try practice.setPricing(in: store)
+    let owner = try store.addClient(name: "Alex Example")
+    let partner = try store.addClient(name: "Blair Example")
+    let solo = try store.addClient(name: "Casey Example")
+    let group = try store.createClientGroup(memberIDs: [owner.id, partner.id], defaults: practice.defaults)
+    let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time("2026-12-10", 900))
+    let next = try store.book(clientID: solo.id, at: time("2026-12-15", 900))
+    let wakeDay = try time("2026-12-17", 720).start
+    let wakeTime = try time("2026-12-17", 0).start
+    let bookings = try store.bookingStates()
+    let ledger = try store.ledgerHistory()
+
+    func attention(in store: PracticeStore, for client: Client) throws -> (SessionVisit, SessionAttention) {
+        let row = try #require(store.sessionVisits(for: client.id, projecting: []).first { $0.id == visit.id })
+        return (row, try #require(row.attentionIssues(at: clock).first))
+    }
+    let (row, issue) = try attention(in: store, for: owner)
+    #expect(issue.kind == .needsAttendance)
+    #expect(try store.sessionAttentionSummary().clientIDs == [owner.id, partner.id])
+    #expect(try store.sessionAttentionSummary().refreshAt == next.time.end)
+    #expect(throws: SessionAttentionError.chooseFutureDate) {
+        try store.setSessionAttention(issue, for: owner.id, on: row, sleepUntil: clock)
+    }
+    try store.setSessionAttention(issue, for: owner.id, on: row, sleepUntil: wakeDay)
+    #expect(try store.bookingStates() == bookings)
+    #expect(try store.ledgerHistory() == ledger)
+
+    let reopened = try open()
+    #expect(try reopened.sessionAttentionSummary().clientIDs.isEmpty)
+    let (partnerRow, sleeping) = try attention(in: reopened, for: partner)
+    #expect(sleeping.sleepUntil == wakeTime)
+    #expect(sleeping.isSleeping(at: clock))
+    #expect(throws: SessionAttentionError.issueChanged) {
+        try reopened.setSessionAttention(issue, for: owner.id, on: row, sleepUntil: wakeDay)
+    }
+    try reopened.setSessionAttention(sleeping, for: partner.id, on: partnerRow, sleepUntil: nil)
+    #expect(try store.sessionAttentionSummary().clientIDs == [owner.id, partner.id])
+    let (refreshedRow, awake) = try attention(in: store, for: owner)
+    try store.setSessionAttention(awake, for: owner.id, on: refreshedRow, sleepUntil: wakeDay)
+
+    clock = next.time.end
+    #expect(try store.sessionAttentionSummary().clientIDs == [solo.id])
+    try store.recordAttendance(.init(.noShow), appointmentID: next.id)
+    clock = wakeTime.addingTimeInterval(-1)
+    #expect(try store.sessionAttentionSummary().clientIDs.isEmpty)
+    #expect(try store.sessionAttentionSummary().refreshAt == wakeTime)
+    clock = wakeTime
+    #expect(try store.sessionAttentionSummary().clientIDs == [owner.id, partner.id])
+
+    let (wokenRow, woken) = try attention(in: store, for: owner)
+    try store.setSessionAttention(woken, for: owner.id, on: wokenRow, sleepUntil: time("2026-12-21", 720).start)
+    let attendance = try store.groupAttendanceSession(for: visit)
+    let preview = try store.previewGroupAttendance([partner.id], in: attendance)
+    _ = try store.saveGroupAttendance(preview, in: attendance)
+    #expect(try store.sessionAttentionSummary().clientIDs == [owner.id])
+    let (_, payment) = try attention(in: store, for: owner)
+    #expect(payment.kind == .needsPayment)
+    #expect(!payment.isSleeping(at: clock))
+}
+
+@Test func interruptedAttentionSaveRollsBackAndCanBeRetried() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    let client = try store.addClient(name: "Jamie Example")
+    _ = try store.book(clientID: client.id, at: practice.time("2026-12-14"))
+    let row = try #require(store.sessionVisits(for: client.id, projecting: []).first)
+    let now = try practice.time("2026-12-15").start
+    let issue = try #require(row.attentionIssues(at: now).first)
+    let date = try practice.time("2026-12-17").start
+    let database = try DatabaseQueue(path: practice.database.path)
+    try database.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER reject_sleep BEFORE INSERT ON session_attention_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) {
+        try store.setSessionAttention(issue, for: client.id, on: row, sleepUntil: date)
+    }
+    #expect(try store.sessionAttentionSummary().clientIDs == [client.id])
+    #expect(try database.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM session_attention_op") } == 0)
+    try database.write { try $0.execute(sql: "DROP TRIGGER reject_sleep") }
+    try store.setSessionAttention(issue, for: client.id, on: row, sleepUntil: date)
+    #expect(try store.sessionAttentionSummary().clientIDs.isEmpty)
+    #expect(try database.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM session_attention_outbox") } == 1)
+}
+
 @Test(arguments: [false, true])
 func savingRepeatingAppointmentBooksItsFirstVisitAtomically(isGroup: Bool) throws {
     let practice = GroupPractice()

@@ -16,6 +16,9 @@ ownership, and disbanding while keeping personal balances and past visits.
 Show **History** opening the [Session Log](Phase-B-design.md#personal-session-log),
 the filters and search, an upcoming repeat, and a saved booking that
 finished earlier the same day.
+Show the red dots on **Clients**, the client’s list row, and **History**.
+From **Needs Attention**, choose **Sleep Until…** and pick a wake date.
+Show the date and **Wake Now** in **All Sessions**.
 Include the charge tooltip and **Review Payment…** in the payer’s **Needs
 Attention**. Show the group name opening the members list and **Purchases**
 opening the account history.

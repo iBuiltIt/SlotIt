@@ -2,6 +2,12 @@ import SwiftUI
 import SlotItDomain
 import SlotItStore
 
+struct AttentionDot: View {
+    var body: some View {
+        Circle().fill(.red).frame(width: 6, height: 6).accessibilityHidden(true)
+    }
+}
+
 struct GroupMembersView: View {
     let practice: CalendarPractice
     let groupID: UUID
@@ -79,7 +85,7 @@ struct SessionsView: View {
     let openCalendar: (Date) -> Void
 
     @State private var visits: [SessionVisit]?
-    @State private var daysAhead = 90
+    @State private var daysAhead = PracticeStore.sessionProjectionDays
     @State private var filter = VisitFilter.history
     @State private var search = ""
     @State private var loadFailed = false
@@ -88,7 +94,14 @@ struct SessionsView: View {
     @State private var payment: Appointment?
     @State private var deletion: SessionVisit?
     @State private var seriesEnd: StandingDeletionPreview?
+    @State private var sleepRequest: SleepRequest?
     @State private var error: String?
+
+    private struct SleepRequest: Identifiable {
+        let row: SessionVisit
+        let issue: SessionAttention
+        var id: SessionAttention.Kind { issue.kind }
+    }
 
     private enum VisitFilter: String, CaseIterable {
         case history = "History"
@@ -198,6 +211,11 @@ struct SessionsView: View {
         .sheet(item: $seriesEnd, onDismiss: reload) { preview in
             StandingSeriesEndReview(preview: preview) { try practice.deleteStandingSchedule(preview, id: UUID()) }
         }
+        .sheet(item: $sleepRequest, onDismiss: reload) { request in
+            SessionSleepSheet(issue: attentionLabel(request.issue.kind), calendar: calendar) { date in
+                try practice.setSessionAttention(request.issue, for: clientID, on: request.row, sleepUntil: date)
+            }
+        }
         .confirmationDialog(deletion.flatMap(standingSlot(for:)) == nil ? "Delete this visit?" : "Delete this visit or end the series?",
                             isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                             titleVisibility: .visible, presenting: deletion) { row in
@@ -222,7 +240,10 @@ struct SessionsView: View {
     private func visitTable(_ visits: [SessionVisit], asOf now: Date) -> some View {
         let rows = visits.filter { row in
             let categories = categories(for: row, asOf: now)
-            return (filter == .all ? !categories.isEmpty : categories.contains(filter)) &&
+            let isVisible = filter == .all
+                ? !categories.isEmpty || !row.attentionIssues(at: now).isEmpty
+                : categories.contains(filter)
+            return isVisible &&
                 matches(row, categories: categories, asOf: now)
         }.sorted { left, right in
             if left.time.start == right.time.start { return left.id.uuidString < right.id.uuidString }
@@ -244,7 +265,7 @@ struct SessionsView: View {
                 HStack {
                     Spacer()
                     Button("Show Later Repeats") {
-                        daysAhead += 90
+                        daysAhead += PracticeStore.sessionProjectionDays
                         reload()
                     }
                 }
@@ -281,7 +302,7 @@ struct SessionsView: View {
             .width(groupWidth)
             TableColumn("Status") { row in
                 let label = status(for: row, asOf: now)
-                Text(label).lineLimit(1).help(label)
+                Text(status(for: row, asOf: now, compact: true)).lineLimit(1).help(label).accessibilityLabel(label)
             }
             .width(remaining - groupWidth)
             TableColumn(chargeHeading) { row in
@@ -342,10 +363,13 @@ struct SessionsView: View {
         if row.attended { filters.insert(.history) }
         if row.wasRemoved && row.isParticipant { filters.insert(.removed) }
         let unrecorded = row.isParticipant && row.outcome == nil && !row.wasRemoved
-        if unrecorded && row.time.end > now && !row.issues.contains(.bookingConflict) && !row.issues.contains(.needsNewTime) {
+        let attention = row.attentionIssues(at: now)
+        if unrecorded && row.time.end > now && !attention.contains(where: {
+            $0.kind == .bookingConflict || $0.kind == .needsNewTime
+        }) {
             filters.insert(.scheduled)
         }
-        if !row.issues.isEmpty || (unrecorded && row.time.end <= now) { filters.insert(.attention) }
+        if attention.contains(where: { !$0.isSleeping(at: now) }) { filters.insert(.attention) }
         return filters
     }
 
@@ -377,14 +401,17 @@ struct SessionsView: View {
         return words.allSatisfy { searchable.localizedStandardContains(String($0)) }
     }
 
-    private func status(for row: SessionVisit, asOf now: Date) -> String {
-        var labels = row.issues.map { issue in
-            switch issue {
-            case .bookingConflict: "Booking conflict"
-            case .needsNewTime: "Needs a new time"
-            case .attendanceReview: "Attendance needs review"
-            case .needsPayment: "Needs Payment"
-            case .overage: "Overage"
+    private func status(for row: SessionVisit, asOf now: Date, compact: Bool = false) -> String {
+        let attention = row.attentionIssues(at: now)
+        var labels = attention.filter { !$0.isSleeping(at: now) }.map { attentionLabel($0.kind) }
+        if filter == .all {
+            for issue in attention where issue.isSleeping(at: now) {
+                if let date = issue.sleepUntil {
+                    let monthAndDay = format.month(.abbreviated).day()
+                    let includeYear = !compact || !calendar.isDate(date, equalTo: now, toGranularity: .year)
+                    let wakeDay = date.formatted(includeYear ? monthAndDay.year() : monthAndDay)
+                    labels.append(compact ? "Asleep until \(wakeDay)" : "\(attentionLabel(issue.kind)) sleeps until \(wakeDay)")
+                }
             }
         }
         if row.outcome == .noShow {
@@ -392,12 +419,23 @@ struct SessionsView: View {
         } else if row.wasRemoved {
             if case .booking(let booking) = row.source, booking.canRestoreStandingProposal { labels.append("Skipped") }
             else { labels.append("Cancelled") }
-        } else if row.outcome == nil && labels.isEmpty {
-            if row.time.end <= now { labels.append("Needs Attendance") }
-            else if case .booking(let booking) = row.source, booking.phase == .confirmed { labels.append("Time locked") }
+        } else if row.outcome == nil && labels.isEmpty && row.time.end > now,
+                  case .booking(let booking) = row.source, booking.phase == .confirmed {
+            labels.append("Time locked")
         }
         if row.isRepeating && row.outcome == nil && !row.wasRemoved { labels.append("Repeating") }
         return labels.joined(separator: " · ")
+    }
+
+    private func attentionLabel(_ kind: SessionAttention.Kind) -> String {
+        switch kind {
+        case .bookingConflict: "Booking conflict"
+        case .needsNewTime: "Needs a new time"
+        case .attendanceReview: "Attendance needs review"
+        case .needsPayment: "Needs Payment"
+        case .overage: "Overage"
+        case .needsAttendance: "Needs Attendance"
+        }
     }
 
     private func civilDay(_ date: String) -> Date? {
@@ -458,10 +496,42 @@ struct SessionsView: View {
                 }
             }
         }
+        if filter == .attention || filter == .all {
+            attentionActions(for: row, asOf: now)
+        }
         Button("Show in Calendar") {
             if case .booking(let booking) = row.source, let time = booking.time { openCalendar(time.start) }
             else { openCalendar(row.time.start) }
         }
+    }
+
+    @ViewBuilder
+    private func attentionActions(for row: SessionVisit, asOf now: Date) -> some View {
+        let attention = row.attentionIssues(at: now)
+        let awake = attention.filter { !$0.isSleeping(at: now) }
+        let asleep = attention.filter { $0.isSleeping(at: now) }
+        if awake.count == 1, let issue = awake.first {
+            Button("Sleep Until…") { sleepRequest = SleepRequest(row: row, issue: issue) }
+        } else if !awake.isEmpty {
+            Menu("Sleep Until…") {
+                ForEach(awake, id: \.kind) { issue in
+                    Button(attentionLabel(issue.kind)) { sleepRequest = SleepRequest(row: row, issue: issue) }
+                }
+            }
+        }
+        if asleep.count == 1, let issue = asleep.first {
+            Button("Wake Now") { wake(issue, on: row) }
+        } else if !asleep.isEmpty {
+            Menu("Wake Now") {
+                ForEach(asleep, id: \.kind) { issue in
+                    Button(attentionLabel(issue.kind)) { wake(issue, on: row) }
+                }
+            }
+        }
+    }
+
+    private func wake(_ issue: SessionAttention, on row: SessionVisit) {
+        perform { try practice.setSessionAttention(issue, for: clientID, on: row, sleepUntil: nil) }
     }
 
     @ViewBuilder
@@ -531,14 +601,10 @@ struct SessionsView: View {
 
     private func reload() {
         let now = Date.now
-        let today = calendar.startOfDay(for: now)
         var days: [Date] = []
         if includesProjections {
-            // An in-progress visit can start on an earlier day and run for up to 24 hours.
-            let earliestDay = calendar.startOfDay(for: now.addingTimeInterval(-24 * 60 * 60))
-            let firstOffset = calendar.dateComponents([.day], from: today, to: earliestDay).day ?? 0
-            days = (firstOffset..<daysAhead).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
-            if let searchDay, searchDay >= earliestDay { days.append(searchDay) }
+            days = practice.store.sessionProjectionDates(asOf: now, daysAhead: daysAhead)
+            if let searchDay, let earliestDay = days.first, searchDay >= earliestDay { days.append(searchDay) }
         }
         do {
             visits = try practice.store.sessionVisits(for: clientID, projecting: days)
@@ -552,5 +618,48 @@ struct SessionsView: View {
         do { try action() }
         catch { self.error = saveMessage(error) }
         reload()
+    }
+}
+
+private struct SessionSleepSheet: View {
+    let issue: String
+    let onSave: (Date) throws -> Void
+    private let earliestDate: Date
+    @Environment(\.dismiss) private var dismiss
+    @State private var date: Date
+    @State private var error: String?
+
+    init(issue: String, calendar: Calendar, onSave: @escaping (Date) throws -> Void) {
+        let now = Date.now
+        let tomorrow = calendar.dateInterval(of: .day, for: now)?.end ?? now
+        self.issue = issue
+        self.onSave = onSave
+        earliestDate = tomorrow
+        _date = State(initialValue: tomorrow)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Sleep Until").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(issue).foregroundStyle(.secondary)
+            DatePicker("Wake date", selection: $date, in: earliestDate..., displayedComponents: .date)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Sleep", action: save).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 300)
+        .saveError($error)
+    }
+
+    private func save() {
+        do {
+            try onSave(date)
+            dismiss()
+        } catch {
+            self.error = saveMessage(error)
+        }
     }
 }
