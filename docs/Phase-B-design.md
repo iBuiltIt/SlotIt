@@ -943,8 +943,17 @@ drop-in count, cash and session balances, and a retry after interruption.
   one-time or repeating appointment. Group members can have one-time appointments on
   their own. Choose their group explicitly for a shared weekly appointment.
   The Session Log opens the same editor with its client already selected.
-  The editor uses a typed 24-hour start time. In Day view, right-click near
-  10:00 and choose **New Appointment…**. Check that the form opens at 10:00.
+  **Start time** accepts an hour with optional minutes and an optional `a`,
+  `am`, `p`, or `pm`. An hour on its own starts at the top of the hour.
+  Without a suffix, `1` through `7` mean PM, `8` through `11` mean AM,
+  and `12` means noon. `0` means midnight and `13` through `23` use the
+  24-hour clock. A leading zero with minutes makes an early-morning time
+  explicit, so `07:30` means 7:30 AM and `7:30` means 7:30 PM.
+  In the Mac editor, check that Tab resolves `10` to `10:00` and that
+  Return directly from **Start time** saves `8:30 am` as 8:30 AM on a date
+  that allows it. Check that `13 am` shows a correction and saves nothing.
+  In Day view, right-click near 10:00 and choose **New Appointment…**.
+  Check that the form opens at 10:00.
   Repeat on a quarter-hour after scrolling and check that **⌘N** still starts
   the form at 09:00.
   Start with the chosen client’s session length, the group's default for a

@@ -3,6 +3,21 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test(arguments: [
+    ("8", 480), ("10", 600), ("11", 660), ("12", 720), ("1", 780), ("7", 1140),
+    ("7 a", 420), ("7 am", 420), (" 7AM ", 420), ("7p", 1140), ("1:30 pm", 810),
+    ("7:30", 1170), ("07:30", 450), ("7:30a", 450), ("20", 1200), ("20:00", 1200),
+    ("12 am", 0), ("12 pm", 720), ("0", 0), ("00:00", 0), ("23:59", 1439),
+])
+func appointmentClockEntryResolvesShorthand(_ input: String, expectedMinute: Int) {
+    #expect(AppointmentTime.parseClockMinute(input) == expectedMinute)
+}
+
+@Test(arguments: ["", "13 am", "20 pm", "0 am", "24", "24:00", "7:60", "7:3", "7:", "-1", "7 am pm"])
+func appointmentClockEntryRejectsInvalidInput(_ input: String) {
+    #expect(AppointmentTime.parseClockMinute(input) == nil)
+}
+
 @Test func bookingAndClientSurviveReopeningAfterMove() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

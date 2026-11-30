@@ -32,13 +32,16 @@ Refresh the Day view header image and show how to use the date picker,
 adjacent day arrows, and **Today**.
 Show right-clicking an empty time in Day view and choosing **New Appointment…**
 to prefill the start time to the nearest 15 minutes.
+Show entering a start time with a bare hour, `am` or `pm`, or a 24-hour time.
+Explain the default for `1` through `7` and show Tab resolving the entry and
+Return accepting it.
 Show the group owner’s eligible sessions remaining in the booking form and
 on the Day view card. Explain how appointment length and group size affect
 the count.
 Show **Save Repeating Appointment** saving the first dated visit, and
 show its **Needs Attention** row if the first date has passed.
 Show the review for booked dates and time locks. Include the practice-hours
-and overlap checks, keyboard date and time entry, and editing personal and
+and overlap checks, keyboard date entry, and editing personal and
 group repeats. Show adding one-time and recurring attendees or guests,
 editing a plan, marking someone away, and using Back to return to a draft.
 [Calendar actions](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) · [Planned attendees](Phase-B-design.md#planned-attendees)

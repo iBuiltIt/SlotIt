@@ -8,6 +8,15 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Appointment start time entry
+
+The owner tried and accepted shorthand in the Mac **Start time** field.
+Tab resolves bare hours, AM and PM suffixes, and 24-hour input. Return uses
+the same rules. The isolated walkthrough checked the owner’s examples, a
+new booking entered as `7`, a move entered as `8:30 am`, and the inline
+correction for `13 am` without saving.
+[Scheduling contract](Phase-B-design.md#first-pass-scheduling-and-manual-changes)
+
 ### Client search text suggestions
 
 The owner accepted turning off macOS word completion and inline prediction
@@ -143,7 +152,7 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build and 156 product tests passed on November 30.
+- The isolated Mac build and 158 product tests passed on November 30.
   The 42 prototype tests passed on November 30. Store tests covered drop-in
   payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the

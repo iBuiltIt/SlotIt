@@ -1178,6 +1178,7 @@ struct BookingEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var exactStartTime = ""
+    @State private var invalidStartTime: String?
     @State private var movePreview: BookingMovePreview?
     @State private var standingPreview: StandingRevisionPreview?
     @State private var choosesParticipant = false
@@ -1279,9 +1280,16 @@ struct BookingEditor: View {
                 }
                 DatePicker(draft.standingMove != nil ? "New date" : (selectedRecurrence != nil ? "First date" : "Date"),
                            selection: $draft.day, displayedComponents: .date)
-                TextField("Start time (24-hour)", text: $exactStartTime, prompt: Text("HH:MM"))
+                TextField("Start time", text: $exactStartTime, prompt: Text("e.g. 10 or 7 pm"))
                     .monospacedDigit()
                     .focused($focusExactTime)
+                    .onChange(of: focusExactTime) {
+                        if !focusExactTime { _ = commitStartTime() }
+                    }
+                if invalidStartTime == exactStartTime {
+                    Text("Enter a start time like 10, 7 am, or 20:00.")
+                        .foregroundStyle(.red)
+                }
                 LabeledContent("Duration in minutes") {
                     if draft.standingRevision != nil || draft.standingMove != nil {
                         Text(draft.duration)
@@ -1310,11 +1318,10 @@ struct BookingEditor: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(saveTitle) {
-                    guard let minute = localClockMinute(exactStartTime) else {
-                        error = "Enter a 24-hour time such as 09:00 or 15:30."
+                    guard commitStartTime() else {
+                        focusExactTime = true
                         return
                     }
-                    draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
                     do {
                         try save()
                     } catch {
@@ -1349,6 +1356,17 @@ struct BookingEditor: View {
             }
         }
         .saveError($error)
+    }
+
+    private func commitStartTime() -> Bool {
+        guard let minute = AppointmentTime.parseClockMinute(exactStartTime) else {
+            invalidStartTime = exactStartTime
+            return false
+        }
+        invalidStartTime = nil
+        exactStartTime = String(format: "%02d:%02d", minute / 60, minute % 60)
+        draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
+        return true
     }
 
     private var sessionsRemaining: Int? {
@@ -1692,16 +1710,6 @@ func bookedVisitMoveMessage(_ error: Error) -> String {
     case .sameDayVisitNeedsReview: return "A participant already has another weekly visit that day. Choose a different date."
     default: return weeklyScheduleSaveMessage(error)
     }
-}
-
-func localClockMinute(_ value: String) -> Int? {
-    let parts = value.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
-    guard parts.count == 2, (1...2).contains(parts[0].count), parts[1].count == 2,
-          parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
-          let hour = Int(parts[0]), let minute = Int(parts[1]),
-          (0..<24).contains(hour), (0..<60).contains(minute)
-    else { return nil }
-    return hour * 60 + minute
 }
 
 private struct MoveReview: View {

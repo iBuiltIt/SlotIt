@@ -59,6 +59,25 @@ public struct AppointmentTime: Equatable, Sendable {
 
     public var end: Date { start.addingTimeInterval(TimeInterval(duration * 60)) }
 
+    public static func parseClockMinute(_ input: String) -> Int? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let match = text.wholeMatch(of: /([0-9]{1,2})(?::([0-9]{2}))?(?:[ \t]*([ap])m?)?/),
+              let hour = Int(match.1), hour < 24
+        else { return nil }
+        let minute = match.2.flatMap { Int($0) } ?? 0
+        guard minute < 60 else { return nil }
+
+        if let period = match.3 {
+            guard (1...12).contains(hour) else { return nil }
+            return (hour % 12 + (period == "p" ? 12 : 0)) * 60 + minute
+        }
+
+        // A zero-padded time with minutes preserves an explicit early-morning time.
+        let isPaddedClock = match.1.first == "0" && match.2 != nil
+        let resolvedHour = (1...7).contains(hour) && !isPaddedClock ? hour + 12 : hour
+        return resolvedHour * 60 + minute
+    }
+
     public init(day: Date, minuteOfDay: Int, zone: TimeZone, duration: Int) throws {
         // Round-trip the wall time so a spring-forward gap isn't moved silently.
         var calendar = Calendar(identifier: .gregorian)
