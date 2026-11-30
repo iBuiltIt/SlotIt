@@ -50,6 +50,8 @@ owner-paid visit, and a self-paying attendee. Include an unpaid visit, a
 payment applied later, and an overage settled or waived. Show buying with
 multi-person packages on the buyer’s card, choosing a different plan for
 one purchase, a transfer between people, and the saved quote and tax details.
+Show the **Purchases** table with a transfer in each direction and open the
+saved breakdown by double-clicking a purchase with a chevron.
 Review all purchase examples against the current app before updating Help.
 Show upgrading a session at the current rate difference, buying and
 applying a session in one save, and including a drop-in at no charge.

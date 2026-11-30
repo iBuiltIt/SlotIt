@@ -767,7 +767,9 @@ struct GroupPurchaseHistoryView: View {
                             if !upgrades.isEmpty {
                                 Text("Session Upgrades").font(.headline).accessibilityAddTraits(.isHeader)
                                 ForEach(upgrades) { entry in
-                                    SessionHistoryRow(practice: practice, clientID: groupID, entry: entry)
+                                    if case .sessionUpgrade(let upgrade) = entry.activity {
+                                        upgradeRow(upgrade, date: entry.date)
+                                    }
                                 }
                             }
                         }
@@ -837,6 +839,22 @@ struct GroupPurchaseHistoryView: View {
         else { return key }
         return time.start.formatted(Date.FormatStyle(timeZone: timeZone).month(.abbreviated).day().year())
     }
+
+    private func upgradeRow(_ upgrade: VisitSessionUpgrade, date: String) -> some View {
+        let quote = upgrade.quote
+        let amount = currencyAmount(quote.charge, in: quote.currency, locale: locale)
+        return HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Session Upgrade").font(.body.weight(.medium))
+                Text("\(upgrade.base.people) to \(quote.package.people) people · \(quote.package.duration) min · \(amount)")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(dateText(date)).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .padding(.vertical, 5)
+    }
 }
 
 struct PackagePurchaseAmounts: View {
@@ -888,7 +906,7 @@ private struct PackagePurchaseTotals: View {
     }
 }
 
-private struct PackageDetailRow: View {
+struct PackageDetailRow: View {
     let label: String
     let value: String
 

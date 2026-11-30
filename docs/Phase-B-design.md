@@ -601,10 +601,15 @@ use the current roster and attendance uses the group owner’s credit.
 
 Open **Buy** on the buyer’s card. Select **People per session** for the
 package size. The buyer’s plan preselects the price, and the **Pricing plan**
-picker applies to this purchase. The buyer sees the chosen plan and amounts
-in **Purchases**. A person keeps their unused sessions when membership ends
-and can use eligible credit for later visits. The group owner is the default
-payer for new group attendance.
+picker applies to this purchase. A person keeps their unused sessions when
+membership ends and can use eligible credit for later visits. The group
+owner is the default payer for new group attendance.
+
+**Purchases** shows one line per account entry, with alternating row
+backgrounds like **History** and no row separators. Its columns are
+**Activity**, **Sessions**, **Duration**, **People**, **Amount**, and **Date**.
+Double-click a purchase marked with a chevron, or click the chevron, to open
+its saved pricing plan and price, discount, charge, and tax breakdown.
 
 In the Mac walkthrough, save a default plan in the buyer’s profile and open **Buy**.
 Choose a two-person package and a one-off plan with a different price. Check
@@ -623,9 +628,10 @@ totals keep currencies separate. The quote and receipt show the configured
 tax breakdown.
 
 Use **Transfer Sessions…** from a personal package balance to move unused
-sessions to another active client. The sender and recipient see the same
-movement as **Transfer Out** and **Transfer In**. Both preserve duration
-and headcount. They move session credit with zero cash collected.
+sessions to another active client. The sender sees **Transfer to** with the
+recipient’s name, and the recipient sees **Transfer from** with the sender’s
+name. Both rows show the duration and headcount and an em dash in **Amount**.
+Check both clients’ **Purchases** after moving a session.
 
 Each move records one immutable ledger entry and its outbox entry in the
 same transaction. Recheck the balance before saving. Replayed movements

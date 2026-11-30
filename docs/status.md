@@ -8,6 +8,15 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Client Purchases table
+
+The owner accepted the **Purchases** table. It uses one line per entry with
+alternating row backgrounds and no row separators.
+The walkthrough checked both transfer directions and the amount em dash on
+Avery Demo’s and Parker Demo’s cards. Double-clicking a purchase amount or
+clicking a purchase chevron opened the matching saved breakdown.
+[Purchases and transfers](Phase-B-design.md#person-owned-session-purchases)
+
 ### Day view date navigation
 
 The owner accepted the Day view header. The previous and next day arrows
@@ -58,7 +67,6 @@ for scheduled visits. **All Sessions** searches across the filters. The
 group name opens the member list. Payment issues appear in the recorded
 payer’s **Needs Attention**. Past visits come from saved records across all
 dates. Standing repeats are projected while upcoming or in progress.
-**Purchases** is the account button’s new label.
 
 Red dots lead from **Clients** to the affected client and their **History**
 button. In **Needs Attention**, **Actions > Sleep Until…** defers the

@@ -1208,13 +1208,16 @@ private struct NewClientCard: View {
 struct PersonalPurchaseHistoryView: View {
     let practice: CalendarPractice
     let clientID: UUID
-    @State private var entries: [SessionLogEntry]?
+    @Environment(\.locale) private var locale
+    @State private var rows: [PurchaseHistoryRow]?
     @State private var loadFailed = false
+    @State private var selection: SessionLogEntry.ID?
+    @State private var selectedReceipt: PurchaseHistoryRow?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title2.weight(.semibold))
+                Text("Purchases").font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 if let client = practice.clients.first(where: { $0.id == clientID }) {
                     Text(client.name).foregroundStyle(.secondary)
@@ -1222,17 +1225,17 @@ struct PersonalPurchaseHistoryView: View {
             }
             .padding(22)
             Divider()
-            if let entries {
-                if entries.isEmpty {
+            if let rows {
+                if rows.isEmpty {
                     ContentUnavailableView("No purchases recorded",
                                            systemImage: "list.bullet")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(entries) { SessionHistoryRow(practice: practice, clientID: clientID, entry: $0) }.listStyle(.inset)
+                    purchaseTable(rows)
                 }
             } else if loadFailed {
                 ContentUnavailableView {
-                    Label("Couldn’t open \(title)", systemImage: "list.bullet")
+                    Label("Couldn’t open Purchases", systemImage: "list.bullet")
                 } actions: {
                     Button("Try Again", action: load)
                 }
@@ -1244,126 +1247,177 @@ struct PersonalPurchaseHistoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { load() }
         .onChange(of: practice.packageBalanceRevision) { load() }
+        .sheet(item: $selectedReceipt) { row in
+            if let purchase = row.receipt {
+                PurchaseReceiptView(purchase: purchase, date: dateLabel(row.date))
+            }
+        }
     }
 
-    private var title: String {
-        "Session History"
+    private func purchaseTable(_ rows: [PurchaseHistoryRow]) -> some View {
+        Table(rows, selection: $selection) {
+            TableColumn("Activity") { row in
+                HStack(spacing: 5) {
+                    if row.receipt != nil {
+                        Button {
+                            selectedReceipt = row
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 16, height: 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Show purchase details for \(dateLabel(row.date))")
+                        .help("Show Purchase Details")
+                    } else {
+                        Spacer().frame(width: 16)
+                    }
+                    Text(row.activity).help(row.activity)
+                }
+            }
+            .width(min: 150, ideal: 240)
+            TableColumn("Sessions") { row in
+                Text(row.sessions.map { $0 == 1 ? "1 session" : "\($0.formatted(.number.locale(locale))) sessions" } ?? "—")
+            }
+            .width(76)
+            TableColumn("Duration") { row in
+                Text(row.package.map { "\($0.duration) min" } ?? "—")
+            }
+            .width(57)
+            TableColumn("People") { row in
+                Text(row.people ?? "—")
+            }
+            .width(79)
+            TableColumn("Amount") { row in
+                if let amount = row.amount {
+                    let label = currencyAmount(amount.minorUnits, in: amount.currency, locale: locale)
+                    Text(label).help(label).monospacedDigit()
+                } else {
+                    Text("—").accessibilityLabel("No amount recorded")
+                }
+            }
+            .width(88)
+            TableColumn("Date") { row in
+                Text(dateLabel(row.date))
+            }
+            .width(94)
+        }
+        .lineLimit(1)
+        .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .contextMenu(forSelectionType: SessionLogEntry.ID.self) { ids in
+            if let row = receiptRow(for: ids, in: rows) {
+                Button("Show Purchase Details") { selectedReceipt = row }
+            }
+        } primaryAction: { ids in
+            selectedReceipt = receiptRow(for: ids, in: rows)
+        }
+    }
+
+    private func receiptRow(for ids: Set<SessionLogEntry.ID>, in rows: [PurchaseHistoryRow]) -> PurchaseHistoryRow? {
+        guard ids.count == 1, let id = ids.first else { return nil }
+        return rows.first { $0.id == id && $0.receipt != nil }
     }
 
     private func load() {
         let log = try? practice.store.sessionLog(for: clientID, includingCharges: true)
-        entries = log?.filter {
-            switch $0.activity {
-            case .purchase, .packagePurchase, .refund, .packageCreditMove, .sessionCharge, .sessionUpgrade: true
-            case .visit, .groupVisit, .groupOverageAdjustment: false
-            }
-        }
-        loadFailed = entries == nil
-    }
-
-}
-
-struct SessionHistoryRow: View {
-    let practice: CalendarPractice
-    let clientID: UUID
-    let entry: SessionLogEntry
-    @Environment(\.locale) private var locale
-
-    var body: some View {
-        if case .packagePurchase(let purchase) = entry.activity {
-            DisclosureGroup {
-                LabeledContent("Pricing plan", value: purchase.planName)
-                PackagePurchaseAmounts(purchase: purchase)
-            } label: {
-                logSummary(entry)
-            }
-            .padding(.vertical, 5)
-        } else {
-            logSummary(entry).padding(.vertical, 5)
-        }
-    }
-
-    private func logSummary(_ entry: SessionLogEntry) -> some View {
-        let info = activity(entry.activity)
-        return HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(info.title).font(.body.weight(.medium))
-                Text(info.detail).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(dateLabel(entry.date)).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func activity(_ activity: SessionLogEntry.Activity) -> (title: String, detail: String) {
-        switch activity {
-        case .purchase(let purchase):
-            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) bought · \(currencyAmount(purchase.amount, in: .canadianDollar, locale: locale))")
-        case .packagePurchase(let purchase):
-            return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) · \(purchase.package.label) · \(currencyAmount(purchase.charge, in: purchase.currency, locale: locale))")
-        case .sessionUpgrade(let upgrade):
-            let quote = upgrade.quote
-            return ("Session Upgrade", "\(upgrade.base.people) to \(quote.package.people) people · \(quote.package.duration) min · \(currencyAmount(quote.charge, in: quote.currency, locale: locale))")
-        case .refund(let refund):
-            return ("Refund", "\(sessionLabel(refund.sessions * 4)) returned · \(currencyAmount(refund.amount, in: .canadianDollar, locale: locale))")
-        case .packageCreditMove(let move, let applied):
-            let incoming = move.recipientID == clientID
-            let title = !applied ? "Credit move needs review"
-                : move.sourceGroupID != nil ? "Group Sessions Assigned"
-                : incoming ? "Transfer In" : "Transfer Out"
-            let count = move.sessions == 1 ? "1 session" : "\(move.sessions.formatted()) sessions"
-            let other = incoming ? "From \(move.sourceName)" : "To \(move.recipientName)"
-            return (title, "\(count) · \(move.package.label) · \(other)")
-        case .groupVisit(let visit):
-            let time = visit.scheduled
-            let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
-            let visitLabel = visit.soloHostID == nil ? visit.roster.name : "Solo"
-            let detail = "\(start) · \(time.duration) min · \(visitLabel)"
-            guard let decision = visit.decision else { return ("Attended", detail) }
-            let guests = decision.guestCount ?? 0
-            let guestDetail = guests == 0 ? "" : (guests == 1 ? " · 1 guest" : " · \(guests) guests")
-            if let own = decision.attendeePayments[clientID] {
-                let payment = switch own {
-                case .prepaid: "1 personal session used"
-                case .needsPayment: "Needs Payment"
-                case .noCharge: "No Charge"
-                }
-                return ("Attended", "\(detail) · \(payment)")
-            }
-            let payer = decision.payerID.flatMap { id in practice.clients.first { $0.id == id }?.name }
-            if case .open(let covered) = decision.overage {
-                let billed = payer.map { "\($0) covers \(decision.billedHeadcount)" } ?? "\(decision.billedHeadcount) host-paid"
-                return ("Attended · Overage", "\(detail) · \(billed) · \(covered) covered · \(decision.billedHeadcount - covered) extra\(guestDetail)")
-            }
-            let payment = if decision.needsPayment { payer.map { " · \($0) needs payment" } ?? " · Needs Payment" }
-                else { decision.overage == nil ? "" : " · Overage waived" }
-            return ("Attended", detail + guestDetail + payment)
-        case .groupOverageAdjustment(let adjustment):
-            return (adjustment.replacement == nil ? "Overage Waived" : "Overage Settled", adjustment.summary)
-        case .sessionCharge(let visit, let package, let payment, let needsReview):
-            let title = if needsReview { "Charge needs review" }
-                else if payment == .needsPayment { "Needs Payment" }
-                else { "1 session used" }
-            return (title, "\(package.label) · \(visit)")
-        case .visit(let decision):
-            let time = decision.actual ?? decision.scheduled
-            let start = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone).hour().minute())
-            let payment = if decision.noCharge == true { "No Charge" }
-                else if decision.packagePayment == .needsPayment { "Needs Payment" }
-                else { "\(sessionLabel(decision.quarterUnits)) used" }
-            return ("Attended", "\(start) · \(time.duration) min · Solo · \(payment)")
-        }
-    }
-
-    private func sessionLabel(_ quarterUnits: Int) -> String {
-        let number = sessionCountText(quarterUnits)
-        return quarterUnits == 4 ? "\(number) session" : "\(number) sessions"
+        rows = log?.compactMap { PurchaseHistoryRow(entry: $0, clientID: clientID) }
+        loadFailed = rows == nil
     }
 
     private func dateLabel(_ date: String) -> String {
         let zone = practice.store.timeZone
         let time = try? AppointmentTime(civilDate: date, minuteOfDay: 720, zone: zone, duration: 1)
-        return time?.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: zone).year().month(.abbreviated).day()) ?? date
+        return time?.start.formatted(Date.FormatStyle(locale: locale, calendar: practice.calendar, timeZone: zone)
+            .year().month(.abbreviated).day()) ?? date
+    }
+}
+
+private struct PurchaseHistoryRow: Identifiable {
+    let id: SessionLogEntry.ID
+    let date: String
+    let activity: String
+    private(set) var sessions: Int?
+    private(set) var package: GroupPackage?
+    private(set) var amount: (minorUnits: Int, currency: BillingCurrency)?
+    private(set) var receipt: GroupPackagePurchase?
+    private var previousHeadcount: Int?
+
+    var people: String? {
+        guard let headcount = package?.people else { return nil }
+        if let previousHeadcount { return "\(previousHeadcount) to \(headcount)" }
+        return headcount == 1 ? "1 person" : "\(headcount) people"
+    }
+
+    init?(entry: SessionLogEntry, clientID: UUID) {
+        id = entry.id
+        date = entry.date
+        switch entry.activity {
+        case .purchase(let purchase):
+            activity = "Purchase"
+            sessions = purchase.sessions
+            amount = (purchase.amount, .canadianDollar)
+        case .packagePurchase(let purchase):
+            activity = "Purchase"
+            sessions = purchase.sessions
+            package = purchase.package
+            amount = (purchase.charge, purchase.currency)
+            receipt = purchase
+        case .sessionUpgrade(let upgrade):
+            activity = "Session Upgrade"
+            sessions = upgrade.quote.sessions
+            package = upgrade.quote.package
+            previousHeadcount = upgrade.base.people
+            amount = (upgrade.quote.charge, upgrade.quote.currency)
+        case .refund(let refund):
+            activity = "Refund"
+            sessions = refund.sessions
+            amount = (refund.amount, .canadianDollar)
+        case .packageCreditMove(let move, let applied):
+            let direction: String
+            if move.sourceGroupID != nil {
+                direction = "Assigned from \(move.sourceName)"
+            } else if move.recipientID == clientID {
+                direction = "Transfer from \(move.sourceName)"
+            } else {
+                direction = "Transfer to \(move.recipientName)"
+            }
+            activity = applied ? direction : "Needs review · \(direction)"
+            sessions = move.sessions
+            package = move.package
+        case .sessionCharge(let visit, let chargePackage, let payment, let needsReview):
+            let status = if needsReview { "Charge needs review" }
+                else if payment == .needsPayment { "Needs Payment" }
+                else { "Session used" }
+            activity = "\(status) · \(visit)"
+            sessions = payment.purchaseID == nil ? nil : 1
+            package = chargePackage
+        case .visit, .groupVisit, .groupOverageAdjustment:
+            return nil
+        }
+    }
+}
+
+private struct PurchaseReceiptView: View {
+    let purchase: GroupPackagePurchase
+    let date: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Purchase Details").font(.headline).accessibilityAddTraits(.isHeader)
+                Text(date).foregroundStyle(.secondary)
+            }
+            PackageDetailRow(label: "Pricing plan", value: purchase.planName)
+            Divider()
+            PackagePurchaseAmounts(purchase: purchase)
+            Divider()
+            Button("Close") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(20)
+        .frame(width: 400)
     }
 }
