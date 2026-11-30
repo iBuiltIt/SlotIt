@@ -26,29 +26,76 @@ public enum GroupAttendeePayment: Equatable, Codable, Sendable {
     }
 }
 
+public struct VisitSessionUpgrade: Equatable, Codable, Sendable {
+    public let base: GroupPackage
+    public let baseRate: Int
+    public let fullRate: Int
+    public let quote: GroupPackagePurchase
+
+    package init?(base: GroupPackage, required: GroupPackage, offer: GroupPurchaseOffer, planID: UUID?, date: String) {
+        guard let baseRate = offer.suggestedSessionPrice(for: base, planID: planID),
+              let fullRate = offer.suggestedSessionPrice(for: required, planID: planID), fullRate >= baseRate,
+              let quote = offer.quote(required, sessions: 1, date: date, planID: planID,
+                                      overrides: .init(sessionPrice: fullRate - baseRate, discount: .amount(minorUnits: 0)))
+        else { return nil }
+        self.base = base
+        self.baseRate = baseRate
+        self.fullRate = fullRate
+        self.quote = quote
+    }
+
+    package var isValid: Bool {
+        base.duration == quote.package.duration && base.people > 0 && base.people < quote.package.people &&
+            quote.currency.isValidPrice(baseRate) && quote.currency.isValidPrice(fullRate) && fullRate >= baseRate &&
+            quote.sessions == 1 && quote.sessionPrice == fullRate - baseRate &&
+            quote.discount == 0 && quote.hasValidTerms
+    }
+}
+
+public enum DropInPaymentResolution: String, Codable, Sendable {
+    case upgrade, purchase, noCharge
+}
+
 public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
     public let attendeeIDs: Set<UUID>
     public let purchaseID: UUID?
     public let guestCount: Int?
     public let overage: GroupAttendanceOverage?
     public let payerID: UUID?
+    public let upgrade: VisitSessionUpgrade?
     private let individualPayments: [UUID: GroupAttendeePayment]?
+    private let complimentaryGuestCount: Int?
 
     public var headcount: Int { attendeeIDs.count + (guestCount ?? 0) }
     public var attendeePayments: [UUID: GroupAttendeePayment] { individualPayments ?? [:] }
-    public var billedHeadcount: Int { headcount - attendeePayments.count }
+    public var noChargeGuestCount: Int { complimentaryGuestCount ?? 0 }
+    public var billedHeadcount: Int { headcount - attendeePayments.count - noChargeGuestCount }
     public var needsPayment: Bool { billedHeadcount > 0 && purchaseID == nil }
+    package var hasOpenGroupPayment: Bool {
+        if case .open = overage { return true }
+        return needsPayment
+    }
     public var attendeesNeedingPayment: Set<UUID> { Set(attendeePayments.filter { $0.value == .needsPayment }.keys) }
 
     public init(attendeeIDs: Set<UUID>, purchaseID: UUID?, guestCount: Int = 0,
                 overage: GroupAttendanceOverage? = nil, attendeePayments: [UUID: GroupAttendeePayment] = [:],
-                payerID: UUID? = nil) {
+                payerID: UUID? = nil, noChargeGuestCount: Int = 0, upgrade: VisitSessionUpgrade? = nil) {
         self.attendeeIDs = attendeeIDs
         self.purchaseID = purchaseID
         self.guestCount = guestCount == 0 ? nil : guestCount
         self.overage = overage
         self.payerID = payerID
+        self.upgrade = upgrade
         individualPayments = attendeePayments.isEmpty ? nil : attendeePayments
+        complimentaryGuestCount = noChargeGuestCount == 0 ? nil : noChargeGuestCount
+    }
+
+    package func groupBilledDropIns(in roster: GroupRoster) -> Set<UUID> {
+        attendeeIDs.subtracting(roster.members.map(\.id)).subtracting(attendeePayments.keys)
+    }
+
+    package func attendedDropInCount(in roster: GroupRoster) -> Int {
+        attendeeIDs.subtracting(roster.members.map(\.id)).count + (guestCount ?? 0)
     }
 }
 
@@ -62,11 +109,12 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
     public let overageResolution: GroupOverageResolution?
     public let soloHostID: UUID?
     public let reassignedPayer: Bool?
+    public let dropInPaymentResolution: DropInPaymentResolution?
 
     public init(appointmentID: UUID, roster: GroupRoster, scheduled: AppointmentTime, bookingHeads: Set<UUID>,
                 predecessors: Set<UUID> = [], decision: GroupAttendanceDecision?,
                 overageResolution: GroupOverageResolution? = nil, soloHostID: UUID? = nil,
-                reassignedPayer: Bool? = nil) {
+                reassignedPayer: Bool? = nil, dropInPaymentResolution: DropInPaymentResolution? = nil) {
         self.appointmentID = appointmentID
         self.roster = roster
         self.scheduled = scheduled
@@ -76,6 +124,7 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         self.overageResolution = overageResolution
         self.soloHostID = soloHostID
         self.reassignedPayer = reassignedPayer
+        self.dropInPaymentResolution = dropInPaymentResolution
     }
 
     public func matchesBooking(_ revision: BookingOperation) -> Bool {
@@ -87,18 +136,13 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
     public func matchesPurchase(_ purchase: GroupPackagePurchase) -> Bool {
         guard let decision, decision.payerID == nil, purchase.groupID == roster.id,
               purchase.package.duration == scheduled.duration else { return false }
-        if let overage = decision.overage { return purchase.package.people == overage.coveredPeople }
-        return purchase.package.people >= decision.billedHeadcount
+        return coversGroupCharge(purchase.package, decision: decision)
     }
 
     package func matchesHostedPurchase(_ record: GroupPurchaseRecord) -> Bool {
         let purchase = record.purchase
-        guard purchase.package.duration == scheduled.duration, let decision else { return false }
-        if let overage = decision.overage {
-            guard purchase.package.people == overage.coveredPeople else { return false }
-        } else if purchase.package.people < decision.billedHeadcount {
-            return false
-        }
+        guard purchase.package.duration == scheduled.duration, let decision,
+              coversGroupCharge(purchase.package, decision: decision) else { return false }
         if let soloHostID { return purchase.groupID == soloHostID }
         if let payerID = decision.payerID { return purchase.groupID == payerID }
         return permitsSharedCredit(record, group: roster)
@@ -108,10 +152,51 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         purchase.groupID == clientID && purchase.package.duration == scheduled.duration && purchase.package.people >= 1
     }
 
+    private func coversGroupCharge(_ package: GroupPackage, decision: GroupAttendanceDecision) -> Bool {
+        if let upgrade = decision.upgrade { return package == upgrade.base }
+        if let overage = decision.overage { return package.people == overage.coveredPeople }
+        return package.people >= decision.billedHeadcount
+    }
+
+    package func settlesDropInPayment(from prior: GroupAttendanceOperation) -> Bool {
+        guard let resolution = dropInPaymentResolution, let decision, let previous = prior.decision,
+              previous.hasOpenGroupPayment,
+              roster == prior.roster, scheduled == prior.scheduled, soloHostID == nil,
+              decision.attendeeIDs == previous.attendeeIDs, decision.guestCount == previous.guestCount,
+              previous.payerID == nil || decision.payerID == previous.payerID,
+              let purchaseID = decision.purchaseID, decision.overage == nil else { return false }
+        let dropIns = previous.groupBilledDropIns(in: roster)
+        let extraGuests = (previous.guestCount ?? 0) - previous.noChargeGuestCount
+        guard !dropIns.isEmpty || extraGuests > 0 else { return false }
+        switch resolution {
+        case .upgrade:
+            guard let upgrade = decision.upgrade,
+                  previous.billedHeadcount - upgrade.base.people <= dropIns.count + extraGuests else { return false }
+            return decision.attendeePayments == previous.attendeePayments &&
+                decision.noChargeGuestCount == previous.noChargeGuestCount &&
+                (previous.purchaseID == nil || (purchaseID == previous.purchaseID &&
+                    upgrade.base.people == previous.overage?.coveredPeople))
+        case .purchase:
+            return purchaseID != previous.purchaseID && decision.upgrade == nil &&
+                decision.attendeePayments == previous.attendeePayments &&
+                decision.noChargeGuestCount == previous.noChargeGuestCount
+        case .noCharge:
+            guard decision.upgrade == nil, decision.noChargeGuestCount >= previous.noChargeGuestCount,
+                  decision.billedHeadcount < previous.billedHeadcount,
+                  previous.purchaseID == nil || (purchaseID == previous.purchaseID &&
+                      decision.billedHeadcount == previous.overage?.coveredPeople) else { return false }
+            return previous.attendeePayments.allSatisfy { decision.attendeePayments[$0.key] == $0.value } &&
+                decision.attendeePayments.allSatisfy { id, payment in
+                    previous.attendeePayments[id] != nil || (dropIns.contains(id) && payment == .noCharge)
+                }
+        }
+    }
+
     public func resolvesOverage(from prior: GroupAttendanceOperation) -> Bool {
         guard let overageResolution, let decision, let previous = prior.decision,
               case .open(let covered) = previous.overage,
               decision.attendeeIDs == previous.attendeeIDs, decision.guestCount == previous.guestCount,
+              decision.noChargeGuestCount == previous.noChargeGuestCount, decision.upgrade == nil,
               decision.attendeePayments == previous.attendeePayments,
               previous.payerID == nil || decision.payerID == previous.payerID,
               roster == prior.roster, scheduled == prior.scheduled else { return false }
@@ -127,6 +212,7 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         guard reassignedPayer == true, let decision, let previous = prior.decision,
               decision.needsPayment, previous.needsPayment, let payerID = decision.payerID, payerID != previous.payerID else { return false }
         return decision.attendeeIDs == previous.attendeeIDs && decision.guestCount == previous.guestCount &&
+            decision.noChargeGuestCount == previous.noChargeGuestCount &&
             decision.attendeePayments == previous.attendeePayments && roster == prior.roster && scheduled == prior.scheduled
     }
 }
@@ -147,6 +233,7 @@ public struct GroupAttendanceReview: Equatable, Sendable {
 public struct GroupAttendanceProjection: Sendable {
     public private(set) var reviews: [UUID: GroupAttendanceReview]
     public let settledOverageResolutions: [UUID: [UUID]]
+    package let settledUpgrades: [UUID]
     private let claims: [UUID: Int]
     private let reservedCredit: [UUID: Int]
 
@@ -162,6 +249,7 @@ public struct GroupAttendanceProjection: Sendable {
             return (entry.id, operation)
         }
         var resolutions: [UUID: [UUID]] = [:]
+        var upgrades: [UUID] = []
         var projected = Dictionary(grouping: operations, by: { $0.operation.appointmentID }).mapValues { stream in
             let ready = stream.filter { item in
                 let operation = item.operation
@@ -203,18 +291,20 @@ public struct GroupAttendanceProjection: Sendable {
                                              hasAttendanceConflict: true, settledID: prior.settledID)
             }
             let review = project(graph.ready)
-            if stream.contains(where: { $0.operation.overageResolution != nil }) {
+            if stream.contains(where: { $0.operation.overageResolution != nil || $0.operation.dropInPaymentResolution == .upgrade }) {
                 var settled = review
                 while let id = settled.settledID, let operation = settled.settled {
                     if operation.overageResolution != nil {
                         resolutions[operation.appointmentID, default: []].append(id)
                     }
+                    if operation.dropInPaymentResolution == .upgrade { upgrades.append(id) }
                     settled = project(graph.ancestors(of: id))
                 }
             }
             return review
         }
         settledOverageResolutions = resolutions
+        settledUpgrades = upgrades
         let claims = projected.values.compactMap { $0.decision?.purchaseID }.filter { purchasesByID[$0] != nil }.reduce(into: [UUID: Int]()) {
             $0[$1, default: 0] += 1
         }

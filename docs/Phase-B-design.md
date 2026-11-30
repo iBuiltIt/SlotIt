@@ -457,6 +457,9 @@ applicable, the charge column, and an **Actions** menu. Use the actual time
 and duration when recorded and the saved group name for historical visits.
 Keep one row per visit in a result. An attended visit with an open issue
 can appear in both **History** and **Needs Attention**.
+Append **+N** to the saved group name for recorded drop-ins who attended.
+Count named drop-ins and unnamed guests, including those who attended at
+no charge. Read the count aloud as attended drop-ins.
 
 Search the person’s visits by date, attendee, group, status, or repeating
 versus one-off. A selected filter limits the search. **All Sessions** clears
@@ -843,11 +846,30 @@ session already used. Applying credit preserves booked times, recorded
 attendance, and earlier charges on the other balances. Review again if the visit or
 available credit changes before saving. Retrying a save debits once.
 
+For an unpaid group visit or an open group overage with group-billed
+drop-ins, offer **Buy & Apply** for the visit’s length and billed
+headcount. Record the purchase and use one of its sessions in the same
+save. Keep any other purchased sessions available and return the smaller
+session if one was already used.
+
+When a smaller session covers the regular group, offer **Upgrade** and
+**No Charge for Drop-in**. Both use that session or keep it if already
+used. Quote the upgrade from the difference between the current rates for
+the two session sizes at the same length on the group’s current pricing
+plan. Show the total with the configured tax treatment. Record that payment
+on the visit and in the payer’s purchase history without adding a session
+to the balance. For **No Charge for Drop-in**, record the selected named
+drop-ins and number of guests at no charge for this visit. Keep all
+attendance and any separate personal charges.
+
 In the native acceptance case, open the same unpaid visit from Calendar
 and the recorded payer’s Session Log. Cancel a purchase and check that
 both shortfalls remain.
 Record credit, apply it to each balance separately, and relaunch to check
 attendance and package history.
+For each of the three drop-in choices, check a visit starting in **Needs
+Payment** and one starting in **Overage**. Verify the payer, attendance,
+drop-in count, cash and session balances, and a retry after interruption.
 
 ### First-pass scheduling and manual changes
 

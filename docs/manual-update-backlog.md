@@ -20,7 +20,8 @@ Show the red dots on **Clients**, the client’s list row, and **History**.
 From **Needs Attention**, choose **Sleep Until…** and pick a wake date.
 Show the date and **Wake Now** in **All Sessions**.
 Include the charge tooltip and **Review Payment…** in the payer’s **Needs
-Attention**. Show the group name opening the members list and **Purchases**
+Attention**. Show the **+N** beside the group name for drop-ins who
+attended. Show the group name opening the members list and **Purchases**
 opening the account history.
 
 ## Calendar, repeats, and attendees
@@ -42,6 +43,8 @@ payment applied later, and an overage settled or waived. Show buying with
 group pricing on a person's card, a transfer between people, and the saved
 quote and tax details. Review all purchase examples against the current
 app before updating Help.
+Show upgrading a session at the current rate difference, buying and
+applying a session in one save, and including a drop-in at no charge.
 [Payment review](Phase-B-design.md#review-payment) · [Purchases and transfers](Phase-B-design.md#person-owned-session-purchases)
 
 ## Settings

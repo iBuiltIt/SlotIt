@@ -149,7 +149,8 @@ extension PracticeStore {
                         guestCount: decision.guestCount ?? 0,
                         overage: resolution == .waive ? .waived(coveredPeople: covered) : nil,
                         attendeePayments: decision.attendeePayments,
-                        payerID: previous.soloHostID == nil ? payerID : nil
+                        payerID: previous.soloHostID == nil ? payerID : nil,
+                        noChargeGuestCount: decision.noChargeGuestCount
                     )
                     let operation = GroupAttendanceOperation(appointmentID: id, roster: previous.roster,
                                                              scheduled: previous.scheduled, bookingHeads: booking.headIDs,

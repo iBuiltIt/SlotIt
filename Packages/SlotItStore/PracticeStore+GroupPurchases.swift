@@ -37,6 +37,17 @@ extension PracticeStore {
         try groupPackages(groupID: groupID).history
     }
 
+    public func groupSessionUpgrades(groupID: UUID) throws -> [SessionLogEntry] {
+        try db.read { db in
+            try ledgerSnapshot(db).visitUpgrades.filter { $0.upgrade.quote.groupID == groupID }
+                .sorted { ($0.upgrade.quote.date, $0.entry.recordedAt, $0.entry.id.uuidString) >
+                    ($1.upgrade.quote.date, $1.entry.recordedAt, $1.entry.id.uuidString) }
+                .map { entry, upgrade in
+                    SessionLogEntry(id: .transaction(entry.id), date: upgrade.quote.date, activity: .sessionUpgrade(upgrade))
+                }
+        }
+    }
+
     public func groupPackages(groupID: UUID) throws -> (history: [GroupPurchaseRecord], balances: [GroupPackage: Int]) {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)

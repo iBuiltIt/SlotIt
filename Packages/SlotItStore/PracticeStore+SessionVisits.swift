@@ -22,6 +22,7 @@ public struct SessionVisit: Identifiable, Equatable, Sendable {
     public let source: Source
     public let time: AppointmentTime
     public let groupName: String?
+    public let attendedDropIns: Int
     public let isRepeating: Bool
     public let isParticipant: Bool
     public let attended: Bool
@@ -245,6 +246,7 @@ extension PracticeStore {
                 let row = SessionVisit(id: id, source: source, time: solo?.decision?.actual ?? sharedOutcome?.scheduled ??
                     solo?.decision?.scheduled ?? time,
                     groupName: sharedOutcome.flatMap { $0.soloHostID == nil ? $0.roster.name : nil } ?? groupName,
+                    attendedDropIns: sharedOutcome.map { decision?.attendedDropInCount(in: $0.roster) ?? 0 } ?? 0,
                     isRepeating: repeating, isParticipant: isParticipant,
                     attended: actualIDs.contains(person), outcome: outcome,
                     attendeeNames: names, guestCount: hasOutcome ? actualGuests : plannedGuests,

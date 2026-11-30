@@ -33,6 +33,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
         case visit(AttendanceDecision)
         case groupVisit(GroupAttendanceOperation)
         case groupOverageAdjustment(GroupOverageAdjustment)
+        case sessionUpgrade(VisitSessionUpgrade)
         case sessionCharge(String, GroupPackage, GroupAttendeePayment, needsReview: Bool)
     }
 
@@ -84,6 +85,10 @@ extension PracticeStore {
                 log.append((SessionLogEntry(id: .transaction(record.id), date: record.purchase.date,
                                             activity: .packagePurchase(record.purchase)),
                             record.recordedAt, record.id.uuidString))
+            }
+            for (entry, upgrade) in snapshot.visitUpgrades where upgrade.quote.groupID == clientID {
+                log.append((SessionLogEntry(id: .transaction(entry.id), date: upgrade.quote.date, activity: .sessionUpgrade(upgrade)),
+                            entry.recordedAt, entry.id.uuidString))
             }
             for entry in snapshot.entries {
                 guard case .packageCreditMove(let move) = entry.fact,

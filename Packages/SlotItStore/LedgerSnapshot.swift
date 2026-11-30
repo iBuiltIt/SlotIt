@@ -205,6 +205,9 @@ struct LedgerSnapshot {
         for record in groupPurchases + soloPurchases.values.flatMap({ $0 }) where record.purchase.date == date && !record.isMovedCredit {
             amounts[record.purchase.currency, default: 0] += record.purchase.charge
         }
+        for (_, upgrade) in visitUpgrades where upgrade.quote.date == date {
+            amounts[upgrade.quote.currency, default: 0] += upgrade.quote.charge
+        }
         amounts[.canadianDollar, default: 0] += purchases.reduce(0) { total, item in
             let paid = item.purchase.date == date ? item.purchase.amount : 0
             let refunded = refundState(purchaseID: item.entry.id, purchase: item.purchase).applied.values
@@ -212,6 +215,14 @@ struct LedgerSnapshot {
             return total + paid - refunded
         }
         return amounts.filter { $0.value != 0 }
+    }
+
+    var visitUpgrades: [(entry: LedgerEntry, upgrade: VisitSessionUpgrade)] {
+        groupAttendance.settledUpgrades.compactMap { id in
+            guard let entry = byID[id], case .groupAttendance(let operation) = entry.fact,
+                  let upgrade = operation.decision?.upgrade else { return nil }
+            return (entry, upgrade)
+        }
     }
 
     func billingHeads(for scope: BillingScope) -> [LedgerEntry] {

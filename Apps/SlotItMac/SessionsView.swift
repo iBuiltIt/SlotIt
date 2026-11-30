@@ -297,7 +297,17 @@ struct SessionsView: View {
             }
             .width(durationWidth)
             TableColumn("Group") { row in
-                Text(row.groupName ?? "").help(row.groupName ?? "")
+                if let name = row.groupName {
+                    let count = row.attendedDropIns
+                    let label = count == 0 ? name : "\(name), \(count) \(count == 1 ? "drop-in" : "drop-ins") attended"
+                    HStack(spacing: 4) {
+                        Text(name).lineLimit(1)
+                        if count > 0 { Text("+\(count)").fixedSize() }
+                    }
+                    .help(label)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(label)
+                }
             }
             .width(groupWidth)
             TableColumn("Status") { row in

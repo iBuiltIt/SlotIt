@@ -2,15 +2,21 @@ import SwiftUI
 import SlotItDomain
 import SlotItStore
 
+private enum DropInPaymentAction: Hashable {
+    case upgrade, purchase, noCharge
+}
+
 struct VisitPaymentReview: View {
     let practice: CalendarPractice
     let appointment: Appointment
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var lines: [VisitPaymentLine] = []
     @State private var purchase: PurchaseRequest?
     @State private var waiver: VisitPaymentLine?
     @State private var reassign: VisitPaymentLine?
+    @State private var dropInAction: DropInRequest?
     @State private var loading = true
     @State private var loadFailed = false
     @State private var notice: String?
@@ -21,6 +27,12 @@ struct VisitPaymentReview: View {
         let line: VisitPaymentLine
         let offer: GroupPurchaseOffer
         var id: VisitPaymentLine.ID { line.id }
+    }
+
+    private struct DropInRequest: Identifiable {
+        let action: DropInPaymentAction
+        let payment: VisitDropInPayment
+        var id: DropInPaymentAction { action }
     }
 
     var body: some View {
@@ -60,6 +72,19 @@ struct VisitPaymentReview: View {
                 load(message: "Purchase recorded. Review the available credit for this visit.")
             }
         }
+        .sheet(item: $dropInAction, onDismiss: { load(message: notice) }) { request in
+            if request.action == .purchase {
+                GroupPurchaseEditor(practice: practice, dropInPayment: request.payment) {
+                    load(message: "Purchase recorded and 1 session applied to this visit.")
+                }
+            } else {
+                DropInPaymentEditor(action: request.action, payment: request.payment, practice: practice) {
+                    let freebie = request.payment.complimentaryPlaces == 1
+                        ? "Drop-in marked as no charge." : "Drop-ins marked as no charge."
+                    load(message: request.action == .upgrade ? "Upgrade recorded." : freebie)
+                }
+            }
+        }
         .sheet(item: $reassign) { line in
             ChangeVisitPayer(practice: practice, line: line) { message in load(message: message) }
         }
@@ -96,11 +121,11 @@ struct VisitPaymentReview: View {
                     if let settlement = line.settlement {
                         Button("Apply Prepaid Session") { settle(settlement) }
                             .accessibilityLabel("Apply Prepaid Session for \(line.name)")
-                    } else if !line.requiresPayer {
+                    } else if !line.requiresPayer && line.dropInPayment == nil {
                         Button("Record Purchase…") { openPurchase(for: line) }
                             .accessibilityLabel("Record Purchase for \(line.name)")
                     }
-                    if line.waiver != nil {
+                    if line.waiver != nil && line.dropInPayment?.base == nil {
                         Button("Waive Overage…") { waiver = line }
                     }
                     if !line.alternatePayers.isEmpty {
@@ -108,7 +133,26 @@ struct VisitPaymentReview: View {
                     }
                 }
             }
+            if let payment = line.dropInPayment {
+                VStack(alignment: .leading, spacing: 6) {
+                    if payment.upgrade != nil {
+                        Button("Upgrade to \(payment.required.people) People…") { open(.upgrade, payment: payment) }
+                    }
+                    Button("Buy & Apply \(payment.required.people)-Person Session…") { open(.purchase, payment: payment) }
+                    if payment.base != nil {
+                        Button("No Charge for Drop-in…") { open(.noCharge, payment: payment) }
+                    }
+                }
+            }
+            if line.noChargeGuests > 0 {
+                Text(line.noChargeGuests == 1 ? "1 guest attended at no charge." : "\(line.noChargeGuests) guests attended at no charge.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func open(_ action: DropInPaymentAction, payment: VisitDropInPayment) {
+        dropInAction = DropInRequest(action: action, payment: payment)
     }
 
     private func accountDescription(_ line: VisitPaymentLine) -> String {
@@ -132,9 +176,16 @@ struct VisitPaymentReview: View {
         case .waived:
             return line.used.map { "Overage waived. Used 1 session from \($0.label)." } ?? "Overage waived."
         case .covered:
+            if let upgrade = line.upgrade {
+                let total = currencyAmount(upgrade.quote.charge, in: upgrade.quote.currency, locale: locale)
+                return "Used one \(upgrade.base.people)-person session and recorded a \(total) upgrade."
+            }
             return line.used.map { "Used 1 session from \($0.label)." } ?? "Payment applied."
         case .needsPayment:
             if line.requiresPayer { return "Choose who pays for this visit." }
+            if available == nil, let base = line.dropInPayment?.base {
+                return "No prepaid session covers the full visit. A \(base.people)-person session is available."
+            }
             return available.map { "Available to apply · 1 session from \($0)." }
                 ?? "No eligible prepaid sessions."
         case .overage:
@@ -186,6 +237,110 @@ struct VisitPaymentReview: View {
             load(message: "The visit or its sessions changed. Review the updated payment.")
         } catch BookingError.appointmentChanged {
             load(message: "The visit changed. Review the updated payment.")
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+}
+
+private struct DropInPaymentEditor: View {
+    let action: DropInPaymentAction
+    let payment: VisitDropInPayment
+    let practice: CalendarPractice
+    let onSave: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @State private var selected: Set<UUID>
+    @State private var guests: Int
+    @State private var requestID = UUID()
+    @State private var error: String?
+
+    init(action: DropInPaymentAction, payment: VisitDropInPayment, practice: CalendarPractice, onSave: @escaping () -> Void) {
+        self.action = action
+        self.payment = payment
+        self.practice = practice
+        self.onSave = onSave
+        let compAll = payment.dropIns.count + payment.billableGuests == payment.complimentaryPlaces
+        _selected = State(initialValue: compAll ? Set(payment.dropIns.map(\.id)) : [])
+        _guests = State(initialValue: compAll ? payment.billableGuests : 0)
+    }
+
+    private var isUpgrade: Bool { action == .upgrade }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(isUpgrade ? "Upgrade to \(payment.required.people) People" : "No Charge for Drop-in")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            if let base = payment.base {
+                Text(payment.used == nil ? "Use one prepaid \(base.people)-person session."
+                    : "Keep the \(base.people)-person session already used.")
+            }
+            if isUpgrade, let upgrade = payment.upgrade {
+                upgradeAmounts(upgrade)
+            } else {
+                freebieSelection
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isUpgrade ? "Record Upgrade" : "Save No Charge", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!isUpgrade && selected.count + guests != payment.complimentaryPlaces)
+            }
+        }
+        .padding(22)
+        .frame(width: 400)
+        .saveError($error)
+    }
+
+    private func upgradeAmounts(_ upgrade: VisitSessionUpgrade) -> some View {
+        let quote = upgrade.quote
+        return VStack(alignment: .leading, spacing: 6) {
+            LabeledContent("\(upgrade.base.people)-person rate", value: currencyAmount(upgrade.baseRate, in: quote.currency, locale: locale))
+            LabeledContent("\(quote.package.people)-person rate", value: currencyAmount(upgrade.fullRate, in: quote.currency, locale: locale))
+            if quote.includedTax > 0 {
+                LabeledContent(quote.taxIncludedInPrice ? "Tax included" : "Tax",
+                               value: currencyAmount(quote.includedTax, in: quote.currency, locale: locale))
+            }
+            LabeledContent("Upgrade total", value: currencyAmount(quote.charge, in: quote.currency, locale: locale))
+                .fontWeight(.semibold)
+        }
+    }
+
+    private var freebieSelection: some View {
+        let places = payment.complimentaryPlaces
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(places == 1 ? "Choose 1 drop-in to include at no charge." : "Choose \(places) drop-ins to include at no charge.")
+                .foregroundStyle(.secondary)
+            ViewThatFits(in: .vertical) {
+                dropInToggles
+                ScrollView { dropInToggles }
+            }
+            .frame(maxHeight: 180)
+        }
+    }
+
+    private var dropInToggles: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(payment.dropIns) { dropIn in
+                Toggle(dropIn.name, isOn: Binding(get: { selected.contains(dropIn.id) }, set: {
+                    if $0 { selected.insert(dropIn.id) } else { selected.remove(dropIn.id) }
+                }))
+            }
+            if payment.billableGuests > 0 {
+                Stepper("Guests at no charge: \(guests)", value: $guests,
+                        in: 0...min(payment.billableGuests, payment.complimentaryPlaces))
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            let choice: VisitDropInPayment.Choice = isUpgrade ? .upgrade : .noCharge(clients: selected, guests: guests)
+            try practice.saveDropInPayment(choice, from: payment, id: requestID)
+            onSave()
+            dismiss()
         } catch {
             self.error = saveMessage(error)
         }

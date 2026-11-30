@@ -80,6 +80,8 @@ extension PracticeStore {
                   decision?.purchaseID == nil || (decision?.billedHeadcount ?? 0) > 0,
                   decision != nil || !operation.predecessors.isEmpty,
                   operation.overageResolution == nil || !operation.predecessors.isEmpty,
+                  operation.dropInPaymentResolution == nil ||
+                      (operation.overageResolution == nil && !operation.predecessors.isEmpty && operation.reassignedPayer != true),
                   operation.reassignedPayer != true || (decision?.needsPayment == true && !operation.predecessors.isEmpty)
             else { throw AttendanceError.invalidEntry }
             if let host = operation.soloHostID {
@@ -89,8 +91,16 @@ extension PracticeStore {
                 throw AttendanceError.invalidEntry
             }
             if let decision {
-                guard Set(decision.attendeePayments.keys).isSubset(of: decision.attendeeIDs) else {
+                guard Set(decision.attendeePayments.keys).isSubset(of: decision.attendeeIDs),
+                      (0...guests).contains(decision.noChargeGuestCount) else {
                     throw AttendanceError.invalidEntry
+                }
+                if let upgrade = decision.upgrade {
+                    guard upgrade.isValid, operation.soloHostID == nil, decision.overage == nil, decision.purchaseID != nil,
+                          upgrade.quote.groupID == (decision.payerID ?? operation.roster.id),
+                          upgrade.quote.sharedGroupID == nil, upgrade.quote.package.duration == operation.scheduled.duration,
+                          upgrade.quote.package.people == decision.billedHeadcount else { throw AttendanceError.invalidEntry }
+                    try validateLedgerDate(upgrade.quote.date)
                 }
                 if let payerID = decision.payerID {
                     guard operation.soloHostID == nil,
@@ -178,6 +188,29 @@ extension PracticeStore {
                 else { throw AttendanceError.invalidEntry }
             }
         case .groupAttendance(let operation):
+            if let resolution = operation.dropInPaymentResolution {
+                for id in predecessors {
+                    guard let prior = entries[id] else { continue }
+                    guard case .groupAttendance(let original) = prior.fact, operation.settlesDropInPayment(from: original)
+                    else { throw AttendanceError.invalidEntry }
+                    if original.decision?.payerID == nil, let sourceID = original.decision?.purchaseID,
+                       let source = entries[sourceID] {
+                        guard source.clientID == operation.decision?.payerID else { throw AttendanceError.invalidEntry }
+                    }
+                }
+                if resolution == .purchase, let purchaseID = operation.decision?.purchaseID, let linked = entries[purchaseID] {
+                    guard case .groupPurchase(let purchase) = linked.fact,
+                          purchase.package.people == operation.decision?.billedHeadcount,
+                          purchase.package.duration == operation.scheduled.duration else { throw AttendanceError.invalidEntry }
+                }
+            } else if let upgrade = operation.decision?.upgrade {
+                for id in predecessors {
+                    guard let prior = entries[id] else { continue }
+                    guard case .groupAttendance(let original) = prior.fact, original.decision?.upgrade == upgrade
+                    else { throw AttendanceError.invalidEntry }
+                }
+                guard !predecessors.isEmpty else { throw AttendanceError.invalidEntry }
+            }
             if operation.reassignedPayer == true {
                 for id in predecessors {
                     guard let prior = entries[id] else { continue }

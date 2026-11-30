@@ -1242,7 +1242,7 @@ struct PersonalPurchaseHistoryView: View {
         let log = try? practice.store.sessionLog(for: clientID, includingCharges: true)
         entries = log?.filter {
             switch $0.activity {
-            case .purchase, .packagePurchase, .refund, .packageCreditMove, .sessionCharge: true
+            case .purchase, .packagePurchase, .refund, .packageCreditMove, .sessionCharge, .sessionUpgrade: true
             case .visit, .groupVisit, .groupOverageAdjustment: false
             }
         }
@@ -1290,6 +1290,9 @@ struct SessionHistoryRow: View {
             return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) bought · \(currencyAmount(purchase.amount, in: .canadianDollar, locale: locale))")
         case .packagePurchase(let purchase):
             return ("Purchase", "\(sessionLabel(purchase.sessions * 4)) · \(purchase.package.label) · \(currencyAmount(purchase.charge, in: purchase.currency, locale: locale))")
+        case .sessionUpgrade(let upgrade):
+            let quote = upgrade.quote
+            return ("Session Upgrade", "\(upgrade.base.people) to \(quote.package.people) people · \(quote.package.duration) min · \(currencyAmount(quote.charge, in: quote.currency, locale: locale))")
         case .refund(let refund):
             return ("Refund", "\(sessionLabel(refund.sessions * 4)) returned · \(currencyAmount(refund.amount, in: .canadianDollar, locale: locale))")
         case .packageCreditMove(let move, let applied):

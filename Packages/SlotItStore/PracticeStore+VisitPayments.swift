@@ -32,6 +32,9 @@ public struct VisitPaymentLine: Identifiable, Sendable {
     public var payerChangeSession: GroupAttendanceSession? = nil
     public var requiresPayer: Bool = false
     public var pricingPlanID: UUID? = nil
+    public var dropInPayment: VisitDropInPayment? = nil
+    public var upgrade: VisitSessionUpgrade? = nil
+    public var noChargeGuests = 0
     public var id: ID { ID(account: account, isHost: isHost) }
 }
 
@@ -95,7 +98,8 @@ extension PracticeStore {
                 ?? .personal(session.appointment.client.id)
             let group = try session.appointment.group.flatMap { try groupForBilling($0.id, in: db) }
             let defaultOwner = decision.needsPayment && decision.payerID == nil ? group?.owner : nil
-            let account = (decision.payerID ?? defaultOwner?.id).map(PackagePurchaseAccount.personal) ?? groupAccount
+            let recordedPayer = decision.payerID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID }
+            let account = (recordedPayer ?? defaultOwner?.id).map(PackagePurchaseAccount.personal) ?? groupAccount
             let requiresPayer = session.appointment.group != nil && decision.needsPayment && decision.payerID == nil && defaultOwner == nil
             let required = GroupPackage(duration: length, people: decision.billedHeadcount)
             let used = paymentPackage(decision.purchaseID, snapshot: snapshot)
@@ -137,12 +141,16 @@ extension PracticeStore {
             let chargedOwner = try decision.payerID.map { try Self.client(withID: $0, in: db).name }
                 ?? packageOwnerName(decision.purchaseID, snapshot: snapshot, in: db)
             let alternatePayers = try alternateGroupPayers(in: session, db: db)
+            let dropInPayment = requiresPayer ? nil : try group.flatMap {
+                try self.dropInPayment(for: session, decision: decision, group: $0, snapshot: snapshot, in: db)
+            }
             lines.append(.init(account: account, name: chargedOwner ?? defaultOwner?.name ?? session.appointment.displayName, isHost: true,
                                required: required, status: status, used: used, available: available,
                                availableOwnerName: availableOwnerName, settlement: settlement, waiver: waiver,
                                alternatePayers: alternatePayers,
                                payerChangeSession: alternatePayers.isEmpty ? nil : session, requiresPayer: requiresPayer,
-                               pricingPlanID: group?.defaults.planID))
+                               pricingPlanID: group?.defaults.planID, dropInPayment: dropInPayment,
+                               upgrade: decision.upgrade, noChargeGuests: decision.noChargeGuestCount))
         }
         let personalLines = try decision.attendeePayments.map { id, payment -> VisitPaymentLine in
             let client = try Self.client(withID: id, in: db)

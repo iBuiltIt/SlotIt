@@ -24,6 +24,12 @@ selected issue until the chosen date in the practice’s time zone. Shared
 group attendance sleeps for everyone on the visit. **All Sessions** shows
 the wake date and offers **Wake Now**.
 
+For a group-billed drop-in, **Review Payment** can upgrade a smaller
+session at the current rate difference, buy and apply a full session, or use
+the smaller session and include a drop-in at no charge. The Session Log
+shows **+N** beside the group name for the drop-ins who attended.
+[Payment contract](Phase-B-design.md#review-payment)
+
 **Save Repeating Appointment** saves the series and first dated booking
 together. An elapsed first visit appears in **Needs Attention** for
 attendance. Later dates follow the series until booked.
@@ -41,12 +47,19 @@ were also visible in the tree. Pointer hover and VoiceOver speech remain to
 be checked.
 [Session Log contract](Phase-B-design.md#personal-session-log) · [Client card contract](Phase-B-design.md#group-ownership-and-client-cards)
 
+The Mac drop-in walkthrough saved all three choices from both **Needs
+Payment** and **Overage**. It checked the return of overage credit, the
+spare session from a multi-session purchase, upgrade amounts in **Purchases**,
+and the attended drop-in count after payment. **Quinn Demo** has an unpaid
+drop-in ready to try in the isolated Mac build.
+
 ## Verification and release
 
-- The isolated Mac build, 145 product tests, and 42 prototype tests passed
-  on November 29. Store tests covered the shared group wake date at practice
-  midnight, stale Sleep actions, interrupted saves and retry, and an awake
-  payment issue after sleeping attendance.
+- The isolated Mac build, 147 product tests, and 42 prototype tests passed
+  on November 29. Store tests covered drop-in payment from both issue
+  states, a stale rate quote, a duplicate save, and rollback between purchase
+  and application. Sleep tests checked the practice-midnight wake and
+  a new payment issue while attendance was asleep.
 - Development data is disposable. Reset incompatible local databases and
   use fake clients in separate development environments. Upgrade migrations
   for existing databases begin when the owner declares SlotIt released.

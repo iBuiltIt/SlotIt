@@ -396,6 +396,7 @@ struct GroupPurchaseEditor: View {
     private enum Target {
         case member(UUID, fixedBuyer: Bool)
         case account(PackagePurchaseAccount)
+        case dropIn(VisitDropInPayment)
     }
 
     private enum DiscountInput {
@@ -433,6 +434,11 @@ struct GroupPurchaseEditor: View {
                   pricingPlanID: pricingPlanID, onSave: onSave)
     }
 
+    init(practice: CalendarPractice, dropInPayment: VisitDropInPayment, onSave: @escaping () -> Void) {
+        self.init(practice: practice, target: .dropIn(dropInPayment), offer: dropInPayment.offer,
+                  package: dropInPayment.required, pricingPlanID: dropInPayment.pricingPlanID, onSave: onSave)
+    }
+
     private init(practice: CalendarPractice, target: Target, offer: GroupPurchaseOffer,
                  package: GroupPackage? = nil, pricingPlanID: UUID? = nil, onSave: @escaping () -> Void) {
         self.practice = practice
@@ -451,6 +457,11 @@ struct GroupPurchaseEditor: View {
     private var fixedBuyerID: UUID? {
         if case .member(let id, true) = target { return id }
         if case .account(.groupBuyer(_, let id)) = target { return id }
+        return nil
+    }
+
+    private var dropInPayment: VisitDropInPayment? {
+        if case .dropIn(let review) = target { return review }
         return nil
     }
 
@@ -477,7 +488,7 @@ struct GroupPurchaseEditor: View {
     private var quote: GroupPackagePurchase? {
         guard let sessionCount, let package, let plan, let overrides else { return nil }
         let terms: GroupPurchaseOffer
-        if let group = offer.group {
+        if let group = offer.group, dropInPayment == nil {
             guard let buyer = group.members.first(where: { $0.id == buyerID }) else { return nil }
             terms = GroupPurchaseOffer(group: group, pricing: offer.pricing, owner: buyer)
         } else {
@@ -528,7 +539,8 @@ struct GroupPurchaseEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Buy Sessions").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(dropInPayment == nil ? "Buy Sessions" : "Buy & Apply Sessions")
+                .font(.headline).accessibilityAddTraits(.isHeader)
             Text(offer.name).foregroundStyle(.secondary)
             Form {
                 DatePicker("Purchase date", selection: $date, displayedComponents: .date)
@@ -541,7 +553,7 @@ struct GroupPurchaseEditor: View {
                 }
                 if let buyer = offer.buyer, fixedBuyerID != nil {
                     LabeledContent("Purchased by", value: buyer.name)
-                } else if let group = offer.group {
+                } else if let group = offer.group, dropInPayment == nil {
                     Picker("Purchased by", selection: $buyerID) {
                         if buyerID == nil { Text("Choose a buyer").tag(nil as UUID?) }
                         ForEach(group.members.filter { !practice.isArchived($0) }) { member in
@@ -549,7 +561,7 @@ struct GroupPurchaseEditor: View {
                         }
                     }
                 }
-                if offer.group == nil && !offer.pricing.plans.isEmpty {
+                if offer.group == nil && !offer.pricing.plans.isEmpty && dropInPayment == nil {
                     Picker("Pricing plan", selection: $planID) {
                         if plan == nil { Text("Choose a plan").tag(nil as UUID?) }
                         ForEach(offer.pricing.plans) { plan in Text(plan.name).tag(Optional(plan.id)) }
@@ -557,12 +569,16 @@ struct GroupPurchaseEditor: View {
                 } else {
                     LabeledContent("Pricing plan", value: plan?.name ?? "Unavailable")
                 }
-                Picker("Duration", selection: $duration) {
-                    if duration == nil { Text("Choose a duration").tag(nil as Int?) }
-                    ForEach(durationOptions, id: \.self) { minutes in Text("\(minutes) minutes").tag(Optional(minutes)) }
-                }
-                Picker("People per session", selection: $people) {
-                    ForEach(peopleOptions, id: \.self) { count in Text(count == 1 ? "1 person" : "\(count) people").tag(count) }
+                if let dropInPayment {
+                    LabeledContent("Session", value: dropInPayment.required.label)
+                } else {
+                    Picker("Duration", selection: $duration) {
+                        if duration == nil { Text("Choose a duration").tag(nil as Int?) }
+                        ForEach(durationOptions, id: \.self) { minutes in Text("\(minutes) minutes").tag(Optional(minutes)) }
+                    }
+                    Picker("People per session", selection: $people) {
+                        ForEach(peopleOptions, id: \.self) { count in Text(count == 1 ? "1 person" : "\(count) people").tag(count) }
+                    }
                 }
                 TextField("Sessions", text: $sessions)
                     .monospacedDigit()
@@ -570,6 +586,11 @@ struct GroupPurchaseEditor: View {
             .environment(\.calendar, practice.calendar)
             .environment(\.timeZone, practice.store.timeZone)
 
+            if let dropInPayment {
+                Text(dropInPayment.used.map { "Return the \($0.people)-person session and apply 1 purchased session to this visit." }
+                    ?? "Apply 1 purchased session to this visit.")
+                    .foregroundStyle(.secondary)
+            }
             if priceChanged {
                 Text("Pricing changed. Review the updated quote before recording.")
                     .foregroundStyle(.secondary)
@@ -591,14 +612,16 @@ struct GroupPurchaseEditor: View {
                 Text("Choose a duration. Add session lengths in Settings.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("This combination has no price. Choose another duration or number of people, or set a price in Settings.")
+                Text(dropInPayment == nil
+                     ? "This combination has no price. Choose another duration or number of people, or set a price in Settings."
+                     : "Set a price for this session in Settings.")
                     .foregroundStyle(.secondary)
             }
 
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Record Purchase", action: save)
+                Button(dropInPayment == nil ? "Record Purchase" : "Buy & Apply", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(quote == nil)
             }
@@ -694,6 +717,12 @@ struct GroupPurchaseEditor: View {
     private func save() {
         guard let quote else { return }
         do {
+            if let dropInPayment {
+                try practice.saveDropInPayment(.purchase(quote), from: dropInPayment, id: requestID)
+                onSave()
+                dismiss()
+                return
+            }
             let account: PackagePurchaseAccount
             if let group = offer.group, let buyerID {
                 account = .groupBuyer(groupID: group.id, clientID: buyerID)
@@ -701,6 +730,7 @@ struct GroupPurchaseEditor: View {
                 switch target {
                 case .member(let id, _): account = .personal(id)
                 case .account(let existing): account = existing
+                case .dropIn(let review): account = review.account
                 }
             }
             let result = try practice.store.recordPackagePurchase(quote, for: account, id: requestID)
@@ -718,7 +748,7 @@ struct GroupPurchaseEditor: View {
                 priceChanged = true
             }
         } catch {
-            self.error = "SlotIt couldn’t record the purchase. Try again."
+            self.error = dropInPayment == nil ? "SlotIt couldn’t record the purchase. Try again." : saveMessage(error)
         }
     }
 
@@ -746,6 +776,7 @@ struct GroupPurchaseHistoryView: View {
     let groupID: UUID
     @Environment(\.locale) private var locale
     @State private var history: [GroupPurchaseRecord]?
+    @State private var upgrades: [SessionLogEntry] = []
     @State private var loadFailed = false
     @State private var expanded: Set<UUID> = []
 
@@ -761,7 +792,7 @@ struct GroupPurchaseHistoryView: View {
             .padding(22)
             Divider()
             if let history {
-                if history.isEmpty {
+                if history.isEmpty && upgrades.isEmpty {
                     ContentUnavailableView("No purchases recorded", systemImage: "list.bullet")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -770,6 +801,12 @@ struct GroupPurchaseHistoryView: View {
                             ForEach(history) { record in
                                 purchaseRow(record)
                                 Divider()
+                            }
+                            if !upgrades.isEmpty {
+                                Text("Session Upgrades").font(.headline).accessibilityAddTraits(.isHeader)
+                                ForEach(upgrades) { entry in
+                                    SessionHistoryRow(practice: practice, clientID: groupID, entry: entry)
+                                }
                             }
                         }
                         .padding(22)
@@ -792,8 +829,14 @@ struct GroupPurchaseHistoryView: View {
     }
 
     private func load() {
-        history = try? practice.store.groupPurchaseHistory(groupID: groupID)
-        loadFailed = history == nil
+        do {
+            upgrades = try practice.store.groupSessionUpgrades(groupID: groupID)
+            history = try practice.store.groupPurchaseHistory(groupID: groupID)
+            loadFailed = false
+        } catch {
+            history = nil
+            loadFailed = true
+        }
     }
 
     private func purchaseRow(_ record: GroupPurchaseRecord) -> some View {

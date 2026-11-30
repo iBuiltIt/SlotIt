@@ -1190,6 +1190,11 @@ final class CalendarPractice {
         refreshGroupAttendance()
     }
 
+    func saveDropInPayment(_ choice: VisitDropInPayment.Choice, from review: VisitDropInPayment, id: UUID) throws {
+        try store.saveDropInPayment(choice, from: review, id: id)
+        refreshGroupAttendance()
+    }
+
     private func refreshGroupAttendance() {
         refreshPackageBalances()
         refreshSoloAttendance()
@@ -1362,6 +1367,9 @@ extension View {
 }
 
 func saveMessage(_ error: Error) -> String {
+    if (error as? VisitDropInPaymentError) == .reviewChanged {
+        return "The visit, pricing, or available sessions changed. Reopen Review Payment."
+    }
     if let attentionError = error as? SessionAttentionError {
         return switch attentionError {
         case .chooseFutureDate: "Choose tomorrow or a later date."

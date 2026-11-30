@@ -156,7 +156,8 @@ extension PracticeStore {
                                         scheduled: operation.scheduled, bookingHeads: bookingHeads,
                                         predecessors: operation.predecessors, decision: operation.decision,
                                         overageResolution: operation.overageResolution, soloHostID: operation.soloHostID,
-                                        reassignedPayer: operation.reassignedPayer)
+                                        reassignedPayer: operation.reassignedPayer,
+                                        dropInPaymentResolution: operation.dropInPaymentResolution)
     }
 
     private func liveGroupAttendanceSession(_ session: GroupAttendanceSession, snapshot: LedgerSnapshot, in db: Database)
@@ -225,7 +226,7 @@ extension PracticeStore {
             guard choices.contains(where: { $0.id == candidate }), let previous else { throw AttendanceError.outcomeChanged }
             let decision = GroupAttendanceDecision(attendeeIDs: previous.attendeeIDs, purchaseID: nil,
                                                    guestCount: previous.guestCount ?? 0, attendeePayments: previous.attendeePayments,
-                                                   payerID: candidate)
+                                                   payerID: candidate, noChargeGuestCount: previous.noChargeGuestCount)
             let operation = GroupAttendanceOperation(appointmentID: session.id, roster: roster,
                                                     scheduled: session.appointment.time, bookingHeads: session.bookingHeads,
                                                     predecessors: session.review?.headIDs ?? [], decision: decision, reassignedPayer: true)
@@ -269,7 +270,8 @@ extension PracticeStore {
         let payments = groupAttendeePayments(attendees ?? [], in: session, snapshot: snapshot,
                                              applyingPersonalSessionFor: appliesPersonalSessionFor, additionalOwnSessions: additionalOwnSessions,
                                              selfChargingMembers: selfChargingMembers, payerID: payer)
-        let headcount = attendees.map { $0.count + guestCount - payments.count } ?? 0
+        let noChargeGuests = min(previous?.noChargeGuestCount ?? 0, guestCount)
+        let headcount = attendees.map { $0.count + guestCount - payments.count - noChargeGuests } ?? 0
         let keepsGroupPayment = !appliesPrepaidSession && (appliesPersonalSessionFor != nil ||
             (useSmallerPackage == nil && previous?.billedHeadcount == headcount && session.review?.needsReview != true))
         if headcount > 0, soloHost == nil, !legacyGroupCredit, payer == nil, !keepsGroupPayment {
@@ -289,20 +291,23 @@ extension PracticeStore {
         let proposed = attendees.map { attendees in
             if appliesPersonalSessionFor != nil, let previous {
                 return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: previous.purchaseID, guestCount: guestCount,
-                                               overage: previous.overage, attendeePayments: payments, payerID: previous.payerID)
+                                               overage: previous.overage, attendeePayments: payments, payerID: previous.payerID,
+                                               noChargeGuestCount: noChargeGuests, upgrade: previous.upgrade)
             }
             if !appliesPrepaidSession, useSmallerPackage == nil, let previous,
                previous.billedHeadcount == headcount, session.review?.needsReview != true {
                 return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: previous.purchaseID, guestCount: guestCount,
-                                               overage: previous.overage, attendeePayments: payments, payerID: previous.payerID)
+                                               overage: previous.overage, attendeePayments: payments, payerID: previous.payerID,
+                                               noChargeGuestCount: noChargeGuests, upgrade: previous.upgrade)
             }
             if useSmallerPackage == true, let smaller {
                 return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: smaller.id, guestCount: guestCount,
                                                overage: .open(coveredPeople: smaller.purchase.package.people), attendeePayments: payments,
-                                               payerID: payer)
+                                               payerID: payer, noChargeGuestCount: noChargeGuests)
             }
             return GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: record?.id, guestCount: guestCount,
-                                           attendeePayments: payments, payerID: previous?.payerID ?? (headcount > 0 ? payer : nil))
+                                           attendeePayments: payments, payerID: previous?.payerID ?? (headcount > 0 ? payer : nil),
+                                           noChargeGuestCount: noChargeGuests)
         }
         let operation = GroupAttendanceOperation(appointmentID: session.id, roster: roster, scheduled: session.appointment.time,
                                                 bookingHeads: session.bookingHeads, predecessors: session.review?.headIDs ?? [],
