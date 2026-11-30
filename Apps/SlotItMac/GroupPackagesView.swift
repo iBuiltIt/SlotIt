@@ -469,8 +469,10 @@ struct GroupPurchaseEditor: View {
         Set(offer.pricing.durations + [duration].compactMap { $0 }).sorted()
     }
 
+    private var canSelectPlan: Bool { offer.allowsPlanSelection && dropInPayment == nil }
+
     private var plan: SessionPricing.Plan? {
-        if offer.group != nil { return offer.plan }
+        guard offer.allowsPlanSelection else { return offer.plan }
         return offer.pricing.plans.first { $0.id == planID }
     }
 
@@ -561,7 +563,7 @@ struct GroupPurchaseEditor: View {
                         }
                     }
                 }
-                if offer.group == nil && !offer.pricing.plans.isEmpty && dropInPayment == nil {
+                if canSelectPlan && !offer.pricing.plans.isEmpty {
                     Picker("Pricing plan", selection: $planID) {
                         if plan == nil { Text("Choose a plan").tag(nil as UUID?) }
                         ForEach(offer.pricing.plans) { plan in Text(plan.name).tag(Optional(plan.id)) }
@@ -605,7 +607,7 @@ struct GroupPurchaseEditor: View {
                         .foregroundStyle(.secondary)
                 }
             } else if plan == nil {
-                Text(offer.group == nil ? "Choose a pricing plan. Add plans in Settings."
+                Text(canSelectPlan || offer.group == nil ? "Choose a pricing plan. Add plans in Settings."
                      : "Choose an available pricing plan in Edit Group.")
                     .foregroundStyle(.secondary)
             } else if duration == nil {
@@ -745,6 +747,7 @@ struct GroupPurchaseEditor: View {
                     if case .amount = discountInput { discountInput = nil }
                 }
                 offer = latest
+                if canSelectPlan && plan == nil { planID = nil }
                 priceChanged = true
             }
         } catch {

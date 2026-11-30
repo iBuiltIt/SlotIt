@@ -205,8 +205,7 @@ extension PracticeStore {
                 throw ClientGroupError.groupChanged
             }
             guard purchase == offer.quote(purchase.package, sessions: purchase.sessions, date: purchase.date,
-                                          planID: offer.group == nil ? purchase.planID : nil,
-                                          overrides: purchase.overrides)
+                                          planID: purchase.planID, overrides: purchase.overrides)
             else { return .review(offer) }
             let entry = LedgerEntry(id: id, clientID: offer.buyer?.id, recordedAt: now(), fact: fact)
             try validateLedgerEntry(entry, in: db)

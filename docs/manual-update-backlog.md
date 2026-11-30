@@ -45,9 +45,9 @@ editing a plan, marking someone away, and using Back to return to a draft.
 Show recording and correcting attendance, a no-charge attendee, an
 owner-paid visit, and a self-paying attendee. Include an unpaid visit, a
 payment applied later, and an overage settled or waived. Show buying with
-group pricing on a person's card, a transfer between people, and the saved
-quote and tax details. Review all purchase examples against the current
-app before updating Help.
+group pricing on a person's card, choosing a different plan for that
+purchase, a transfer between people, and the saved quote and tax details.
+Review all purchase examples against the current app before updating Help.
 Show upgrading a session at the current rate difference, buying and
 applying a session in one save, and including a drop-in at no charge.
 [Payment review](Phase-B-design.md#review-payment) · [Purchases and transfers](Phase-B-design.md#person-owned-session-purchases)

@@ -4,6 +4,56 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
+@Test func buyingWithGroupPricingKeepsTheChosenPlanOnTheBuyersPurchase() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "Practice.sqlite")
+    let store = try PracticeStore(url: database, initialTimeZone: .gmt)
+    let peer = try PracticeStore(url: database)
+    let date = "2026-11-29"
+    let package = GroupPackage(duration: 60, people: 2)
+    let standard = SessionPricing.Plan(name: "Standard", prices: [.init(duration: 60, people: 2, cents: 12_000)])
+    let special = SessionPricing.Plan(name: "Special", prices: [.init(duration: 60, people: 2, cents: 8_000)])
+    let solo = SessionPricing.Plan(name: "Solo", prices: [.init(duration: 60, people: 1, cents: 5_000)])
+    let originalPricing = SessionPricing(durations: [60], maximumPeople: 2, plans: [standard, special, solo])
+    let revision = try store.saveSessionPricing(originalPricing, expectedRevisionID: nil)
+    let owner = try store.addClient(name: "Jamie Example")
+    let buyer = try store.addClient(name: "Robin Example")
+    let group = try store.createClientGroup(memberIDs: [owner.id, buyer.id],
+                                            defaults: GroupDefaults(planID: standard.id, duration: 60))
+    let account = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: buyer.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    #expect(offer.plan?.id == standard.id)
+    #expect(offer.suggestedSessionPrice(for: package) == 12_000)
+    #expect(offer.quote(package, sessions: 1, date: date, planID: solo.id) == nil)
+    let original = try #require(offer.quote(package, sessions: 1, date: date, planID: special.id))
+    #expect(original.charge == 8_000)
+
+    let repriced = SessionPricing.Plan(id: special.id, name: special.name,
+                                      prices: [.init(duration: 60, people: 2, cents: 9_000)])
+    try peer.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 2, plans: [standard, repriced, solo]),
+                                expectedRevisionID: revision)
+    let requestID = UUID()
+    guard case .review(let updated) = try store.recordPackagePurchase(original, for: account, id: requestID) else {
+        Issue.record("The stale group quote was recorded.")
+        return
+    }
+    #expect(try store.soloPackages(clientID: buyer.id).history.isEmpty)
+    let confirmed = try #require(updated.quote(package, sessions: 1, date: date, planID: special.id))
+    #expect(confirmed.charge == 9_000)
+    #expect(try store.recordPackagePurchase(confirmed, for: account, id: requestID) == .recorded)
+    #expect(try peer.recordPackagePurchase(confirmed, for: account, id: requestID) == .recorded)
+
+    let history = try peer.soloPackages(clientID: buyer.id).history
+    #expect(history.map(\.id) == [requestID])
+    #expect(history.first?.purchase.planID == special.id)
+    #expect(history.first?.purchase.planName == special.name)
+    #expect(history.first?.purchase.charge == 9_000)
+    #expect(history.first?.purchase.sharedGroupID == group.id)
+    #expect(try peer.soloPackages(clientID: owner.id).history.isEmpty)
+    #expect(try peer.packagePurchaseOffer(for: account).plan?.id == standard.id)
+}
+
 @Test func purchaseOverridesKeepExactAmountAndRecheckTaxBeforeRecording() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }

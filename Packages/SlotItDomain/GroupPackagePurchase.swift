@@ -64,6 +64,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
 
     public var name: String { group?.roster.name ?? buyer?.name ?? "" }
     public var defaultPeople: Int { group?.members.count ?? 1 }
+    public var allowsPlanSelection: Bool { group == nil || buyer != nil }
 
     public func suggestedSessionPrice(for package: GroupPackage, planID: UUID? = nil) -> Int? {
         pricedPackage(package, planID: planID)?.price
@@ -84,7 +85,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
 
     private func pricedPackage(_ package: GroupPackage, planID: UUID?) -> (plan: SessionPricing.Plan, price: Int)? {
         let plan = planID.flatMap { id in pricing.plans.first { $0.id == id } } ?? (planID == nil ? self.plan : nil)
-        guard let plan, group == nil || plan.id == group?.defaults.planID,
+        guard let plan, allowsPlanSelection || plan.id == group?.defaults.planID,
               package.people > 0, package.people <= pricing.maximumPeople,
               pricing.durations.contains(package.duration),
               let price = plan.price(duration: package.duration, people: package.people)

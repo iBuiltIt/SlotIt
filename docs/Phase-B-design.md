@@ -531,7 +531,8 @@ an unresolved issue on its wake date.
 - A purchase adds sessions for a specific duration and headcount and keeps
   the plan and quoted price, discount, charge, and tax breakdown. The form
   defaults to the group's plan, duration, and current headcount. The trainer
-  can choose another offered duration or headcount for the purchase.
+  can choose another offered duration or headcount for the purchase. When
+  buying on a client’s card, the pricing plan is selectable for that purchase.
 - Schedule the group and let the trainer change the duration of an individual
   visit. Record everyone together or select the people who attended. Debit
   one session at the visit's duration, using the actual headcount when
@@ -598,11 +599,18 @@ use the current roster and attendance uses the group owner’s credit.
 
 #### Person-owned session purchases
 
-Open **Buy** on a client card and use their personal pricing or one of their
-groups’ pricing plans. The client owns each purchase and sees the receipt
-in **Purchases**. A person keeps their unused sessions when membership ends
+Open **Buy** on a client card and choose **Personal pricing** or one of
+their groups under **Price using**. Choosing a group starts with its default
+plan. Choose another plan to quote and record that purchase at its prices.
+The client owns each purchase and sees the chosen plan and amounts in
+**Purchases**. A person keeps their unused sessions when membership ends
 and can use eligible credit for later visits. The group owner is the default
 payer for new group attendance.
+
+In the Mac walkthrough, switch from personal pricing to a group. Check the
+default plan, choose a plan with a different price, and record the purchase.
+Check the receipt’s plan and price. Reopen **Buy Sessions** and switch to the
+group again to check its default plan.
 
 **Settings > Currency** starts at CAD. The localized list supports typing
 a name or code prefix, with a pause longer than 0.6 seconds starting a
