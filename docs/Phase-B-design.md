@@ -361,6 +361,8 @@ checks with the owner.
 
 1. **Keyboard driving in Calendar and Clients.** Use **⌘1** for Calendar,
    **⌘2** for Clients and its search field, and **⌘F** to return to search.
+   Typed searches filter the sidebar by client name or nickname. Keep macOS
+   word completion and inline prediction off in **Search clients**.
    If a query is present, focusing search by shortcut selects it so typing
    replaces it. Use Down or Up to outline a match and Return to select it.
    Return with no outline selects the first match.

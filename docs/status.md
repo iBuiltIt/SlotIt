@@ -1,12 +1,21 @@
 # Project status
 
-Updated 2026-11-29.
+Updated 2026-11-30.
 
 ## Current Mac work
 
 The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
+
+### Client search text suggestions
+
+The owner accepted turning off macOS word completion and inline prediction
+in **Search clients**. The isolated Mac walkthrough verified partial-name
+filtering, arrow-key and Return selection, query replacement with **⌘F**,
+and focus when opening Clients or returning from **Purchases**. F5 left the
+query alone on empty and populated searches. The reported blank panel did
+not recur in the walkthrough and its source remains unconfirmed.
 
 ### Client Purchases table
 

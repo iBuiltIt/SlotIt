@@ -525,12 +525,14 @@ private struct ClientSearchField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
+        field.cell = SearchFieldCell(textCell: "")
         field.placeholderString = "Search clients"
         field.setAccessibilityLabel("Search clients")
         field.isEditable = true
         field.isSelectable = true
         field.isBordered = false
         field.drawsBackground = false
+        field.isAutomaticTextCompletionEnabled = false
         // The surrounding SwiftUI search box draws the focus ring at its own bounds.
         field.focusRingType = .none
         field.font = .systemFont(ofSize: NSFont.systemFontSize)
@@ -559,6 +561,17 @@ private struct ClientSearchField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(field: self) }
 
+    private final class SearchFieldCell: NSTextFieldCell {
+        // Keep the prediction setting local to search. The window's default editor is shared.
+        private lazy var searchEditor: NSTextView = {
+            let editor = NSTextView.fieldEditor()
+            editor.inlinePredictionType = .no
+            return editor
+        }()
+
+        override func fieldEditor(for controlView: NSView) -> NSTextView? { searchEditor }
+    }
+
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var field: ClientSearchField
@@ -580,6 +593,11 @@ private struct ClientSearchField: NSViewRepresentable {
             if let editor = notification.object as? NSTextField {
                 field.text = editor.stringValue
             }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, completions: [String],
+                     forPartialWordRange range: NSRange, indexOfSelectedItem: UnsafeMutablePointer<Int>) -> [String] {
+            []
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
