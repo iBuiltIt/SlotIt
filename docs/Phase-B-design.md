@@ -315,6 +315,8 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
   edit determines the charge, and a money entry keeps its exact currency
   amount. The saved purchase retains the final terms and calculated tax.
 - Right-click empty Calendar space for **New Appointment…** and **Clients**.
+  In Day view, **New Appointment…** starts at the clicked time rounded to the
+  nearest 15 minutes on the displayed date. The start time is editable.
   Visit actions put attendance and planned attendees before time lock,
   **Edit Date & Time…**, and **Delete…**, when applicable. Add an actual
   drop-in inside **Record Attendance…**. Use **Planned Attendees…** for an
@@ -878,7 +880,10 @@ drop-in count, cash and session balances, and a retry after interruption.
   one-time or repeating appointment. Group members can have one-time appointments on
   their own. Choose their group explicitly for a shared weekly appointment.
   The Session Log opens the same editor with its client already selected.
-  Both ways in use a typed 24-hour start time.
+  The editor uses a typed 24-hour start time. In Day view, right-click near
+  10:00 and choose **New Appointment…**. Check that the form opens at 10:00.
+  Repeat on a quarter-hour after scrolling and check that **⌘N** still starts
+  the form at 09:00.
   Start with the chosen client’s session length, the group's default for a
   one-time booking, or the eligible package length for a weekly group.
   Preserve a start time or duration entered explicitly when changing the

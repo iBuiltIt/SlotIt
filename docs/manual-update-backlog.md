@@ -27,6 +27,8 @@ opening the account history.
 ## Calendar, repeats, and attendees
 
 Refresh booking, moving, locking, skipping, restoring, and ending a series.
+Show right-clicking an empty time in Day view and choosing **New Appointment…**
+to prefill the start time to the nearest 15 minutes.
 Show **Save Repeating Appointment** saving the first dated visit, and
 show its **Needs Attention** row if the first date has passed.
 Show the review for booked dates and time locks. Include the practice-hours

@@ -8,6 +8,14 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Day view appointment start
+
+The owner confirmed the Day view change works as expected. Right-click
+empty time and choose **New Appointment…** to prefill the editable start
+time to the nearest 15 minutes. The isolated Mac walkthrough checked
+10:00, 15:15 after scrolling, and the 09:00 default from **⌘N**. It also
+checked Control-click, **Clients**, and the saved visit’s own menu.
+
 ### Mac client card and Session Log
 
 Built and ready for the owner to try. **History** opens one searchable

@@ -47,8 +47,9 @@ struct BookingDraft: Identifiable {
 
     var isNew: Bool { appointmentID == nil && standingRevision == nil && occurrenceToMove == nil }
 
-    static func new(day: Date, participant: BookingParticipant? = nil, weekly: Bool = false) -> Self {
-        Self(day: day, clockTime: Date(timeIntervalSinceReferenceDate: 9 * 60 * 60), duration: "",
+    static func new(day: Date, startMinute: Int = 9 * 60, participant: BookingParticipant? = nil,
+                    weekly: Bool = false) -> Self {
+        Self(day: day, clockTime: Date(timeIntervalSinceReferenceDate: TimeInterval(startMinute * 60)), duration: "",
              isStanding: weekly, participant: participant)
     }
 
@@ -183,7 +184,9 @@ struct CalendarView: View {
     }
 
     private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingVisit]) -> DayTimeline {
-        let addAppointment: (() -> Void)? = practice.activeClients.isEmpty ? nil : { newAppointment() }
+        let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
+            draft = .new(day: day, startMinute: startMinute)
+        }
         return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
                            appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
@@ -501,7 +504,7 @@ private struct DayTimeline: View {
     let reviewPayment: (Appointment) -> Void
     let deleteBooking: (Appointment) -> Void
     let deleteProposal: (StandingVisit) -> Void
-    let newAppointment: (() -> Void)?
+    let newAppointment: ((Int) -> Void)?
     let openClients: () -> Void
 
     @GestureState private var dragGestureActive = false
@@ -562,13 +565,10 @@ private struct DayTimeline: View {
                     let lanes = (cards.map(\.lane).max() ?? 0) + 1
                     let laneWidth = width / CGFloat(lanes)
                     ZStack(alignment: .topLeading) {
-                        Color.clear
+                        TimelineBackground(startMinute: { startMinute(at: $0, in: bounds) },
+                                           newAppointment: newAppointment, openClients: openClients)
                             .contentShape(Rectangle())
                             .onTapGesture { selectedID = nil }
-                            .contextMenu {
-                                Button("New Appointment…") { newAppointment?() }.disabled(newAppointment == nil)
-                                Button("Clients", action: openClients)
-                            }
                             .accessibilityHidden(true)
                         ForEach(hourTicks(in: bounds), id: \.self) { tick in
                             hourLine(tick)
@@ -680,6 +680,15 @@ private struct DayTimeline: View {
 
     private func position(of date: Date, from start: Date) -> CGFloat {
         date.timeIntervalSince(start) / 3600 * hourHeight
+    }
+
+    private func startMinute(at y: CGFloat, in bounds: DateInterval) -> Int {
+        let quarterHour: TimeInterval = 15 * 60
+        let offset = bounds.start.timeIntervalSince(day.start) + min(y / hourHeight * 3600, bounds.duration)
+        let rounded = (offset / quarterHour).rounded() * quarterHour
+        let snapped = rounded < day.duration ? rounded : rounded - quarterHour
+        let clock = calendar.dateComponents([.hour, .minute], from: day.start.addingTimeInterval(snapped))
+        return (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
     }
 
     private func cardHeight(_ time: AppointmentTime, in bounds: DateInterval) -> CGFloat {
@@ -1033,6 +1042,45 @@ private struct DayTimeline: View {
         let snapped = Int((minute / 15).rounded()) * 15
         return try? AppointmentTime(day: day.start, minuteOfDay: snapped,
                                     zone: calendar.timeZone, duration: appointment.time.duration)
+    }
+}
+
+private struct TimelineBackground: NSViewRepresentable {
+    let startMinute: (CGFloat) -> Int
+    let newAppointment: ((Int) -> Void)?
+    let openClients: () -> Void
+
+    func makeNSView(context: Context) -> MenuView { MenuView() }
+
+    func updateNSView(_ view: MenuView, context: Context) {
+        view.startMinute = startMinute
+        view.newAppointment = newAppointment
+        view.openClients = openClients
+    }
+
+    final class MenuView: NSView {
+        var startMinute: ((CGFloat) -> Int)?
+        var newAppointment: ((Int) -> Void)?
+        var openClients: (() -> Void)?
+
+        override var isFlipped: Bool { true }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let location = convert(event.locationInWindow, from: nil)
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            let create = menu.addItem(withTitle: "New Appointment…", action: #selector(createAppointment(_:)), keyEquivalent: "")
+            create.target = self
+            create.tag = startMinute?(location.y) ?? 0
+            create.isEnabled = newAppointment != nil
+            let clients = menu.addItem(withTitle: "Clients", action: #selector(showClients), keyEquivalent: "")
+            clients.target = self
+            return menu
+        }
+
+        @objc private func createAppointment(_ item: NSMenuItem) { newAppointment?(item.tag) }
+
+        @objc private func showClients() { openClients?() }
     }
 }
 
