@@ -769,7 +769,7 @@ struct GroupPurchaseEditor: View {
         guard let quote else { return }
         do {
             if let purchaseEdit {
-                try practice.editPackagePurchase(id: purchaseEdit.id, to: quote, ifCurrent: purchaseEdit.version)
+                try practice.revisePackagePurchase(id: purchaseEdit.id, to: quote, ifCurrent: purchaseEdit.version)
                 onSave()
                 dismiss()
                 return

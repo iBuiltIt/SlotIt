@@ -633,10 +633,21 @@ restores it during the same app session. Reopening SlotIt keeps the last
 saved state. Undo and Redo of a purchase edit restore the earlier and later
 terms respectively. **Buy & Apply** immediately uses a session on the visit.
 
+To remove a saved package purchase later, select its row in **Purchases**
+and press **Delete** (Backspace), or choose **Delete Purchase…** in
+**Purchase Details**. Both open the same confirmation with the purchase
+date, amount, and session count. Confirm to remove the purchase and its
+credit while all its sessions are available. Show an explanation if a
+session was used or transferred. **Undo Delete Purchase** restores the
+purchase and its credit during the same app session.
+
 Check a purchase recorded with 19% off, Undo and Redo, and edit it to 10%.
 Check the same purchase row and the corrected balance and total after
 reopening. Use and transfer sessions, then verify that changes which would
 remove that credit are refused and pricing corrections still save.
+Check both delete controls, cancel and confirm, and verify that Undo and
+Redo restore and remove the row and balance. Try deleting a used purchase
+and pressing Delete on a transfer row.
 
 In the Mac walkthrough, create two clients on the practice default and
 reassign one in **Edit Profile**. Change the practice default and create a

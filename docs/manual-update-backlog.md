@@ -54,8 +54,10 @@ Show the **Purchases** table with a transfer in each direction and open the
 saved breakdown by double-clicking a purchase with a chevron. Include the
 **Sessions** count between **Price per Session** and **Subtotal**.
 Show **Edit Purchase…**, correcting a discount, and **⌘Z** / **⇧⌘Z** for a
-standalone purchase. Explain how used and transferred sessions constrain
-corrections.
+standalone purchase. Show selecting a purchase and pressing **Delete** or
+choosing **Delete Purchase…** in **Purchase Details**, the confirmation,
+and Undo. Explain how used and transferred sessions constrain corrections
+and deletion.
 Review all purchase examples against the current app before updating Help.
 Show upgrading a session at the current rate difference, buying and
 applying a session in one save, and including a drop-in at no charge.

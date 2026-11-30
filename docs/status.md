@@ -40,6 +40,12 @@ out of **Purchases** after relaunch. The isolated Mac walkthrough verified
 and balance changes in Purchases, and a correction from 19% to 10% that
 persisted after relaunch. Store checks covered used and transferred credit,
 outbox rollback, and replay of a correction alongside a transfer.
+
+The owner tried and accepted deleting a purchase with Backspace in
+**Purchases** or **Delete Purchase…** in **Purchase Details**, and restoring
+it with Undo. The isolated Mac walkthrough also verified Cancel, Redo, the
+two-session balance change, and safeguards for used purchases and transfer
+rows.
 [Purchase corrections](Phase-B-design.md#person-owned-session-purchases)
 
 ### Day view date navigation

@@ -983,10 +983,10 @@ final class CalendarPractice {
         return result
     }
 
-    func editPackagePurchase(id: UUID, to purchase: GroupPackagePurchase, ifCurrent expected: GroupPurchaseVersion) throws {
+    func revisePackagePurchase(id: UUID, to purchase: GroupPackagePurchase?, ifCurrent expected: GroupPurchaseVersion) throws {
         let saved = try store.revisePackagePurchase(id: id, to: purchase, ifCurrent: expected)
         if expected.purchase != saved.purchase {
-            rememberPurchaseChange("Edit Purchase", id: id, before: expected, after: saved)
+            rememberPurchaseChange(purchase == nil ? "Delete Purchase" : "Edit Purchase", id: id, before: expected, after: saved)
         }
         refreshPackageBalances()
     }

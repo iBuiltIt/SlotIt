@@ -1240,6 +1240,7 @@ struct PersonalPurchaseHistoryView: View {
     @State private var loadFailed = false
     @State private var selection: SessionLogEntry.ID?
     @State private var selectedReceipt: PurchaseHistoryRow?
+    @State private var deletion = PurchaseDeletion()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1274,6 +1275,7 @@ struct PersonalPurchaseHistoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { load() }
         .onChange(of: practice.packageBalanceRevision) { load() }
+        .modifier(PurchaseDeletionAlerts(practice: practice, deletion: $deletion) { selection = nil })
         .sheet(item: $selectedReceipt) { row in
             if let purchase = row.receipt, case .transaction(let id) = row.id {
                 PurchaseReceiptView(practice: practice, purchaseID: id, purchase: purchase, date: dateLabel(row.date),
@@ -1333,6 +1335,10 @@ struct PersonalPurchaseHistoryView: View {
         }
         .lineLimit(1)
         .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .onDeleteCommand { requestSelectedDeletion(in: rows) }
+        .onKeyPress(keys: [.delete, .deleteForward], phases: .down) { _ in
+            requestSelectedDeletion(in: rows) ? .handled : .ignored
+        }
         .contextMenu(forSelectionType: SessionLogEntry.ID.self) { ids in
             if let row = receiptRow(for: ids, in: rows) {
                 Button("Show Purchase Details") { selectedReceipt = row }
@@ -1345,6 +1351,14 @@ struct PersonalPurchaseHistoryView: View {
     private func receiptRow(for ids: Set<SessionLogEntry.ID>, in rows: [PurchaseHistoryRow]) -> PurchaseHistoryRow? {
         guard ids.count == 1, let id = ids.first else { return nil }
         return rows.first { $0.id == id && $0.receipt != nil }
+    }
+
+    @discardableResult
+    private func requestSelectedDeletion(in rows: [PurchaseHistoryRow]) -> Bool {
+        guard let selection, let row = receiptRow(for: [selection], in: rows),
+              case .transaction(let id) = row.id, let purchase = row.receipt else { return false }
+        deletion.prepare(id: id, showing: purchase, date: dateLabel(row.date), in: practice)
+        return true
     }
 
     private func load() {
@@ -1439,12 +1453,14 @@ private struct PurchaseReceiptView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var edit: GroupPurchaseEditRequest?
     @State private var error: String?
+    @State private var deletion = PurchaseDeletion()
 
     var body: some View {
         if let edit {
             GroupPurchaseEditor(practice: practice, edit: edit)
         } else {
             receipt.saveError($error)
+                .modifier(PurchaseDeletionAlerts(practice: practice, deletion: $deletion) { dismiss() })
         }
     }
 
@@ -1460,6 +1476,9 @@ private struct PurchaseReceiptView: View {
             Divider()
             HStack {
                 Spacer()
+                Button("Delete Purchase…", role: .destructive) {
+                    deletion.prepare(id: purchaseID, showing: purchase, date: date, in: practice)
+                }
                 Button("Edit Purchase…") {
                     do {
                         edit = try GroupPurchaseEditRequest(id: purchaseID, buyerName: buyerName, practice: practice)
@@ -1472,5 +1491,76 @@ private struct PurchaseReceiptView: View {
         }
         .padding(20)
         .frame(width: 400)
+    }
+}
+
+private struct PurchaseDeletion {
+    struct Confirmation {
+        let id: UUID
+        let version: GroupPurchaseVersion
+        let purchase: GroupPackagePurchase
+        let date: String
+    }
+
+    var confirmation: Confirmation?
+    var error: String?
+
+    @MainActor mutating func prepare(id: UUID, showing purchase: GroupPackagePurchase, date: String, in practice: CalendarPractice) {
+        do {
+            let version = try practice.store.packagePurchaseVersion(id: id)
+            guard version.purchase == purchase else { throw GroupPurchaseEditError.changed }
+            confirmation = Confirmation(id: id, version: version, purchase: purchase, date: date)
+        } catch {
+            self.error = Self.message(for: error)
+        }
+    }
+
+    static func message(for error: Error) -> String {
+        switch error as? GroupPurchaseEditError {
+        case .changed: "This purchase has changed. Open it again from Purchases."
+        case .sessionsInUse: "Sessions from this purchase have already been used or transferred."
+        case nil: "Try deleting the purchase again."
+        }
+    }
+}
+
+private struct PurchaseDeletionAlerts: ViewModifier {
+    let practice: CalendarPractice
+    @Binding var deletion: PurchaseDeletion
+    let onDelete: () -> Void
+    @Environment(\.locale) private var locale
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Delete Purchase?", isPresented: Binding(
+                get: { deletion.confirmation != nil },
+                set: { if !$0 { deletion.confirmation = nil } }
+            ), presenting: deletion.confirmation) { confirmation in
+                Button("Cancel", role: .cancel) {}
+                Button("Delete Purchase", role: .destructive) { delete(confirmation) }
+            } message: { confirmation in
+                let purchase = confirmation.purchase
+                let amount = currencyAmount(purchase.charge, in: purchase.currency, locale: locale)
+                let count = purchase.sessions.formatted(.number.locale(locale))
+                let sessions = purchase.sessions == 1 ? "1 session" : "\(count) sessions"
+                Text("This will remove the \(amount) purchase from \(confirmation.date) and \(sessions) from the balance.")
+            }
+            .alert("Couldn’t delete purchase", isPresented: Binding(
+                get: { deletion.error != nil },
+                set: { if !$0 { deletion.error = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(deletion.error ?? "")
+            }
+    }
+
+    private func delete(_ confirmation: PurchaseDeletion.Confirmation) {
+        do {
+            try practice.revisePackagePurchase(id: confirmation.id, to: nil, ifCurrent: confirmation.version)
+            onDelete()
+        } catch {
+            deletion.error = PurchaseDeletion.message(for: error)
+        }
     }
 }
