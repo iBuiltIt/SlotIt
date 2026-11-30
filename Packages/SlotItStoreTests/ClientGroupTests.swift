@@ -803,6 +803,52 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(try final.soloPackages(clientID: jack.id).history.map(\.purchase) == [purchase])
 }
 
+@Test func groupQuotesFollowTheOwnersPlanAndKeepTheRecordedPayer() throws {
+    let practice = GroupPractice()
+    let store = try practice.open()
+    let standard = SessionPricing.Plan(name: "Standard", prices: [.init(duration: 60, people: 3, cents: 12_000)])
+    let alternate = SessionPricing.Plan(name: "Alternate", prices: [.init(duration: 60, people: 3, cents: 9_000)])
+    try practice.setPricing(in: store, capacity: 3, plans: [alternate, standard])
+    let first = try store.addClientProfile(name: "Jamie Example", details: ClientDetails(soloPricingPlanID: standard.id))
+    let second = try store.addClientProfile(name: "Robin Example", details: ClientDetails(soloPricingPlanID: alternate.id))
+    let group = try store.createClientGroup(memberIDs: [first.client.id, second.client.id],
+                                            defaults: GroupDefaults(planID: alternate.id, duration: 60))
+    let time = try practice.time("2026-11-25", duration: 60)
+    let appointment = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+    let session = try store.groupAttendanceSession(for: appointment)
+    let preview = try store.previewGroupAttendance([first.client.id, second.client.id], guestCount: 1, in: session)
+    _ = try store.saveGroupAttendance(preview, in: session)
+
+    func payment() throws -> VisitPaymentLine {
+        try #require(try store.reviewVisitPayment(for: appointment).first)
+    }
+    let initial = try payment()
+    #expect(initial.account == .personal(first.client.id))
+    #expect(initial.pricingPlanID == standard.id)
+    let initialDropIn = try #require(initial.dropInPayment)
+    let quote = try #require(initialDropIn.offer.quote(initialDropIn.required, sessions: 1, date: time.civilDate))
+    #expect(quote.charge == 12_000)
+
+    var details = first.details
+    details.soloPricingPlanID = alternate.id
+    let revised = try store.updateClientProfile(clientID: first.client.id, expectedRevisionID: first.revisionID,
+                                                name: first.client.name, details: details)
+    #expect(try payment().pricingPlanID == alternate.id)
+    #expect(throws: VisitDropInPaymentError.reviewChanged) {
+        try store.saveDropInPayment(.purchase(quote), from: initialDropIn, id: UUID())
+    }
+    _ = try store.updateClientProfile(clientID: first.client.id, expectedRevisionID: revised.revisionID,
+                                       name: first.client.name, details: first.details)
+    let transferred = try store.transferGroupOwnership(groupID: group.id, expectedRevisionID: group.revisionID, to: second.client.id)
+    #expect(transferred.ownerID == second.client.id)
+    let current = try payment()
+    #expect(current.account == .personal(first.client.id))
+    #expect(current.pricingPlanID == alternate.id)
+    let currentDropIn = try #require(current.dropInPayment)
+    #expect(currentDropIn.offer.quote(currentDropIn.required, sessions: 1, date: time.civilDate)?.charge == 9_000)
+    #expect(try store.soloPackages(clientID: first.client.id).history.isEmpty)
+}
+
 @Test func groupSharesDefaultsAndBooksOnlyTheSelectedStandingVisit() throws {
     let practice = GroupPractice()
     let store = try practice.open()

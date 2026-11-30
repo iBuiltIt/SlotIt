@@ -44,12 +44,12 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
     public let defaultDuration: Int?
     public let plan: SessionPricing.Plan?
 
-    public init(group: ClientGroup, pricing: SessionPricing, owner: Client? = nil) {
+    public init(group: ClientGroup, pricing: SessionPricing, pricingPlanID: UUID?, owner: Client? = nil) {
         self.group = group
         buyer = owner
         self.pricing = pricing
         defaultDuration = group.defaults.duration
-        plan = pricing.plans.first { $0.id == group.defaults.planID }
+        plan = pricing.plans.first { $0.id == pricingPlanID }
     }
 
     public init(soloClient: Client, pricing: SessionPricing, soloPricingPlanID: UUID? = nil, soloSessionLength: Int? = nil) {
@@ -85,7 +85,7 @@ public struct GroupPurchaseOffer: Equatable, Sendable {
 
     private func pricedPackage(_ package: GroupPackage, planID: UUID?) -> (plan: SessionPricing.Plan, price: Int)? {
         let plan = planID.flatMap { id in pricing.plans.first { $0.id == id } } ?? (planID == nil ? self.plan : nil)
-        guard let plan, allowsPlanSelection || plan.id == group?.defaults.planID,
+        guard let plan, allowsPlanSelection || plan.id == self.plan?.id,
               package.people > 0, package.people <= pricing.maximumPeople,
               pricing.durations.contains(package.duration),
               let price = plan.price(duration: package.duration, people: package.people)

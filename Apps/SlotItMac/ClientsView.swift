@@ -754,7 +754,7 @@ private struct ClientProfileView: View {
 
     private func groupSection(_ group: ClientGroup?) -> some View {
         ClientGroupSection(practice: practice, client: client, group: group, archived: archived,
-                           edits: groupEdits, pricing: pricing, openGroup: openGroup)
+                           edits: groupEdits, openGroup: openGroup)
     }
 
     @ViewBuilder
@@ -774,11 +774,9 @@ private struct ClientProfileView: View {
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
                 detail("Nickname", details.greetingName ?? client.name.split(whereSeparator: \.isWhitespace).first.map(String.init))
                 if isSolo {
-                    detail("Pricing plan", details.soloPricingPlanID.map { id in
-                        pricing?.plans.first { $0.id == id }?.name ?? "Unavailable"
-                    })
                     detail("Default session length", details.soloSessionLength.map { "\($0) minutes" })
                 }
+                detail("Default price plan", defaultPricePlanName(for: details))
                 if details.noCharge == true { detail("Billing", "No Charge") }
                 detail("Address", formattedAddress(details))
                 detail("Phone", details.phone)
@@ -789,6 +787,11 @@ private struct ClientProfileView: View {
             referenceLinks("Files", references: details.references.filter { $0.target == .desktopFile })
             referenceLinks("URLs", references: details.references.filter { $0.target != .desktopFile })
         }
+    }
+
+    private func defaultPricePlanName(for details: ClientDetails) -> String {
+        guard let id = details.soloPricingPlanID else { return practicePricePlanLabel(pricing) }
+        return pricing?.plans.first { $0.id == id }?.name ?? "Unavailable"
     }
 
     private func formattedAddress(_ details: ClientDetails) -> String? {
@@ -876,6 +879,10 @@ private struct ClientProfileView: View {
     }
 }
 
+private func practicePricePlanLabel(_ pricing: SessionPricing?) -> String {
+    pricing?.plans.first.map { "Default (\($0.name))" } ?? "No pricing plans"
+}
+
 private struct ClientProfileFields: View {
     private enum Field: Hashable {
         case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, notes
@@ -900,8 +907,9 @@ private struct ClientProfileFields: View {
                 focus(.lastName, TextField("Last name", text: $fields.lastName))
                 focus(.nickname, TextField("Nickname", text: $fields.nickname))
                 if showsSoloDefaults {
-                    soloDefaultsEditors
+                    sessionLengthEditor
                 }
+                pricePlanEditor
                 focus(.noCharge, Toggle("No Charge", isOn: Binding(
                     get: { fields.details.noCharge == true },
                     set: { fields.details.noCharge = $0 ? true : nil }
@@ -945,17 +953,21 @@ private struct ClientProfileFields: View {
         }
     }
 
-    private var soloDefaultsEditors: some View {
+    private var pricePlanEditor: some View {
         let plans = pricing?.plans ?? []
+        return focus(.pricingPlan, Picker("Default price plan", selection: $fields.details.soloPricingPlanID) {
+            Text(practicePricePlanLabel(pricing)).tag(nil as UUID?)
+            if let saved = fields.details.soloPricingPlanID, !plans.contains(where: { $0.id == saved }) {
+                Text("Unavailable").tag(Optional(saved))
+            }
+            ForEach(plans) { Text($0.name).tag(Optional($0.id)) }
+        })
+        .disabled(plans.isEmpty)
+    }
+
+    private var sessionLengthEditor: some View {
         let durations = pricing?.durations ?? []
         return Group {
-            focus(.pricingPlan, Picker("Pricing plan", selection: $fields.details.soloPricingPlanID) {
-                Text("None").tag(nil as UUID?)
-                if let saved = fields.details.soloPricingPlanID, !plans.contains(where: { $0.id == saved }) {
-                    Text("Unavailable").tag(Optional(saved))
-                }
-                ForEach(plans) { Text($0.name).tag(Optional($0.id)) }
-            })
             focus(.sessionLength, Picker("Default session length", selection: $fields.details.soloSessionLength) {
                 Text("None").tag(nil as Int?)
                 if let saved = fields.details.soloSessionLength, !durations.contains(saved) {
@@ -963,8 +975,8 @@ private struct ClientProfileFields: View {
                 }
                 ForEach(durations, id: \.self) { Text("\($0) minutes").tag(Optional($0)) }
             })
-            if plans.isEmpty || durations.isEmpty {
-                Text("Add pricing plans and session lengths in SlotIt Settings.")
+            if durations.isEmpty {
+                Text("Add session lengths in SlotIt Settings.")
                     .foregroundStyle(.secondary)
             }
         }

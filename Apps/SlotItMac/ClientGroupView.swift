@@ -8,7 +8,6 @@ struct ClientGroupSection: View {
     let group: ClientGroup?
     let archived: Bool
     let edits: InlineGroupEdits
-    let pricing: SessionPricing?
     let openGroup: (UUID) -> Void
 
     @State private var error: String?
@@ -49,7 +48,6 @@ struct ClientGroupSection: View {
                 Button(group.roster.name) { openGroup(group.id) }
                     .buttonStyle(.link).accessibilityHint("View group members")
                 GroupOwnerRow(practice: practice, group: group, canTransfer: !archived)
-                LabeledContent("Pricing plan", value: pricing?.plans.first { $0.id == group.defaults.planID }?.name ?? "Unavailable")
             }
         }
     }
@@ -285,9 +283,7 @@ struct InlineGroupDraft {
     let group: ClientGroup?
     let pricing: SessionPricing
     let scheduleHandover: GroupScheduleHandover?
-    private let originalPlanID: UUID?
     private let originalDuration: Int?
-    var planID: UUID?
     var duration: Int?
     var name: String
     var additions: [UUID] = []
@@ -300,9 +296,7 @@ struct InlineGroupDraft {
         group = offer.group
         pricing = offer.pricing
         self.scheduleHandover = scheduleHandover
-        originalPlanID = offer.plan?.id
         originalDuration = offer.pricing.durations.first { $0 == offer.defaultDuration }
-        planID = originalPlanID
         duration = originalDuration
         name = offer.group?.defaults.name ?? ""
     }
@@ -312,11 +306,11 @@ struct InlineGroupDraft {
     var memberCount: Int { members.filter { $0.id != removedMemberID }.count + additions.count }
     var hasChanges: Bool {
         useWeeklySchedule || removedMemberID != nil || !additions.isEmpty ||
-            planID != originalPlanID || duration != originalDuration || name != (group?.defaults.name ?? "")
+            duration != originalDuration || name != (group?.defaults.name ?? "")
     }
     var canSave: Bool {
         hasChanges && memberCount >= (group == nil ? 2 : 1) && memberCount <= pricing.maximumPeople &&
-            planID != nil && duration != nil
+            duration != nil
     }
 }
 
@@ -366,8 +360,8 @@ final class InlineGroupEdits {
     }
 
     func save(_ id: UUID, in practice: CalendarPractice) {
-        guard let draft = drafts[id], draft.canSave, let planID = draft.planID, let duration = draft.duration else { return }
-        let defaults = GroupDefaults(planID: planID, duration: duration, name: draft.name)
+        guard let draft = drafts[id], draft.canSave, let duration = draft.duration else { return }
+        let defaults = GroupDefaults(planID: draft.group?.defaults.planID, duration: duration, name: draft.name)
         do {
             if let group = draft.group {
                 try practice.saveGroup(group, defaults: defaults, adding: draft.additions, removing: draft.removedMemberID)
@@ -481,18 +475,14 @@ struct InlineGroupEditor: View {
             }
 
             TextField("Group name (optional)", text: $draft.name)
-            Picker("Pricing plan", selection: $draft.planID) {
-                if draft.planID == nil { Text("Choose a plan").tag(nil as UUID?) }
-                ForEach(draft.pricing.plans) { Text($0.name).tag(Optional($0.id)) }
-            }
             Picker("Default session length", selection: $draft.duration) {
                 if draft.duration == nil { Text("Choose a duration").tag(nil as Int?) }
                 ForEach(draft.pricing.durations, id: \.self) { Text("\($0) minutes").tag(Optional($0)) }
             }
             if let message = draft.message {
                 Text(message).foregroundStyle(.secondary)
-            } else if draft.pricing.plans.isEmpty || draft.pricing.durations.isEmpty {
-                Text("Set up pricing plans and session lengths in SlotIt Settings.").foregroundStyle(.secondary)
+            } else if draft.pricing.durations.isEmpty {
+                Text("Add session lengths in SlotIt Settings.").foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()

@@ -7,7 +7,8 @@ items and remove work verified in the app. Follow the
 
 ## Clients, groups, and Session Log
 
-Cover creating and editing a client, archive and restore, files and links,
+Cover creating and editing a client, setting **Default price plan** in
+**Profile**, archive and restore, files and links,
 keyboard navigation, saved edits, and unsaved drafts. Show finding people
 with matching names, adding members in the group editor, transferring
 ownership, and disbanding while keeping personal balances and past visits.
@@ -45,8 +46,8 @@ editing a plan, marking someone away, and using Back to return to a draft.
 Show recording and correcting attendance, a no-charge attendee, an
 owner-paid visit, and a self-paying attendee. Include an unpaid visit, a
 payment applied later, and an overage settled or waived. Show buying with
-group pricing on a person's card, choosing a different plan for that
-purchase, a transfer between people, and the saved quote and tax details.
+multi-person packages on the buyer’s card, choosing a different plan for
+one purchase, a transfer between people, and the saved quote and tax details.
 Review all purchase examples against the current app before updating Help.
 Show upgrading a session at the current rate difference, buying and
 applying a session in one save, and including a drop-in at no charge.

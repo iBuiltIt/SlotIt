@@ -144,12 +144,15 @@ extension PracticeStore {
             let dropInPayment = requiresPayer ? nil : try group.flatMap {
                 try self.dropInPayment(for: session, decision: decision, group: $0, snapshot: snapshot, in: db)
             }
+            let pricingPlanID = try group.flatMap {
+                try groupPricingPlanID(for: $0, pricing: (try? sessionPricing(from: snapshot).settings) ?? SessionPricing(), in: db)
+            }
             lines.append(.init(account: account, name: chargedOwner ?? defaultOwner?.name ?? session.appointment.displayName, isHost: true,
                                required: required, status: status, used: used, available: available,
                                availableOwnerName: availableOwnerName, settlement: settlement, waiver: waiver,
                                alternatePayers: alternatePayers,
                                payerChangeSession: alternatePayers.isEmpty ? nil : session, requiresPayer: requiresPayer,
-                               pricingPlanID: group?.defaults.planID, dropInPayment: dropInPayment,
+                               pricingPlanID: pricingPlanID, dropInPayment: dropInPayment,
                                upgrade: decision.upgrade, noChargeGuests: decision.noChargeGuestCount))
         }
         let personalLines = try decision.attendeePayments.map { id, payment -> VisitPaymentLine in

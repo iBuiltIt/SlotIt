@@ -4,7 +4,7 @@ import SlotItDomain
 import SlotItStore
 import Testing
 
-@Test func buyingWithGroupPricingKeepsTheChosenPlanOnTheBuyersPurchase() throws {
+@Test func buyingATwoPersonPackageUsesTheBuyersPlanAndKeepsAOneOffOverride() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = directory.appending(path: "Practice.sqlite")
@@ -15,13 +15,13 @@ import Testing
     let standard = SessionPricing.Plan(name: "Standard", prices: [.init(duration: 60, people: 2, cents: 12_000)])
     let special = SessionPricing.Plan(name: "Special", prices: [.init(duration: 60, people: 2, cents: 8_000)])
     let solo = SessionPricing.Plan(name: "Solo", prices: [.init(duration: 60, people: 1, cents: 5_000)])
-    let originalPricing = SessionPricing(durations: [60], maximumPeople: 2, plans: [standard, special, solo])
+    let originalPricing = SessionPricing(durations: [60], maximumPeople: 2, plans: [special, standard, solo])
     let revision = try store.saveSessionPricing(originalPricing, expectedRevisionID: nil)
     let owner = try store.addClient(name: "Jamie Example")
-    let buyer = try store.addClient(name: "Robin Example")
+    let buyer = try store.addClientProfile(name: "Robin Example", details: ClientDetails(soloPricingPlanID: standard.id)).client
     let group = try store.createClientGroup(memberIDs: [owner.id, buyer.id],
-                                            defaults: GroupDefaults(planID: standard.id, duration: 60))
-    let account = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: buyer.id)
+                                            defaults: GroupDefaults(duration: 60))
+    let account = PackagePurchaseAccount.personal(buyer.id)
     let offer = try store.packagePurchaseOffer(for: account)
     #expect(offer.plan?.id == standard.id)
     #expect(offer.suggestedSessionPrice(for: package) == 12_000)
@@ -31,7 +31,7 @@ import Testing
 
     let repriced = SessionPricing.Plan(id: special.id, name: special.name,
                                       prices: [.init(duration: 60, people: 2, cents: 9_000)])
-    try peer.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 2, plans: [standard, repriced, solo]),
+    try peer.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 2, plans: [repriced, standard, solo]),
                                 expectedRevisionID: revision)
     let requestID = UUID()
     guard case .review(let updated) = try store.recordPackagePurchase(original, for: account, id: requestID) else {
@@ -49,9 +49,10 @@ import Testing
     #expect(history.first?.purchase.planID == special.id)
     #expect(history.first?.purchase.planName == special.name)
     #expect(history.first?.purchase.charge == 9_000)
-    #expect(history.first?.purchase.sharedGroupID == group.id)
+    #expect(history.first?.purchase.sharedGroupID == nil)
     #expect(try peer.soloPackages(clientID: owner.id).history.isEmpty)
     #expect(try peer.packagePurchaseOffer(for: account).plan?.id == standard.id)
+    #expect(try peer.packagePurchaseOffer(for: .group(group.id)).plan?.id == special.id)
 }
 
 @Test func purchaseOverridesKeepExactAmountAndRecheckTaxBeforeRecording() throws {

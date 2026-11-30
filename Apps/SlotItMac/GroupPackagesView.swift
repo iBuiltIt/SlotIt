@@ -71,8 +71,7 @@ struct GroupPackagesView: View {
         .task(id: group?.revisionID ?? memberID) { reloadBalances() }
         .onChange(of: practice.packageBalanceRevision) { reloadBalances() }
         .sheet(item: $request) { request in
-            GroupPurchaseEditor(practice: practice, memberID: memberID, offer: request.offer,
-                                fixedBuyer: group == nil, onSave: reloadBalances)
+            GroupPurchaseEditor(practice: practice, account: .personal(memberID), offer: request.offer, onSave: reloadBalances)
         }
         .sheet(isPresented: $showsCreditMove) {
             let source = group.map { PackagePurchaseAccount.group($0.id) } ?? .personal(memberID)
@@ -109,8 +108,7 @@ struct GroupPackagesView: View {
 
     private func openPurchase() {
         do {
-            let account = group.map { PackagePurchaseAccount.group($0.id) } ?? .personal(memberID)
-            request = GroupPurchaseRequest(offer: try practice.store.packagePurchaseOffer(for: account))
+            request = GroupPurchaseRequest(offer: try practice.store.packagePurchaseOffer(for: .personal(memberID)))
         } catch {
             self.error = "SlotIt couldn’t load pricing. Try opening the form again."
         }
@@ -394,7 +392,6 @@ private struct GroupPurchaseRequest: Identifiable {
 
 struct GroupPurchaseEditor: View {
     private enum Target {
-        case member(UUID, fixedBuyer: Bool)
         case account(PackagePurchaseAccount)
         case dropIn(VisitDropInPayment)
     }
@@ -416,7 +413,6 @@ struct GroupPurchaseEditor: View {
     @State private var planID: UUID?
     @State private var people: Int
     @State private var buyerID: UUID?
-    @State private var pricingGroupID: UUID?
     @State private var sessions = "1"
     @State private var priceInput: String?
     @State private var discountInput: DiscountInput?
@@ -424,12 +420,8 @@ struct GroupPurchaseEditor: View {
     @State private var priceChanged = false
     @State private var error: String?
 
-    init(practice: CalendarPractice, memberID: UUID, offer: GroupPurchaseOffer, fixedBuyer: Bool, onSave: @escaping () -> Void) {
-        self.init(practice: practice, target: .member(memberID, fixedBuyer: fixedBuyer), offer: offer, onSave: onSave)
-    }
-
     init(practice: CalendarPractice, account: PackagePurchaseAccount, offer: GroupPurchaseOffer,
-         package: GroupPackage, pricingPlanID: UUID? = nil, onSave: @escaping () -> Void) {
+         package: GroupPackage? = nil, pricingPlanID: UUID? = nil, onSave: @escaping () -> Void) {
         self.init(practice: practice, target: .account(account), offer: offer, package: package,
                   pricingPlanID: pricingPlanID, onSave: onSave)
     }
@@ -446,18 +438,11 @@ struct GroupPurchaseEditor: View {
         self.onSave = onSave
         _offer = State(initialValue: offer)
         _duration = State(initialValue: package?.duration ?? offer.defaultDuration)
-        _planID = State(initialValue: offer.pricing.plans.first { $0.id == pricingPlanID }?.id ?? offer.plan?.id)
+        let initialPlanID = pricingPlanID ?? offer.plan?.id
+        _planID = State(initialValue: offer.pricing.plans.first { $0.id == initialPlanID }?.id)
         _people = State(initialValue: package?.people ?? offer.defaultPeople)
-        let preferred: UUID?
-        if case .member(let id, _) = target { preferred = id } else { preferred = offer.buyer?.id }
         let buyers = offer.group?.members.filter { !practice.isArchived($0) } ?? []
-        _buyerID = State(initialValue: buyers.first(where: { $0.id == preferred })?.id ?? buyers.first?.id)
-    }
-
-    private var fixedBuyerID: UUID? {
-        if case .member(let id, true) = target { return id }
-        if case .account(.groupBuyer(_, let id)) = target { return id }
-        return nil
+        _buyerID = State(initialValue: buyers.first(where: { $0.id == offer.buyer?.id })?.id ?? buyers.first?.id)
     }
 
     private var dropInPayment: VisitDropInPayment? {
@@ -492,7 +477,7 @@ struct GroupPurchaseEditor: View {
         let terms: GroupPurchaseOffer
         if let group = offer.group, dropInPayment == nil {
             guard let buyer = group.members.first(where: { $0.id == buyerID }) else { return nil }
-            terms = GroupPurchaseOffer(group: group, pricing: offer.pricing, owner: buyer)
+            terms = GroupPurchaseOffer(group: group, pricing: offer.pricing, pricingPlanID: offer.plan?.id, owner: buyer)
         } else {
             terms = offer
         }
@@ -546,14 +531,7 @@ struct GroupPurchaseEditor: View {
             Text(offer.name).foregroundStyle(.secondary)
             Form {
                 DatePicker("Purchase date", selection: $date, displayedComponents: .date)
-                if case .member(let id, true) = target, !practice.groups(for: id).isEmpty {
-                    Picker("Price using", selection: $pricingGroupID) {
-                        Text("Personal pricing").tag(nil as UUID?)
-                        ForEach(practice.groups(for: id)) { group in Text(group.roster.name).tag(Optional(group.id)) }
-                    }
-                    .onChange(of: pricingGroupID) { changePricing(for: id) }
-                }
-                if let buyer = offer.buyer, fixedBuyerID != nil {
+                if let buyer = offer.buyer, dropInPayment == nil {
                     LabeledContent("Purchased by", value: buyer.name)
                 } else if let group = offer.group, dropInPayment == nil {
                     Picker("Purchased by", selection: $buyerID) {
@@ -608,7 +586,7 @@ struct GroupPurchaseEditor: View {
                 }
             } else if plan == nil {
                 Text(canSelectPlan || offer.group == nil ? "Choose a pricing plan. Add plans in Settings."
-                     : "Choose an available pricing plan in Edit Group.")
+                     : "Choose an available pricing plan on the group owner’s card.")
                     .foregroundStyle(.secondary)
             } else if duration == nil {
                 Text("Choose a duration. Add session lengths in Settings.")
@@ -730,7 +708,6 @@ struct GroupPurchaseEditor: View {
                 account = .groupBuyer(groupID: group.id, clientID: buyerID)
             } else {
                 switch target {
-                case .member(let id, _): account = .personal(id)
                 case .account(let existing): account = existing
                 case .dropIn(let review): account = review.account
                 }
@@ -752,24 +729,6 @@ struct GroupPurchaseEditor: View {
             }
         } catch {
             self.error = dropInPayment == nil ? "SlotIt couldn’t record the purchase. Try again." : saveMessage(error)
-        }
-    }
-
-    private func changePricing(for clientID: UUID) {
-        do {
-            let account = pricingGroupID.map { PackagePurchaseAccount.groupBuyer(groupID: $0, clientID: clientID) }
-                ?? .personal(clientID)
-            offer = try practice.store.packagePurchaseOffer(for: account)
-            duration = offer.defaultDuration
-            planID = offer.plan?.id
-            people = offer.defaultPeople
-            buyerID = offer.buyer?.id
-            priceInput = nil
-            discountInput = nil
-            error = nil
-        } catch {
-            if pricingGroupID != offer.group?.id { pricingGroupID = offer.group?.id }
-            self.error = saveMessage(error)
         }
     }
 }

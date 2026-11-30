@@ -60,8 +60,6 @@ struct PastGroupView: View {
                     Text(group.roster.name).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Text("Disbanded group").foregroundStyle(.secondary)
                     GroupOwnerRow(practice: practice, group: group, canTransfer: group.ownerID == nil)
-                    let pricing = try? practice.store.sessionPricing().settings
-                    LabeledContent("Pricing plan", value: pricing?.plans.first { $0.id == group.defaults.planID }?.name ?? "Unavailable")
                     ForEach(group.members) { member in
                         Button(member.name) { openPerson(member.id) }.buttonStyle(.link)
                     }

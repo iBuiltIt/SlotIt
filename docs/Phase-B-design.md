@@ -519,9 +519,10 @@ an unresolved issue on its wake date.
 
 - Keep separate client profiles and individual attendance logs. A client can
   belong to several groups and can also book solo visits. Each group has a
-  schedule, a pricing plan, a default duration, and an owner. Use the group’s
-  optional name or the name derived from its members. Purchases and prepaid
-  balances belong to people. [Group ownership and client cards](#group-ownership-and-client-cards)
+  schedule, a default duration, and an owner. Use the group’s optional name
+  or the name derived from its members. Group quotes use the owner’s plan.
+  Purchases and prepaid balances belong to people.
+  [Group ownership and client cards](#group-ownership-and-client-cards)
 - Configure offered durations, named pricing plans, the maximum people per
   session, and a total session price for each plan, duration, and headcount.
   A blank price leaves that combination unavailable for purchase. An explicit
@@ -529,10 +530,9 @@ an unresolved issue on its wake date.
   with an open-ended final band. Example tiers are 0–9 at 0%, 10–19 at 10%, 20–29 at 12%, and 30 or more at 15%. The trainer enters
   their own prices and discounts in **Settings**.
 - A purchase adds sessions for a specific duration and headcount and keeps
-  the plan and quoted price, discount, charge, and tax breakdown. The form
-  defaults to the group's plan, duration, and current headcount. The trainer
-  can choose another offered duration or headcount for the purchase. When
-  buying on a client’s card, the pricing plan is selectable for that purchase.
+  the plan and quoted price, discount, charge, and tax breakdown. On a client
+  card, the form starts with that person’s plan and default session length.
+  Choose the package size and any one-off plan or duration for the purchase.
 - Schedule the group and let the trainer change the duration of an individual
   visit. Record everyone together or select the people who attended. Debit
   one session at the visit's duration, using the actual headcount when
@@ -551,21 +551,16 @@ clients within the practice's capacity. Use the [group section](#group-ownership
 to find the members or edit the group. Add group repeats through **New
 Appointment…**. Keep each booked date and its roster stable.
 
-On a solo client card, set or clear the pricing plan and default session
-length independently in **Edit Profile** or **New Client**. Both fields
-follow the name fields and come before contact details. Use those values to prefill **Buy
-Sessions…** and the length to prefill new solo weekly appointments from
-the client card or Calendar. **Create
-Group…** starts with the founding client's defaults and lets the trainer
-review them before saving. With no saved value, purchase and group forms
-start with the first configured option and the solo weekly form starts at
+Set **Default price plan** in **Edit Profile**, above **No Charge**. The
+practice default uses the first configured plan.
+Set the default session length on a solo client’s profile to prefill
+**Buy Sessions…** and solo weekly appointments. **Create Group…** starts
+with the founding client’s default length and lets the trainer choose a
+length for the group. With no saved length, the purchase and group forms
+start with the first configured length and the solo weekly form starts at
 60 minutes. If a saved option is removed from pricing, choose an available
 option when creating a group or buying sessions. The saved duration can
 still prefill a weekly appointment.
-
-Every member's card shows the group's pricing plan. The group editor shows
-its default session length. Personal defaults stay saved and apply to
-personal purchase quotes and solo appointments.
 
 Clients without solo standing slots can create a group and keep their
 individual dated bookings. Inline **Create Group…** and **Edit Group…**
@@ -599,18 +594,19 @@ use the current roster and attendance uses the group owner’s credit.
 
 #### Person-owned session purchases
 
-Open **Buy** on a client card and choose **Personal pricing** or one of
-their groups under **Price using**. Choosing a group starts with its default
-plan. Choose another plan to quote and record that purchase at its prices.
-The client owns each purchase and sees the chosen plan and amounts in
-**Purchases**. A person keeps their unused sessions when membership ends
+Open **Buy** on the buyer’s card. Select **People per session** for the
+package size. The buyer’s plan preselects the price, and the **Pricing plan**
+picker applies to this purchase. The buyer sees the chosen plan and amounts
+in **Purchases**. A person keeps their unused sessions when membership ends
 and can use eligible credit for later visits. The group owner is the default
 payer for new group attendance.
 
-In the Mac walkthrough, switch from personal pricing to a group. Check the
-default plan, choose a plan with a different price, and record the purchase.
-Check the receipt’s plan and price. Reopen **Buy Sessions** and switch to the
-group again to check its default plan.
+In the Mac walkthrough, save a default plan in the buyer’s profile and open **Buy**.
+Choose a two-person package and a one-off plan with a different price. Check
+the receipt in the buyer’s **Purchases**, then reopen **Buy** and check the
+buyer’s default plan. Change the owner’s plan and transfer ownership to a
+member with another plan. Check the next group payment quote at each step
+and check that the saved visit keeps its recorded payer.
 
 **Settings > Currency** starts at CAD. The localized list supports typing
 a name or code prefix, with a pause longer than 0.6 seconds starting a
@@ -634,13 +630,13 @@ settled attendance cannot allocate that credit to its recipient.
 
 #### Group ownership and client cards
 
-The client card opens with **Sessions**. **History** opens the client’s
-[Session Log](#personal-session-log). **Purchases** opens the person’s
-existing account view. Its detailed workflow is for a later discussion.
+The client card opens with the **Sessions** heading. **History** opens the
+client’s [Session Log](#personal-session-log). **Purchases** opens the
+person’s account view.
 **Buy** uses the client as buyer. **Transfer** moves unused personal credit.
 **Available Sessions** lists that client’s usable balances by duration and
 headcount. Each **Group** section has **Disband** and **Edit** in its
-header, followed by the linked group name, **Owner**, and **Pricing plan**.
+header, followed by the linked group name and **Owner**.
 The group name opens a member list. A member’s name opens their client
 card. Show group visits in the relevant people’s Session Logs. The profile
 and its edit action follow the groups.
@@ -669,6 +665,7 @@ higher eligible headcount and oldest purchase. With no eligible credit, save
 name. A smaller same-duration package can be chosen explicitly as an overage.
 Weekly duration suggestions use the default payer’s available credit.
 
+New group payment and drop-in quotes use the current owner’s card plan.
 The attendance record saves the payer even when payment is due. Ownership
 changes apply to visits whose payer has yet to be recorded. Corrections,
 payment application, and overage settlement use the recorded payer. From

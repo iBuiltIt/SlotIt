@@ -199,7 +199,12 @@ struct VisitPaymentReview: View {
 
     private func openPurchase(for line: VisitPaymentLine) {
         do {
-            purchase = PurchaseRequest(line: line, offer: try practice.store.packagePurchaseOffer(for: line.account))
+            let current = try practice.store.reviewVisitPayment(for: appointment)
+            guard let currentLine = current.first(where: { $0.id == line.id }), !currentLine.requiresPayer else {
+                load(message: "The payer changed. Review the updated visit before recording a purchase.")
+                return
+            }
+            purchase = PurchaseRequest(line: currentLine, offer: try practice.store.packagePurchaseOffer(for: currentLine.account))
         } catch {
             self.error = "SlotIt couldn’t open pricing for \(line.name). Try again."
         }

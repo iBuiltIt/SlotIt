@@ -21,7 +21,7 @@ public struct VisitDropInPayment: Equatable, Sendable {
     public let dropIns: [Client]
     public let billableGuests: Int
     public let offer: GroupPurchaseOffer
-    public let pricingPlanID: UUID
+    public let pricingPlanID: UUID?
     fileprivate let session: GroupAttendanceSession
     fileprivate let basePurchaseID: UUID?
 
@@ -68,9 +68,9 @@ extension PracticeStore {
         } catch AttendanceError.billingTermsNeedReview {
             pricing = SessionPricing()
         }
-        let planID = group.defaults.planID
+        let planID = try groupPricingPlanID(for: group, pricing: pricing, in: db)
         let offer = client.map { GroupPurchaseOffer(soloClient: $0, pricing: pricing, soloPricingPlanID: planID) }
-            ?? GroupPurchaseOffer(group: group, pricing: pricing)
+            ?? GroupPurchaseOffer(group: group, pricing: pricing, pricingPlanID: planID)
         let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
         let upgrade = base.flatMap {
             VisitSessionUpgrade(base: $0.purchase.package, required: required, offer: offer, planID: planID, date: today)

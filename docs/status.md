@@ -8,14 +8,22 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
-### Pricing plans in Buy Sessions
+### Client-owned pricing plans
 
-The owner confirmed that switching from **Personal pricing** to a group
-starts with the group’s default plan and keeps **Pricing plan** selectable
-for the purchase. In the isolated Mac build, **Demo Partners** quoted $100
-by default and $84 with **Alternate Demo Rates**. Avery Demo’s receipt
-showed the alternate plan and charge. A new group quote started at $100
-again. The store test checked a stale alternate price and a repeated save.
+The owner confirmed the client pricing and layout changes. The client card
+opens with the **Sessions** heading. **Default price plan** is in **Profile**,
+directly above **No Charge** when editing. **Buy Sessions** uses the buyer’s
+plan, with a one-off plan override and a package-size picker. Group payment
+quotes use the current owner’s plan. The Mac walkthrough checked that saving
+the profile changes the next purchase’s default.
+
+In the isolated Mac build, Avery Demo’s card plan quoted $84 for two
+people. A one-off plan recorded a $100 receipt in Avery’s **Purchases**.
+The group editor offered a name and default session length. For an unpaid
+drop-in, transferring **Drop-in Sample** to Parker Demo changed the quote
+to Parker’s plan while keeping Quinn Demo as payer. The walkthrough
+restored the demo group’s owner. Store tests checked a stale purchase
+quote, a repeated save, and a stale drop-in quote after a card plan change.
 
 ### Group sessions remaining
 
@@ -81,7 +89,7 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build, 149 product tests, and 42 prototype tests passed
+- The isolated Mac build, 150 product tests, and 42 prototype tests passed
   on November 29. Store tests covered drop-in payment from both issue
   states, a stale rate quote, a duplicate save, and rollback between purchase
   and application. Sleep tests checked the practice-midnight wake and

@@ -229,7 +229,9 @@ extension PracticeStore {
         }
         switch account {
         case .group(let groupID):
-            return GroupPurchaseOffer(group: try clientGroup(groupID, in: db), pricing: pricing)
+            let group = try clientGroup(groupID, in: db)
+            return GroupPurchaseOffer(group: group, pricing: pricing,
+                                      pricingPlanID: try groupPricingPlanID(for: group, pricing: pricing, in: db))
         case .groupBuyer(let groupID, let clientID):
             let group = try clientGroup(groupID, in: db)
             var calendar = Calendar(identifier: .gregorian)
@@ -237,12 +239,19 @@ extension PracticeStore {
             guard let buyer = group.members.first(where: { $0.id == clientID }),
                   buyer.isActive(on: AppointmentTime.dayKey(now(), in: calendar))
             else { throw ClientGroupError.groupChanged }
-            return GroupPurchaseOffer(group: group, pricing: pricing, owner: buyer)
+            return GroupPurchaseOffer(group: group, pricing: pricing,
+                                      pricingPlanID: try groupPricingPlanID(for: group, pricing: pricing, in: db), owner: buyer)
         case .personal(let clientID):
             let profile = try PracticeDataRecords.profile(for: clientID, in: db)
             return GroupPurchaseOffer(soloClient: profile.client, pricing: pricing,
                                       soloPricingPlanID: profile.details.soloPricingPlanID,
                                       soloSessionLength: profile.details.soloSessionLength)
         }
+    }
+
+    func groupPricingPlanID(for group: ClientGroup, pricing: SessionPricing, in db: Database) throws -> UUID? {
+        guard let ownerID = group.ownerID else { return group.defaults.planID ?? pricing.plans.first?.id }
+        let owner = try PracticeDataRecords.profile(for: ownerID, in: db)
+        return owner.details.soloPricingPlanID ?? pricing.plans.first?.id
     }
 }

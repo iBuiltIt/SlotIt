@@ -8,11 +8,12 @@ public enum ClientGroupError: Error, Equatable {
 }
 
 public struct GroupDefaults: Equatable, Codable, Sendable {
-    public let planID: UUID
+    // Retained for historical group records that have no recorded owner.
+    public let planID: UUID?
     public let duration: Int
     public let name: String?
 
-    public init(planID: UUID, duration: Int, name: String? = nil) {
+    public init(planID: UUID? = nil, duration: Int, name: String? = nil) {
         self.planID = planID
         self.duration = duration
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -22,7 +23,6 @@ public struct GroupDefaults: Equatable, Codable, Sendable {
     public func validate(pricing: SessionPricing, memberCount: Int) throws {
         guard memberCount > 0 else { throw ClientGroupError.keepGroupMember }
         guard memberCount <= pricing.maximumPeople else { throw ClientGroupError.capacityExceeded }
-        guard pricing.plans.contains(where: { $0.id == planID }) else { throw ClientGroupError.selectPlan }
         guard pricing.durations.contains(duration) else { throw ClientGroupError.selectDuration }
     }
 }
