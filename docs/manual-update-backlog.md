@@ -28,6 +28,8 @@ opening the account history.
 ## Calendar, repeats, and attendees
 
 Refresh booking, moving, locking, skipping, restoring, and ending a series.
+Refresh the Day view header image and show how to use the date picker,
+adjacent day arrows, and **Today**.
 Show right-clicking an empty time in Day view and choosing **New Appointment…**
 to prefill the start time to the nearest 15 minutes.
 Show the group owner’s eligible sessions remaining in the booking form and

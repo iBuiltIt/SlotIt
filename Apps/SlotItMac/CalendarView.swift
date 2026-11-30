@@ -217,20 +217,22 @@ struct CalendarView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 14) {
+            HStack(spacing: 6) {
+                Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Previous day")
+                    .help("Previous day")
+                DatePicker("Calendar date", selection: $day, displayedComponents: .date)
+                    .datePickerStyle(.compact)
+                    .labelsHidden()
+                    .fixedSize()
+                Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
+                    .accessibilityLabel("Next day")
+                    .help("Next day")
+            }
             Text(day.formatted(dateFormat))
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            Spacer()
             Button("Today") { day = .now }
-            Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
-                .accessibilityLabel("Previous day")
-                .help("Previous day")
-            DatePicker("Calendar date", selection: $day, displayedComponents: .date)
-                .labelsHidden()
-                .fixedSize()
-            Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
-                .accessibilityLabel("Next day")
-                .help("Next day")
         }
     }
 

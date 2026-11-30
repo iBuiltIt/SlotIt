@@ -8,6 +8,14 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Day view date navigation
+
+The owner accepted the Day view header. The previous and next day arrows
+flank the compact macOS date picker on the left, followed by the weekday
+and date heading and **Today**. The isolated Mac walkthrough verified that
+selecting a date updates Day view immediately and clicking outside closes
+the picker and keeps the selected date.
+
 ### Client-owned pricing plans
 
 The owner confirmed the client pricing and layout changes. The client card

@@ -305,6 +305,11 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 
 ### Mac Calendar, Sessions, and purchase follow-up
 
+- The Day view header groups the previous-day arrow, compact macOS date
+  picker, and next-day arrow on the left, followed by the weekday and date
+  heading and **Today**. A date selection updates Day view immediately.
+  Click outside the native calendar to close it. Each arrow moves one day
+  in the practice’s time zone, and **Today** returns to its current date.
 - Opening Clients keeps keyboard search available with the focus outline
   around the search field. Use the card’s [Session Log](#personal-session-log)
   for visits and **Purchases** for the person’s account history.
