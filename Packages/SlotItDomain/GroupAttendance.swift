@@ -234,19 +234,60 @@ public struct GroupAttendanceProjection: Sendable {
     public private(set) var reviews: [UUID: GroupAttendanceReview]
     public let settledOverageResolutions: [UUID: [UUID]]
     package let settledUpgrades: [UUID]
+    package let incompatiblePurchases: Set<UUID>
     private let claims: [UUID: Int]
     private let reservedCredit: [UUID: Int]
 
     public init(entries: [LedgerEntry], purchases: [GroupPurchaseRecord], bookingRevisions: [UUID: BookingOperation],
-                personalPurchases: [UUID: [GroupPurchaseRecord]] = [:], existingSoloOutcomes: Set<UUID> = [], reservedCredit: [UUID: Int] = [:]) {
+                personalPurchases: [UUID: [GroupPurchaseRecord]] = [:], existingSoloOutcomes: Set<UUID> = [],
+                reservedCredit: [UUID: Int] = [:], historicalPurchases: [UUID: [GroupPurchaseRecord]] = [:]) {
         self.reservedCredit = reservedCredit
-        let purchasesByID = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, $0.purchase) })
+        let purchasesByID = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, $0) })
         let personalByID = Dictionary(uniqueKeysWithValues: personalPurchases.flatMap { owner, records in
             records.map { ($0.id, (owner, $0)) }
         })
         let operations = entries.compactMap { entry -> (id: UUID, operation: GroupAttendanceOperation)? in
             guard case .groupAttendance(let operation) = entry.fact else { return nil }
             return (entry.id, operation)
+        }
+        let predecessorIDs = historicalPurchases.isEmpty ? [] : Set(operations.flatMap { $0.operation.predecessors })
+        let historicalPersonalIDs = Set(entries.compactMap { entry in
+            entry.clientID != nil && historicalPurchases[entry.id] != nil ? entry.id : nil
+        })
+        func unmatchedPurchases(_ operation: GroupAttendanceOperation, includeHistory: Bool) -> [UUID] {
+            guard let decision = operation.decision else { return [] }
+            var unmatched: [UUID] = []
+            if let id = decision.purchaseID {
+                func matches(_ record: GroupPurchaseRecord, hasPersonalOwner: Bool) -> Bool {
+                    if operation.dropInPaymentResolution == .purchase &&
+                        (record.isMovedCredit || record.purchase.package.people != decision.billedHeadcount) {
+                        return false
+                    }
+                    return hasPersonalOwner
+                        ? operation.matchesHostedPurchase(record)
+                        : operation.soloHostID == nil && operation.matchesPurchase(record.purchase)
+                }
+                let current = if let (owner, record) = personalByID[id] {
+                    owner == record.purchase.groupID && matches(record, hasPersonalOwner: true)
+                } else {
+                    purchasesByID[id].map { matches($0, hasPersonalOwner: false) } == true
+                }
+                let historical = includeHistory && historicalPurchases[id]?.contains {
+                    matches($0, hasPersonalOwner: historicalPersonalIDs.contains(id))
+                } == true
+                if !current && !historical { unmatched.append(id) }
+            }
+            for (clientID, payment) in decision.attendeePayments {
+                guard let id = payment.purchaseID else { continue }
+                let current = personalByID[id].map { owner, record in
+                    owner == clientID && operation.matchesPersonalPurchase(record.purchase, clientID: clientID)
+                } == true
+                let historical = includeHistory && historicalPersonalIDs.contains(id) && historicalPurchases[id]?.contains {
+                    operation.matchesPersonalPurchase($0.purchase, clientID: clientID)
+                } == true
+                if !current && !historical { unmatched.append(id) }
+            }
+            return unmatched
         }
         var resolutions: [UUID: [UUID]] = [:]
         var upgrades: [UUID] = []
@@ -256,16 +297,7 @@ public struct GroupAttendanceProjection: Sendable {
                 guard !existingSoloOutcomes.contains(operation.appointmentID) else { return false }
                 return operation.bookingHeads.allSatisfy { id in
                     bookingRevisions[id].map(operation.matchesBooking) == true
-                } && (operation.decision?.purchaseID.map { id in
-                    if let (owner, record) = personalByID[id] {
-                        return owner == record.purchase.groupID && operation.matchesHostedPurchase(record)
-                    }
-                    return operation.soloHostID == nil && purchasesByID[id].map(operation.matchesPurchase) == true
-                } ?? true) && (operation.decision?.attendeePayments.allSatisfy { clientID, payment in
-                    guard let id = payment.purchaseID else { return true }
-                    guard let (owner, purchase) = personalByID[id], owner == clientID else { return false }
-                    return operation.matchesPersonalPurchase(purchase.purchase, clientID: clientID)
-                } ?? true)
+                } && unmatchedPurchases(operation, includeHistory: predecessorIDs.contains(item.id)).isEmpty
             }
             let graph = LedgerAncestry(Dictionary(uniqueKeysWithValues: ready.map { ($0.id, $0.operation.predecessors) }))
             let byID = Dictionary(uniqueKeysWithValues: ready.map { ($0.id, $0.operation) })
@@ -309,11 +341,18 @@ public struct GroupAttendanceProjection: Sendable {
             $0[$1, default: 0] += 1
         }
         self.claims = claims
+        var incompatible: Set<UUID> = []
         for id in projected.keys {
+            if let settled = projected[id]?.settled, !historicalPurchases.isEmpty {
+                let unmatched = unmatchedPurchases(settled, includeHistory: false)
+                incompatible.formUnion(unmatched)
+                if !unmatched.isEmpty { projected[id]?.hasPackageConflict = true }
+            }
             guard let purchaseID = projected[id]?.decision?.purchaseID, let purchase = purchasesByID[purchaseID],
-                  claims[purchaseID, default: 0] + reservedCredit[purchaseID, default: 0] > purchase.sessions else { continue }
+                  claims[purchaseID, default: 0] + reservedCredit[purchaseID, default: 0] > purchase.purchase.sessions else { continue }
             projected[id]?.hasPackageConflict = true
         }
+        incompatiblePurchases = incompatible
         reviews = projected
     }
 

@@ -181,6 +181,24 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
                                      taxIncludedInPrice: taxIncludedInPrice, currency: currency, overrides: overrides, sharedGroupID: sharedGroupID)
     }
 
+    public func corrected(date: String, package: GroupPackage, sessions: Int, planID: UUID, planName: String,
+                          suggestedPrice: Int?, overrides: PackagePurchaseOverrides) -> Self? {
+        let sameSelection = planID == self.planID && package == self.package
+        guard let price = overrides.sessionPrice ?? (sameSelection ? sessionPrice : suggestedPrice) else { return nil }
+        let correctedOverrides = PackagePurchaseOverrides(
+            sessionPrice: overrides.sessionPrice ?? (sameSelection ? self.overrides.sessionPrice : nil),
+            discount: overrides.discount ?? self.overrides.discount)
+        return Self(groupID: groupID, date: date, package: package, sessions: sessions, planID: planID,
+                    planName: planName, sessionPrice: price, discountBasisPoints: discountBasisPoints,
+                    taxBasisPoints: taxBasisPoints, taxIncludedInPrice: taxIncludedInPrice, currency: currency,
+                    overrides: correctedOverrides, sharedGroupID: sharedGroupID)
+    }
+
+    package func hasSameAccountAndTax(as original: Self) -> Bool {
+        groupID == original.groupID && sharedGroupID == original.sharedGroupID && currency == original.currency &&
+            taxBasisPoints == original.taxBasisPoints && taxIncludedInPrice == original.taxIncludedInPrice
+    }
+
     package static func movedCredit(_ move: PackageCreditMove) -> Self? {
         // A credit is projected from a movement, with no new receipt or cash.
         GroupPackagePurchase(groupID: move.recipientID, date: move.date, package: move.package, sessions: move.sessions,
@@ -196,17 +214,44 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
     }
 }
 
+public struct GroupPurchaseRevision: Equatable, Codable, Sendable {
+    public let purchaseID: UUID
+    public let predecessors: Set<UUID>
+    public let purchase: GroupPackagePurchase?
+
+    public init(purchaseID: UUID, predecessors: Set<UUID>, purchase: GroupPackagePurchase?) {
+        self.purchaseID = purchaseID
+        self.predecessors = predecessors
+        self.purchase = purchase
+    }
+}
+
+public struct GroupPurchaseVersion: Equatable, Sendable {
+    public let purchase: GroupPackagePurchase?
+    public let headIDs: Set<UUID>
+    public let needsReview: Bool
+
+    public init(purchase: GroupPackagePurchase?, headIDs: Set<UUID>, needsReview: Bool = false) {
+        self.purchase = purchase
+        self.headIDs = headIDs
+        self.needsReview = needsReview
+    }
+}
+
 public struct GroupPurchaseRecord: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let purchase: GroupPackagePurchase
     public let recordedAt: Date
     public let isMovedCredit: Bool
+    public let needsReview: Bool
 
-    public init(id: UUID, purchase: GroupPackagePurchase, recordedAt: Date = .distantPast, isMovedCredit: Bool = false) {
+    public init(id: UUID, purchase: GroupPackagePurchase, recordedAt: Date = .distantPast, isMovedCredit: Bool = false,
+                needsReview: Bool = false) {
         self.id = id
         self.purchase = purchase
         self.recordedAt = recordedAt
         self.isMovedCredit = isMovedCredit
+        self.needsReview = needsReview
     }
 
     public static func eligiblePurchase(in purchases: [Self], ownerID: UUID?, duration: Int, headcount: Int,

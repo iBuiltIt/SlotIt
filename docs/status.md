@@ -29,6 +29,19 @@ Mac walkthrough checked that a saved two-session purchase shows **2** between
 **Price per Session** and **Subtotal**, matching the table.
 [Purchases and transfers](Phase-B-design.md#person-owned-session-purchases)
 
+### Purchase corrections
+
+The owner tried and accepted Undo and editing saved purchase terms on Mac.
+**Edit Purchase…** opens from **Purchase Details**.
+Corrections update the receipt, credit, and payment totals together and
+preserve recorded session uses and transfers. A withdrawn purchase stays
+out of **Purchases** after relaunch. The isolated Mac walkthrough verified
+⌘Z and ⇧⌘Z immediately after purchase with a client search in place, receipt
+and balance changes in Purchases, and a correction from 19% to 10% that
+persisted after relaunch. Store checks covered used and transferred credit,
+outbox rollback, and replay of a correction alongside a transfer.
+[Purchase corrections](Phase-B-design.md#person-owned-session-purchases)
+
 ### Day view date navigation
 
 The owner accepted the Day view header. The previous and next day arrows
@@ -124,8 +137,8 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build and 152 product tests passed on November 30.
-  The 42 prototype tests passed on November 29. Store tests covered drop-in
+- The isolated Mac build and 156 product tests passed on November 30.
+  The 42 prototype tests passed on November 30. Store tests covered drop-in
   payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the
   practice-midnight wake and a new payment issue while attendance was asleep.

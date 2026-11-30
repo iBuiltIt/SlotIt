@@ -260,6 +260,7 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
         case outcome(OutcomeOperation)
         case purchase(SessionPurchase)
         case groupPurchase(GroupPackagePurchase)
+        case reviseGroupPurchase(GroupPurchaseRevision)
         case packageCreditMove(PackageCreditMove)
         case groupAttendance(GroupAttendanceOperation)
         case refund(SessionRefund)

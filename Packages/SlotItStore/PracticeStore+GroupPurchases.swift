@@ -7,6 +7,10 @@ public enum GroupPurchaseSaveResult: Equatable, Sendable {
     case review(GroupPurchaseOffer)
 }
 
+public enum GroupPurchaseEditError: Error, Equatable {
+    case changed, sessionsInUse
+}
+
 public enum PackagePurchaseAccount: Hashable, Sendable {
     case personal(UUID)
     case group(UUID)
@@ -31,6 +35,38 @@ extension PracticeStore {
 
     public func packagePurchaseOffer(for account: PackagePurchaseAccount) throws -> GroupPurchaseOffer {
         try db.read { try groupPurchaseOffer(for: .account(account), in: $0) }
+    }
+
+    public func packagePurchaseVersion(id: UUID) throws -> GroupPurchaseVersion {
+        try db.read { try ledgerSnapshot($0).packagePurchaseVersion(id: id) }
+    }
+
+    public func revisePackagePurchase(id: UUID, to purchase: GroupPackagePurchase?,
+                                      ifCurrent expected: GroupPurchaseVersion, operationID: UUID = UUID()) throws -> GroupPurchaseVersion {
+        try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            guard let original = snapshot.byID[id], case .groupPurchase = original.fact else {
+                throw GroupPurchaseEditError.changed
+            }
+            let revision = GroupPurchaseRevision(purchaseID: id, predecessors: expected.headIDs, purchase: purchase)
+            let fact = LedgerEntry.Fact.reviseGroupPurchase(revision)
+            let written = GroupPurchaseVersion(purchase: purchase, headIDs: [operationID])
+            if let saved = snapshot.byID[operationID] {
+                guard saved.fact == fact, saved.clientID == original.clientID else { throw AttendanceError.invalidEntry }
+                return written
+            }
+            let current = try snapshot.packagePurchaseVersion(id: id)
+            guard current == expected else { throw GroupPurchaseEditError.changed }
+            if current.purchase == purchase && !current.needsReview { return current }
+            let entry = LedgerEntry(id: operationID, clientID: original.clientID, recordedAt: now(), fact: fact)
+            try validateLedgerEntry(entry, in: db)
+            try validateDependencies(entry, with: snapshot.byID)
+            try LedgerRecords.append(entry, in: db)
+            let updated = try ledgerSnapshot(db)
+            guard try updated.packagePurchaseVersion(id: id) == written, updated.preservesPackageUses(from: snapshot)
+            else { throw GroupPurchaseEditError.sessionsInUse }
+            return written
+        }
     }
 
     public func groupPurchaseHistory(groupID: UUID) throws -> [GroupPurchaseRecord] {

@@ -28,6 +28,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
     public enum Activity: Equatable, Sendable {
         case purchase(SessionPurchase)
         case packagePurchase(GroupPackagePurchase)
+        case packagePurchaseNeedsReview(GroupPackagePurchase)
         case packageCreditMove(PackageCreditMove, applied: Bool)
         case refund(SessionRefund)
         case visit(AttendanceDecision)
@@ -82,8 +83,10 @@ extension PracticeStore {
                 }
             }
             for record in snapshot.soloPurchases[clientID, default: []] where !record.isMovedCredit {
+                let activity: SessionLogEntry.Activity = record.needsReview
+                    ? .packagePurchaseNeedsReview(record.purchase) : .packagePurchase(record.purchase)
                 log.append((SessionLogEntry(id: .transaction(record.id), date: record.purchase.date,
-                                            activity: .packagePurchase(record.purchase)),
+                                            activity: activity),
                             record.recordedAt, record.id.uuidString))
             }
             for (entry, upgrade) in snapshot.visitUpgrades where upgrade.quote.groupID == clientID {

@@ -1,6 +1,29 @@
 import Foundation
 
 public enum LedgerProjection {
+    package static func packagePurchase(_ original: GroupPurchaseRecord, revisions: [UUID: GroupPurchaseRevision],
+                                        preservesCredit: (GroupPackagePurchase?, GroupPackagePurchase?) -> Bool)
+        -> GroupPurchaseVersion {
+        let parents = revisions.mapValues(\.predecessors)
+        let graph = LedgerAncestry(parents.merging([original.id: []]) { first, _ in first })
+        let pending = graph.ready.count != parents.count + 1
+        func project(_ ids: Set<UUID>) -> GroupPurchaseVersion {
+            let heads = graph.heads(in: ids)
+            if heads == [original.id] {
+                return GroupPurchaseVersion(purchase: original.purchase, headIDs: heads, needsReview: pending)
+            }
+            let common = heads.reduce(ids) { $0.intersection(graph.ancestors(of: $1)) }
+            let prior = project(common).purchase
+            let choices = heads.compactMap { revisions[$0] }
+            guard let first = choices.first, choices.allSatisfy({ $0.purchase == first.purchase }),
+                  preservesCredit(prior, first.purchase) else {
+                return GroupPurchaseVersion(purchase: prior, headIDs: heads, needsReview: true)
+            }
+            return GroupPurchaseVersion(purchase: first.purchase, headIDs: heads, needsReview: pending)
+        }
+        return project(graph.ready)
+    }
+
     public static func outcomes(_ entries: [LedgerEntry]) -> [UUID: OutcomeState] {
         let outcomeEntries = entries.compactMap { entry -> (id: UUID, operation: OutcomeOperation)? in
             guard case .outcome(let operation) = entry.fact else { return nil }

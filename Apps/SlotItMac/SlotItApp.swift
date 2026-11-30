@@ -816,7 +816,10 @@ final class CalendarPractice {
         do {
             restored = try edit.restore(self, destination, expected)
         } catch {
-            if case .recordedAttendance(let id) = error as? SavedBookingEditError {
+            if error is GroupPurchaseEditError {
+                invalidateSessionEdits(for: Set(expected.keys))
+                refreshPackageBalances()
+            } else if case .recordedAttendance(let id) = error as? SavedBookingEditError {
                 invalidateSessionEdits(for: [.booking(id)])
             } else if error as? SavedBookingEditError == .changed || error as? ScheduleError == .clientProfileChanged {
                 invalidateSessionEdits(for: Set(expected.keys))
@@ -966,6 +969,34 @@ final class CalendarPractice {
     func refreshPackageBalances() {
         if let balances = try? store.soloPackageBalances() { soloPackageBalances = balances }
         packageBalanceRevision += 1
+    }
+
+    func recordPackagePurchase(_ purchase: GroupPackagePurchase, for account: PackagePurchaseAccount,
+                               id: UUID) throws -> GroupPurchaseSaveResult {
+        let result = try store.recordPackagePurchase(purchase, for: account, id: id)
+        if result == .recorded {
+            rememberPurchaseChange("Purchase", id: id,
+                                   before: GroupPurchaseVersion(purchase: nil, headIDs: []),
+                                   after: GroupPurchaseVersion(purchase: purchase, headIDs: [id]))
+            refreshPackageBalances()
+        }
+        return result
+    }
+
+    func editPackagePurchase(id: UUID, to purchase: GroupPackagePurchase, ifCurrent expected: GroupPurchaseVersion) throws {
+        let saved = try store.revisePackagePurchase(id: id, to: purchase, ifCurrent: expected)
+        if expected.purchase != saved.purchase {
+            rememberPurchaseChange("Edit Purchase", id: id, before: expected, after: saved)
+        }
+        refreshPackageBalances()
+    }
+
+    private func rememberPurchaseChange(_ title: String, id: UUID, before: GroupPurchaseVersion, after: GroupPurchaseVersion) {
+        registerSessionEdit(title, resource: .purchase(id), before: before, after: after) { practice, target, current in
+            let saved = try practice.store.revisePackagePurchase(id: id, to: target.purchase, ifCurrent: current)
+            practice.refreshPackageBalances()
+            return saved
+        }
     }
 
     func personalSessionShortfall(clientID: UUID, durations: [Int]) -> Int {
@@ -1327,7 +1358,7 @@ final class CalendarPractice {
 }
 
 enum SessionUndoResource: Hashable {
-    case profile(UUID), booking(UUID), standing(UUID), group(UUID), attendees(UUID), pricing
+    case profile(UUID), booking(UUID), standing(UUID), group(UUID), attendees(UUID), purchase(UUID), pricing
 }
 
 struct SessionUndoValue: Equatable {
@@ -1376,6 +1407,12 @@ extension View {
 }
 
 func saveMessage(_ error: Error) -> String {
+    if let purchaseError = error as? GroupPurchaseEditError {
+        return switch purchaseError {
+        case .changed: "This purchase has changed. Open it again from Purchases."
+        case .sessionsInUse: "Sessions from this purchase have been used or transferred. Keep enough matching sessions to cover them."
+        }
+    }
     if (error as? VisitDropInPaymentError) == .reviewChanged {
         return "The visit, pricing, or available sessions changed. Reopen Review Payment."
     }

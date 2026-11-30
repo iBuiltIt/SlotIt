@@ -121,6 +121,12 @@ extension PracticeStore {
             let bookingOps = try BookingRecords.operations(in: db, appointmentID: operation.appointmentID)
             guard bookingOps.filter({ operation.bookingHeads.contains($0.id) }).allSatisfy(operation.matchesBooking)
             else { throw AttendanceError.invalidEntry }
+        case .reviseGroupPurchase(let revision):
+            guard entry.id != revision.purchaseID, !revision.predecessors.isEmpty else { throw AttendanceError.invalidEntry }
+            if let purchase = revision.purchase {
+                try validateLedgerDate(purchase.date)
+                guard purchase.hasValidTerms else { throw AttendanceError.invalidEntry }
+            }
         case .groupPurchase(let purchase):
             try validateLedgerDate(purchase.date)
             guard purchase.hasValidTerms else { throw AttendanceError.invalidEntry }
@@ -159,6 +165,8 @@ extension PracticeStore {
     }
 
     func validateDependencies(_ entry: LedgerEntry, with entries: [UUID: LedgerEntry]) throws {
+        // Package uses retain the original purchase ID. Validate stable links here and
+        // check the effective dimensions and credit when projecting the ledger.
         let predecessors = previousEntries(for: entry)
         for id in predecessors {
             guard id != entry.id else { throw AttendanceError.invalidEntry }
@@ -173,10 +181,17 @@ extension PracticeStore {
             }
         }
         switch entry.fact {
+        case .reviseGroupPurchase(let revision):
+            if let root = entries[revision.purchaseID] {
+                guard root.clientID == entry.clientID, case .groupPurchase(let original) = root.fact,
+                      revision.purchase?.hasSameAccountAndTax(as: original) != false else { throw AttendanceError.invalidEntry }
+            }
         case .outcome(let operation):
             if let decision = operation.decision, let id = decision.packagePayment?.purchaseID, let purchaseEntry = entries[id] {
                 guard purchaseEntry.clientID == entry.clientID,
-                      purchaseEntry.packageRecord?.purchase.package.duration == decision.scheduled.duration else { throw AttendanceError.invalidEntry }
+                      let purchase = purchaseEntry.packageRecord,
+                      !purchase.isMovedCredit || purchase.purchase.package.duration == decision.scheduled.duration
+                else { throw AttendanceError.invalidEntry }
             }
             if let decision = operation.decision, decision.chargedMissedVisit,
                let policyID = decision.policyRevision, let policy = entries[policyID] {
@@ -199,9 +214,7 @@ extension PracticeStore {
                     }
                 }
                 if resolution == .purchase, let purchaseID = operation.decision?.purchaseID, let linked = entries[purchaseID] {
-                    guard case .groupPurchase(let purchase) = linked.fact,
-                          purchase.package.people == operation.decision?.billedHeadcount,
-                          purchase.package.duration == operation.scheduled.duration else { throw AttendanceError.invalidEntry }
+                    guard case .groupPurchase = linked.fact else { throw AttendanceError.invalidEntry }
                 }
             } else if let upgrade = operation.decision?.upgrade {
                 for id in predecessors {
@@ -219,15 +232,23 @@ extension PracticeStore {
                 }
             }
             if let id = operation.decision?.purchaseID, let entry = entries[id] {
-                guard let record = entry.packageRecord,
-                      entry.clientID != nil ? operation.matchesHostedPurchase(record)
-                        : operation.soloHostID == nil && operation.matchesPurchase(record.purchase)
+                guard let record = entry.packageRecord else { throw AttendanceError.invalidEntry }
+                let payer = operation.soloHostID ?? operation.decision?.payerID
+                let matchesAccount = if entry.clientID == nil {
+                    payer == nil && operation.roster.id == record.purchase.groupID
+                } else if let payer {
+                    payer == record.purchase.groupID
+                } else {
+                    permitsSharedCredit(record, group: operation.roster)
+                }
+                guard matchesAccount, !record.isMovedCredit || operation.matchesHostedPurchase(record)
                 else { throw AttendanceError.invalidEntry }
             }
             for (clientID, payment) in operation.decision?.attendeePayments ?? [:] {
                 if let id = payment.purchaseID, let entry = entries[id] {
                     guard entry.clientID == clientID, let record = entry.packageRecord,
-                          operation.matchesPersonalPurchase(record.purchase, clientID: clientID) else { throw AttendanceError.invalidEntry }
+                          !record.isMovedCredit || operation.matchesPersonalPurchase(record.purchase, clientID: clientID)
+                    else { throw AttendanceError.invalidEntry }
                 }
             }
             if operation.overageResolution != nil {
@@ -253,7 +274,7 @@ extension PracticeStore {
                 guard let source = entries[id] else { continue }
                 guard source.clientID == (move.sourceGroupID == nil ? move.sourceID : nil),
                       let record = source.packageRecord, record.purchase.groupID == move.sourceID,
-                      record.purchase.package == move.package, count <= record.purchase.sessions
+                      !record.isMovedCredit || (record.purchase.package == move.package && count <= record.purchase.sessions)
                 else { throw AttendanceError.invalidEntry }
             }
             var sources = Array(move.allocations.keys)
@@ -306,6 +327,7 @@ extension PracticeStore {
         case .billing(let revision): revision.predecessors
         case .outcome(let outcome): outcome.predecessors
         case .groupAttendance(let outcome): outcome.predecessors
+        case .reviseGroupPurchase(let revision): revision.predecessors
         case .refund(let refund): refund.predecessors
         case .resolveRefunds(let resolution): resolution.predecessors
         case .purchase, .groupPurchase, .packageCreditMove: []
@@ -321,6 +343,10 @@ extension PracticeStore {
             return lhs.appointmentID == rhs.appointmentID
         case (.groupAttendance(let lhs), .groupAttendance(let rhs)):
             return lhs.appointmentID == rhs.appointmentID && lhs.roster.id == rhs.roster.id && lhs.soloHostID == rhs.soloHostID
+        case (.reviseGroupPurchase(let revision), .groupPurchase):
+            return revision.purchaseID == prior.id
+        case (.reviseGroupPurchase(let lhs), .reviseGroupPurchase(let rhs)):
+            return lhs.purchaseID == rhs.purchaseID
         case (.refund(let lhs), .refund(let rhs)):
             return lhs.purchaseID == rhs.purchaseID
         case (.refund(let lhs), .resolveRefunds(let rhs)):

@@ -628,6 +628,203 @@ import Testing
     #expect(!snapshot.2)
 }
 
+@Test func packagePurchaseUndoRedoAndCorrectionPersistAndWriteTheOutboxAtomically() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let account = PackagePurchaseAccount.personal(client.id)
+    let regular = SessionPricing.Plan(name: "Regular", prices: [.init(duration: 60, people: 1, cents: 10_000)])
+    let extended = SessionPricing.Plan(name: "Extended", prices: [.init(duration: 90, people: 2, cents: 14_000)])
+    try store.saveSessionPricing(SessionPricing(durations: [60, 90], maximumPeople: 2, plans: [regular, extended],
+                                               taxBasisPoints: 500, taxIncludedInPrice: false), expectedRevisionID: nil)
+    let package = GroupPackage(duration: 60, people: 1)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let original = try #require(offer.quote(package, sessions: 2, date: practice.date,
+                                           overrides: .init(discount: .percentage(basisPoints: 1_900))))
+    let id = UUID()
+    try store.recordPackagePurchase(original, for: account, id: id)
+    let bought = try store.packagePurchaseVersion(id: id)
+    #expect(try store.dailyValue(on: original.date).paymentsCollected == 17_010)
+
+    let undoID = UUID()
+    let undone = try store.revisePackagePurchase(id: id, to: nil, ifCurrent: bought, operationID: undoID)
+    let reopened = try practice.open()
+    #expect(try reopened.revisePackagePurchase(id: id, to: nil, ifCurrent: bought, operationID: undoID) == undone)
+    #expect(try reopened.sessionLog(for: client.id).isEmpty)
+    #expect(try reopened.soloPackages(clientID: client.id).balances.isEmpty)
+    #expect(try reopened.dailyValue(on: original.date).paymentsCollected == 0)
+    let restored = try reopened.revisePackagePurchase(id: id, to: original, ifCurrent: undone)
+    #expect(try reopened.sessionLog(for: client.id).map(\.id) == [.transaction(id)])
+    #expect(try reopened.soloPackages(clientID: client.id).balances == [package: 2])
+    #expect(try reopened.dailyValue(on: original.date).paymentsCollected == 17_010)
+
+    let corrected = try #require(original.corrected(date: original.date, package: package, sessions: 2, planID: regular.id,
+                                                    planName: regular.name, suggestedPrice: 99_999,
+                                                    overrides: .init(discount: .percentage(basisPoints: 1_000))))
+    #expect(corrected.charge == 18_900)
+    let db = try DatabaseQueue(path: practice.database.path)
+    try db.write { try $0.execute(sql: """
+        CREATE TRIGGER fail_purchase_edit BEFORE INSERT ON ledger_outbox
+        BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+        """) }
+    let editID = UUID()
+    #expect(throws: DatabaseError.self) {
+        try store.revisePackagePurchase(id: id, to: corrected, ifCurrent: restored, operationID: editID)
+    }
+    #expect(try reopened.packagePurchaseVersion(id: id) == restored)
+    #expect(try practice.ledgerCounts() == [4, 4])
+    try db.write { try $0.execute(sql: "DROP TRIGGER fail_purchase_edit") }
+    let fixedDiscount = try store.revisePackagePurchase(id: id, to: corrected, ifCurrent: restored, operationID: editID)
+    #expect(try reopened.dailyValue(on: original.date).paymentsCollected == 18_900)
+    #expect(throws: GroupPurchaseEditError.changed) {
+        try reopened.revisePackagePurchase(id: id, to: original, ifCurrent: restored)
+    }
+
+    let newPackage = GroupPackage(duration: 90, people: 2)
+    let edited = try #require(corrected.corrected(date: "2026-11-26", package: newPackage, sessions: 3,
+                                                   planID: extended.id, planName: extended.name, suggestedPrice: 14_000,
+                                                   overrides: .init(sessionPrice: 13_000, discount: .amount(minorUnits: 2_000))))
+    _ = try store.revisePackagePurchase(id: id, to: edited, ifCurrent: fixedDiscount)
+    let finalStore = try practice.open()
+    let history = try finalStore.sessionLog(for: client.id)
+    #expect(history.map(\.id) == [.transaction(id)])
+    #expect(history.map(\.activity) == [.packagePurchase(edited)])
+    #expect(try finalStore.soloPackages(clientID: client.id).balances == [newPackage: 3])
+    #expect(try finalStore.dailyValue(on: original.date).paymentsCollected == 0)
+    #expect(try finalStore.dailyValue(on: edited.date).paymentsCollected == 38_850)
+    #expect(try practice.ledgerCounts() == [6, 6])
+}
+
+@Test func packagePurchaseCorrectionsPreserveUsedAndTransferredSessions() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let recipient = try store.addClient(name: "Robin Example")
+    let account = PackagePurchaseAccount.personal(client.id)
+    let plan = SessionPricing.Plan(name: "Regular", prices: [.init(duration: 90, people: 1, cents: 10_000)])
+    try store.saveSessionPricing(SessionPricing(durations: [90], plans: [plan]), expectedRevisionID: nil)
+    let package = GroupPackage(duration: 90, people: 1)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let original = try #require(offer.quote(package, sessions: 3, date: practice.date))
+    let id = UUID()
+    try store.recordPackagePurchase(original, for: account, id: id)
+    let before = try store.packagePurchaseVersion(id: id)
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: visit.id)
+    let attendance = try store.attendanceReview(appointmentID: visit.id)
+    #expect(attendance.decision?.packagePayment?.purchaseID == id)
+    #expect(throws: GroupPurchaseEditError.sessionsInUse) {
+        try store.revisePackagePurchase(id: id, to: nil, ifCurrent: before)
+    }
+    try store.movePackageCredit(from: account, to: recipient.id, package: package, sessions: 1, expectedBalance: 2)
+
+    func terms(_ count: Int, package: GroupPackage) throws -> GroupPackagePurchase {
+        try #require(original.corrected(date: original.date, package: package, sessions: count,
+                                        planID: plan.id, planName: plan.name, suggestedPrice: 10_000,
+                                        overrides: .init(discount: .percentage(basisPoints: 1_000))))
+    }
+    let tooFew = try terms(1, package: package)
+    let wrongLength = try terms(3, package: GroupPackage(duration: 60, people: 1))
+    for rejected in [tooFew, wrongLength] {
+        #expect(throws: GroupPurchaseEditError.sessionsInUse) {
+            try store.revisePackagePurchase(id: id, to: rejected, ifCurrent: before)
+        }
+    }
+    let revised = try terms(2, package: package)
+    _ = try store.revisePackagePurchase(id: id, to: revised, ifCurrent: before)
+    #expect(try store.attendanceReview(appointmentID: visit.id) == attendance)
+    #expect(try store.soloPackages(clientID: client.id).balances[package] == 0)
+    #expect(try store.soloPackages(clientID: recipient.id).balances == [package: 1])
+    #expect(try store.dailyValue(on: original.date).paymentsCollected == 18_000)
+
+    let secondID = UUID()
+    try store.recordPackagePurchase(original, for: account, id: secondID)
+    let secondVisit = try store.book(clientID: client.id, at: practice.time(700))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: secondVisit.id)
+    let charged = try store.attendanceReview(appointmentID: secondVisit.id)
+    #expect(charged.decision?.packagePayment?.purchaseID == secondID)
+    try store.correctAttendance(appointmentID: secondVisit.id, expectedHeads: charged.headIDs,
+                                replacement: nil, note: "Cleared attendance")
+    let cleared = try store.attendanceReview(appointmentID: secondVisit.id)
+    let secondPurchase = try store.packagePurchaseVersion(id: secondID)
+    _ = try store.revisePackagePurchase(id: secondID, to: nil, ifCurrent: secondPurchase)
+    #expect(try store.attendanceReview(appointmentID: secondVisit.id) == cleared)
+    #expect(try store.soloPackages(clientID: client.id).history.map(\.id) == [id])
+}
+
+@Test func packagePurchaseUndoAndConcurrentTransferKeepTheTransferAndSurfaceThePurchase() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let recipient = try store.addClient(name: "Robin Example")
+    let account = PackagePurchaseAccount.personal(client.id)
+    let plan = SessionPricing.Plan(name: "Regular", prices: [.init(duration: 90, people: 1, cents: 10_000)])
+    try store.saveSessionPricing(SessionPricing(durations: [90], plans: [plan]), expectedRevisionID: nil)
+    let package = GroupPackage(duration: 90, people: 1)
+    let original = try #require(try store.packagePurchaseOffer(for: account).quote(package, sessions: 2, date: practice.date))
+    let id = UUID()
+    try store.recordPackagePurchase(original, for: account, id: id)
+    let transferPractice = try practice.peer()
+    let transferPeer = try transferPractice.open()
+    let before = try store.packagePurchaseVersion(id: id)
+    let undoID = UUID()
+    _ = try store.revisePackagePurchase(id: id, to: nil, ifCurrent: before, operationID: undoID)
+    let moveID = UUID()
+    try transferPeer.movePackageCredit(from: account, to: recipient.id, package: package, sessions: 1,
+                                       expectedBalance: 2, id: moveID)
+    let undo = try #require(try store.ledgerHistory().first { $0.id == undoID })
+    let move = try #require(try transferPeer.ledgerHistory().first { $0.id == moveID })
+    try store.replayLedgerEntries([move, move])
+    try transferPeer.replayLedgerEntries([undo])
+    let review = try store.packagePurchaseVersion(id: id)
+    #expect(review.needsReview && review.purchase == original)
+    #expect(try transferPeer.packagePurchaseVersion(id: id) == review)
+    for replica in [store, transferPeer] {
+        #expect(try replica.soloPackages(clientID: client.id).balances == [package: 1])
+        #expect(try replica.soloPackages(clientID: recipient.id).balances == [package: 1])
+        #expect(try replica.sessionLog(for: client.id).contains { $0.activity == .packagePurchaseNeedsReview(original) })
+    }
+    let resolved = try store.revisePackagePurchase(id: id, to: original, ifCurrent: review)
+    #expect(!resolved.needsReview)
+    try transferPeer.replayLedgerEntries(store.ledgerHistory().reversed())
+    #expect(try transferPeer.packagePurchaseVersion(id: id) == resolved)
+}
+
+@Test func sessionsTransferredAfterAPurchaseCorrectionReplayBeforeTheirNewTerms() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    let recipient = try store.addClient(name: "Robin Example")
+    let account = PackagePurchaseAccount.personal(client.id)
+    let shorter = GroupPackage(duration: 60, people: 1)
+    let longer = GroupPackage(duration: 90, people: 1)
+    let plan = SessionPricing.Plan(name: "Regular", prices: [
+        .init(duration: 60, people: 1, cents: 10_000), .init(duration: 90, people: 1, cents: 13_000),
+    ])
+    try store.saveSessionPricing(SessionPricing(durations: [60, 90], plans: [plan]), expectedRevisionID: nil)
+    let original = try #require(try store.packagePurchaseOffer(for: account).quote(shorter, sessions: 2, date: practice.date))
+    let id = UUID()
+    try store.recordPackagePurchase(original, for: account, id: id)
+    let anotherPractice = try practice.peer()
+    let other = try anotherPractice.open()
+    let version = try store.packagePurchaseVersion(id: id)
+    let corrected = try #require(original.corrected(date: original.date, package: longer, sessions: 4, planID: plan.id,
+                                                    planName: plan.name, suggestedPrice: 13_000, overrides: .init()))
+    let revisionID = UUID()
+    let fixed = try store.revisePackagePurchase(id: id, to: corrected, ifCurrent: version, operationID: revisionID)
+    let moveID = UUID()
+    try store.movePackageCredit(from: account, to: recipient.id, package: longer, sessions: 3,
+                                 expectedBalance: 4, id: moveID)
+    let ledger = try store.ledgerHistory()
+    let move = try #require(ledger.first { $0.id == moveID })
+    try other.replayLedgerEntries([move])
+    #expect(try other.soloPackages(clientID: recipient.id).balances.isEmpty)
+    try other.replayLedgerEntries(ledger.filter { $0.id == revisionID })
+    #expect(try other.packagePurchaseVersion(id: id) == fixed)
+    #expect(try other.soloPackages(clientID: client.id).balances == [longer: 1])
+    #expect(try other.soloPackages(clientID: recipient.id).balances == [longer: 3])
+}
+
 private final class LedgerPractice {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let date = "2026-11-25"

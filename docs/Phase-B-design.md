@@ -348,9 +348,8 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
   has no occurrence. Preserve existing weekly occurrence IDs, and count recurring
   drop-ins against the series' actual cadence.
 - Use a bounded app-session history for checked Undo and Redo of saved edits.
-  Text undo retains its normal behavior. Attendance and purchases use their
-  own correction and refund workflows. Reversals append operations and check
-  current revisions and dependent bookings before writing.
+  Text undo retains its normal behavior. Reversals append operations and check
+  current revisions and dependent bookings or session uses before writing.
 
 These workflows add detail to the [product brief](../SlotIt.md) and the
 milestones above. Ordering, screen design, and inclusion in the first
@@ -382,12 +381,11 @@ checks with the owner.
    Use **⌘Z** and **⇧⌘Z**. Text editing has its own undo history. The app
    keeps up to 100 saved edits per launch, including profile edits, archive
    and restore, edits to existing groups, pricing, bookings and series,
-   and planned attendees. A new saved edit clears Redo. Reversal appends
+   planned attendees, and purchases and purchase edits. A new saved edit clears Redo. Reversal appends
    checked revisions and outbox entries. Profile reversal restores affected
    device-local file links in the same transaction. Invalidate stale
    history when a later edit prevents reversal. A failed write can be
-   retried. Use attendance correction and purchase refund flows for those
-   changes.
+   retried. Attendance corrections and refunds have their own workflows.
    Check labels and availability, successive edits, a new edit after Undo,
    text-field undo, a stale revision, and a failed outbox write. Reopen
    the store and verify the last successful change and its outbox entry.
@@ -620,6 +618,25 @@ backgrounds like **History** and no row separators. Its columns are
 Double-click a purchase marked with a chevron, or click the chevron, to open
 its saved pricing plan and price, discount, charge, and tax breakdown. Show
 the saved count as **Sessions** between **Price per Session** and **Subtotal**.
+
+Choose **Edit Purchase…** in **Purchase Details** to correct the date,
+pricing plan, duration, people, count, price per session, or discount and
+review the new total. Start with the saved terms and calculate the total in
+the purchase’s recorded currency and tax setting. Apply the correction to
+the same purchase and keep enough matching sessions for recorded charges
+and transfers. Record the correction as a new ledger operation. Competing
+corrections keep the last agreed terms and mark the purchase for review.
+
+After a standalone purchase, **Edit > Undo Purchase** removes its row,
+cash total, and credit while its sessions are available. **Redo Purchase**
+restores it during the same app session. Reopening SlotIt keeps the last
+saved state. Undo and Redo of a purchase edit restore the earlier and later
+terms respectively. **Buy & Apply** immediately uses a session on the visit.
+
+Check a purchase recorded with 19% off, Undo and Redo, and edit it to 10%.
+Check the same purchase row and the corrected balance and total after
+reopening. Use and transfer sessions, then verify that changes which would
+remove that credit are refused and pricing corrections still save.
 
 In the Mac walkthrough, create two clients on the practice default and
 reassign one in **Edit Profile**. Change the practice default and create a

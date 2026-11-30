@@ -1275,8 +1275,9 @@ struct PersonalPurchaseHistoryView: View {
         .task { load() }
         .onChange(of: practice.packageBalanceRevision) { load() }
         .sheet(item: $selectedReceipt) { row in
-            if let purchase = row.receipt {
-                PurchaseReceiptView(purchase: purchase, date: dateLabel(row.date))
+            if let purchase = row.receipt, case .transaction(let id) = row.id {
+                PurchaseReceiptView(practice: practice, purchaseID: id, purchase: purchase, date: dateLabel(row.date),
+                                    buyerName: practice.clients.first { $0.id == clientID }?.name ?? "")
             }
         }
     }
@@ -1384,8 +1385,12 @@ private struct PurchaseHistoryRow: Identifiable {
             activity = "Purchase"
             sessions = purchase.sessions
             amount = (purchase.amount, .canadianDollar)
-        case .packagePurchase(let purchase):
-            activity = "Purchase"
+        case .packagePurchase(let purchase), .packagePurchaseNeedsReview(let purchase):
+            if case .packagePurchaseNeedsReview = entry.activity {
+                activity = "Purchase needs review"
+            } else {
+                activity = "Purchase"
+            }
             sessions = purchase.sessions
             package = purchase.package
             amount = (purchase.charge, purchase.currency)
@@ -1426,11 +1431,24 @@ private struct PurchaseHistoryRow: Identifiable {
 }
 
 private struct PurchaseReceiptView: View {
+    let practice: CalendarPractice
+    let purchaseID: UUID
     let purchase: GroupPackagePurchase
     let date: String
+    let buyerName: String
     @Environment(\.dismiss) private var dismiss
+    @State private var edit: GroupPurchaseEditRequest?
+    @State private var error: String?
 
     var body: some View {
+        if let edit {
+            GroupPurchaseEditor(practice: practice, edit: edit)
+        } else {
+            receipt.saveError($error)
+        }
+    }
+
+    private var receipt: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Purchase Details").font(.headline).accessibilityAddTraits(.isHeader)
@@ -1440,9 +1458,17 @@ private struct PurchaseReceiptView: View {
             Divider()
             PackagePurchaseAmounts(purchase: purchase, showsSessionCount: true)
             Divider()
-            Button("Close") { dismiss() }
-                .keyboardShortcut(.cancelAction)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            HStack {
+                Spacer()
+                Button("Edit Purchase…") {
+                    do {
+                        edit = try GroupPurchaseEditRequest(id: purchaseID, buyerName: buyerName, practice: practice)
+                    } catch {
+                        self.error = "SlotIt couldn’t open this purchase. Try again."
+                    }
+                }
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
         }
         .padding(20)
         .frame(width: 400)

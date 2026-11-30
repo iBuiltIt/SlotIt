@@ -57,11 +57,8 @@ package struct PackageCreditProjection {
     package private(set) var reserved: [UUID: Int] = [:]
     package private(set) var applied: Set<UUID> = []
 
-    package init(entries: [LedgerEntry], excluding: Set<UUID>) {
-        records = Dictionary(uniqueKeysWithValues: entries.compactMap { entry in
-            guard case .groupPurchase = entry.fact, let record = entry.packageRecord else { return nil }
-            return (entry.id, record)
-        })
+    package init(entries: [LedgerEntry], purchases: [UUID: GroupPurchaseRecord], excluding: Set<UUID>) {
+        records = purchases
         var pending = entries.filter {
             if case .packageCreditMove = $0.fact { return !excluding.contains($0.id) }
             return false
