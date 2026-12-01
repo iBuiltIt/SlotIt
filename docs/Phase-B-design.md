@@ -310,6 +310,17 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
   heading and **Today**. A date selection updates Day view immediately.
   Click outside the native calendar to close it. Each arrow moves one day
   in the practice’s time zone, and **Today** returns to its current date.
+- **Day** and **Week** beside Calendar and Clients share the selected date.
+  Day is the default. Week shows Sunday through Saturday in the practice’s
+  time zone. Picking a date highlights it in its week. The arrows and
+  **⌥←** / **⌥→** page one visible period at a time. Double-click a date or
+  focus its column and press Return to open it in Day.
+- Week lists all dated and standing appointments in start-time order. The
+  seven columns scroll together when a day extends below the window, with
+  the dates and blackout indicators at the top. **Filter by client**, beside
+  **Today**, matches the client name, nickname, group name, and saved group
+  members. Browsing and filtering leave booking, attendance, and charge
+  records untouched.
 - Opening Clients keeps keyboard search available with the focus outline
   around the search field. Use the card’s [Session Log](#personal-session-log)
   for visits and **Purchases** for the person’s account history.
@@ -366,6 +377,8 @@ checks with the owner.
 
 1. **Keyboard driving in Calendar and Clients.** Use **⌘1** for Calendar,
    **⌘2** for Clients and its search field, and **⌘F** to return to search.
+   In Calendar, use **⌥←** for **Previous Day** and **⌥→** for **Next Day**.
+   Both commands appear in **Navigate**. Preserve word movement in text fields.
    Typed searches filter the sidebar by client name or nickname. Keep macOS
    word completion and inline prediction off in **Search clients**.
    If a query is present, focusing search by shortcut selects it so typing

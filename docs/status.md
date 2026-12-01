@@ -8,6 +8,25 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Week view and client filter
+
+Owner-approved and ready to try in the isolated Mac build. Choose **Week**
+beside Calendar and Clients. The date picker selects a day in its Sunday to
+Saturday week. **⌥←** and **⌥→** page by week. **Filter by client** is beside
+**Today**. Scroll the seven columns together to see every appointment. The
+dates and blackout indicators stay at the top. Double-click a date to open
+it in **Day**. Month and Year are follow-up slices.
+
+The Mac walkthrough checked the date picker crossing into Sunday and both
+week shortcuts, including word movement in the filter. Dragging the
+scrollbar in the shorter window reached the ninth visit at 13:40 on
+December 3. Filtering for `taylor` left **Demo Partners** on November 30
+and the December 2 blackout visible. The scrollbar disappeared when the
+results fit. Double-clicking the bottom row opened Thursday in **Day**.
+The booking, outbox, and ledger counts matched before and after browsing.
+The exact minimum width still needs a native layout check.
+[Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
+
 ### One-time and repeating blackouts
 
 Owner-approved and ready to try in the isolated Mac build. From Calendar,
@@ -114,6 +133,11 @@ flank the compact macOS date picker on the left, followed by the weekday
 and date heading and **Today**. The isolated Mac walkthrough verified that
 selecting a date updates Day view immediately and clicking outside closes
 the picker and keeps the selected date.
+
+The owner approved **⌥←** for **Previous Day** and **⌥→** for **Next Day**.
+Both are in **Navigate** and ready to try in the isolated Mac build. The
+walkthrough crossed the November–December boundary in both directions and
+checked that word movement still works in appointment and client search.
 
 The owner approved removing **Scheduled** from Day view cards. The isolated
 Mac walkthrough checked ordinary cards, **Time locked**, recorded attendance,

@@ -82,6 +82,8 @@ struct CalendarView: View {
 
     let practice: CalendarPractice
     @Binding var day: Date
+    @Binding var mode: CalendarDisplayMode
+    @Binding var clientFilter: String
     let createClient: () -> Void
     let openClients: () -> Void
     let openPlanning: (PlannedAttendeesSheet) -> Void
@@ -99,6 +101,8 @@ struct CalendarView: View {
     @State private var blackout: BlackoutPresentation?
     @State private var blackoutCancellation: Appointment?
     @State private var afterBlackout: (() -> Void)?
+    @State private var sheetParent: NSWindow?
+    @FocusState private var clientFilterFocused: Bool
 
     // A fixed UTC day keeps the time control independent of the day picker’s DST transitions.
     static let clock: Calendar = {
@@ -107,21 +111,31 @@ struct CalendarView: View {
         return calendar
     }()
 
-    private var appointments: [Appointment] {
-        guard let interval = practice.calendar.dateInterval(of: .day, for: day) else { return [] }
-        return practice.appointments.filter {
-            $0.time.start < interval.end && interval.start < $0.time.end
-        }
+    private var calendarActions: CalendarActions {
+        CalendarActions(
+            newAppointment: practice.activeClients.isEmpty ? nil : { newAppointment() },
+            addClient: createClient,
+            mode: mode,
+            page: sheetParent == nil && !clientFilterFocused ? { page(by: $0) } : nil
+        )
     }
 
     var body: some View {
-        let dayAppointments = appointments
+        let dayAppointments = practice.appointments(on: day)
+        let week = mode == .week ? CalendarWeek(containing: day, calendar: practice.calendar) : nil
         VStack(alignment: .leading, spacing: 0) {
-            header
+            header(for: week)
                 .padding(.horizontal, 28)
-                .padding(.vertical, 22)
+                .padding(.vertical, week == nil ? 22 : 16)
             Divider()
-            calendarContent(dayAppointments)
+            if let week {
+                WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter) { date in
+                    day = date
+                    mode = .day
+                }
+            } else {
+                calendarContent(dayAppointments)
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -134,10 +148,17 @@ struct CalendarView: View {
                     .help("Block Time")
             }
         }
-        .focusedSceneValue(\.calendarActions, CalendarActions(
-            newAppointment: practice.activeClients.isEmpty ? nil : { newAppointment() },
-            addClient: createClient
-        ))
+        .focusedSceneValue(\.calendarActions, calendarActions)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { notification in
+            if let window = notification.object as? NSWindow, window === NSApp.mainWindow {
+                sheetParent = window
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { notification in
+            if let window = notification.object as? NSWindow, window === sheetParent {
+                sheetParent = nil
+            }
+        }
         .task(id: practice.visitPlanningRevision) {
             plannedDropIns = (try? practice.store.plannedDropIns()) ?? [:]
             plannedAway = (try? practice.store.plannedAttendeeAbsences()) ?? [:]
@@ -185,7 +206,7 @@ struct CalendarView: View {
     @ViewBuilder
     private func calendarContent(_ dayAppointments: [Appointment]) -> some View {
         let standingVisits = practice.standingVisits(on: day)
-        let blackouts = practice.trainerBlocks.compactMap { $0.occurrence(on: day) }
+        let blackouts = practice.blackouts(on: day)
         if dayAppointments.isEmpty && standingVisits.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
             ContentUnavailableView {
                 Label("No appointments", systemImage: "calendar")
@@ -265,24 +286,33 @@ struct CalendarView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 14) {
+    private func header(for week: CalendarWeek?) -> some View {
+        let unit = mode.rawValue.lowercased()
+        return HStack(spacing: 14) {
             HStack(spacing: 6) {
                 Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Previous day")
-                    .help("Previous day")
+                    .accessibilityLabel("Previous \(unit)")
+                    .help("Previous \(unit) (⌥←)")
                 DatePicker("Calendar date", selection: $day, displayedComponents: .date)
                     .datePickerStyle(.compact)
                     .labelsHidden()
                     .fixedSize()
+                    .environment(\.calendar, week?.calendar ?? practice.calendar)
                 Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
-                    .accessibilityLabel("Next day")
-                    .help("Next day")
+                    .accessibilityLabel("Next \(unit)")
+                    .help("Next \(unit) (⌥→)")
             }
-            Text(day.formatted(dateFormat))
+            Text(week?.title ?? day.formatted(dateFormat))
                 .font(.title2.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
             Button("Today") { day = .now }
+            if week != nil {
+                CalendarClientFilter(query: $clientFilter, focus: $clientFilterFocused)
+                    .frame(minWidth: 124, idealWidth: 228, maxWidth: 228)
+            }
         }
     }
 
@@ -462,7 +492,7 @@ struct CalendarView: View {
     }
 
     private func page(by offset: Int) {
-        if let next = practice.calendar.date(byAdding: .day, value: offset, to: day) { day = next }
+        if let next = practice.calendar.date(byAdding: mode.pageUnit, value: offset, to: day) { day = next }
     }
 
     private func newAppointment() { draft = .new(day: day) }

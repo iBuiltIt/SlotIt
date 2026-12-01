@@ -32,6 +32,11 @@ opening the account history.
 Refresh booking, moving, locking, skipping, restoring, and ending a series.
 Refresh the Day view header image and show how to use the date picker,
 adjacent day arrows, and **Today**.
+Include **Navigate > Previous Day (⌥←)** and **Next Day (⌥→)**.
+Show switching to **Week**, picking a date, paging one week at a time,
+and finding a group visit by a member’s name with **Filter by client** beside
+**Today**. Show scrolling a busy week, double-clicking a date to open it in
+**Day**, and the blackout indicator.
 Show right-clicking an empty time in Day view and choosing **New Appointment…**
 to prefill the start time to the nearest 15 minutes.
 Show entering a start time with a bare hour, `am` or `pm`, or a 24-hour time.

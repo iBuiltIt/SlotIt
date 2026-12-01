@@ -46,6 +46,8 @@ struct WorkspaceNavigation {
 struct CalendarActions {
     let newAppointment: (() -> Void)?
     let addClient: () -> Void
+    let mode: CalendarDisplayMode
+    let page: ((Int) -> Void)?
 }
 
 struct ClientListActions {
@@ -117,6 +119,13 @@ private struct WorkspaceCommands: Commands {
             Button("Clients") { navigation?.clients() }
                 .keyboardShortcut("2")
                 .disabled(navigation == nil)
+            Divider()
+            Button("Previous \((calendar?.mode ?? .day).rawValue)") { calendar?.page?(-1) }
+                .keyboardShortcut(.leftArrow, modifiers: .option)
+                .disabled(calendar?.page == nil)
+            Button("Next \((calendar?.mode ?? .day).rawValue)") { calendar?.page?(1) }
+                .keyboardShortcut(.rightArrow, modifiers: .option)
+                .disabled(calendar?.page == nil)
             Divider()
             Button("Back") { navigation?.back?() }
                 .keyboardShortcut("[")
@@ -225,6 +234,8 @@ struct WorkspaceView: View {
     let profileDraftGuard: ProfileDraftGuard
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Date.now
+    @State private var calendarMode = CalendarDisplayMode.day
+    @State private var calendarClientFilter = ""
     @State private var route = WorkspaceRoute.calendar
     @State private var back: [WorkspaceRoute] = []
     @State private var forward: [WorkspaceRoute] = []
@@ -249,7 +260,8 @@ struct WorkspaceView: View {
             Divider()
             switch activePlanning?.source ?? route {
             case .calendar:
-                CalendarView(practice: practice, day: $day, createClient: createClient,
+                CalendarView(practice: practice, day: $day, mode: $calendarMode,
+                             clientFilter: $calendarClientFilter, createClient: createClient,
                              openClients: openClients, openPlanning: openPlannedAttendees)
             case .clients, .newClient:
                 clientsWorkspace
@@ -266,6 +278,7 @@ struct WorkspaceView: View {
                 SessionsView(practice: practice, clientID: clientID, openPlanning: openPlannedAttendees,
                              openCalendar: { date in
                                  day = date
+                                 calendarMode = .day
                                  open(.calendar)
                              }).id(clientID)
             case .plannedAttendees:
@@ -405,6 +418,16 @@ struct WorkspaceView: View {
             .help("Clients (⌘2)")
             .disabled(isClients)
             Spacer()
+            if case .calendar = activePlanning?.source ?? route {
+                Picker("Calendar view", selection: $calendarMode) {
+                    ForEach(CalendarDisplayMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 144)
+            }
         }
         .controlSize(.small)
         .padding(.horizontal, 22)
