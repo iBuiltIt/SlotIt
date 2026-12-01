@@ -30,6 +30,7 @@ public struct SessionVisit: Identifiable, Equatable, Sendable {
     public let attendeeNames: [String]
     public let guestCount: Int
     public let issues: [SessionAttention.Kind]
+    public let blackouts: [TrainerBlock]
     public let charges: [Charge]
     public let expectedCharges: [Charge]
     fileprivate let attention: [SessionAttention]
@@ -115,7 +116,8 @@ extension PracticeStore {
             case .proposal: days = [visit.time.start]
             }
             let rows = try sessionVisits(for: clientID, projecting: days, asOf: cutoff, matching: visit.id, in: db)
-            guard let current = rows[clientID]?.first?.attentionIssues(at: cutoff).first(where: { $0.key == expected.key }),
+            guard expected.kind.canSleep,
+                  let current = rows[clientID]?.first?.attentionIssues(at: cutoff).first(where: { $0.key == expected.key }),
                   current == expected, current.isSleeping(at: cutoff) == (date == nil) else {
                 throw SessionAttentionError.issueChanged
             }
@@ -175,10 +177,17 @@ extension PracticeStore {
             guard !relevantPeople.isEmpty else { return }
 
             var sharedIssues: [SessionAttention.Kind] = []
+            let blackouts: [TrainerBlock]
+            if let booking {
+                blackouts = booking.canEdit && hasUnrecordedOutcome(id, ledger: ledger)
+                    ? blocks.filter { $0.affectsBooking(at: time) } : []
+            } else {
+                blackouts = blocks.filter { $0.overlaps(time) }
+            }
             if let booking, booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
                 sharedIssues.append(.bookingConflict)
-            } else if blocked || (booking?.canEdit == true && time.end > cutoff &&
-                      (!hours.allows(time) || blocks.contains { $0.overlaps(time) } ||
+            } else if (blocked && blackouts.isEmpty) || (booking?.canEdit == true && time.end > cutoff &&
+                      (!hours.allows(time) ||
                        regularIDs.contains { people[$0]?.isActive(on: time.civilDate) == false } ||
                        absences.contains { absence in regularIDs.contains { absence.overlaps(clientID: $0, time: time) } })) {
                 sharedIssues.append(.needsNewTime)
@@ -193,7 +202,7 @@ extension PracticeStore {
             let outcome: AttendanceKind? = decision.map { $0.headcount == 0 ? .noShow : .attended } ?? solo?.decision?.kind
             let soloGuestAttended = solo?.decision?.kind == .attended && (try? ledger.visitGuest(id).attending) == true
             let actualGuests = decision?.guestCount ?? (soloGuestAttended ? 1 : 0)
-            let allowExpectedCharge = !hasOutcome && booking?.phase != .cancelled && time.end > cutoff
+            let allowExpectedCharge = !hasOutcome && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
 
             let attendees = hasOutcome && outcome == .attended ? actualIDs : plannedIDs
             let rosterNames = Dictionary(uniqueKeysWithValues: (shared?.settled?.roster ?? roster).members.map { ($0.id, $0.name) })
@@ -208,6 +217,7 @@ extension PracticeStore {
             for person in relevantPeople {
                 let isParticipant = attached.contains(person)
                 var issues = sharedIssues
+                if !blackouts.isEmpty && plannedIDs.contains(person) { issues.append(.blackout) }
                 if let decision, recordedPayer == person, case .open = decision.overage { issues.append(.overage) }
                 if (isParticipant && solo?.decision?.packagePayment == .needsPayment) ||
                     (recordedPayer == person && decision?.needsPayment == true) ||
@@ -215,12 +225,14 @@ extension PracticeStore {
                     issues.append(.needsPayment)
                 }
                 var kinds = issues
-                if booking != nil && isParticipant && outcome == nil && !wasRemoved { kinds.append(.needsAttendance) }
+                if booking != nil && isParticipant && outcome == nil && !wasRemoved && blackouts.isEmpty {
+                    kinds.append(.needsAttendance)
+                }
                 let attention = kinds.map { kind in
                     let context: String
                     switch kind {
                     case .bookingConflict: context = "\(bookingContext)|\(overlapContext)"
-                    case .needsNewTime: context = bookingContext
+                    case .needsNewTime, .blackout: context = bookingContext
                     case .attendanceReview, .needsPayment, .overage, .needsAttendance:
                         context = "\(bookingContext)|\(outcomeContext)"
                     }
@@ -250,7 +262,7 @@ extension PracticeStore {
                     isRepeating: repeating, isParticipant: isParticipant,
                     attended: actualIDs.contains(person), outcome: outcome,
                     attendeeNames: names, guestCount: hasOutcome ? actualGuests : plannedGuests,
-                    issues: issues, charges: charges, expectedCharges: expected, attention: attention)
+                    issues: issues, blackouts: blackouts, charges: charges, expectedCharges: expected, attention: attention)
                 visitsByClient[person, default: []].append(row)
             }
         }

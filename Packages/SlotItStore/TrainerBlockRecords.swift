@@ -3,6 +3,10 @@ import GRDB
 import SlotItDomain
 
 enum TrainerBlockRecords {
+    static func migrateRules(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE trainer_block_op ADD COLUMN details BLOB")
+    }
+
     static func migrate(_ db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE trainer_block_op (
@@ -35,24 +39,43 @@ enum TrainerBlockRecords {
                 let start: Int = row["start_minute"]
                 let end: Int = row["end_minute"]
                 guard start < end else { throw ScheduleError.invalidTime }
-                return try TrainerBlock(id: row["id"], civilDate: row["civil_date"],
-                                        localMinutes: start..<end, zone: zone)
+                let details: Data? = row["details"]
+                if let details {
+                    return try TrainerBlock(id: row["id"], civilDate: row["civil_date"], localMinutes: start..<end,
+                                            zone: zone, details: JSONDecoder().decode(TrainerBlock.Details.self, from: details))
+                }
+                return try TrainerBlock(id: row["id"], civilDate: row["civil_date"], localMinutes: start..<end, zone: zone)
             }
     }
 
-    static func add(_ block: TrainerBlock, in db: Database) throws {
+    static func contains(id: UUID, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM trainer_block_op WHERE id = ?)", arguments: [id]) ?? false
+    }
+
+    @discardableResult
+    static func add(_ block: TrainerBlock, in db: Database) throws -> TrainerBlock {
         if let existing = try Row.fetchOne(db, sql: """
-            SELECT civil_date, start_minute, end_minute FROM trainer_block_op WHERE id = ?
+            SELECT civil_date, start_minute, end_minute, details FROM trainer_block_op WHERE id = ?
             """, arguments: [block.id]),
            existing["civil_date"] as String? == block.civilDate,
            existing["start_minute"] as Int? == block.localMinutes.lowerBound,
            existing["end_minute"] as Int? == block.localMinutes.upperBound {
-            return
+            let saved: Data? = existing["details"]
+            var details = try saved.map { try JSONDecoder().decode(TrainerBlock.Details.self, from: $0) } ?? .init()
+            let recordedAt = details.recordedAt
+            details.recordedAt = block.details.recordedAt
+            if details == block.details {
+                details.recordedAt = recordedAt
+                return try TrainerBlock(id: block.id, civilDate: block.civilDate, localMinutes: block.localMinutes,
+                                        zone: block.zone, details: details)
+            }
         }
+        let details = try JSONEncoder().encode(block.details)
         try db.execute(sql: """
-            INSERT INTO trainer_block_op (id, civil_date, start_minute, end_minute) VALUES (?, ?, ?, ?)
-            """, arguments: [block.id, block.civilDate, block.localMinutes.lowerBound, block.localMinutes.upperBound])
+            INSERT INTO trainer_block_op (id, civil_date, start_minute, end_minute, details) VALUES (?, ?, ?, ?, ?)
+            """, arguments: [block.id, block.civilDate, block.localMinutes.lowerBound, block.localMinutes.upperBound, details])
         try enqueue(block.id, in: db)
+        return block
     }
 
     static func withdraw(id: UUID, in db: Database) throws {

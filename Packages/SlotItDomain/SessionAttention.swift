@@ -2,9 +2,10 @@ import Foundation
 
 public struct SessionAttention: Equatable, Sendable {
     public enum Kind: String, Hashable, Sendable {
-        case bookingConflict, needsNewTime, attendanceReview, needsPayment, overage, needsAttendance
+        case bookingConflict, needsNewTime, blackout, attendanceReview, needsPayment, overage, needsAttendance
 
         package var isPersonSpecific: Bool { self == .needsPayment || self == .overage }
+        public var canSleep: Bool { self != .blackout }
     }
 
     package struct Key: Hashable, Sendable {

@@ -43,6 +43,7 @@ struct BookingDraft: Identifiable {
     var occurrenceToMove: StandingVisit?
     var seriesEdit: StandingVisit?
     var isLocked = false
+    var resolvingBlackout = false
     var recurrence: StandingRecurrence = .weekly
 
     var isNew: Bool { appointmentID == nil && standingRevision == nil && occurrenceToMove == nil }
@@ -95,6 +96,9 @@ struct CalendarView: View {
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
     @State private var plannedDropIns: [UUID: [PlannedDropIn]] = [:]
     @State private var plannedAway: [UUID: Set<PlannedAttendeeID>] = [:]
+    @State private var blackout: BlackoutPresentation?
+    @State private var blackoutCancellation: Appointment?
+    @State private var afterBlackout: (() -> Void)?
 
     // A fixed UTC day keeps the time control independent of the day picker’s DST transitions.
     static let clock: Calendar = {
@@ -126,6 +130,8 @@ struct CalendarView: View {
                 Button { newAppointment() } label: { Label("New Appointment…", systemImage: "plus") }
                     .help("New Appointment (⌘N)")
                     .disabled(practice.activeClients.isEmpty)
+                Button { startBlackout() } label: { Label("Block Time…", systemImage: "calendar.badge.minus") }
+                    .help("Block Time")
             }
         }
         .focusedSceneValue(\.calendarActions, CalendarActions(
@@ -154,6 +160,14 @@ struct CalendarView: View {
                 day = savedDate
             }
         }
+        .sheet(item: $blackout, onDismiss: finishBlackout) { item in
+            BlackoutEditor(practice: practice, presentation: item, didSave: { day = $0 },
+                           moveVisit: { visit in afterBlackout = { moveBlackoutVisit(visit) } },
+                           cancelVisit: { visit in afterBlackout = { cancelBlackoutVisit(visit) } })
+        }
+        .sheet(item: $blackoutCancellation) { appointment in
+            BlackoutCancellationSheet(appointment: appointment) { try practice.cancelBlackoutBooking(appointment) }
+        }
         .sheet(isPresented: Binding(get: { pendingMove != nil }, set: { if !$0 { pendingMove = nil } })) {
             if let pendingMove {
                 MoveReview(preview: pendingMove, cancel: { self.pendingMove = nil }) {
@@ -171,7 +185,8 @@ struct CalendarView: View {
     @ViewBuilder
     private func calendarContent(_ dayAppointments: [Appointment]) -> some View {
         let standingVisits = practice.standingVisits(on: day)
-        if dayAppointments.isEmpty && standingVisits.isEmpty && practice.clients.isEmpty {
+        let blackouts = practice.trainerBlocks.compactMap { $0.occurrence(on: day) }
+        if dayAppointments.isEmpty && standingVisits.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
             ContentUnavailableView {
                 Label("No appointments", systemImage: "calendar")
             } actions: {
@@ -179,11 +194,12 @@ struct CalendarView: View {
             }
             .contextMenu { backgroundActions }
         } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
-            timeline(interval, appointments: dayAppointments, proposals: standingVisits).id(interval.start)
+            timeline(interval, appointments: dayAppointments, proposals: standingVisits, blackouts: blackouts).id(interval.start)
         }
     }
 
-    private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingVisit]) -> DayTimeline {
+    private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingVisit],
+                          blackouts: [TrainerBlock.Occurrence]) -> DayTimeline {
         let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
             draft = .new(day: day, startMinute: startMinute)
         }
@@ -205,14 +221,48 @@ struct CalendarView: View {
                            recordOccurrenceAttendance: recordAttendance, openOccurrenceAttendance: openGroupAttendance,
                            attendanceCorrections: practice.attendanceCorrections,
                            correctAttendance: correctAttendance, reviewPayment: { paymentAppointment = $0 },
-                           deleteBooking: requestDeletion, deleteProposal: requestDeletion,
-                           newAppointment: addAppointment, openClients: openClients)
+                           deleteBooking: requestDeletion, deleteProposal: { requestDeletion($0) },
+                           newAppointment: addAppointment, openClients: openClients, blackouts: blackouts,
+                           blackoutBookings: Set(appointments.filter { practice.isBumpedByBlackout($0) }.map(\.id)),
+                           blackoutProposals: Set(proposals.filter { visit in
+                               visit.time.map { time in practice.trainerBlocks.contains { $0.overlaps(time) } } ?? false
+                           }.map(\.id)),
+                           blockTime: { startBlackout(at: $0) },
+                           openBlackout: { blackout = .init(day: day, occurrence: $0) },
+                           moveBlackoutVisit: moveBlackoutVisit, cancelBlackoutVisit: cancelBlackoutVisit)
     }
 
     @ViewBuilder
     private var backgroundActions: some View {
         Button("New Appointment…", action: newAppointment).disabled(practice.activeClients.isEmpty)
+        Button("Block Time…") { startBlackout() }
         Button("Clients", action: openClients)
+    }
+
+    private func startBlackout(at minute: Int = 9 * 60) {
+        blackout = BlackoutPresentation(day: day, startMinute: minute)
+    }
+
+    private func finishBlackout() {
+        let action = afterBlackout
+        afterBlackout = nil
+        action?()
+    }
+
+    private func moveBlackoutVisit(_ visit: BlackoutVisit) {
+        do {
+            switch visit {
+            case .booking(let appointment): draft = try practice.blackoutMoveDraft(for: appointment)
+            case .proposal(let proposal): draft = .edit(proposal)
+            }
+        } catch { self.error = saveMessage(error) }
+    }
+
+    private func cancelBlackoutVisit(_ visit: BlackoutVisit) {
+        switch visit {
+        case .booking(let appointment): blackoutCancellation = appointment
+        case .proposal(let proposal): requestDeletion(proposal, skipping: true)
+        }
     }
 
     private var header: some View {
@@ -268,16 +318,16 @@ struct CalendarView: View {
         }
     }
 
-    private func requestDeletion(_ proposal: StandingVisit) {
+    private func requestDeletion(_ proposal: StandingVisit, skipping: Bool = false) {
         guard let time = proposal.time else { return }
         let selectedDay = time.start
-        confirmDeletion(for: proposal.slot.displayName, at: time, slot: proposal.slot) {
+        confirmDeletion(for: proposal.slot.displayName, at: time, slot: skipping ? nil : proposal.slot, skipping: skipping) {
             try practice.deleteStandingVisit(proposal, on: selectedDay)
         }
     }
 
     private func confirmDeletion(for name: String, at time: AppointmentTime, slot: StandingSlot?,
-                                 canDeleteVisit: Bool = true,
+                                 canDeleteVisit: Bool = true, skipping: Bool = false,
                                  save: @escaping () throws -> Void) {
         guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         let date = time.start.formatted(dateFormat.year())
@@ -286,10 +336,11 @@ struct CalendarView: View {
         let alert = NSAlert()
         alert.alertStyle = .warning
         let canEndSeries = slot.map { $0.deletedOn == nil } == true
-        alert.messageText = canEndSeries ? "Delete this visit or end the series?" : "Delete this visit?"
+        alert.messageText = skipping ? "Skip this visit?" :
+            (canEndSeries ? "Delete this visit or end the series?" : "Delete this visit?")
         alert.informativeText = "\(name) · \(date) at \(clock)"
         alert.addButton(withTitle: "Cancel")
-        let deleteButton = alert.addButton(withTitle: "Delete This Visit")
+        let deleteButton = alert.addButton(withTitle: skipping ? "Skip This Visit" : "Delete This Visit")
         deleteButton.hasDestructiveAction = true
         deleteButton.keyEquivalent = ""
         deleteButton.isEnabled = canDeleteVisit
@@ -508,6 +559,13 @@ private struct DayTimeline: View {
     let deleteProposal: (StandingVisit) -> Void
     let newAppointment: ((Int) -> Void)?
     let openClients: () -> Void
+    let blackouts: [TrainerBlock.Occurrence]
+    let blackoutBookings: Set<UUID>
+    let blackoutProposals: Set<UUID>
+    let blockTime: (Int) -> Void
+    let openBlackout: (TrainerBlock.Occurrence) -> Void
+    let moveBlackoutVisit: (BlackoutVisit) -> Void
+    let cancelBlackoutVisit: (BlackoutVisit) -> Void
 
     @GestureState private var dragGestureActive = false
     @State private var drag: AppointmentDrag?
@@ -539,6 +597,7 @@ private struct DayTimeline: View {
         var appointment: Appointment?
         var proposal: StandingVisit?
         var blockingClient: String?
+        var isBumped = false
         var name: String { appointment?.displayName ?? proposal?.slot.displayName ?? client.name }
         var group: GroupRoster? { appointment?.group ?? proposal?.slot.group?.roster }
         var roster: GroupRoster { group ?? .solo(client) }
@@ -554,19 +613,24 @@ private struct DayTimeline: View {
         Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).hour().minute()
     }
 
+    private let blackoutTint = Color(red: 0.36, green: 0.43, blue: 0.53)
+
     var body: some View {
         let bounds = timelineBounds
         let cards = placements(in: bounds)
         let preview = dragGestureActive ? drag : nil
+        let timed = blackouts.filter { !$0.block.isAllDay }
+        let allDay = blackouts.filter { $0.block.isAllDay }
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 GeometryReader { geometry in
                     let width = max(0, geometry.size.width - labelWidth)
+                    let blackoutLabelWidth = timed.isEmpty ? 0 : min(190, width * 0.30)
                     let lanes = (cards.map(\.lane).max() ?? 0) + 1
-                    let laneWidth = width / CGFloat(lanes)
+                    let laneWidth = (width - blackoutLabelWidth) / CGFloat(lanes)
                     ZStack(alignment: .topLeading) {
                         TimelineBackground(startMinute: { startMinute(at: $0, in: bounds) },
-                                           newAppointment: newAppointment, openClients: openClients)
+                                           newAppointment: newAppointment, openClients: openClients, blockTime: blockTime)
                             .contentShape(Rectangle())
                             .onTapGesture { selectedID = nil }
                             .accessibilityHidden(true)
@@ -574,6 +638,19 @@ private struct DayTimeline: View {
                             hourLine(tick)
                                 .offset(y: position(of: tick, from: bounds.start) - 8)
                                 .allowsHitTesting(false)
+                        }
+                        ForEach(timed) { occurrence in
+                            let top = position(of: occurrence.interval.lowerBound, from: bounds.start)
+                            let height = position(of: occurrence.interval.upperBound, from: occurrence.interval.lowerBound)
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(blackoutTint.opacity(0.22))
+                                .frame(width: width, height: max(1, height))
+                                .offset(x: labelWidth, y: top)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                            blackoutButton(occurrence)
+                                .frame(width: max(0, blackoutLabelWidth - 8), alignment: .leading)
+                                .offset(x: labelWidth + width - blackoutLabelWidth + 4, y: top + 2)
                         }
                         ForEach(cards) { placement in
                             let card = placement.card
@@ -627,7 +704,30 @@ private struct DayTimeline: View {
                     .accessibilityHidden(true)
             }
         }
+        .accessibilityLabel("Day timeline")
         .coordinateSpace(.named(CoordinateSpace.viewport))
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !allDay.isEmpty || timed.count > 1 {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(allDay) { occurrence in
+                        blackoutButton(occurrence, allDay: true)
+                    }
+                    if timed.count > 1 {
+                        Menu("Blackouts on This Date") {
+                            ForEach(timed) { occurrence in
+                                Button("\(occurrence.interval.lowerBound.formatted(timeFormat)) · \(occurrence.block.displayName)") {
+                                    openBlackout(occurrence)
+                                }
+                            }
+                        }.menuStyle(.borderlessButton)
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 22 + labelWidth)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.regularMaterial)
+            }
+        }
         .task(id: drag?.appointment.id) {
             guard let appointmentID = drag?.appointment.id else { return }
             await scrollWhileDragging(appointmentID, in: bounds)
@@ -644,7 +744,6 @@ private struct DayTimeline: View {
                 cancelDrag()
             }
         }
-        .accessibilityLabel("Day timeline")
     }
 
     private var timelineBounds: DateInterval {
@@ -652,9 +751,26 @@ private struct DayTimeline: View {
         let start = boundary(windows.first?.lowerBound ?? 480)
         let end = boundary(windows.last?.upperBound ?? 1320)
         let times = appointments.map(\.time) + proposals.compactMap(\.time)
-        let earliest = times.map(\.start).min() ?? start
-        let latest = times.map(\.end).max() ?? end
+        let timed = blackouts.filter { !$0.block.isAllDay }
+        let earliest = (times.map(\.start) + timed.map(\.interval.lowerBound)).min() ?? start
+        let latest = (times.map(\.end) + timed.map(\.interval.upperBound)).max() ?? end
         return DateInterval(start: max(day.start, min(start, earliest)), end: min(day.end, max(end, latest)))
+    }
+
+    private func blackoutButton(_ occurrence: TrainerBlock.Occurrence, allDay: Bool = false) -> some View {
+        Button { openBlackout(occurrence) } label: {
+            Label(allDay ? "\(occurrence.block.displayName) · All day" : occurrence.block.displayName,
+                  systemImage: "lock.fill")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(blackoutTint.opacity(0.24), in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(allDay ? "\(occurrence.block.displayName), all day" :
+            "\(occurrence.block.displayName), \(occurrence.interval.lowerBound.formatted(timeFormat)) to \(occurrence.interval.upperBound.formatted(timeFormat))")
+        .help("Open blackout and affected visits")
     }
 
     private func boundary(_ minute: Int) -> Date {
@@ -696,12 +812,15 @@ private struct DayTimeline: View {
     }
 
     private func placements(in bounds: DateInterval) -> [Placement] {
-        var cards = appointments.map { Card(id: $0.id, client: $0.client, time: $0.time, appointment: $0) }
+        var cards = appointments.map {
+            Card(id: $0.id, client: $0.client, time: $0.time, appointment: $0,
+                 isBumped: blackoutBookings.contains($0.id))
+        }
         cards += proposals.compactMap { visit in
             guard let time = visit.time else { return nil }
             let blocking = appointments.first { $0.time.overlaps(time) }
             return Card(id: visit.id, client: visit.slot.client, time: time, proposal: visit,
-                        blockingClient: blocking?.displayName)
+                        blockingClient: blocking?.displayName, isBumped: blackoutProposals.contains(visit.id))
         }
         cards.sort { $0.time.start != $1.time.start ? $0.time.start < $1.time.start : $0.id.uuidString < $1.id.uuidString }
         var laneEnds: [CGFloat] = []
@@ -755,18 +874,21 @@ private struct DayTimeline: View {
                                    bounds: DateInterval) -> some View {
         let outcome = attendance[card.id]
         let confirmed = confirmedIDs.contains(card.id)
-        let canEdit = !confirmed && outcome == nil
+        let canEdit = !confirmed && outcome == nil && !card.isBumped
         let repeats = card.proposal != nil || bookedStandingStarts[card.id].map { $0.slot.deletedOn == nil } == true
-        let canOpenEditor = outcome == nil && (canEdit || repeats)
+        let canOpenEditor = outcome == nil && (canEdit || repeats || card.isBumped)
         let canDelete = outcome == nil || repeats
+        let blackoutVisit = card.proposal.map(BlackoutVisit.proposal) ?? .booking(appointment)
         let editDate = {
             selectedID = card.id
-            if let visit = card.proposal { editOccurrence(visit) }
+            if card.isBumped { moveBlackoutVisit(blackoutVisit) }
+            else if let visit = card.proposal { editOccurrence(visit) }
             else { edit(appointment) }
         }
         let remove = {
             selectedID = card.id
-            if let visit = card.proposal { deleteProposal(visit) }
+            if card.isBumped { cancelBlackoutVisit(blackoutVisit) }
+            else if let visit = card.proposal { deleteProposal(visit) }
             else { deleteBooking(appointment) }
         }
         selectableFace(card, deletion: remove) {
@@ -782,6 +904,9 @@ private struct DayTimeline: View {
                     TapGesture(count: 2).onEnded { editDate() }
                         .exclusively(before: TapGesture().onEnded { selectedID = card.id })
                 ))
+            } else if card.isBumped {
+                face.gesture(TapGesture(count: 2).onEnded { editDate() }
+                    .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
             } else {
                 face.onTapGesture { selectedID = card.id }
             }
@@ -796,18 +921,23 @@ private struct DayTimeline: View {
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
         .accessibilityAction { selectedID = card.id }
         .accessibilityActions {
-            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button("Edit Date & Time", action: editDate) }
-            if canDelete { Button("Delete…", action: remove) }
+            if !card.isBumped { visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome) }
+            if canOpenEditor { Button(card.isBumped ? "Move Visit" : "Edit Date & Time", action: editDate) }
+            if canDelete { Button(removalTitle(for: card), action: remove) }
         }
         .contextMenu {
-            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button("Edit Date & Time…", action: editDate) }
+            if !card.isBumped { visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome) }
+            if canOpenEditor { Button(card.isBumped ? "Move Visit…" : "Edit Date & Time…", action: editDate) }
             Divider()
-            Button("Delete…", role: .destructive, action: remove)
+            Button(removalTitle(for: card), role: .destructive, action: remove)
                 .disabled(!canDelete)
         }
         .help(canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select.")
+    }
+
+    private func removalTitle(for card: Card) -> String {
+        if card.isBumped { return card.proposal == nil ? "Cancel Without Charge…" : "Skip This Visit…" }
+        return "Delete…"
     }
 
     @ViewBuilder
@@ -880,7 +1010,7 @@ private struct DayTimeline: View {
     }
 
     private func bookingStatusLabels(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> [String] {
-        let scheduling: String? = confirmed ? "Time locked" : (card.blockingClient == nil ? nil : "Needs a new time")
+        let scheduling: String? = card.isBumped || card.blockingClient != nil ? "Needs a new time" : (confirmed ? "Time locked" : nil)
         let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
         return [scheduling, attendance].compactMap { $0 }
     }
@@ -918,6 +1048,7 @@ private struct DayTimeline: View {
     private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
         let status = bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome)
         var label = ([card.name] + status + [timeRange(card.time)]).joined(separator: ", ")
+        if card.isBumped { label += ", Overlaps a blackout" }
         if let blocker = card.blockingClient { label += ", Overlaps \(blocker)’s booking" }
         if outcome == nil, let away = awayNames(card.id, card.roster) { label += ", Away: \(away)" }
         guard let remaining = remaining(for: card) else { return label }
@@ -1050,6 +1181,7 @@ private struct TimelineBackground: NSViewRepresentable {
     let startMinute: (CGFloat) -> Int
     let newAppointment: ((Int) -> Void)?
     let openClients: () -> Void
+    let blockTime: (Int) -> Void
 
     func makeNSView(context: Context) -> MenuView { MenuView() }
 
@@ -1057,12 +1189,14 @@ private struct TimelineBackground: NSViewRepresentable {
         view.startMinute = startMinute
         view.newAppointment = newAppointment
         view.openClients = openClients
+        view.blockTime = blockTime
     }
 
     final class MenuView: NSView {
         var startMinute: ((CGFloat) -> Int)?
         var newAppointment: ((Int) -> Void)?
         var openClients: (() -> Void)?
+        var blockTime: ((Int) -> Void)?
 
         override var isFlipped: Bool { true }
 
@@ -1074,12 +1208,17 @@ private struct TimelineBackground: NSViewRepresentable {
             create.target = self
             create.tag = startMinute?(location.y) ?? 0
             create.isEnabled = newAppointment != nil
+            let block = menu.addItem(withTitle: "Block Time…", action: #selector(blockTimeFromMenu(_:)), keyEquivalent: "")
+            block.target = self
+            block.tag = create.tag
             let clients = menu.addItem(withTitle: "Clients", action: #selector(showClients), keyEquivalent: "")
             clients.target = self
             return menu
         }
 
         @objc private func createAppointment(_ item: NSMenuItem) { newAppointment?(item.tag) }
+
+        @objc private func blockTimeFromMenu(_ item: NSMenuItem) { blockTime?(item.tag) }
 
         @objc private func showClients() { openClients?() }
     }
@@ -1265,10 +1404,11 @@ struct BookingEditor: View {
                         Text("This Visit").tag(EditScope.thisVisit)
                         Text("This and Future Repeats").tag(EditScope.repeats)
                     }
-                    if draft.isLocked && scope == .thisVisit {
-                        Text("Unlock this visit in Calendar before moving it on its own.")
-                            .foregroundStyle(.secondary)
-                    }
+                }
+                if draft.isLocked && scope == .thisVisit {
+                    Text(draft.resolvingBlackout ? "Moving this visit clears its time lock." :
+                            "Unlock this visit in Calendar before moving it on its own.")
+                        .foregroundStyle(.secondary)
                 }
                 if draft.isNew || revisionTarget != nil {
                     Picker("Repeats", selection: recurrenceSelection) {
@@ -1342,7 +1482,8 @@ struct BookingEditor: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled((draft.isNew && isChoosingParticipant) || (draft.isLocked && scope == .thisVisit))
+                .disabled((draft.isNew && isChoosingParticipant) ||
+                          (draft.isLocked && scope == .thisVisit && !draft.resolvingBlackout))
             }
         }
         .padding(22)

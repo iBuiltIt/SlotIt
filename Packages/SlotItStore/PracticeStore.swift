@@ -126,6 +126,7 @@ public final class PracticeStore {
         migrator.registerMigration(StandingEditOperations.migration, migrate: StandingEditOperations.migrate)
         migrator.registerMigration(GroupRecords.ownershipMigration, migrate: GroupRecords.migrateOwnership)
         migrator.registerMigration(SessionAttentionRecords.migration, migrate: SessionAttentionRecords.migrate)
+        migrator.registerMigration("trainer-block-rules", migrate: TrainerBlockRecords.migrateRules)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -510,8 +511,7 @@ public final class PracticeStore {
     @discardableResult
     public func saveTrainerBlock(civilDate: String, localMinutes: Range<Int>, id: UUID = UUID()) throws -> TrainerBlock {
         let block = try TrainerBlock(id: id, civilDate: civilDate, localMinutes: localMinutes, zone: timeZone)
-        try db.write { try TrainerBlockRecords.add(block, in: $0) }
-        return block
+        return try db.write { try TrainerBlockRecords.add(block, in: $0) }
     }
 
     public func withdrawTrainerBlock(id: UUID) throws {
@@ -523,12 +523,9 @@ public final class PracticeStore {
     }
 
     public func appointmentsNeedingTrainerBlockReview() throws -> [Appointment] {
-        let asOf = now()
         return try db.read { db in
             let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
-            return try Self.currentBookings(db).filter { appointment in
-                appointment.time.end > asOf && blocks.contains { $0.overlaps(appointment.time) }
-            }
+            return try blackoutBookings(blocks: blocks, in: db)
         }
     }
 
@@ -767,7 +764,7 @@ public final class PracticeStore {
         return try PracticeDataRecords.client(row)
     }
 
-    private static func currentBookings(_ db: Database, for clientID: UUID? = nil) throws -> [Appointment] {
+    static func currentBookings(_ db: Database, for clientID: UUID? = nil) throws -> [Appointment] {
         let clients = try Row.fetchAll(db, sql: """
             SELECT * FROM current_client WHERE (? IS NULL OR client_id = ?)
             """, arguments: [clientID, clientID]).map(PracticeDataRecords.client)

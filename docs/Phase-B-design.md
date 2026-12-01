@@ -66,7 +66,7 @@ conflicts again before committing a change.
 
 - A standing slot has a client, weekday, exact local start, duration, and effective dates. Give each slot its own stable identity. Record hard availability windows separately from preferred windows. Fixed slots are ineligible for suggestions. Preferred and flexible slots are eligible within known availability. If availability is unknown, use a manual dated move. Start with explicit time ranges for preferences and availability. Named periods can follow when their meanings are agreed.
 - Working hours default to 08:00–22:00 on all seven days. Expand proposals only for the requested date range. A candidate must fit inside working hours and the client's constraints for its whole duration. Treat existing bookings, holds, blocks, and valid standing proposals as occupied when offering space to another client. A collision between standing candidates is shown as unplaced until the owner fixes it. Keep tentative capacity visibly distinct from committed capacity.
-- A client absence removes intersecting uncommitted future proposals for that client. A professional block makes intersecting proposals unavailable and lists them as needing a new time. A new exception or working-hours change flags affected upcoming dated bookings for review while keeping their slots occupied. On the Mac, present the impacts before save and offer explicit dated cancellation or move actions. Withdrawing an exception restores eligible proposals and clears flags that depended on it. A committed cancellation or move persists. Sparse exceptions cover date ranges and individual intervals initially. Repeating professional blocks are an owner scope decision.
+- A client absence removes intersecting uncommitted future proposals for that client. A new exception or working-hours change flags affected upcoming dated bookings for review while keeping their slots occupied. Withdrawing an exception restores eligible proposals and clears flags that depended on it. A committed cancellation or move persists. See [Mac blackouts](#mac-blackouts) for practice-wide blocks.
 - Standing changes take effect from a selected date and apply to uncommitted occurrences only. Keep prior versions for history. A weekday change previews the last old and first new occurrence. If a weekday change leaves both the old booked visit and a new proposal in the transition week, show both and require explicit acceptance before committing the additional visit. Apply the same review when a cross-date move leaves a separate standing visit for that client on the destination day, even if the times do not overlap. Retiring a slot or deactivating a client stops new proposals from the effective date. Future dated bookings stay visible for review. Completed and cancelled bookings keep their client and occurrence identity.
 - Use the practice's IANA zone and civil date/time even when a device travels. Use elapsed minutes for duration and half-open intervals for collision checks. Reject a nonexistent spring-forward start and show an unplaced proposal. Use the earlier instant in a repeated fall-back hour. Show the practice zone when it differs from the device zone. Keep the practice zone fixed after setup in the initial release. A later zone migration needs a rule for future patterns and historical bookings.
 
@@ -238,7 +238,6 @@ Settle these choices when their slices come up.
 
 | When | Decision |
 | --- | --- |
-| Mac scheduling exceptions | Decide whether repeating professional blocks are needed alongside dated blocks. |
 | Mac daily-use acceptance | Decide which remaining scheduling, renewal, reporting, or communication work the trainer needs. |
 | iPhone scope | Confirm dated schedule conflict resolution and the sign-out export flow. Keep purchases, refunds, and ledger disputes on Mac. |
 | Sync acceptance | Decide what background and cellular freshness the practice needs. Compare against signed measurements and the foreground catch-up path. |
@@ -271,7 +270,7 @@ Use fixed clocks and test both operation arrival orders for concurrent cases. Nu
 | ID | Exercise and expected result |
 | --- | --- |
 | A1 | **Standing stability and commitment (1, 5, 21).** View four weeks of Mon/Wed/Fri twice on both projections. Expect the same slots and occurrence IDs and an unchanged log. Explicitly commit one week. Change the client's preference and the standing start from next week. The confirmed dated visit retains its time and ID. Each later eligible uncommitted occurrence follows the effective standing revision. Changing weekday midweek previews both visits and requires explicit acceptance before committing the extra visit. Commit the same proposal offline on two stores. One logical booking. Different committed times for that same occurrence produce one held conflict. |
-| A2 | **Absence and withdrawal (2, 6).** Enter a four-Wednesday noon absence for client A. The eligible noon proposals vanish only for those dates. A committed noon appointment remains visible and occupied until moved or cancelled. Add a partial-day professional block cutting into the middle of a 90-minute visit. It creates review needs for the entire affected booking and rejects a new overlapping save. Withdraw the block and absence. Eligible projections return and prior explicit moves/cancellations remain. |
+| A2 | **Absence and withdrawal (2, 6).** Enter a four-Wednesday noon absence for client A. The eligible noon proposals vanish only for those dates. A committed noon appointment remains visible and occupied until moved or cancelled. Add a partial-day professional block cutting into the middle of a 90-minute visit. It creates review needs for the entire affected booking and rejects a new overlapping save. Withdraw the block and absence. Eligible projections return and prior explicit moves/cancellations remain. Repeat the block, skip one date, and edit from an earlier repeat. A bumped locked booking keeps its hold and attention after the original time passes. Explicitly move it or cancel it without charge. Check the red dots for all expected group clients. |
 | A3 | **Move, confirm, cancel and reinstate (5, 16).** Confirm Stefan's Wednesday at 15:00, move it to Thursday at noon, and verify the old confirmation is historical and Wednesday does not regenerate. Reconfirm, then cancel. The slot is free and the record stays in history. Reinstate after checking collisions. A 90-minute slot touching another interval at its endpoint is allowed. A slot overlapping by one minute is refused. A cross-date move that leaves a separate standing visit on the destination day requires explicit acceptance even when the visits do not overlap. |
 | A4 | **Outcome and balance (7, 8, 9, 13).** Seed a ten-session purchase. Advance the clock past a visit and verify zero charge. Record a 90-minute attendance and expect 9. Record an on-time cancellation, professional cancellation and default no-show and expect 9. Correct the attendance to an uncharged outcome and expect 10, with both entries visible. Enable the proposed charge policy for a later no-show and expect 9 without any retroactive debit. Refund two eligible units and expect 7. Verify exact-date lookup uses actual time if supplied, with scheduled context retained. Repeat with no eligible prepaid package and expect attendance, **Needs Payment**, and zero debit until an eligible session is applied. |
 | A5 | **Causal convergence and correction (8, 17, 21).** Apply concurrent move/move, move/cancel, two distinct bookings claiming one slot, client active/inactive edits, and concurrent pattern revisions in both orders. Expect the specified holds, visible conflicts, suspended expansion and preserved histories. A resolve omitting a maximal competing op is refused. Deliver duplicate attended, conflicting units for the same reason, attended vs. uncharged no-show, and incompatible refunds/corrections. Verify one debit for duplicates and unresolved inconsistent effects held for review. Resolve schedule and ledger in both sequences and verify each affects its own projection. |
@@ -1007,21 +1006,51 @@ drop-in count, cash and session balances, and a retry after interruption.
 - The Mac day timeline has a right-click menu with **Lock Time** or
   **Unlock Time** for a visit. The iPhone tap menu and drag
   resizing remain future slices.
-- Carry forward easy entry and review of trainer blackouts for part of a
-  day, a full day, or a range of dates. Show affected visits so the trainer
-  can review and move or cancel them.
+### Mac blackouts
+
+Choose **Block Time…** from the toolbar or right-click an empty time to
+fill in its start. Set an optional title, a timed interval or **All Day**,
+and a repeat pattern. **Never** covers a single date or a consecutive range
+of all-day dates. A repeat can run weekly, every two weeks, monthly by
+date, or monthly by weekday. Set an optional inclusive last date. Show
+timed blocks as slate bands and all-day blocks above the timeline. Label
+each **Blocked** and show its title when supplied.
+
+Blackouts belong to the practice's schedule. Any overlap blocks the whole
+visit. New bookings, moves, and vacancy suggestions must fit outside all
+blackouts. A visit ending at the block's start or starting at its end still
+fits. Expand in practice-local civil time. Full-day boundaries follow the
+local day through daylight-saving changes.
+
+Show affected dated bookings and the next 90 days of unbooked standing
+visits before saving. Recompute the review in the save transaction. Keep
+booked visits at their recorded times, held and marked **Needs a new
+time**, including locked visits and visits whose original time has passed.
+For unbooked standing visits, mark the affected occurrence and leave the
+underlying schedule in place. Completed visits keep their recorded
+outcomes and charges.
+
+Open a blackout to see affected visits. **Move Visit…** keeps the visit's
+identity, checks the new time, and clears an old time lock on a dated
+booking. **Cancel Without Charge…** saves a cancellation and preserves the
+prepaid balance. **Skip This Visit…** skips an unbooked occurrence. Use the
+series editor to change the underlying standing schedule. Show the same
+blackout issue in the expected clients' **Needs Attention**, including
+named drop-ins. One visit action resolves it across the group. The blackout
+issue stays awake until the conflict is cleared.
+
+Edit or remove a one-time blackout. For repeating blackouts, offer **Skip
+This Blackout**, **Edit This and Future Repeats**, and **End This and Future
+Repeats**. An edit from a selected date preserves earlier occurrences.
+Removing a block or occurrence clears the review if no other block
+still applies and restores eligible standing proposals. Explicitly moved
+and cancelled visits keep those changes. Save blackout operations and
+their pending sync intent together.
 
 ### Schedule and renewal follow-up
 
-- Show affected visits in one review for client absences and trainer
-  blocks. Show who is unavailable, the dates and times, and why each
-  visit needs attention. A client absence can open a standing slot for
-  another client. A trainer block makes overlapping time unavailable.
-  Open the selected visit with the same dated actions used in Calendar
-  and Clients. Keep booked visits visible and occupied until the trainer
-  moves or cancels them. Save each explicit visit change separately from
-  the exception so withdrawing it clears the review flags and preserves
-  the trainer’s changes. Mac exception entry and review are future work.
+- A future combined review can show client absences and practice blackouts
+  with their affected visits and the existing dated resolution actions.
 - Give the trainer a way to find visits that need a new time and clients
   below a configurable practice-wide renewal threshold. In an example with
   a threshold of five, a client with four sessions remaining needs follow-up.

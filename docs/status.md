@@ -1,12 +1,33 @@
 # Project status
 
-Updated 2026-11-30.
+Updated 2026-12-01.
 
 ## Current Mac work
 
 The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
+
+### One-time and repeating blackouts
+
+Owner-approved and ready to try in the isolated Mac build. From Calendar,
+choose **Block Time…** to add a timed or all-day blackout, an all-day date
+range, or a repeating blackout. Review affected visits before saving.
+Bumped bookings stay held, with a red dot on each affected client and a
+row in **Needs Attention**, even after the original time passes. Resolve
+them with **Move Visit…** or **Cancel Without Charge…**. Open a blackout
+to edit future repeats or skip a date.
+
+The Mac walkthrough used fake clients to verify a right-click start, the
+affected-visit review, the red dot and Session Log reason, moving a locked
+booking, and cancelling without charge from the blackout. It skipped
+December 2, kept the following weekly block, and edited its time and end
+date. An all-day range appeared on both dates and refused a new booking.
+The edited repeat survived relaunch, and the all-day label named the
+blackout in the accessibility tree.
+Store tests covered an elapsed hold, group and named drop-in attention,
+overlapping blocks, stale review, rollback, and daylight-saving boundaries.
+[Mac blackouts](Phase-B-design.md#mac-blackouts)
 
 ### Changing the repeat pattern
 
@@ -186,8 +207,8 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build and Swift test suite passed on November 30.
-  Swift reported 161 product tests and 42 prototype tests. The opt-in
+- The isolated Mac build and Swift test suite passed on December 1.
+  Swift reported 166 product tests and 42 prototype tests. The opt-in
   performance check was skipped. Store tests covered drop-in
   payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the

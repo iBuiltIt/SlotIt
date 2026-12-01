@@ -115,6 +115,9 @@ extension PracticeStore {
             }
             let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
             guard live == session else { throw AttendanceError.outcomeChanged }
+            if hasUnrecordedOutcome(session.id, ledger: snapshot) {
+                try requireAvailableForAttendance(live.appointment.time, in: db)
+            }
             let current = try groupAttendancePreview(operation.decision?.attendeeIDs,
                                                      guestCount: operation.decision?.guestCount ?? 0,
                                                      useSmallerPackage: preview.useSmallerPackage, in: live,

@@ -161,25 +161,139 @@ public enum ScheduleError: Error, Equatable {
 }
 
 public struct TrainerBlock: Identifiable, Equatable, Sendable {
+    package struct Details: Codable, Equatable, Sendable {
+        package var title: String?
+        package var lastDate: String?
+        package var recurrence: StandingRecurrence?
+        package var endsBefore: String?
+        package var skippedDates: [String] = []
+        package var recordedAt: Date?
+        package var seriesID: UUID?
+
+        package init() {}
+
+        fileprivate init(title: String?, lastDate: String?, recurrence: StandingRecurrence?) {
+            self.title = title
+            self.lastDate = lastDate
+            self.recurrence = recurrence
+        }
+    }
+
+    public struct Occurrence: Identifiable, Equatable, Sendable {
+        public let block: TrainerBlock
+        public let civilDate: String
+        public let interval: Range<Date>
+        public var id: UUID { block.id }
+    }
+
     public let id: UUID
     public let civilDate: String
     public let localMinutes: Range<Int>
     public let interval: Range<Date>
+    public let zone: TimeZone
+    package var details: Details
+    public var title: String? { details.title }
+    public var lastDate: String? { details.lastDate }
+    public var recurrence: StandingRecurrence? { details.recurrence }
+    public var isAllDay: Bool { localMinutes == 0..<1440 }
+    public var displayName: String { title.map { "Blocked · \($0)" } ?? "Blocked" }
+    package var seriesID: UUID { details.seriesID ?? id }
 
-    /// One practice-local date. The exclusive end may be 1440 for the end of that date.
-    public init(id: UUID, civilDate: String, localMinutes: Range<Int>, zone: TimeZone) throws {
+    public var effectiveLastDate: String? {
+        let calendar = calendar
+        guard let key = details.endsBefore,
+              let day = try? AppointmentTime(civilDate: key, minuteOfDay: 720, zone: zone, duration: 1),
+              let prior = calendar.date(byAdding: .day, value: -1, to: day.start) else { return lastDate }
+        let end = AppointmentTime.dayKey(prior, in: calendar)
+        return lastDate.map { min($0, end) } ?? end
+    }
+
+    /// A date or repeating rule in the practice zone. An optional last date is inclusive.
+    public init(id: UUID = UUID(), civilDate: String, localMinutes: Range<Int>, zone: TimeZone,
+                title: String? = nil, lastDate: String? = nil, recurrence: StandingRecurrence? = nil) throws {
+        let title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try self.init(id: id, civilDate: civilDate, localMinutes: localMinutes, zone: zone,
+                      details: Details(title: title?.isEmpty == false ? title : nil, lastDate: lastDate,
+                                       recurrence: recurrence))
+    }
+
+    package init(id: UUID, civilDate: String, localMinutes: Range<Int>, zone: TimeZone, details: Details) throws {
         self.id = id
         self.civilDate = civilDate
         self.localMinutes = localMinutes
-        interval = try AppointmentTime.sameDayInterval(civilDate: civilDate, localMinutes: localMinutes, zone: zone)
+        self.zone = zone
+        self.details = details
+        if localMinutes == 0..<1440 {
+            let noon = try AppointmentTime(civilDate: civilDate, minuteOfDay: 720, zone: zone, duration: 1)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            guard let day = calendar.dateInterval(of: .day, for: noon.start) else { throw ScheduleError.invalidTime }
+            interval = day.start..<day.end
+        } else {
+            interval = try AppointmentTime.sameDayInterval(civilDate: civilDate, localMinutes: localMinutes, zone: zone)
+        }
+        if let last = details.lastDate {
+            guard last >= civilDate, details.recurrence != nil || isAllDay || last == civilDate else {
+                throw ScheduleError.invalidTime
+            }
+            _ = try AppointmentTime(civilDate: last, minuteOfDay: 720, zone: zone, duration: 1)
+        }
     }
 
     public func overlaps(_ time: AppointmentTime) -> Bool {
-        interval.overlaps(time.start..<time.end)
+        if details.recurrence == nil, details.lastDate == nil, details.endsBefore == nil, details.skippedDates.isEmpty {
+            return interval.overlaps(time.start..<time.end)
+        }
+        let calendar = calendar
+        var day = calendar.startOfDay(for: time.start)
+        while day < time.end {
+            if occurrence(on: day)?.interval.overlaps(time.start..<time.end) == true { return true }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day), next > day else { break }
+            day = next
+        }
+        return false
+    }
+
+    public func affectsBooking(at time: AppointmentTime) -> Bool {
+        (details.recordedAt.map { time.end > $0 } ?? true) && overlaps(time)
+    }
+
+    public func occurrence(on day: Date) -> Occurrence? {
+        let calendar = calendar
+        let date = AppointmentTime.dayKey(day, in: calendar)
+        guard date >= civilDate, details.lastDate.map({ date <= $0 }) ?? true,
+              details.endsBefore.map({ date < $0 }) ?? true, !details.skippedDates.contains(date)
+        else { return nil }
+        if date == civilDate { return Occurrence(block: self, civilDate: date, interval: interval) }
+        let first = interval.lowerBound
+        if let recurrence {
+            let offset = recurrence.offset(from: first, to: day, calendar: calendar)
+            guard let candidate = recurrence.date(at: offset, from: first, calendar: calendar),
+                  calendar.isDate(day, inSameDayAs: candidate) else { return nil }
+        } else if details.lastDate == nil {
+            return nil
+        }
+        guard let bounds = calendar.dateInterval(of: .day, for: day) else { return nil }
+        if isAllDay { return Occurrence(block: self, civilDate: date, interval: bounds.start..<bounds.end) }
+        // A civil boundary in a spring-forward gap becomes the first real instant after the gap.
+        func boundary(_ minute: Int) -> Date? {
+            if minute == 1440 { return bounds.end }
+            return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0,
+                                 of: bounds.start, matchingPolicy: .nextTime, repeatedTimePolicy: .first)
+        }
+        guard let start = boundary(localMinutes.lowerBound), let end = boundary(localMinutes.upperBound),
+              start < end, end <= bounds.end else { return nil }
+        return Occurrence(block: self, civilDate: date, interval: start..<end)
+    }
+
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar
     }
 }
 
-public enum StandingRecurrence: String, CaseIterable, Sendable {
+public enum StandingRecurrence: String, CaseIterable, Codable, Sendable {
     case weekly
     case everyOtherWeek
     case monthlyDate

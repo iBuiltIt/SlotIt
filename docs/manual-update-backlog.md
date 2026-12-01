@@ -44,6 +44,12 @@ Show **Save Repeating Appointment** saving the first dated visit, and
 show its **Needs Attention** row if the first date has passed.
 Show how to change **Repeats** under **This and Future Repeats**. Show the review
 with the old and new patterns, the new first date, booked moves, and time locks.
+Show **Block Time…**, a one-time all-day range, and a repeating timed block.
+Show affected visits before save, the slate bands and all-day labels, and
+**Needs Attention** for a bumped booking. Cover moving a locked visit,
+cancelling without charge, skipping one blackout, and editing future
+repeats. [Mac blackouts](Phase-B-design.md#mac-blackouts)
+
 Include the practice-hours and overlap checks, keyboard date entry, and editing
 personal and group repeats. Show adding one-time and recurring attendees or guests,
 editing a plan, marking someone away, and using Back to return to a draft.

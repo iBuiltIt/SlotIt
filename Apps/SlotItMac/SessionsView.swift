@@ -93,12 +93,19 @@ struct SessionsView: View {
     @State private var deletion: SessionVisit?
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var sleepRequest: SleepRequest?
+    @State private var blackoutCancellation: BlackoutCancellation?
     @State private var error: String?
 
     private struct SleepRequest: Identifiable {
         let row: SessionVisit
         let issue: SessionAttention
         var id: SessionAttention.Kind { issue.kind }
+    }
+
+    private struct BlackoutCancellation: Identifiable {
+        let appointment: Appointment
+        let revisionIDs: Set<UUID>
+        var id: UUID { appointment.id }
     }
 
     private enum VisitFilter: String, CaseIterable {
@@ -198,6 +205,11 @@ struct SessionsView: View {
         .sheet(item: $draft, onDismiss: reload) { value in
             BookingEditor(practice: practice, draft: value) { _ in reload() }
         }
+        .sheet(item: $blackoutCancellation, onDismiss: reload) { request in
+            BlackoutCancellationSheet(appointment: request.appointment) {
+                try practice.cancelBlackoutBooking(request.appointment, expectedRevisionIDs: request.revisionIDs)
+            }
+        }
         .sheet(item: $attendance, onDismiss: reload) { session in
             GroupAttendanceEditor(practice: practice, session: session, mode: .attendance) { kind in
                 try practice.recordAttendance(kind, for: session.appointment)
@@ -214,13 +226,13 @@ struct SessionsView: View {
                 try practice.setSessionAttention(request.issue, for: clientID, on: request.row, sleepUntil: date)
             }
         }
-        .confirmationDialog(deletion.flatMap(standingSlot(for:)) == nil ? "Delete this visit?" : "Delete this visit or end the series?",
+        .confirmationDialog(deletionTitle,
                             isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                             titleVisibility: .visible, presenting: deletion) { row in
             if row.outcome == nil && !row.issues.contains(.attendanceReview) {
-                Button("Delete This Visit", role: .destructive) { remove(row) }
+                Button(row.blackouts.isEmpty ? "Delete This Visit" : "Skip This Visit", role: .destructive) { remove(row) }
             }
-            if let slot = standingSlot(for: row), slot.deletedOn == nil {
+            if row.blackouts.isEmpty, let slot = standingSlot(for: row), slot.deletedOn == nil {
                 Button("End Series From This Date…", role: .destructive) {
                     let start: Date
                     if case .booking(let booking) = row.source { start = booking.time?.start ?? row.time.start }
@@ -233,6 +245,11 @@ struct SessionsView: View {
             Text(row.time.start.formatted(format.weekday(.wide).month(.wide).day().hour().minute()))
         }
         .saveError($error)
+    }
+
+    private var deletionTitle: String {
+        if deletion?.blackouts.isEmpty == false { return "Skip this visit?" }
+        return deletion.flatMap(standingSlot(for:)) == nil ? "Delete this visit?" : "Delete this visit or end the series?"
     }
 
     private func visitTable(_ visits: [SessionVisit], asOf now: Date) -> some View {
@@ -372,7 +389,7 @@ struct SessionsView: View {
         if row.wasRemoved && row.isParticipant { filters.insert(.removed) }
         let unrecorded = row.isParticipant && row.outcome == nil && !row.wasRemoved
         let attention = row.attentionIssues(at: now)
-        if unrecorded && row.time.end > now && !attention.contains(where: {
+        if unrecorded && row.time.end > now && row.blackouts.isEmpty && !attention.contains(where: {
             $0.kind == .bookingConflict || $0.kind == .needsNewTime
         }) {
             filters.insert(.scheduled)
@@ -411,7 +428,14 @@ struct SessionsView: View {
 
     private func status(for row: SessionVisit, asOf now: Date, compact: Bool = false) -> String {
         let attention = row.attentionIssues(at: now)
-        var labels = attention.filter { !$0.isSleeping(at: now) }.map { attentionLabel($0.kind) }
+        var labels = attention.filter { !$0.isSleeping(at: now) }.map { issue in
+            if issue.kind == .blackout {
+                let names = Array(Set(row.blackouts.compactMap(\.title))).sorted()
+                let cause = names.isEmpty ? "Blackout" : "Blackout · \(names.joined(separator: ", "))"
+                return compact ? cause : "Needs a new time · \(cause)"
+            }
+            return attentionLabel(issue.kind)
+        }
         if filter == .all {
             for issue in attention where issue.isSleeping(at: now) {
                 if let date = issue.sleepUntil {
@@ -439,6 +463,7 @@ struct SessionsView: View {
         switch kind {
         case .bookingConflict: "Booking conflict"
         case .needsNewTime: "Needs a new time"
+        case .blackout: "Needs a new time · Blackout"
         case .attendanceReview: "Attendance needs review"
         case .needsPayment: "Needs Payment"
         case .overage: "Overage"
@@ -463,22 +488,34 @@ struct SessionsView: View {
     private func actions(for row: SessionVisit, asOf now: Date) -> some View {
         switch row.source {
         case .proposal(let visit):
-            if row.issues.contains(.needsNewTime) {
+            if !row.blackouts.isEmpty {
+                Button("Move Visit…") { draft = .edit(visit) }
+                Button("Skip This Visit…", role: .destructive) { deletion = row }
+            } else if row.issues.contains(.needsNewTime) {
                 Button("Edit Date & Time…") { draft = .edit(visit) }
+                Button("Delete…", role: .destructive) { deletion = row }
             } else {
                 Button("Planned Attendees…") { openAttendees(.proposal(visit), slot: visit.slot) }
                 Button("Book This Visit") { perform { try practice.bookStandingVisit(visit) } }
                 Button("Lock Time") { perform { try practice.lockTime(for: visit) } }
                 Button("Edit Date & Time…") { draft = .edit(visit) }
+                Button("Delete…", role: .destructive) { deletion = row }
             }
-            Button("Delete…", role: .destructive) { deletion = row }
         case .booking(let booking):
             if booking.phase == .cancelled {
                 restoreActions(for: booking, row: row)
             } else if let appointment = practice.appointments.first(where: { $0.id == booking.id }),
                       booking.canEdit, !row.issues.contains(.bookingConflict) {
-                attendanceActions(for: appointment, row: row)
-                if row.outcome == nil && !row.issues.contains(.attendanceReview) {
+                if !row.blackouts.isEmpty {
+                    Button("Move Visit…") { perform { draft = try practice.blackoutMoveDraft(for: appointment) } }
+                    Button("Cancel Without Charge…", role: .destructive) {
+                        blackoutCancellation = .init(appointment: appointment,
+                            revisionIDs: booking.headIDs.union(booking.confirmationIDs))
+                    }
+                } else {
+                    attendanceActions(for: appointment, row: row)
+                }
+                if row.blackouts.isEmpty && row.outcome == nil && !row.issues.contains(.attendanceReview) {
                     let slot = standingSlot(for: row)
                     if appointment.time.end > now && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
                                                                                    outcome: practice.visitAttendance[appointment.id]) {
@@ -515,7 +552,7 @@ struct SessionsView: View {
 
     @ViewBuilder
     private func attentionActions(for row: SessionVisit, asOf now: Date) -> some View {
-        let attention = row.attentionIssues(at: now)
+        let attention = row.attentionIssues(at: now).filter { $0.kind.canSleep }
         let awake = attention.filter { !$0.isSleeping(at: now) }
         let asleep = attention.filter { $0.isSleeping(at: now) }
         if awake.count == 1, let issue = awake.first {

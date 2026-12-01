@@ -557,6 +557,7 @@ final class CalendarPractice {
     private(set) var clientReferences: [UUID: [ClientReference]]
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
+    private(set) var trainerBlocks: [TrainerBlock]
     private(set) var groups: [ClientGroup]
     private(set) var disbandedGroups: [ClientGroup]
     private(set) var confirmedBookingIDs: Set<UUID>
@@ -586,6 +587,7 @@ final class CalendarPractice {
         noChargeClientIDs = Set(profiles.filter { $0.details.noCharge == true }.map(\.client.id))
         appointments = try store.appointments()
         standingSlots = try store.standingSlots()
+        trainerBlocks = try store.trainerBlocks()
         groups = try store.clientGroups()
         disbandedGroups = try store.disbandedClientGroups()
         let bookings = try store.bookingStates()
@@ -1062,8 +1064,51 @@ final class CalendarPractice {
     }
 
     func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {
+        try removeBooking(appointment, expectedRevisionIDs: expectedRevisionIDs, fromBlackout: false)
+    }
+
+    func blackoutMoveDraft(for appointment: Appointment) throws -> BookingDraft {
+        let standing = try store.editableStandingOccurrence(for: appointment)
+        var draft = BookingDraft.edit(appointment, standing: standing, locked: confirmedBookingIDs.contains(appointment.id))
+        draft.resolvingBlackout = true
+        return draft
+    }
+
+    func isBumpedByBlackout(_ appointment: Appointment) -> Bool {
+        visitAttendance[appointment.id] == nil && trainerBlocks.contains { $0.affectsBooking(at: appointment.time) }
+    }
+
+    func cancelBlackoutBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>? = nil) throws {
+        let expected: Set<UUID>
+        if let expectedRevisionIDs {
+            expected = expectedRevisionIDs
+        } else {
+            guard let current = try store.bookingStates().first(where: { $0.id == appointment.id }) else {
+                throw BookingError.appointmentChanged
+            }
+            expected = current.headIDs.union(current.confirmationIDs)
+        }
+        try removeBooking(appointment, expectedRevisionIDs: expected, fromBlackout: true)
+    }
+
+    func saveBlackout(_ preview: BlackoutPreview) throws -> TrainerBlock {
+        let block = try store.saveBlackout(preview)
+        trainerBlocks = try store.trainerBlocks()
+        visitPlanningChanged()
+        return block
+    }
+
+    func removeBlackout(_ occurrence: TrainerBlock.Occurrence, future: Bool) throws {
+        try store.removeBlackout(occurrence, future: future)
+        trainerBlocks = try store.trainerBlocks()
+        visitPlanningChanged()
+    }
+
+    private func removeBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>, fromBlackout: Bool) throws {
         try store.cancelUnrecordedBooking(appointment, expectedRevisionIDs: expectedRevisionIDs,
-                                          reason: "Removed from calendar", recording: recordBookingEdit("Delete Visit"))
+                                          reason: fromBlackout ? "Time blocked" : "Removed from calendar",
+                                          requiringBlackout: fromBlackout,
+                                          recording: recordBookingEdit(fromBlackout ? "Cancel Visit" : "Delete Visit"))
         materializedBookingIDs.insert(appointment.id)
         appointments.removeAll { $0.id == appointment.id }
         confirmedBookingIDs.remove(appointment.id)
@@ -1321,7 +1366,8 @@ final class CalendarPractice {
             return try store.previewStandingVisitMove(visit, to: appointmentTime(for: draft))
         }
         guard let id = draft.appointmentID else { throw ScheduleError.appointmentUnavailable }
-        return try store.previewBookingMove(appointmentID: id, to: appointmentTime(for: draft))
+        return try store.previewBookingMove(appointmentID: id, to: appointmentTime(for: draft),
+                                            resolvingBlackout: draft.resolvingBlackout)
     }
 
     func saveStandingMove(_ selection: StandingMoveSelection, draft: BookingDraft) throws -> Date {
@@ -1335,6 +1381,7 @@ final class CalendarPractice {
         let changed = try store.saveBookingMove(preview, recording: recordBookingEdit("Move Visit"))
         guard let first = changed.first else { throw ScheduleError.appointmentUnavailable }
         if preview.changes.allSatisfy({ $0.originalTime == $0.appointment.time }) { return first.time.start }
+        if preview.resolvesBlackout { confirmedBookingIDs.remove(first.id) }
         for appointment in changed { update(appointment) }
         return first.time.start
     }
@@ -1473,6 +1520,12 @@ func saveMessage(_ error: Error) -> String {
             return "A visit’s time is locked. Choose another time."
         case .visitHasRecordedOutcome:
             return "A visit with recorded attendance or a missed-visit outcome is fixed. Choose another time."
+        }
+    }
+    if let blackout = error as? BlackoutError {
+        switch blackout {
+        case .changed: return "The affected visits or blackout changed. Review the current schedule before saving."
+        case .startsBeforeSelectedDate: return "Choose the selected blackout date or a later first date."
         }
     }
     return switch error as? ScheduleError {

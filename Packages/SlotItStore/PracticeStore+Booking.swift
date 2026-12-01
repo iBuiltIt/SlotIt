@@ -104,6 +104,8 @@ public struct BookingMovePreview: Equatable, Sendable {
 
     public let changes: [Change]
     fileprivate var standingVisit: StandingVisit?
+    fileprivate var blackoutConfirmationIDs: Set<UUID>?
+    public var resolvesBlackout: Bool { blackoutConfirmationIDs != nil }
 }
 
 extension PracticeStore {
@@ -332,8 +334,9 @@ extension PracticeStore {
         }
     }
 
-    public func previewBookingMove(appointmentID: UUID, to time: AppointmentTime) throws -> BookingMovePreview {
-        try db.read { try bookingMovePreview(appointmentID: appointmentID, to: time, in: $0) }
+    public func previewBookingMove(appointmentID: UUID, to time: AppointmentTime,
+                                   resolvingBlackout: Bool = false) throws -> BookingMovePreview {
+        try db.read { try bookingMovePreview(appointmentID: appointmentID, to: time, resolvingBlackout: resolvingBlackout, in: $0) }
     }
 
     public func previewStandingVisitMove(_ visit: StandingVisit, to time: AppointmentTime) throws -> BookingMovePreview {
@@ -346,7 +349,8 @@ extension PracticeStore {
         return try writeBookingEdit(preview.changes.map(\.appointment.id), recording: recording) { db in
             let current = try preview.standingVisit.map {
                 try standingVisitMovePreview($0, to: selected.appointment.time, in: db)
-            } ?? bookingMovePreview(appointmentID: selected.appointment.id, to: selected.appointment.time, in: db)
+            } ?? bookingMovePreview(appointmentID: selected.appointment.id, to: selected.appointment.time,
+                                    resolvingBlackout: preview.blackoutConfirmationIDs != nil, in: db)
             guard current == preview else { throw BookingError.appointmentChanged }
             let states = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
             for change in current.changes.reversed() where change.originalTime != change.appointment.time {
@@ -591,7 +595,8 @@ extension PracticeStore {
     }
 
     public func cancelUnrecordedBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>,
-                                        reason: String, recording: ((BookingEditReceipt) -> Void)? = nil) throws {
+                                        reason: String, requiringBlackout: Bool = false,
+                                        recording: ((BookingEditReceipt) -> Void)? = nil) throws {
         let reason = try cancellationReason(reason)
         try writeBookingEdit([appointment.id], recording: recording) { db in
             let current = try state(appointment.id, in: db)
@@ -600,6 +605,12 @@ extension PracticeStore {
                 throw BookingError.appointmentChanged
             }
             try requireUnrecordedOutcome(appointment.id, ledger: ledgerSnapshot(db))
+            if requiringBlackout {
+                let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
+                guard blocks.contains(where: { $0.affectsBooking(at: appointment.time) }) else {
+                    throw BlackoutError.changed
+                }
+            }
             try cancel(current, reason: reason, in: db)
         }
     }
@@ -905,19 +916,24 @@ extension PracticeStore {
         )
     }
 
-    private func bookingMovePreview(appointmentID: UUID, to time: AppointmentTime, in db: Database) throws
+    private func bookingMovePreview(appointmentID: UUID, to time: AppointmentTime,
+                                    resolvingBlackout: Bool = false, in db: Database) throws
         -> BookingMovePreview {
         let validation = try bookingValidation(in: db)
         guard let selected = validation.states[appointmentID] else { throw ScheduleError.appointmentUnavailable }
-        if selected.phase == .confirmed { throw BookingError.confirmedVisitLocked }
+        if selected.phase == .confirmed && !resolvingBlackout { throw BookingError.confirmedVisitLocked }
         guard selected.phase != .conflict, selected.overlappingBookingIDs.isEmpty else { throw BookingError.unresolvedConflict }
-        guard let original = selected.time, selected.phase == .scheduled else { throw ScheduleError.appointmentUnavailable }
+        guard let original = selected.time, selected.canEdit else { throw ScheduleError.appointmentUnavailable }
+        if resolvingBlackout {
+            guard validation.blocks.contains(where: { $0.affectsBooking(at: original) }) else { throw BlackoutError.changed }
+            guard time != original else { throw ScheduleError.trainerBlocked }
+        }
         let client = try Self.client(withID: selected.clientID, in: db)
         let target = Appointment(id: selected.id, client: client, time: time, group: selected.group)
         let first = BookingMovePreview.Change(appointment: target, originalTime: original, expectedHeads: selected.headIDs)
-        let changes = try bookingMoveChanges(first, using: validation, in: db)
+        let changes = try bookingMoveChanges(first, using: validation, allowDisplacement: !resolvingBlackout, in: db)
         if time != original { try checkCrossDateMove(selected, to: time, accepted: false, in: db) }
-        return BookingMovePreview(changes: changes)
+        return BookingMovePreview(changes: changes, blackoutConfirmationIDs: resolvingBlackout ? selected.confirmationIDs : nil)
     }
 
     private func standingVisitMovePreview(_ selected: StandingVisit, to time: AppointmentTime, in db: Database) throws
@@ -929,7 +945,9 @@ extension PracticeStore {
         }
         let target = Appointment(id: visit.id, client: visit.slot.client, time: time, group: visit.slot.group?.roster)
         let first = BookingMovePreview.Change(appointment: target, originalTime: original, expectedHeads: [])
-        let changes = try bookingMoveChanges(first, using: validation, in: db)
+        let blocked = validation.blocks.contains { $0.overlaps(original) }
+        if blocked && original == time { throw ScheduleError.trainerBlocked }
+        let changes = try bookingMoveChanges(first, using: validation, allowDisplacement: !blocked, in: db)
         if time != original {
             try checkCrossDateMove(from: visit.civilDate, appointment: target, accepted: false, in: db)
         }
@@ -937,13 +955,13 @@ extension PracticeStore {
     }
 
     private func bookingMoveChanges(_ first: BookingMovePreview.Change, using validation: BookingValidation,
-                                    in db: Database) throws -> [BookingMovePreview.Change] {
+                                    allowDisplacement: Bool, in db: Database) throws -> [BookingMovePreview.Change] {
         let target = first.appointment
         let time = target.time
         let original = first.originalTime
         guard time != original else { return [first] }
         var changes = [first]
-        if original.civilDate == time.civilDate, original.duration == time.duration {
+        if allowDisplacement, original.civilDate == time.civilDate, original.duration == time.duration {
             let displaced = try BookingSchedule.displacedBookings(by: target, among: Array(validation.states.values))
             for (state, destination) in displaced {
                 guard let prior = state.time else { throw BookingError.invalidOperation }
@@ -1135,10 +1153,13 @@ extension PracticeStore {
     }
 
     func requireUnrecordedOutcome(_ appointmentID: UUID, ledger: LedgerSnapshot) throws {
+        guard hasUnrecordedOutcome(appointmentID, ledger: ledger) else { throw BookingError.visitHasRecordedOutcome }
+    }
+
+    func hasUnrecordedOutcome(_ appointmentID: UUID, ledger: LedgerSnapshot) -> Bool {
         let outcome = ledger.outcomes[appointmentID]
-        guard outcome?.decision == nil, outcome?.needsResolution != true, !ledger.hasPendingOutcome(appointmentID),
+        return outcome?.decision == nil && outcome?.needsResolution != true && !ledger.hasPendingOutcome(appointmentID) &&
               ledger.groupAttendance.reviews[appointmentID]?.blocksBookingEdit != true
-        else { throw BookingError.visitHasRecordedOutcome }
     }
 
     func cancel(_ current: BookingState, reason: String, checkedLedger: LedgerSnapshot? = nil, in db: Database) throws {

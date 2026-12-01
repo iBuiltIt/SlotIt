@@ -137,3 +137,163 @@ import Testing
     #expect(try practice.open().trainerBlocks().isEmpty)
     #expect(try practice.trainerBlockCounts() == [2, 2])
 }
+
+@Test func trainerBlockKeepsAConfirmedBookingHeldAfterItsTimePasses() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Avery Example")
+    let day = practice.dates[0]
+    let original = try practice.time(day, at: 720, duration: 60)
+    let booked = try store.book(clientID: client.id, at: original)
+    try store.confirm(appointmentID: booked.id)
+    let block = try TrainerBlock(civilDate: day, localMinutes: 779..<840, zone: practice.zone, title: "Class")
+    let preview = try store.previewBlackout(block)
+    #expect(preview.impact.bookings == [booked])
+    let saved = try store.saveBlackout(preview)
+    #expect(try store.saveBlackout(preview) == saved)
+    #expect(try store.bookingStates().first?.phase == .confirmed)
+
+    let later = try PracticeStore(url: practice.database, now: { original.end })
+    #expect(try later.sessionAttentionSummary().clientIDs == [client.id])
+    let row = try #require(try later.sessionVisits(for: client.id, projecting: []).first)
+    #expect(row.attentionIssues(at: original.end).map(\.kind) == [.blackout])
+    #expect(row.blackouts.map(\.title) == ["Class"])
+    #expect(throws: ScheduleError.trainerBlocked) {
+        try later.recordAttendance(AttendanceInput(.attended), appointmentID: booked.id)
+    }
+    let beforeBlackout = try practice.time(day, at: 720, duration: 30)
+    #expect(throws: ScheduleError.overlap(client: client.name)) {
+        try later.book(clientID: client.id, at: beforeBlackout)
+    }
+    let openTime = try practice.time(day, at: 840, duration: 60)
+    let move = try later.previewBookingMove(appointmentID: booked.id, to: openTime, resolvingBlackout: true)
+    #expect(try later.saveBookingMove(move).first?.id == booked.id)
+    #expect(try later.bookingStates().first?.phase == .scheduled)
+    #expect(try later.appointmentsNeedingTrainerBlockReview().isEmpty)
+    #expect(try later.sessionAttentionSummary().clientIDs.isEmpty)
+}
+
+@Test func trainerBlockEditsAndSkipsRepeatsFromTheSelectedDate() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let days = try practice.dates.map { try practice.time($0, at: 720).start }
+    let weekly = try TrainerBlock(civilDate: practice.dates[0], localMinutes: 720..<780,
+                                  zone: practice.zone, recurrence: .weekly)
+    let original = try store.saveBlackout(store.previewBlackout(weekly))
+    let skip = try #require(original.occurrence(on: days[2]))
+    try store.removeBlackout(skip)
+    let skipped = try #require(try store.trainerBlocks().first)
+    #expect(skipped.occurrence(on: days[2]) == nil)
+
+    let shift = try #require(skipped.occurrence(on: days[1]))
+    let moved = try TrainerBlock(civilDate: practice.dates[1], localMinutes: 780..<840,
+                                 zone: practice.zone, recurrence: .weekly)
+    let review = try store.previewBlackout(moved, replacing: shift)
+    let saved = try store.saveBlackout(review)
+    #expect(try store.saveBlackout(review) == saved)
+    let peer = try practice.open()
+    let after = try peer.trainerBlocks()
+    #expect(after.compactMap { $0.occurrence(on: days[0]) }.map(\.block.localMinutes) == [720..<780])
+    #expect(after.compactMap { $0.occurrence(on: days[1]) }.map(\.block.localMinutes) == [780..<840])
+    #expect(after.compactMap { $0.occurrence(on: days[2]) }.isEmpty)
+    #expect(after.compactMap { $0.occurrence(on: days[3]) }.map(\.block.localMinutes) == [780..<840])
+
+    let first = try #require(after.compactMap { $0.occurrence(on: days[0]) }.first)
+    let bothWeeks = try TrainerBlock(civilDate: practice.dates[0], localMinutes: 840..<900,
+                                     zone: practice.zone, recurrence: .everyOtherWeek)
+    _ = try peer.saveBlackout(peer.previewBlackout(bothWeeks, replacing: first))
+    #expect(try store.trainerBlocks().count == 1)
+    #expect(try store.trainerBlocks().compactMap { $0.occurrence(on: days[1]) }.isEmpty)
+}
+
+@Test func trainerBlockRejectsStaleReviewAndRollsBackAnInterruptedRepeatEdit() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Parker Example")
+    let first = practice.dates[0]
+    let second = practice.dates[1]
+    let block = try TrainerBlock(civilDate: first, localMinutes: 780..<840, zone: practice.zone, recurrence: .weekly)
+    let preview = try store.previewBlackout(block)
+    let peer = try practice.open()
+    let booked = try peer.book(clientID: client.id, at: practice.time(second, at: 780, duration: 30))
+    #expect(throws: BlackoutError.changed) { try store.saveBlackout(preview) }
+    let updated = try store.previewBlackout(block)
+    #expect(updated.impact.bookings == [booked])
+    let saved = try store.saveBlackout(updated)
+    let replacement = try TrainerBlock(civilDate: second, localMinutes: 900..<960, zone: practice.zone, recurrence: .weekly)
+    let selected = try #require(saved.occurrence(on: booked.time.start))
+    let edit = try store.previewBlackout(replacement, replacing: selected)
+    let connection = try DatabaseQueue(path: practice.database.path)
+    try connection.write { try $0.execute(sql: """
+        CREATE TRIGGER interrupt_blackout_edit BEFORE INSERT ON trainer_block_outbox
+        WHEN (SELECT COUNT(*) FROM trainer_block_outbox) = 2
+        BEGIN SELECT RAISE(FAIL, 'test interruption during replacement'); END
+        """) }
+    #expect(throws: DatabaseError.self) { try store.saveBlackout(edit) }
+    #expect(try peer.trainerBlocks() == [saved])
+    #expect(try practice.trainerBlockCounts() == [1, 1])
+    try connection.write { try $0.execute(sql: "DROP TRIGGER interrupt_blackout_edit") }
+    _ = try store.saveBlackout(edit)
+    #expect(try peer.appointments() == [booked])
+    #expect(try peer.appointmentsNeedingTrainerBlockReview().isEmpty)
+}
+
+@Test func trainerBlockCoversCivilDaysAndUsesTheExistingMonthlyPatterns() throws {
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    func date(_ day: String) throws -> Date {
+        try AppointmentTime(civilDate: day, minuteOfDay: 720, zone: zone, duration: 1).start
+    }
+    let trip = try TrainerBlock(civilDate: "2027-03-13", localMinutes: 0..<1440, zone: zone, lastDate: "2027-03-15")
+    let transition = try #require(trip.occurrence(on: date("2027-03-14")))
+    #expect(transition.interval.upperBound.timeIntervalSince(transition.interval.lowerBound) == 23 * 3600)
+    #expect(try trip.occurrence(on: date("2027-03-15")) != nil)
+    #expect(try trip.occurrence(on: date("2027-03-16")) == nil)
+    let midnightShiftZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+    let midnightShift = try TrainerBlock(civilDate: "2018-11-04", localMinutes: 0..<1440, zone: midnightShiftZone)
+    #expect(midnightShift.interval.upperBound.timeIntervalSince(midnightShift.interval.lowerBound) == 23 * 3600)
+    let timed = try TrainerBlock(civilDate: "2027-03-07", localMinutes: 150..<240, zone: zone, recurrence: .weekly)
+    let shifted = try #require(timed.occurrence(on: date("2027-03-14")))
+    #expect(shifted.interval.upperBound.timeIntervalSince(shifted.interval.lowerBound) == 3600)
+
+    let monthlyDate = try TrainerBlock(civilDate: "2027-01-31", localMinutes: 540..<600, zone: zone,
+                                       lastDate: "2027-03-31", recurrence: .monthlyDate)
+    #expect(try monthlyDate.occurrence(on: date("2027-02-28")) == nil)
+    #expect(try monthlyDate.occurrence(on: date("2027-03-31")) != nil)
+    let monthlyWeekday = try TrainerBlock(civilDate: "2027-01-04", localMinutes: 540..<600, zone: zone,
+                                          recurrence: .monthlyWeekday)
+    #expect(try monthlyWeekday.occurrence(on: date("2027-02-01")) != nil)
+    #expect(try monthlyWeekday.occurrence(on: date("2027-02-08")) == nil)
+}
+
+@Test func trainerBlockGroupAttentionFollowsPlannedPeopleAndCancellationKeepsCredit() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let owner = try store.addClient(name: "Avery Example")
+    let member = try store.addClient(name: "Parker Example")
+    let dropIn = try store.addClient(name: "Quinn Example")
+    let plan = SessionPricing.Plan(name: "Standard", prices: [.init(duration: 60, people: 2, cents: 9_000)])
+    _ = try store.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 3, plans: [plan]), expectedRevisionID: nil)
+    let group = try store.createClientGroup(memberIDs: [owner.id, member.id],
+                                            defaults: GroupDefaults(planID: plan.id, duration: 60))
+    let first = try practice.time(practice.dates[0], at: 720, duration: 60)
+    let booked = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: first)
+    let planning = try store.reviewPlannedAttendees(for: .booking(booked))
+    _ = try store.savePlannedAttendees([], oneTimeDropIns: [PlannedDropIn(person: .client(dropIn.id))],
+                                       review: planning, id: UUID())
+    try store.recordPurchase(SessionPurchase(date: "2026-11-24", sessions: 2, amount: 18_000), clientID: owner.id)
+    let ledger = try store.sessionBalances()
+    let block = try TrainerBlock(civilDate: first.civilDate, localMinutes: 720..<780, zone: practice.zone, recurrence: .weekly)
+    _ = try store.saveBlackout(store.previewBlackout(block))
+    #expect(try store.sessionAttentionSummary().clientIDs == [owner.id, member.id, dropIn.id])
+    let second = try store.saveTrainerBlock(civilDate: first.civilDate, localMinutes: 730..<740)
+    let recurring = try #require(try store.trainerBlocks().first(where: { $0.id == block.id }))
+    try store.removeBlackout(try #require(recurring.occurrence(on: first.start)))
+    #expect(try store.appointmentsNeedingTrainerBlockReview() == [booked])
+    #expect(try store.sessionVisits(for: dropIn.id, projecting: []).first?.blackouts == [second])
+    let state = try #require(try store.bookingStates().first)
+    try store.cancelUnrecordedBooking(booked, expectedRevisionIDs: state.headIDs.union(state.confirmationIDs),
+                                      reason: "Time blocked", requiringBlackout: true)
+    #expect(try store.sessionAttentionSummary().clientIDs.isEmpty)
+    #expect(try store.sessionBalances() == ledger)
+    #expect(try store.bookingStates().first?.phase == .cancelled)
+}

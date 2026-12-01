@@ -468,6 +468,10 @@ extension PracticeStore {
             let snapshot = try ledgerSnapshot(db)
             if try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) { return }
             let booking = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
+            if !input.kind.isCancellation, let time = booking.time,
+               hasUnrecordedOutcome(booking.id, ledger: snapshot) {
+                try requireAvailableForAttendance(time, in: db)
+            }
             try record(input, booking: booking, id: id, expectedDecision: expectedDecision, snapshot: snapshot, in: db)
         }
     }
@@ -477,9 +481,12 @@ extension PracticeStore {
             let bookings = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
             var snapshot = try ledgerSnapshot(db)
             for id in selection.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
-                guard let input = selection[id], let booking = bookings[id], !input.kind.isCancellation,
+                guard let input = selection[id], let booking = bookings[id], let time = booking.time, !input.kind.isCancellation,
                       booking.group == nil, booking.canEdit, booking.overlappingBookingIDs.isEmpty
                 else { throw AttendanceError.appointmentNotEligible }
+                if hasUnrecordedOutcome(booking.id, ledger: snapshot) {
+                    try requireAvailableForAttendance(time, in: db)
+                }
                 try record(input, booking: booking, id: UUID(), snapshot: snapshot, in: db)
                 if !snapshot.soloPurchases.isEmpty { snapshot = try ledgerSnapshot(db) }
             }
