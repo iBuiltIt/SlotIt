@@ -44,4 +44,8 @@ fi
 
 xcodebuild -project SlotIt.xcodeproj -scheme SlotIt \
   -destination 'platform=macOS' -derivedDataPath .build/mac build
-open .build/mac/Build/Products/Debug/SlotIt.app
+
+app_bundle="$PWD/.build/mac/Build/Products/Debug/SlotIt.app"
+# Tell Launch Services to reread the bundle after an in-place Xcode build.
+touch -cm "$app_bundle"
+open "$app_bundle"

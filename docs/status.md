@@ -8,6 +8,19 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Mac app icons
+
+The owner-approved light and dark app icons ship in the Mac build. Xcode
+packages both styles for macOS 26 and later and generates a light fallback
+for older supported versions. The isolated Debug and Release builds
+contained both styles and the fallback. Apple’s renderer previewed both
+styles for macOS 26 and 27. The launcher updates the bundle timestamp
+before opening SlotIt. An in-place rebuild over the old iconless
+verification app kept the generic icon until the timestamp changed. The
+running app then showed the SlotIt icon. Switching styles in the live
+Dock remains to be checked.
+[Build guide](building.md#slotit-for-mac)
+
 ### Year calendar view
 
 The owner tried and accepted Year in the isolated Mac build. **Year** shows

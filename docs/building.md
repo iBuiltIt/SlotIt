@@ -7,14 +7,22 @@ following from the workspace root on a Mac with Xcode selected:
 
 ```sh
 xcodebuild -project SlotIt.xcodeproj -scheme SlotIt -destination 'platform=macOS' -derivedDataPath .build/mac build
+touch -cm .build/mac/Build/Products/Debug/SlotIt.app
 open .build/mac/Build/Products/Debug/SlotIt.app
 ```
 
 Run `./run.sh` to build and launch the regular Mac app with its current
-data. Run `./run.sh --clean` to permanently delete its local data,
-including migration backups, before building and launching.
+data. The launcher updates the bundle timestamp so macOS rereads the icon
+after an in-place build. Run `./run.sh --clean` to permanently delete its
+local data, including migration backups, before building and launching.
 
 The app targets macOS 14 and uses an ad-hoc signature for local development.
+The SlotIt target compiles `Apps/SlotItMac/AppIcon.icon` into the app bundle.
+The Icon Composer document uses the supplied 1024-pixel light and dark PNGs.
+Its crop keeps the original outer border out of the system mask, and its
+white backing fills transparent areas of the calendar and lettering. Xcode
+generates the light icon fallback for older macOS versions.
+
 **Help > SlotIt Help** opens the bundled manual. Xcode runs
 `python3 tools/validate_manual.py` before bundling the source. Run it from
 the workspace root to check manual edits on their own.

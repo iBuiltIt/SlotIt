@@ -25,6 +25,7 @@
 		DD0000000000000000000026 /* BlackoutEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000016 /* BlackoutEditor.swift */; };
 		DD0000000000000000000027 /* CalendarOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000017 /* CalendarOverview.swift */; };
 		DD0000000000000000000028 /* YearCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000018 /* YearCalendarView.swift */; };
+		DD0000000000000000000029 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000019 /* AppIcon.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -46,6 +47,7 @@
 		AA0000000000000000000016 /* BlackoutEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackoutEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000017 /* CalendarOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarOverview.swift; sourceTree = "<group>"; };
 		AA0000000000000000000018 /* YearCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearCalendarView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000019 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -63,6 +65,7 @@
 		BB0000000000000000000001 /* SlotIt */ = {
 			isa = PBXGroup;
 			children = (
+				AA0000000000000000000019 /* AppIcon.icon */,
 				AA0000000000000000000001 /* SlotItApp.swift */,
 				AA0000000000000000000003 /* CalendarView.swift */,
 				AA0000000000000000000017 /* CalendarOverview.swift */,
@@ -164,7 +167,10 @@
 		DD0000000000000000000004 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (DD0000000000000000000015 /* manual in Resources */,);
+			files = (
+				DD0000000000000000000015 /* manual in Resources */,
+				DD0000000000000000000029 /* AppIcon.icon in Resources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -245,6 +251,7 @@
 		EE0000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/SlotItMac.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
@@ -269,6 +276,7 @@
 		EE0000000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/SlotItMac.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
