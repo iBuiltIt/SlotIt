@@ -34,8 +34,19 @@ struct GroupPackagesView: View {
                     Text("Available Sessions").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     let available = balances?.filter { $0.value > 0 }
                     if let available, !available.isEmpty {
+                        let countColumnSample = max(999, available.values.max() ?? 0).formatted()
                         ForEach(available.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
-                            PackageDetailRow(label: package.label, value: (available[package] ?? 0).formatted())
+                            let count = (available[package] ?? 0).formatted()
+                            HStack(spacing: 4) {
+                                ZStack(alignment: .trailing) {
+                                    Text(countColumnSample).hidden()
+                                    Text(count)
+                                }
+                                .monospacedDigit()
+                                Text("× \(package.label)")
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(count) × \(package.label)")
                         }
                     }
                     if let earlier = practice.sessionBalances[memberID], earlier.remainingQuarterUnits > 0 {

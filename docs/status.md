@@ -17,11 +17,10 @@ any time locks that saving will clear.
 
 The Mac walkthrough changed **Cadence Demo** from weekly to every two weeks
 at 4:30 p.m. Cancelling kept the locked December 7 booking. Saving moved it
-to December 14 and cleared its lock. Undo restored the weekly series, and
-the final review is open for the owner to try. The recurrence labels and
-booked move were visible in the accessibility tree. Store tests covered
-both monthly patterns, preserved visit identities, retry, Undo and Redo,
-and a monthly pattern with no date for an existing booking.
+to December 14 and cleared its lock. Undo restored the weekly series. The
+recurrence labels and booked move were visible in the accessibility tree.
+Store tests covered both monthly patterns, preserved visit identities, retry,
+Undo and Redo, and a monthly pattern with no date for an existing booking.
 [Series editing](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
 ### Appointment start time entry
@@ -41,6 +40,14 @@ filtering, arrow-key and Return selection, query replacement with **⌘F**,
 and focus when opening Clients or returning from **Purchases**. F5 left the
 query alone on empty and populated searches. The reported blank panel did
 not recur in the walkthrough and its source remains unconfirmed.
+
+### Client Available Sessions
+
+The owner accepted the Available Sessions layout. Each package balance shows
+its count, duration, and headcount on one line. Counts align on the right in
+a column with room for at least three digits. The isolated Mac walkthrough
+checked the singular and plural forms and verified that the × signs line up
+for counts of 10 and 1 on Avery Demo’s card.
 
 ### Client Purchases table
 

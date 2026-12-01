@@ -14,6 +14,8 @@ editor, transferring ownership, and disbanding while keeping personal
 balances and past visits.
 [Client and group contract](Phase-B-design.md#group-ownership-and-client-cards)
 
+Show the count, duration, and headcount together in **Available Sessions**.
+
 Show **History** opening the [Session Log](Phase-B-design.md#personal-session-log),
 the filters and search, an upcoming repeat, and a saved booking that
 finished earlier the same day.

@@ -695,8 +695,10 @@ client’s [Session Log](#personal-session-log). **Purchases** opens the
 person’s account view.
 **Buy** uses the client as buyer. **Transfer** moves unused personal credit.
 **Available Sessions** lists that client’s usable balances by duration and
-headcount. Each **Group** section has **Disband** and **Edit** in its
-header, followed by the linked group name and **Owner**.
+headcount, as in **4 × 60 min · 2 people**. The count is right-aligned in a
+column that fits at least three digits, so the × signs line up.
+Each **Group** section has **Disband** and **Edit** in its header, followed
+by the linked group name and **Owner**.
 The group name opens a member list. A member’s name opens their client
 card. Show group visits in the relevant people’s Session Logs. The profile
 and its edit action follow the groups.
