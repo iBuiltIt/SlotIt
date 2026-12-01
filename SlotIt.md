@@ -463,7 +463,7 @@ Aim for a dependable Mac application for one trainer. Build toward it in small s
 2. Create/edit/deactivate client profiles and contact data.
 3. Set recurring standing appointments, preferred times, flexibility, and durations.
 4. Define professional working hours, client absences, and professional unavailability.
-5. Display a functional day/week calendar, seeded from recurring rules and exceptions.
+5. Display Day, Week, and Month views, seeded from recurring rules and exceptions.
 6. Suggest safe temporary use of newly available slots, especially by flexible clients.
 7. Commit and manually edit dated appointments without unpredictable reshuffling.
 8. Record confirmed/cancelled/attended outcomes with easy daily reconciliation.

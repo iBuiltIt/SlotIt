@@ -8,23 +8,28 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
-### Week view and client filter
+### Week and Month calendar views
 
-Owner-approved and ready to try in the isolated Mac build. Choose **Week**
-beside Calendar and Clients. The date picker selects a day in its Sunday to
-Saturday week. **⌥←** and **⌥→** page by week. **Filter by client** is beside
-**Today**. Scroll the seven columns together to see every appointment. The
-dates and blackout indicators stay at the top. Double-click a date to open
-it in **Day**. Month and Year are follow-up slices.
+The owner tried and accepted Month in the isolated Mac build. Day, Week,
+and Month share the selected date. Month shows every date in a Sunday-first
+grid. The date picker and **Today** stay available. The arrows and
+**⌥←** / **⌥→** page through the active view. Week and Month share the
+query in **Filter by client**. Double-click any date to open it in Day.
+Year remains a follow-up.
 
-The Mac walkthrough checked the date picker crossing into Sunday and both
-week shortcuts, including word movement in the filter. Dragging the
-scrollbar in the shorter window reached the ninth visit at 13:40 on
-December 3. Filtering for `taylor` left **Demo Partners** on November 30
-and the December 2 blackout visible. The scrollbar disappeared when the
-results fit. Double-clicking the bottom row opened Thursday in **Day**.
-The booking, outbox, and ledger counts matched before and after browsing.
-The exact minimum width still needs a native layout check.
+The Month walkthrough used fake clients. It checked 29 dates in February
+2024, 28 in February 2026, and both directions across December 2026 and
+January 2027. The December 3 cell showed a clock with nine appointments.
+Filtering for `Week Last Sample` showed the 13:40 appointment while the
+December 2 blackout stayed visible. Searching for `taylor` found **Demo
+Partners** on November 30 in both Week and Month with the date and query
+preserved. Double-clicking December 3 opened that date in Day. Booking,
+outbox, and ledger counts matched before and after browsing.
+
+Week scrolls its columns together and keeps dates and blackout indicators
+at the top. Its shorter-window walkthrough reached the ninth visit, and
+the scrollbar disappeared when the results fit. The exact minimum width
+for Week still needs a native layout check.
 [Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
 ### One-time and repeating blackouts

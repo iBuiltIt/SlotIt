@@ -310,17 +310,21 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
   heading and **Today**. A date selection updates Day view immediately.
   Click outside the native calendar to close it. Each arrow moves one day
   in the practice’s time zone, and **Today** returns to its current date.
-- **Day** and **Week** beside Calendar and Clients share the selected date.
-  Day is the default. Week shows Sunday through Saturday in the practice’s
-  time zone. Picking a date highlights it in its week. The arrows and
-  **⌥←** / **⌥→** page one visible period at a time. Double-click a date or
-  focus its column and press Return to open it in Day.
+- **Day**, **Week**, and **Month** beside Calendar and Clients share the
+  selected date. Day is the default. Week shows Sunday through Saturday in
+  the practice’s time zone. Month shows every date in its month in a
+  Sunday-first grid. Picking a date highlights it in Week and Month.
+  The arrows and **⌥←** / **⌥→** page one visible period at a time.
+  Double-click a date or focus it and press Return to open it in Day.
 - Week lists all dated and standing appointments in start-time order. The
   seven columns scroll together when a day extends below the window, with
-  the dates and blackout indicators at the top. **Filter by client**, beside
-  **Today**, matches the client name, nickname, group name, and saved group
-  members. Browsing and filtering leave booking, attendance, and charge
-  records untouched.
+  the dates and blackout indicators at the top. Month shows appointment
+  times and names when the date cell can fit every matching row. Busier
+  cells show an appointment count with a clock symbol. The separate blackout
+  symbol stays visible while filtering. **Filter by client**, beside
+  **Today**, keeps its query across Week and Month and matches the client
+  name, nickname, group name, and saved group members. Browsing and filtering
+  leave booking, attendance, and charge records untouched.
 - Opening Clients keeps keyboard search available with the focus outline
   around the search field. Use the card’s [Session Log](#personal-session-log)
   for visits and **Purchases** for the person’s account history.

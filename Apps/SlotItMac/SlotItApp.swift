@@ -426,7 +426,7 @@ struct WorkspaceView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 144)
+                .frame(width: 210)
             }
         }
         .controlSize(.small)

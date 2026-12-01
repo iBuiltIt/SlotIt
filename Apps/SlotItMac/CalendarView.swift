@@ -123,16 +123,17 @@ struct CalendarView: View {
     var body: some View {
         let dayAppointments = practice.appointments(on: day)
         let week = mode == .week ? CalendarWeek(containing: day, calendar: practice.calendar) : nil
+        let month = mode == .month ? CalendarMonth(containing: day, calendar: practice.calendar) : nil
         VStack(alignment: .leading, spacing: 0) {
-            header(for: week)
+            header(title: week?.title ?? month?.title ?? day.formatted(dateFormat),
+                   calendar: week?.calendar ?? month?.calendar ?? practice.calendar)
                 .padding(.horizontal, 28)
-                .padding(.vertical, week == nil ? 22 : 16)
+                .padding(.vertical, mode == .day ? 22 : 16)
             Divider()
             if let week {
-                WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter) { date in
-                    day = date
-                    mode = .day
-                }
+                WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter, openDay: openDay)
+            } else if let month {
+                MonthCalendarView(month: month, practice: practice, selection: $day, query: clientFilter, openDay: openDay)
             } else {
                 calendarContent(dayAppointments)
             }
@@ -286,7 +287,7 @@ struct CalendarView: View {
         }
     }
 
-    private func header(for week: CalendarWeek?) -> some View {
+    private func header(title: String, calendar: Calendar) -> some View {
         let unit = mode.rawValue.lowercased()
         return HStack(spacing: 14) {
             HStack(spacing: 6) {
@@ -297,19 +298,19 @@ struct CalendarView: View {
                     .datePickerStyle(.compact)
                     .labelsHidden()
                     .fixedSize()
-                    .environment(\.calendar, week?.calendar ?? practice.calendar)
+                    .environment(\.calendar, calendar)
                 Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
                     .accessibilityLabel("Next \(unit)")
                     .help("Next \(unit) (⌥→)")
             }
-            Text(week?.title ?? day.formatted(dateFormat))
+            Text(title)
                 .font(.title2.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
             Button("Today") { day = .now }
-            if week != nil {
+            if mode != .day {
                 CalendarClientFilter(query: $clientFilter, focus: $clientFilterFocused)
                     .frame(minWidth: 124, idealWidth: 228, maxWidth: 228)
             }
@@ -493,6 +494,11 @@ struct CalendarView: View {
 
     private func page(by offset: Int) {
         if let next = practice.calendar.date(byAdding: mode.pageUnit, value: offset, to: day) { day = next }
+    }
+
+    private func openDay(_ date: Date) {
+        day = date
+        mode = .day
     }
 
     private func newAppointment() { draft = .new(day: day) }

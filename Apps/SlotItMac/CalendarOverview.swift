@@ -4,8 +4,15 @@ import SlotItDomain
 enum CalendarDisplayMode: String, CaseIterable {
     case day = "Day"
     case week = "Week"
+    case month = "Month"
 
-    var pageUnit: Calendar.Component { self == .day ? .day : .weekOfYear }
+    var pageUnit: Calendar.Component {
+        switch self {
+        case .day: .day
+        case .week: .weekOfYear
+        case .month: .month
+        }
+    }
 }
 
 struct CalendarWeek {
@@ -27,6 +34,34 @@ struct CalendarWeek {
         formatter.timeZone = calendar.timeZone
         formatter.dateTemplate = "MMMdyyyy"
         return formatter.string(from: start, to: end)
+    }
+}
+
+struct CalendarMonth {
+    let calendar: Calendar
+    let start: Date
+    let weeks: [[Date?]]
+
+    init?(containing date: Date, calendar: Calendar) {
+        var sundayFirst = calendar
+        sundayFirst.firstWeekday = 1
+        guard let interval = sundayFirst.dateInterval(of: .month, for: date),
+              let range = sundayFirst.range(of: .day, in: .month, for: date) else { return nil }
+        self.calendar = sundayFirst
+        start = interval.start
+        let leadingDays = sundayFirst.component(.weekday, from: start) - 1
+        let weekCount = (leadingDays + range.count + 6) / 7
+        weeks = (0..<weekCount).map { week in
+            (0..<7).map { weekday in
+                let offset = week * 7 + weekday - leadingDays
+                guard (0..<range.count).contains(offset) else { return nil }
+                return sundayFirst.date(byAdding: .day, value: offset, to: interval.start)
+            }
+        }
+    }
+
+    var title: String {
+        start.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.wide).year())
     }
 }
 
@@ -144,6 +179,88 @@ private struct CalendarOverviewDay: Identifiable {
     }
 }
 
+private struct CalendarOverviewAppointmentRow: View {
+    enum Style {
+        case week, month, monthStacked
+
+        var height: CGFloat {
+            switch self {
+            case .week: 24
+            case .month: 14
+            case .monthStacked: 26
+            }
+        }
+    }
+
+    let appointment: CalendarOverviewAppointment
+    let calendar: Calendar
+    let style: Style
+
+    var body: some View {
+        let clock = Date.VerbatimFormatStyle(
+            format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            locale: .current, timeZone: calendar.timeZone, calendar: calendar
+        )
+        let time = appointment.time?.start.formatted(clock)
+        let label = time.map { "\($0), \(appointment.name)" } ?? "\(appointment.name), Needs a new time"
+        Group {
+            if style == .monthStacked {
+                ViewThatFits(in: .horizontal) {
+                    inlineRow(time: time).fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 0) {
+                        timeLabel(time)
+                        Text(appointment.name)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                }
+            } else {
+                inlineRow(time: time)
+            }
+        }
+        .font(style == .week ? .caption : .caption2)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: style.height)
+        .background(appointment.isProjected ? Color.secondary.opacity(0.09) : Color.accentColor.opacity(0.11),
+                    in: .rect(cornerRadius: 5))
+        .clipped()
+        .help(label)
+        .accessibilityRepresentation { Text(label) }
+    }
+
+    private func inlineRow(time: String?) -> some View {
+        HStack(spacing: 4) {
+            timeLabel(time)
+            Text(appointment.name).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func timeLabel(_ time: String?) -> some View {
+        if let time {
+            Text(time).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+        } else {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct CalendarBlackoutIndicator: View {
+    let blackouts: [TrainerBlock.Occurrence]
+
+    var body: some View {
+        if !blackouts.isEmpty {
+            let titles = blackouts.map(\.block.displayName).joined(separator: ", ")
+            Image(systemName: "calendar.badge.minus")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .help(titles)
+                .accessibilityLabel("Blackout, \(titles)")
+        }
+    }
+}
+
 struct WeekCalendarView: View {
     let week: CalendarWeek
     let practice: CalendarPractice
@@ -152,17 +269,11 @@ struct WeekCalendarView: View {
     let openDay: (Date) -> Void
 
     private let headingHeight: CGFloat = 54
-    private let rowHeight: CGFloat = 24
     private let rowSpacing: CGFloat = 3
     private let rowInset: CGFloat = 5
 
     private var dateFormat: Date.FormatStyle {
         Date.FormatStyle(calendar: week.calendar, timeZone: week.calendar.timeZone)
-    }
-
-    private var clock: Date.VerbatimFormatStyle {
-        Date.VerbatimFormatStyle(format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
-                                 locale: .current, timeZone: week.calendar.timeZone, calendar: week.calendar)
     }
 
     var body: some View {
@@ -171,7 +282,8 @@ struct WeekCalendarView: View {
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geometry in
                 let rowCount = days.map(\.appointments.count).max() ?? 0
-                let rowsHeight = CGFloat(rowCount) * rowHeight + CGFloat(max(0, rowCount - 1)) * rowSpacing
+                let rowsHeight = CGFloat(rowCount) * CalendarOverviewAppointmentRow.Style.week.height
+                    + CGFloat(max(0, rowCount - 1)) * rowSpacing
                 let columnHeight = max(geometry.size.height - headingHeight - 1, rowsHeight + 2 * rowInset)
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -241,14 +353,7 @@ struct WeekCalendarView: View {
             }
             .accessibilityHidden(true)
             Spacer(minLength: 0)
-            if !day.blackouts.isEmpty {
-                let titles = day.blackouts.map(\.block.displayName).joined(separator: ", ")
-                Image(systemName: "calendar.badge.minus")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .help(titles)
-                    .accessibilityLabel(titles)
-            }
+            CalendarBlackoutIndicator(blackouts: day.blackouts)
         }
         .frame(height: headingHeight)
         .padding(.horizontal, 8)
@@ -267,7 +372,7 @@ struct WeekCalendarView: View {
     private func appointments(for day: CalendarOverviewDay, height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(day.appointments) { appointment in
-                row(for: appointment)
+                CalendarOverviewAppointmentRow(appointment: appointment, calendar: week.calendar, style: .week)
             }
         }
         .padding(rowInset)
@@ -277,27 +382,141 @@ struct WeekCalendarView: View {
         .accessibilityLabel("Appointments for \(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day()))")
         .accessibilityHidden(day.appointments.isEmpty)
     }
+}
 
-    private func row(for appointment: CalendarOverviewAppointment) -> some View {
-        let time = appointment.time?.start.formatted(clock)
-        let label = time.map { "\($0), \(appointment.name)" } ?? "\(appointment.name), Needs a new time"
-        return HStack(spacing: 4) {
-            if let time {
-                Text(time).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-            } else {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
-            }
-            Text(appointment.name)
-                .lineLimit(1)
-                .truncationMode(.tail)
+struct MonthCalendarView: View {
+    let month: CalendarMonth
+    let practice: CalendarPractice
+    @Binding var selection: Date
+    let query: String
+    let openDay: (Date) -> Void
+
+    private let weekdayHeight: CGFloat = 26
+    private let dateHeight: CGFloat = 15
+    private let verticalInset: CGFloat = 3
+    private let rowSpacing: CGFloat = 2
+
+    private var dateFormat: Date.FormatStyle {
+        Date.FormatStyle(calendar: month.calendar, timeZone: month.calendar.timeZone)
+    }
+
+    var body: some View {
+        let filter = CalendarOverviewFilter(query: query, clients: practice.clients)
+        let weeks = month.weeks.map { week in
+            week.map { date in date.map { CalendarOverviewDay(date: $0, practice: practice, filter: filter) } }
         }
-        .font(.caption)
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: rowHeight)
-        .background(appointment.isProjected ? Color.secondary.opacity(0.09) : Color.accentColor.opacity(0.11),
-                    in: .rect(cornerRadius: 5))
-        .clipped()
+        VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { geometry in
+                let width = geometry.size.width / 7
+                let height = max(0, (geometry.size.height - weekdayHeight) / CGFloat(weeks.count))
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ForEach(month.calendar.shortStandaloneWeekdaySymbols, id: \.self) { weekday in
+                            Text(weekday)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: width, height: weekdayHeight)
+                        }
+                    }
+                    .background(Color.secondary.opacity(0.06))
+                    .accessibilityHidden(true)
+                    ForEach(weeks.indices, id: \.self) { week in
+                        HStack(spacing: 0) {
+                            ForEach(weeks[week].indices, id: \.self) { column in
+                                Group {
+                                    if let day = weeks[week][column] {
+                                        cell(for: day, width: width, height: height).id(day.id)
+                                    } else {
+                                        Color.secondary.opacity(0.05).frame(width: width, height: height)
+                                    }
+                                }
+                                .overlay(alignment: .leading) {
+                                    if column > 0 {
+                                        Rectangle().fill(.quaternary).frame(width: 1).allowsHitTesting(false)
+                                    }
+                                }
+                            }
+                        }
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(.quaternary).frame(height: 1).allowsHitTesting(false)
+                        }
+                    }
+                }
+            }
+            .background(.background)
+            .clipShape(.rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(.quaternary)
+                    .allowsHitTesting(false)
+            }
+            if !filter.query.isEmpty, weeks.joined().allSatisfy({ $0?.appointments.isEmpty ?? true }) {
+                Text("No matching appointments this month.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+
+    private func cell(for day: CalendarOverviewDay, width: CGFloat, height: CGFloat) -> some View {
+        let isSelected = month.calendar.isDate(selection, inSameDayAs: day.date)
+        let count = day.appointments.count
+        let availableHeight = height - dateHeight - 2 * verticalInset
+        let stackedHeight = CalendarOverviewAppointmentRow.Style.monthStacked.height
+        let style: CalendarOverviewAppointmentRow.Style = CGFloat(count) * (stackedHeight + rowSpacing) <= availableHeight
+            ? .monthStacked : .month
+        let showAppointments = CGFloat(count) * (style.height + rowSpacing) <= availableHeight
+        return VStack(alignment: .leading, spacing: rowSpacing) {
+            heading(for: day, appointmentCount: showAppointments ? 0 : count)
+            if showAppointments {
+                ForEach(day.appointments) { appointment in
+                    CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style)
+                }
+            }
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, verticalInset)
+        .frame(width: width, height: height, alignment: .topLeading)
+        .background(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
+        .contentShape(Rectangle())
+        .gesture(TapGesture(count: 2).onEnded { openDay(day.date) }
+            .exclusively(before: TapGesture().onEnded { selection = day.date }))
+        .focusable()
+        .onKeyPress(.return) {
+            openDay(day.date)
+            return .handled
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day().year()))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction(named: Text("Open in Day view")) { openDay(day.date) }
+    }
+
+    private func heading(for day: CalendarOverviewDay, appointmentCount: Int) -> some View {
+        HStack(spacing: 4) {
+            Text(day.date.formatted(dateFormat.day()))
+                .font(.callout.weight(.semibold).monospacedDigit())
+                .foregroundStyle(month.calendar.isDateInToday(day.date) ? Color.accentColor : .primary)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            if appointmentCount > 0 {
+                appointmentIndicator(count: appointmentCount)
+            }
+            CalendarBlackoutIndicator(blackouts: day.blackouts)
+        }
+        .frame(height: dateHeight)
+    }
+
+    private func appointmentIndicator(count: Int) -> some View {
+        let label = count == 1 ? "1 appointment" : "\(count) appointments"
+        return HStack(spacing: 2) {
+            Image(systemName: "clock")
+            Text(count.formatted()).monospacedDigit().lineLimit(1)
+        }
+        .font(.caption2.weight(.medium))
+        .foregroundStyle(Color.accentColor)
         .help(label)
         .accessibilityRepresentation { Text(label) }
     }
