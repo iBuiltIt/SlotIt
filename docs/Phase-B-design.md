@@ -550,6 +550,30 @@ stays out of **Needs Attention** after relaunch, and wake it from **All
 Sessions**. Check a new issue while the first sleeps and the return of
 an unresolved issue on its wake date.
 
+### Session notes
+
+Save one plain-text note per dated visit from the Day calendar card or the
+Session Log’s **Actions** menu. A group visit has one shared note. The editor
+shows the client or group and visit date. Return adds a line, long notes
+scroll, and saving an empty note clears it. **Book Visit & Save Note** on a
+standing proposal commits the dated visit and note together. Opening the
+editor and previewing either note leave the schedule alone. Note edits keep
+attendance and balances intact. Moving a visit keeps its note.
+
+The Session Log shows a note icon beside **Status** when that visit has a
+note. The Day card shows that icon for **This Session’s Note** and a clock
+icon for **Previous Session’s Note**. Hover to read. Click or use the
+keyboard to open the note. The previous note includes the source date.
+Display a finished visit’s note on the next visit for the same solo client
+or group. Skip cancellations and recorded no-shows. An intervening visit
+without a note, including an available standing repeat, stops the preview.
+An older note remains on its original visit.
+
+Save each local note revision and pending sync intent together. Store edits
+and clears as revisions of the note for the visit ID. Check the opened note
+revision before saving and keep the draft visible if a newer save wins.
+Use the encrypted payload for note text when product sync is implemented.
+
 ### Revised group and package direction
 
 - Keep separate client profiles and individual attendance logs. A client can

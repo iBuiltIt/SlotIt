@@ -89,6 +89,7 @@ struct SessionsView: View {
     @State private var loadFailed = false
     @State private var draft: BookingDraft?
     @State private var attendance: GroupAttendanceSession?
+    @State private var noteRequest: SessionNoteRequest?
     @State private var payment: Appointment?
     @State private var deletion: SessionVisit?
     @State private var seriesEnd: StandingDeletionPreview?
@@ -201,6 +202,7 @@ struct SessionsView: View {
         .onChange(of: includesProjections) { reload() }
         .onChange(of: searchDay) { if includesProjections { reload() } }
         .onChange(of: practice.visitPlanningRevision) { reload() }
+        .onChange(of: practice.sessionNotesRevision) { reload() }
         .onChange(of: practice.packageBalanceRevision) { reload() }
         .sheet(item: $draft, onDismiss: reload) { value in
             BookingEditor(practice: practice, draft: value) { _ in reload() }
@@ -218,6 +220,7 @@ struct SessionsView: View {
         .sheet(item: $payment, onDismiss: reload) { appointment in
             VisitPaymentReview(practice: practice, appointment: appointment)
         }
+        .sheet(item: $noteRequest) { SessionNoteEditor(practice: practice, request: $0) }
         .sheet(item: $seriesEnd, onDismiss: reload) { preview in
             StandingSeriesEndReview(preview: preview) { try practice.deleteStandingSchedule(preview, id: UUID()) }
         }
@@ -327,7 +330,12 @@ struct SessionsView: View {
             .width(groupWidth)
             TableColumn("Status") { row in
                 let label = status(for: row, asOf: now)
-                Text(status(for: row, asOf: now, compact: true)).lineLimit(1).help(label).accessibilityLabel(label)
+                HStack(spacing: 2) {
+                    Text(status(for: row, asOf: now, compact: true)).lineLimit(1).help(label).accessibilityLabel(label)
+                    if let text = row.note?.text {
+                        SessionNoteButton(text: text) { noteRequest = sessionNoteRequest(for: row) }
+                    }
+                }
             }
             .width(remaining - groupWidth)
             TableColumn(chargeHeading) { row in
@@ -486,6 +494,9 @@ struct SessionsView: View {
 
     @ViewBuilder
     private func actions(for row: SessionVisit, asOf now: Date) -> some View {
+        if let request = sessionNoteRequest(for: row) {
+            Button(request.title) { noteRequest = request }
+        }
         switch row.source {
         case .proposal(let visit):
             if !row.blackouts.isEmpty {
@@ -547,6 +558,18 @@ struct SessionsView: View {
         Button("Show in Calendar") {
             if case .booking(let booking) = row.source, let time = booking.time { openCalendar(time.start) }
             else { openCalendar(row.time.start) }
+        }
+    }
+
+    private func sessionNoteRequest(for row: SessionVisit) -> SessionNoteRequest? {
+        switch row.source {
+        case .booking(let booking):
+            guard booking.time != nil || row.note?.text != nil else { return nil }
+            let name = row.groupName ?? practice.clients.first { $0.id == booking.clientID }?.name ?? "Visit"
+            return SessionNoteRequest(target: .booking(row.id), name: name, time: row.time, note: row.note)
+        case .proposal(let visit):
+            guard row.blackouts.isEmpty, !row.issues.contains(.needsNewTime) else { return nil }
+            return SessionNoteRequest(target: .proposal(visit), name: visit.slot.displayName, time: row.time, note: row.note)
         }
     }
 

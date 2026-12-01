@@ -22,6 +22,7 @@
 		DD0000000000000000000023 /* ScheduledDropInEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000013 /* ScheduledDropInEditor.swift */; };
 		DD0000000000000000000024 /* VisitPaymentReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000014 /* VisitPaymentReview.swift */; };
 		DD0000000000000000000025 /* SessionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000015 /* SessionsView.swift */; };
+		DD0000000000000000000030 /* SessionNotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000020 /* SessionNotesView.swift */; };
 		DD0000000000000000000026 /* BlackoutEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000016 /* BlackoutEditor.swift */; };
 		DD0000000000000000000027 /* CalendarOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000017 /* CalendarOverview.swift */; };
 		DD0000000000000000000028 /* YearCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000018 /* YearCalendarView.swift */; };
@@ -44,6 +45,7 @@
 		AA0000000000000000000013 /* ScheduledDropInEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledDropInEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000014 /* VisitPaymentReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisitPaymentReview.swift; sourceTree = "<group>"; };
 		AA0000000000000000000015 /* SessionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionsView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000020 /* SessionNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionNotesView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000016 /* BlackoutEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackoutEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000017 /* CalendarOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarOverview.swift; sourceTree = "<group>"; };
 		AA0000000000000000000018 /* YearCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearCalendarView.swift; sourceTree = "<group>"; };
@@ -81,6 +83,7 @@
 				AA0000000000000000000013 /* ScheduledDropInEditor.swift */,
 				AA0000000000000000000014 /* VisitPaymentReview.swift */,
 				AA0000000000000000000015 /* SessionsView.swift */,
+				AA0000000000000000000020 /* SessionNotesView.swift */,
 				AA0000000000000000000016 /* BlackoutEditor.swift */,
 			);
 			path = Apps/SlotItMac;
@@ -209,6 +212,7 @@
 				DD0000000000000000000023 /* ScheduledDropInEditor.swift in Sources */,
 				DD0000000000000000000024 /* VisitPaymentReview.swift in Sources */,
 				DD0000000000000000000025 /* SessionsView.swift in Sources */,
+				DD0000000000000000000030 /* SessionNotesView.swift in Sources */,
 				DD0000000000000000000026 /* BlackoutEditor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

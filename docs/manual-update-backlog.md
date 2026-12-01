@@ -27,6 +27,10 @@ Attention**. Show the **+N** beside the group name for drop-ins who
 attended. Show the group name opening the members list and **Purchases**
 opening the account history.
 
+Show adding, editing, and clearing a [session note](Phase-B-design.md#session-notes)
+in the Session Log. Show both Day calendar note previews and **Book Visit &
+Save Note** on an unbooked repeat.
+
 ## Calendar, repeats, and attendees
 
 Refresh booking, moving, locking, skipping, restoring, and ending a series.

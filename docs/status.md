@@ -8,6 +8,25 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Session notes
+
+Owner-approved and ready to try in the isolated Mac build. Use **Add
+Note…** from the Day calendar card or Session Log **Actions**. A group
+visit has one shared note. The Day card has separate icons for this visit
+and the previous visit, and Session Log marks saved notes beside **Status**.
+The previous note follows the next visit for the same solo client or group.
+[Session notes contract](Phase-B-design.md#session-notes)
+
+The Mac walkthrough used **Notes Example**. The November 27 note appeared
+in Session Log and on December 4 with its source date. December 11 showed
+no previous note. **Book Visit & Save Note** on December 4 left both icons
+visible. Return added lines, and a longer note scrolled within the editor.
+Both notes and their tooltip text survived relaunch. A physical-pointer
+hover check remains open.
+Store checks cover note edits after a move, shared group notes, a no-show
+and a skipped repeat, the time a preview becomes available, stale saves,
+and rollback and retry of the booking and pending sync writes.
+
 ### Mac app icons
 
 The owner-approved light and dark app icons ship in the Mac build. Xcode
@@ -265,7 +284,7 @@ drop-in ready to try in the isolated Mac build.
 ## Verification and release
 
 - The isolated Mac build and Swift test suite passed on December 1.
-  Swift reported 166 product tests and 42 prototype tests. The opt-in
+  Swift reported 170 product tests and 42 prototype tests. The opt-in
   performance check was skipped. Store tests covered drop-in
   payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the

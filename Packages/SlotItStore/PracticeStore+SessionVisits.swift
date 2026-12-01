@@ -33,6 +33,7 @@ public struct SessionVisit: Identifiable, Equatable, Sendable {
     public let blackouts: [TrainerBlock]
     public let charges: [Charge]
     public let expectedCharges: [Charge]
+    public let note: SessionNote?
     fileprivate let attention: [SessionAttention]
 
     public var wasRemoved: Bool {
@@ -149,6 +150,7 @@ extension PracticeStore {
         let schedule = StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks, practiceHours: hours,
                                         bookingStates: bookings)
         let savedAttention = try SessionAttentionRecords.current(in: db, calendar: sessionCalendar)
+        let notes = clientID != nil && visitID == nil ? try SessionNoteRecords.current(in: db) : [:]
         var visitsByClient: [UUID: [SessionVisit]] = [:]
         var seen = Set<UUID>()
 
@@ -262,7 +264,8 @@ extension PracticeStore {
                     isRepeating: repeating, isParticipant: isParticipant,
                     attended: actualIDs.contains(person), outcome: outcome,
                     attendeeNames: names, guestCount: hasOutcome ? actualGuests : plannedGuests,
-                    issues: issues, blackouts: blackouts, charges: charges, expectedCharges: expected, attention: attention)
+                    issues: issues, blackouts: blackouts, charges: charges, expectedCharges: expected,
+                    note: notes[id], attention: attention)
                 visitsByClient[person, default: []].append(row)
             }
         }

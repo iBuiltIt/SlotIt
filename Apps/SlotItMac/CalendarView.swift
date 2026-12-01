@@ -93,6 +93,8 @@ struct CalendarView: View {
     @State private var pendingMove: BookingMovePreview?
     @State private var groupAttendance: GroupAttendanceSheet?
     @State private var paymentAppointment: Appointment?
+    @State private var noteRequest: SessionNoteRequest?
+    @State private var sessionNotes: CalendarSessionNotes?
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
@@ -205,6 +207,7 @@ struct CalendarView: View {
                 }
             }
         }
+        .sheet(item: $noteRequest) { SessionNoteEditor(practice: practice, request: $0) }
         .referenceOpenAlert($referenceError)
         .saveError($error)
         .environment(\.calendar, practice.calendar)
@@ -223,7 +226,19 @@ struct CalendarView: View {
             }
             .contextMenu { backgroundActions }
         } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
-            timeline(interval, appointments: dayAppointments, proposals: standingVisits, blackouts: blackouts).id(interval.start)
+            timeline(interval, appointments: dayAppointments, proposals: standingVisits, blackouts: blackouts)
+                .task(id: [practice.visitPlanningRevision, practice.sessionNotesRevision]) {
+                    await loadSessionNotes(for: dayAppointments, proposals: standingVisits)
+                }
+                .id(interval.start)
+        }
+    }
+
+    private func loadSessionNotes(for appointments: [Appointment], proposals: [StandingVisit]) async {
+        while !Task.isCancelled {
+            sessionNotes = try? practice.store.calendarSessionNotes(for: appointments, proposals: proposals)
+            guard let refreshAt = sessionNotes?.refreshAt else { return }
+            try? await Task.sleep(for: .seconds(max(0.1, refreshAt.timeIntervalSinceNow)))
         }
     }
 
@@ -241,6 +256,7 @@ struct CalendarView: View {
                            dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
                            bookedStandingStarts: bookedStandingStarts,
                            proposals: proposals, clientReferences: practice.clientReferences,
+                           sessionNotes: sessionNotes, openNote: { noteRequest = $0 },
                            openReference: { reference, clientID in
                                referenceError = practice.openReference(reference, clientID: clientID)
                            },
@@ -584,6 +600,8 @@ private struct DayTimeline: View {
     let bookedStandingStarts: [UUID: StandingBookingStart]
     let proposals: [StandingVisit]
     let clientReferences: [UUID: [ClientReference]]
+    let sessionNotes: CalendarSessionNotes?
+    let openNote: (SessionNoteRequest) -> Void
     let openReference: (ClientReference, UUID) -> Void
     let edit: (Appointment) -> Void
     let editOccurrence: (StandingVisit) -> Void
@@ -894,6 +912,7 @@ private struct DayTimeline: View {
         return bookingSurface(remaining: remaining(for: card)) {
             HStack(spacing: 0) {
                 bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds)
+                noteButtons(for: card)
                 if appointment.group == nil { referenceButtons(for: card.client.id) }
             }
         }
@@ -964,11 +983,13 @@ private struct DayTimeline: View {
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
         .accessibilityAction { selectedID = card.id }
         .accessibilityActions {
+            noteAction(for: card)
             if !card.isBumped { visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome) }
             if canOpenEditor { Button(card.isBumped ? "Move Visit" : "Edit Date & Time", action: editDate) }
             if canDelete { Button(removalTitle(for: card), action: remove) }
         }
         .contextMenu {
+            noteAction(for: card)
             if !card.isBumped { visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome) }
             if canOpenEditor { Button(card.isBumped ? "Move Visit…" : "Edit Date & Time…", action: editDate) }
             Divider()
@@ -976,6 +997,37 @@ private struct DayTimeline: View {
                 .disabled(!canDelete)
         }
         .help(canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select.")
+    }
+
+    private func noteRequest(for card: Card) -> SessionNoteRequest {
+        SessionNoteRequest(target: card.proposal.map(SessionNoteRequest.Target.proposal) ?? .booking(card.id),
+                           name: card.name, time: card.time, note: sessionNotes?.current[card.id])
+    }
+
+    @ViewBuilder
+    private func noteAction(for card: Card) -> some View {
+        if sessionNotes != nil && (card.proposal == nil || (card.blockingClient == nil && !card.isBumped)) {
+            let request = noteRequest(for: card)
+            Button(request.title) { openNote(request) }
+        }
+    }
+
+    @ViewBuilder
+    private func noteButtons(for card: Card) -> some View {
+        let current = sessionNotes?.current[card.id]?.text
+        let previous = sessionNotes?.previous[card.id]
+        if current != nil || previous != nil {
+            HStack(spacing: 1) {
+                if let current {
+                    SessionNoteButton(text: current) { openNote(noteRequest(for: card)) }
+                }
+                if let previous {
+                    SessionNoteButton(text: previous.text, previousTime: previous.time)
+                }
+            }
+            .fixedSize()
+            .padding(.trailing, 6)
+        }
     }
 
     private func removalTitle(for card: Card) -> String {

@@ -129,6 +129,39 @@ public struct StandingSchedule: Sendable {
         visitsBeforeTrainerBlocks(on: day, during: absences).filter(isBlocked)
     }
 
+    package func includesSessionNoteTarget(_ visit: StandingVisit, during absences: [ClientAbsence]) -> Bool {
+        guard let time = visit.time else { return false }
+        return isUncommitted(visit) && !isBlocked(visit) && !absences.contains { $0.includes(visit) } &&
+            !occupiedTimes.contains { $0.time.overlaps(time) }
+    }
+
+    package func hasInterveningRepeat(after earlier: SessionNoteVisit, before later: SessionNoteVisit,
+                                      during absences: [ClientAbsence]) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = later.time.zone
+        let lastDay = calendar.startOfDay(for: later.time.start)
+        return slots.contains { slot in
+            switch earlier.subject {
+            case .client(let id):
+                guard slot.client.id == id, slot.group == nil || slot.groupStartsOn != nil else { return false }
+            case .group(let id):
+                guard slot.group?.id == id else { return false }
+            }
+            var day = slot.nextOccurrence(onOrAfter: earlier.time.start)
+            while let occurrence = day, occurrence <= lastDay {
+                if let visit = slot.visit(on: occurrence), let candidate = SessionNoteVisit(visit),
+                   candidate.subject == earlier.subject,
+                   earlier.time.start < candidate.time.start, candidate.time.start < later.time.start,
+                   includesSessionNoteTarget(visit, during: absences) {
+                    return true
+                }
+                day = calendar.date(byAdding: .day, value: 1, to: occurrence)
+                    .flatMap { slot.nextOccurrence(onOrAfter: $0) }
+            }
+            return false
+        }
+    }
+
     private func visitsBeforeTrainerBlocks(on day: Date, during absences: [ClientAbsence]) -> [StandingVisit] {
         uncommittedVisits(on: day).filter { visit in !absences.contains { $0.includes(visit) } }
     }
@@ -185,9 +218,11 @@ public struct StandingSchedule: Sendable {
     }
 
     private func uncommittedVisits(on day: Date) -> [StandingVisit] {
-        slots.compactMap { $0.visit(on: day) }.filter {
-            $0.slot.isActive(on: $0.civilDate) && !bookedIDs.contains($0.id)
-        }
+        slots.compactMap { $0.visit(on: day) }.filter(isUncommitted)
+    }
+
+    private func isUncommitted(_ visit: StandingVisit) -> Bool {
+        visit.slot.isActive(on: visit.civilDate) && !bookedIDs.contains(visit.id)
     }
 
     private func isOpen(_ time: AppointmentTime, moving original: StandingVisit, during absences: [ClientAbsence]) -> Bool {

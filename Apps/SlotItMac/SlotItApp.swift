@@ -593,6 +593,7 @@ final class CalendarPractice {
     private(set) var packageBalanceRevision = 0
     private(set) var pricingSettingsRevision = 0
     private(set) var visitPlanningRevision = 0
+    private(set) var sessionNotesRevision = 0
     private(set) var attentionClientIDs: Set<UUID> = []
     private(set) var clientProfileRevisions: [UUID: UUID] = [:]
     private var undoEdits: [SessionUndoEntry] = []
@@ -1084,6 +1085,16 @@ final class CalendarPractice {
         for appointment in try store.bookStandingVisits([visit], recording: recordBookingEdit("Book Visit")) {
             update(appointment)
         }
+    }
+
+    func saveSessionNote(_ text: String, for request: SessionNoteRequest) throws {
+        switch request.target {
+        case .booking(let id):
+            try store.saveSessionNote(text, for: id, expectedRevisionID: request.note?.revisionID)
+        case .proposal(let visit):
+            update(try store.bookStandingVisit(visit, withSessionNote: text, expectedRevisionID: request.note?.revisionID))
+        }
+        sessionNotesRevision += 1
     }
 
     func deleteBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>) throws {

@@ -127,6 +127,7 @@ public final class PracticeStore {
         migrator.registerMigration(GroupRecords.ownershipMigration, migrate: GroupRecords.migrateOwnership)
         migrator.registerMigration(SessionAttentionRecords.migration, migrate: SessionAttentionRecords.migrate)
         migrator.registerMigration("trainer-block-rules", migrate: TrainerBlockRecords.migrateRules)
+        migrator.registerMigration(SessionNoteRecords.migration, migrate: SessionNoteRecords.migrate)
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -153,7 +154,8 @@ public final class PracticeStore {
             if !applied.contains(ScheduledDropIns.historyMigration) { return ScheduledDropIns.historyMigration }
             if !applied.contains(StandingEditOperations.migration) { return StandingEditOperations.migration }
             if !applied.contains(GroupRecords.ownershipMigration) { return GroupRecords.ownershipMigration }
-            return applied.contains(SessionAttentionRecords.migration) ? nil : SessionAttentionRecords.migration
+            if !applied.contains(SessionAttentionRecords.migration) { return SessionAttentionRecords.migration }
+            return applied.contains(SessionNoteRecords.migration) ? nil : SessionNoteRecords.migration
         }
         if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
