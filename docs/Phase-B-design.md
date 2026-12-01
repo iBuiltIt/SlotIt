@@ -320,6 +320,8 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
   terms. The money and percentage fields edit the same discount. The last
   edit determines the charge, and a money entry keeps its exact currency
   amount. The saved purchase retains the final terms and calculated tax.
+- Day view cards show **Time locked** or **Needs a new time** when applicable.
+  They also show recorded attendance or planned drop-ins when available.
 - Right-click empty Calendar space for **New Appointment…** and **Clients**.
   In Day view, **New Appointment…** starts at the clicked time rounded to the
   nearest 15 minutes on the displayed date. The start time is editable.

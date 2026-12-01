@@ -73,13 +73,18 @@ two-session balance change, and safeguards for used purchases and transfer
 rows.
 [Purchase corrections](Phase-B-design.md#person-owned-session-purchases)
 
-### Day view date navigation
+### Day view
 
 The owner accepted the Day view header. The previous and next day arrows
 flank the compact macOS date picker on the left, followed by the weekday
 and date heading and **Today**. The isolated Mac walkthrough verified that
 selecting a date updates Day view immediately and clicking outside closes
 the picker and keeps the selected date.
+
+The owner approved removing **Scheduled** from Day view cards. The isolated
+Mac walkthrough checked ordinary cards, **Time locked**, recorded attendance,
+and a planned drop-in. A focused label check covered **Needs a new time** and
+its overlap description.
 
 ### Client-owned pricing plans
 

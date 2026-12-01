@@ -879,20 +879,17 @@ private struct DayTimeline: View {
                                reviewPayment: { reviewPayment(appointment) }, prefersEditor: true)
     }
 
-    private func withDropIns(_ status: String, for card: Card) -> String {
-        dropInNames(card.id, card.roster).map { "\(status) · Drop-in: \($0)" } ?? status
-    }
-
-    private func bookingStatus(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
-        let scheduling = confirmed ? "Time locked" : (card.blockingClient == nil ? "Scheduled" : "Needs a new time")
-        return outcome.map { "\(scheduling) · \($0.rawValue)" } ?? withDropIns(scheduling, for: card)
+    private func bookingStatusLabels(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> [String] {
+        let scheduling: String? = confirmed ? "Time locked" : (card.blockingClient == nil ? nil : "Needs a new time")
+        let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
+        return [scheduling, attendance].compactMap { $0 }
     }
 
     private func bookedFace(card: Card, compact: Bool, confirmed: Bool = false,
                             outcome: VisitAttendance? = nil) -> some View {
         let remaining = remaining(for: card)
         return HStack(spacing: 8) {
-            cardDetails(name: card.name, status: bookingStatus(for: card, confirmed: confirmed, outcome: outcome), time: card.time,
+            cardDetails(name: card.name, status: bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome), time: card.time,
                         compact: compact, locked: confirmed,
                         away: outcome == nil ? awayNames(card.id, card.roster) : nil)
             Spacer(minLength: 0)
@@ -919,7 +916,8 @@ private struct DayTimeline: View {
     }
 
     private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
-        var label = "\(card.name), \(bookingStatus(for: card, confirmed: confirmed, outcome: outcome)), \(timeRange(card.time))"
+        let status = bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome)
+        var label = ([card.name] + status + [timeRange(card.time)]).joined(separator: ", ")
         if let blocker = card.blockingClient { label += ", Overlaps \(blocker)’s booking" }
         if outcome == nil, let away = awayNames(card.id, card.roster) { label += ", Away: \(away)" }
         guard let remaining = remaining(for: card) else { return label }
@@ -939,7 +937,7 @@ private struct DayTimeline: View {
         return tint.map { Color(nsColor: $0) } ?? .accentColor
     }
 
-    private func cardDetails(name: String, status: String, time: AppointmentTime, compact: Bool,
+    private func cardDetails(name: String, status: [String], time: AppointmentTime, compact: Bool,
                              locked: Bool = false, away: String? = nil) -> some View {
         ViewThatFits(in: .horizontal) {
             if compact && away == nil {
@@ -966,13 +964,16 @@ private struct DayTimeline: View {
         }
     }
 
-    private func cardStatus(_ status: String, locked: Bool) -> some View {
-        HStack(spacing: 4) {
-            if locked { Image(systemName: "lock.fill").accessibilityHidden(true) }
-            Text(status)
+    @ViewBuilder
+    private func cardStatus(_ status: [String], locked: Bool) -> some View {
+        if !status.isEmpty {
+            HStack(spacing: 4) {
+                if locked { Image(systemName: "lock.fill").accessibilityHidden(true) }
+                Text(status.joined(separator: " · "))
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
 
     private func timeRange(_ time: AppointmentTime) -> String {
