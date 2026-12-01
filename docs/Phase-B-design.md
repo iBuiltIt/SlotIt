@@ -677,9 +677,11 @@ totals keep currencies separate. The quote and receipt show the configured
 tax breakdown.
 
 Use **Transfer Sessions…** from a personal package balance to move unused
-sessions to another active client. The sender sees **Transfer to** with the
-recipient’s name, and the recipient sees **Transfer from** with the sender’s
-name. Both rows show the duration and headcount and an em dash in **Amount**.
+sessions to another active client. The sheet reserves one line for the
+recipient preview so typing or clearing the quantity keeps its height stable.
+The sender sees **Transfer to** with the recipient’s name, and the recipient
+sees **Transfer from** with the sender’s name. Both rows show the duration
+and headcount and an em dash in **Amount**.
 Check both clients’ **Purchases** after moving a session.
 
 Each move records one immutable ledger entry and its outbox entry in the

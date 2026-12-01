@@ -49,6 +49,12 @@ a column with room for at least three digits. The isolated Mac walkthrough
 checked the singular and plural forms and verified that the × signs line up
 for counts of 10 and 1 on Avery Demo’s card.
 
+### Transfer Sessions dialog
+
+The owner accepted reserving one line for the recipient preview. The
+isolated Mac walkthrough verified a steady dialog height with a blank,
+valid, or out-of-range quantity and after clearing the field.
+
 ### Client Purchases table
 
 The owner accepted the **Purchases** table. It uses one line per entry with

@@ -197,6 +197,11 @@ struct PackageCreditEditor: View {
         return number
     }
 
+    private var recipientPreview: String? {
+        guard let quantity, let client = practice.clients.first(where: { $0.id == recipient }) else { return nil }
+        return "\(client.name) will receive \(quantity.formatted()) \(quantity == 1 ? "session" : "sessions")."
+    }
+
     private static func options(_ balances: [GroupPackage: Int]) -> [GroupPackage] {
         balances.filter { $0.value > 0 }.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }
     }
@@ -219,10 +224,12 @@ struct PackageCreditEditor: View {
                 }
                 TextField("Sessions", text: $count)
             }
-            if let quantity, let client = practice.clients.first(where: { $0.id == recipient }) {
-                Text("\(client.name) will receive \(quantity.formatted()) \(quantity == 1 ? "session" : "sessions").")
-                    .foregroundStyle(.secondary)
-            }
+            let preview = recipientPreview
+            Text(preview ?? " ")
+                .foregroundStyle(.secondary)
+                .lineLimit(1, reservesSpace: true)
+                .truncationMode(.middle)
+                .accessibilityHidden(preview == nil)
             if let error { Text(error).foregroundStyle(.secondary) }
             HStack {
                 Spacer()
