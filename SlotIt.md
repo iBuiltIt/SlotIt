@@ -169,11 +169,11 @@ Explore controls for exact times, time ranges, and broad periods (morning/aftern
 
 ### Navigation
 
-- Day, week, and month views; **day is the default**.
+- Day, Week, Month, and Year views. **Day** is the default.
 - Select a date with an inline calendar/date picker.
 - The month header opens a month picker (January–December).
 - The year header opens a scrollable/grid year picker.
-- Previous/next navigation for the active day/week/month.
+- The previous and next controls move one period in the active view.
 
 ### Day view
 

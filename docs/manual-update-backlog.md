@@ -33,7 +33,8 @@ Refresh booking, moving, locking, skipping, restoring, and ending a series.
 Refresh the Day view header image and show how to use the date picker,
 adjacent day arrows, and **Today**.
 Include **Navigate > Previous Day (⌥←)** and **Next Day (⌥→)**.
-Show switching between **Day**, **Week**, and **Month** with a date selected.
+Show switching between **Day**, **Week**, **Month**, and **Year** with a
+date selected.
 In Week and Month, show using the picker, **Today**, the arrows, and
 **⌥←** / **⌥→** to move through the calendar. Show scrolling a busy week
 and how Month shows times and names when they fit and a clock with the
@@ -41,6 +42,11 @@ appointment count when space runs out. Show a group-member search with
 **Filter by client**, the same query after switching between Week and Month,
 and a blackout indicator that stays visible during the search. Show
 double-clicking a date in Week or Month to open it in **Day**.
+Add a Year screenshot with today and the selected date visible. Show
+scrolling through the 12 calendars, using the date picker and **Today**,
+and paging one year with the arrows or **⌥←** / **⌥→**. Show clicking a date
+to select it and double-clicking it or pressing Return on it to open the
+same date in Month.
 Show right-clicking an empty time in Day view and choosing **New Appointment…**
 to prefill the start time to the nearest 15 minutes.
 Show entering a start time with a bare hour, `am` or `pm`, or a 24-hour time.

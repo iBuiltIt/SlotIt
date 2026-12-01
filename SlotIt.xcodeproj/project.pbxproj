@@ -24,6 +24,7 @@
 		DD0000000000000000000025 /* SessionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000015 /* SessionsView.swift */; };
 		DD0000000000000000000026 /* BlackoutEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000016 /* BlackoutEditor.swift */; };
 		DD0000000000000000000027 /* CalendarOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000017 /* CalendarOverview.swift */; };
+		DD0000000000000000000028 /* YearCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000018 /* YearCalendarView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -44,6 +45,7 @@
 		AA0000000000000000000015 /* SessionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionsView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000016 /* BlackoutEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackoutEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000017 /* CalendarOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarOverview.swift; sourceTree = "<group>"; };
+		AA0000000000000000000018 /* YearCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearCalendarView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,6 +66,7 @@
 				AA0000000000000000000001 /* SlotItApp.swift */,
 				AA0000000000000000000003 /* CalendarView.swift */,
 				AA0000000000000000000017 /* CalendarOverview.swift */,
+				AA0000000000000000000018 /* YearCalendarView.swift */,
 				AA0000000000000000000004 /* HelpView.swift */,
 				AA0000000000000000000006 /* ClientsView.swift */,
 				AA0000000000000000000007 /* ProfileUndoMenu.swift */,
@@ -188,6 +191,7 @@
 				DD0000000000000000000011 /* SlotItApp.swift in Sources */,
 				DD0000000000000000000013 /* CalendarView.swift in Sources */,
 				DD0000000000000000000027 /* CalendarOverview.swift in Sources */,
+				DD0000000000000000000028 /* YearCalendarView.swift in Sources */,
 				DD0000000000000000000014 /* HelpView.swift in Sources */,
 				DD0000000000000000000016 /* ClientsView.swift in Sources */,
 				DD0000000000000000000017 /* ProfileUndoMenu.swift in Sources */,

@@ -310,12 +310,19 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
   heading and **Today**. A date selection updates Day view immediately.
   Click outside the native calendar to close it. Each arrow moves one day
   in the practice’s time zone, and **Today** returns to its current date.
-- **Day**, **Week**, and **Month** beside Calendar and Clients share the
-  selected date. Day is the default. Week shows Sunday through Saturday in
-  the practice’s time zone. Month shows every date in its month in a
-  Sunday-first grid. Picking a date highlights it in Week and Month.
+- **Day**, **Week**, **Month**, and **Year** beside Calendar and Clients
+  share the selected date. Day is the default. Week shows Sunday through
+  Saturday in the practice’s time zone. Month shows every date in its month
+  in a Sunday-first grid. Picking a date highlights it in Week and Month.
   The arrows and **⌥←** / **⌥→** page one visible period at a time.
-  Double-click a date or focus it and press Return to open it in Day.
+  In Week or Month, double-click a date or focus it and press Return to open
+  it in Day.
+- Year shows January through December as compact Sunday-first calendars in a
+  scrollable grid. The date picker and **Today** stay above the grid. Year
+  highlights today and the selected date. Paging keeps the month and day
+  when possible and selects February 28 when February 29 is unavailable.
+  Click a date to select it, then double-click it or press Return on it to
+  open Month at that date.
 - Week lists all dated and standing appointments in start-time order. The
   seven columns scroll together when a day extends below the window, with
   the dates and blackout indicators at the top. Month shows appointment

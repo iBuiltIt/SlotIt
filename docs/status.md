@@ -8,6 +8,22 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Year calendar view
+
+The owner tried and accepted Year in the isolated Mac build. **Year** shows
+twelve Sunday-first calendars. The date picker and **Today** bring the
+selected month into view. Click a date to select it. Double-click or press
+Return on a focused date to open it in Month.
+
+The fake-client walkthrough checked all twelve months at the default and
+minimum window sizes. It verified both arrows and both shortcuts, including
+paging from February 29, 2024 to February 28, 2025. **Today** returned to
+December after scrolling away. Double-click and Return both opened
+December 3, 2026 in Month with its nine-appointment indicator. The selected
+date carried back into Year. Booking, outbox, and ledger counts matched
+before and after browsing. The isolated Mac build and Swift test suite passed.
+[Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
+
 ### Week and Month calendar views
 
 The owner tried and accepted Month in the isolated Mac build. Day, Week,
@@ -15,7 +31,6 @@ and Month share the selected date. Month shows every date in a Sunday-first
 grid. The date picker and **Today** stay available. The arrows and
 **⌥←** / **⌥→** page through the active view. Week and Month share the
 query in **Filter by client**. Double-click any date to open it in Day.
-Year remains a follow-up.
 
 The Month walkthrough used fake clients. It checked 29 dates in February
 2024, 28 in February 2026, and both directions across December 2026 and

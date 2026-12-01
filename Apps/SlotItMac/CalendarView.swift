@@ -122,11 +122,13 @@ struct CalendarView: View {
 
     var body: some View {
         let dayAppointments = practice.appointments(on: day)
-        let week = mode == .week ? CalendarWeek(containing: day, calendar: practice.calendar) : nil
-        let month = mode == .month ? CalendarMonth(containing: day, calendar: practice.calendar) : nil
+        let calendar = practice.calendar
+        let week = mode == .week ? CalendarWeek(containing: day, calendar: calendar) : nil
+        let month = mode == .month ? CalendarMonth(containing: day, calendar: calendar) : nil
+        let year = mode == .year ? CalendarYear(containing: day, calendar: calendar) : nil
         VStack(alignment: .leading, spacing: 0) {
-            header(title: week?.title ?? month?.title ?? day.formatted(dateFormat),
-                   calendar: week?.calendar ?? month?.calendar ?? practice.calendar)
+            header(title: week?.title ?? month?.title ?? year?.title ?? day.formatted(dateFormat),
+                   calendar: week?.calendar ?? month?.calendar ?? year?.calendar ?? calendar)
                 .padding(.horizontal, 28)
                 .padding(.vertical, mode == .day ? 22 : 16)
             Divider()
@@ -134,6 +136,11 @@ struct CalendarView: View {
                 WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter, openDay: openDay)
             } else if let month {
                 MonthCalendarView(month: month, practice: practice, selection: $day, query: clientFilter, openDay: openDay)
+            } else if let year {
+                YearCalendarView(year: year, selection: $day) { date in
+                    day = date
+                    mode = .month
+                }
             } else {
                 calendarContent(dayAppointments)
             }
@@ -310,7 +317,7 @@ struct CalendarView: View {
                 .layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
             Button("Today") { day = .now }
-            if mode != .day {
+            if mode == .week || mode == .month {
                 CalendarClientFilter(query: $clientFilter, focus: $clientFilterFocused)
                     .frame(minWidth: 124, idealWidth: 228, maxWidth: 228)
             }
