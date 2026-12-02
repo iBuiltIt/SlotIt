@@ -353,6 +353,14 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
+- The [December 1 code review](code-review-20261201.md) recommends continued
+  fake-client trials.
+  Overview can forecast colliding repeats and omit a transferred group's
+  charge. Product ledger replay can misstate prepaid credit on conflicting
+  edits. The report includes reproductions and proposed regression checks.
+- At eight attended visits a day for 50 weeks, measured prepaid practices
+  used 2.59 MiB for a five-day week and 3.34 MiB for a seven-day week before
+  visit notes. Full-history queries already delay the Mac UI at this scale.
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
   passed 186 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
