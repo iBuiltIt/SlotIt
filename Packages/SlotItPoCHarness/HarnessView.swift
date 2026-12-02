@@ -1,9 +1,16 @@
 import CloudKit
 import SwiftUI
+import UniformTypeIdentifiers
 import SlotItPoCDomain
+import SlotItPoCSync
 
 public struct HarnessView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @State private var choosingSnapshot = false
+    @State private var confirmingCloudUpload = false
+    @State private var confirmingSession: SyncSession?
+    @State private var confirmingAbort = false
+    @State private var previewingRestore = false
     @Bindable var model: HarnessModel
 
     public init(model: HarnessModel) {
@@ -15,6 +22,9 @@ public struct HarnessView: View {
             Text(HarnessCopy.patternLine)
             Text(HarnessCopy.containerLine)
                 .font(.caption)
+            if model.restoreReadOnly && model.session.store.canAccessPractice {
+                Text("Showing the previous practice. Editing is paused until restore finishes.")
+            }
             Text(model.phaseText)
             Text(model.lastEvent)
                 .font(.caption)
@@ -47,6 +57,41 @@ public struct HarnessView: View {
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 640)
         #endif
+        #if os(macOS)
+        .fileImporter(isPresented: $choosingSnapshot, allowedContentTypes: [.json]) { result in
+            if case .success(let url) = result {
+                model.previewRestore(url)
+                previewingRestore = model.restorePreview != nil
+            }
+        }
+        .confirmationDialog("Restore this snapshot?", isPresented: $previewingRestore, titleVisibility: .visible) {
+            Button("Export Current Practice") { model.exportSnapshot() }
+            if model.restoreReadOnly {
+                Button("Resume Matching Restore") { model.restoreFromPreview(resume: true) }
+                Button("Replace Damaged Restore", role: .destructive) { model.restoreFromPreview(recovering: true) }
+            } else {
+                Button("Replace Practice", role: .destructive) { model.restoreFromPreview() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let preview = model.restorePreview {
+                Text("This snapshot contains \(preview.appointmentOps.count) appointment operations and \(preview.ledgerOps.count) ledger operations. Replacing the practice changes what every device sees. Export the current practice first if you want to keep a copy.")
+            }
+        }
+        .confirmationDialog("Return to the previous practice?", isPresented: $confirmingAbort) {
+            Button("Abort Staging", role: .destructive) { model.abortRestore() }
+            Button("Cancel", role: .cancel) {}
+        }
+        #endif
+        .confirmationDialog("Allow uploads to iCloud again?", isPresented: $confirmingCloudUpload) {
+            Button("Allow Uploads") {
+                if confirmingSession === model.session { model.confirmCloudUpload() }
+                confirmingSession = nil
+            }
+            Button("Cancel", role: .cancel) { confirmingSession = nil }
+        } message: {
+            Text("After iCloud erased data, SlotIt paused sync. Continuing allows this device to upload your practice when it can verify the cloud copy.")
+        }
         .onAppear { model.startIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in model.accountChanged() }
         .onReceive(NotificationCenter.default.publisher(for: .NSUbiquityIdentityDidChange)) { _ in model.accountChanged() }
@@ -61,6 +106,7 @@ public struct HarnessView: View {
             alignment: .leading,
             spacing: 8
         ) {
+            Group {
             Button("Create Stefan 15:00") { model.createStefan() }
             Button("Move to 12:00") { model.moveSelected(to: 12 * 60) }
             Button("Move to 16:00") { model.moveSelected(to: 16 * 60) }
@@ -69,10 +115,23 @@ public struct HarnessView: View {
             Button("No-show") { model.markAttendance(.noShow) }
             Button("Resolve appointment") { model.resolveScheduleToLatestMove() }
             Button("Resolve ledger to attended") { model.resolveLedgerToAttended() }
+            }.disabled(model.restoreReadOnly)
+            if model.session.needsUploadConfirmation {
+                Button("Resume iCloud Uploads…") {
+                    confirmingSession = model.session
+                    confirmingCloudUpload = true
+                }
+            }
             Button("Export") { model.exportSnapshot() }
-            Button("Discard unsent") { model.discardUnsent() }
+            Button("Discard unsent") { model.discardUnsent() }.disabled(model.restoreReadOnly)
             Button("Sign out") { model.signOut() }
-            Button("Start restore") { model.startRestoreOfCurrentPractice() }
+            #if os(macOS)
+            Button("Restore Snapshot…") { choosingSnapshot = true }
+            if model.restoreReadOnly {
+                Button("Resume Restore") { model.resumeRestore() }
+                Button("Abort Staging…") { confirmingAbort = true }
+            }
+            #endif
         }
     }
 }

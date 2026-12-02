@@ -10,7 +10,7 @@ public enum HarnessModuleMarker {
 
 public enum HarnessCopy {
     public static let patternLine = "pattern not modified"
-    public static let containerLine = "Development container \(PoCConstants.containerIdentifier). Zone \(PoCConstants.zoneName)."
+    public static let containerLine = "Development container \(PoCConstants.containerIdentifier)."
 }
 
 public struct HarnessRow: Identifiable, Equatable, Sendable {
@@ -88,6 +88,9 @@ public final class HarnessModel {
     public var selected: UUID?
     public private(set) var phaseText: String = SyncPhase.pending.text
     public private(set) var lastEvent: String = SyncPhase.pending.text
+    public private(set) var restoreReadOnly = false
+    public var restorePreview: SnapshotEnvelope?
+    public var restorePreviewAccount: String?
     private var adapter: CloudKitAdapter?
     private let wantsSync: Bool
     private var started = false
@@ -120,7 +123,9 @@ public final class HarnessModel {
     }
 
     public func retryAccountIfNeeded() {
-        if wantsSync && started && adapter == nil { refreshAccount() }
+        guard wantsSync, started else { return }
+        if let adapter { Task { await adapter.enqueueUnsent() } }
+        else { refreshAccount() }
     }
 
     private func refreshAccount() {
@@ -342,7 +347,7 @@ public final class HarnessModel {
             let snapshot = try session.store.exportSnapshot()
             let data = try JSONEncoder().encode(snapshot)
             guard let path = session.store.filePath else { throw AccountStoreError.verificationRequired }
-            let url = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("export-snapshot.json")
+            let url = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("export-\(UUID().uuidString).json")
             try data.write(to: url, options: .atomic)
             lastEvent = "Exported \(url.path)"
             phaseText = session.phase.text
@@ -353,23 +358,55 @@ public final class HarnessModel {
 
     public func startRestoreOfCurrentPractice() {
         do {
-            var snapshot = try session.store.exportSnapshot()
-            snapshot.generation = (try session.store.acceptedGeneration() ?? 0) + 1
-            let ids = snapshot.appointmentOps.map(\.opId) + snapshot.ledgerOps.map(\.opId)
-            snapshot.contentHash = contentHash(opIds: ids)
-            if let adapter {
-                Task { await adapter.beginRestore(snapshot: snapshot) }
-            } else {
-                try session.startRestore(snapshot: snapshot)
+            guard let adapter else {
+                lastError = "Connect the verified development iCloud account before restoring."
+                return
             }
+            let snapshot = try session.store.exportSnapshot()
+            Task { await adapter.beginRestore(snapshot: snapshot) }
             reload()
         } catch {
             lastError = String(describing: error)
         }
     }
 
-    public func confirmKeychainReset() {
-        session.confirmKeychainReset()
+    public func previewRestore(_ url: URL) {
+        restorePreview = nil
+        restorePreviewAccount = nil
+        do {
+            guard let account = session.store.accountID, session.store.canAccessPractice, adapter != nil
+            else { throw AccountStoreError.verificationRequired }
+            let secured = url.startAccessingSecurityScopedResource()
+            defer { if secured { url.stopAccessingSecurityScopedResource() } }
+            let snapshot = try JSONDecoder().decode(SnapshotEnvelope.self, from: Data(contentsOf: url))
+            try snapshot.verified()
+            restorePreviewAccount = account
+            restorePreview = snapshot
+        } catch { lastError = error.localizedDescription }
+    }
+
+    public func restoreFromPreview(resume: Bool = false, recovering: Bool = false) {
+        defer { restorePreview = nil; restorePreviewAccount = nil }
+        guard let source = restorePreview, let adapter, session.store.canAccessPractice,
+              restorePreviewAccount == session.store.accountID else { return }
+        Task {
+            if resume { await adapter.resumeRestore(snapshot: source) }
+            else { await adapter.beginRestore(snapshot: source, recovering: recovering) }
+        }
+    }
+
+    public func resumeRestore() {
+        guard let adapter else { return }
+        Task { await adapter.resumeRestore() }
+    }
+
+    public func abortRestore() {
+        guard let adapter else { return }
+        Task { await adapter.abortRestore() }
+    }
+
+    public func confirmCloudUpload() {
+        session.confirmCloudUpload()
         reload()
         send()
     }
@@ -378,6 +415,9 @@ public final class HarnessModel {
         guard session.store.canAccessPractice else {
             rows = []
             selected = nil
+            restorePreview = nil
+            restorePreviewAccount = nil
+            restoreReadOnly = true
             balance = 0
             conflictLines = []
             quarantineLines = []
@@ -387,6 +427,7 @@ public final class HarnessModel {
             return
         }
         do {
+            restoreReadOnly = try session.store.rotationState().paused
             let projection = try session.store.projection()
             rows = projection.schedule.appointments.map { row in
                 HarnessRow(id: row.appointmentId, title: title(for: row))

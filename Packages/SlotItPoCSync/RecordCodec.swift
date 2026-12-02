@@ -52,7 +52,8 @@ public enum RecordCodec {
 
     public static func generationRecord(
         generation: Int,
-        opIds: [UUID],
+        contentHash: String,
+        opCount: Int,
         zoneID: CKRecordZone.ID,
         systemFields: Data?
     ) -> CKRecord {
@@ -63,8 +64,8 @@ public enum RecordCodec {
             zoneID: zoneID
         )
         set(record, "generation", generation)
-        set(record, "contentHash", contentHash(opIds: opIds))
-        set(record, "opCount", opIds.count)
+        set(record, "contentHash", contentHash)
+        set(record, "opCount", opCount)
         return record
     }
 
@@ -225,6 +226,7 @@ public enum RecordCodec {
     }
 
     private static func intValue(_ record: CKRecord, _ key: String) -> Int? {
-        (record[key] as? NSNumber)?.intValue
+        guard let number = record[key] as? NSNumber, number == NSNumber(value: number.intValue) else { return nil }
+        return number.intValue
     }
 }

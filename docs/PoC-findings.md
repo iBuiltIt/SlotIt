@@ -36,10 +36,28 @@ and ledger operations, including re-encoding a legacy record with saved
 system fields. Signed devices and the deployed development schema still
 need a fresh transport check.
 
-A fresh-zone reinstall and a fixed-zone restore retest with an unsent
-create passed. In the retest the phone relaunched, adopted the snapshot,
-and quarantined the unsent create. The first attempt had replayed that
-work. Product restore uses the [rotating-zone protocol](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24).
+The November signed builds used a fixed data zone. A fresh-zone reinstall
+and a restore retest with an unsent create passed. In the retest the
+phone relaunched, adopted the snapshot, and quarantined the unsent create. The first attempt had replayed that
+work.
+
+The revised prototype uses a stable control zone and a fresh data zone
+for each restore attempt. Before publication it verifies the operation
+count and a SHA-256 digest covering the original immutable payloads.
+Version 2 prototype snapshots include these payloads. Earlier prototype
+exports that contain only an ID digest cannot verify their contents.
+
+In local multi-device tests, a second Mac completed cutover after the
+initiator disappeared, both before and after the old zone was retired.
+A phone returning with unsent work quarantined obsolete edits. Competing
+restore attempts could publish only one binding. Aborting during staging
+preserved the prior generation and its outstanding edits. An interrupted
+or damaged replacement kept the previous local practice available for
+inspection. A user purge or encryption-key reset requires confirmation
+from the affected account, including after relaunch. A previously bound
+practice with a missing head stays available for local export and pauses
+cloud writes. [Restore protocol](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24)
+
 The product needs signed verification with a running peer and a
 relaunched peer, including unsent moves and attendance, lost-initiator
 recovery, and adoption without a deletion event.

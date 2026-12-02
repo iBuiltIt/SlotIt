@@ -17,6 +17,7 @@ public enum SyncPhase: String, Equatable, Sendable {
     case failed
     case restorePending
     case needsKeychainResetConfirmation
+    case needsPurgeConfirmation
     case conflict
     case needsDiscardOrExport
 
@@ -42,6 +43,8 @@ public enum SyncPhase: String, Equatable, Sendable {
             return "Restore is waiting for a complete cloud copy."
         case .needsKeychainResetConfirmation:
             return "iCloud keychain reset. Nothing will upload until you confirm."
+        case .needsPurgeConfirmation:
+            return "Your iCloud data was erased. Your local practice is still here. Confirm before resuming sync."
         case .conflict:
             return "A record conflict needs a look. The local copy was not merged."
         case .needsDiscardOrExport:
@@ -82,57 +85,6 @@ public enum OutboxBatch {
     public static func prefix<T>(_ values: [T]) -> ArraySlice<T> { values.prefix(limit) }
 }
 
-public struct RestoreSequencer: Equatable, Sendable {
-    public enum Stage: String, Equatable, Sendable {
-        case idle
-        case deleteZone
-        case saveZone
-        case sendOps
-        case sendGeneration
-        case done
-    }
-
-    public private(set) var stage: Stage = .idle
-    public private(set) var opRecordNames: [String] = []
-    private var saved: Set<String> = []
-
-    public mutating func start(snapshot: SnapshotEnvelope) {
-        opRecordNames = snapshot.appointmentOps.map(\.opId.uuidString) + snapshot.ledgerOps.map(\.opId.uuidString)
-        saved = []
-        stage = .deleteZone
-    }
-
-    /// Op names until every one has been saved. The generation name is absent until then.
-    public func uploadableRecordNames() -> [String] {
-        switch stage {
-        case .sendOps:
-            return opRecordNames.filter { !saved.contains($0) }
-        case .sendGeneration:
-            return [PoCConstants.generationRecordName]
-        default:
-            return []
-        }
-    }
-
-    public mutating func zoneDeleteFinished() {
-        if stage == .deleteZone { stage = .saveZone }
-    }
-
-    public mutating func zoneSaveFinished() {
-        if stage == .saveZone { stage = opRecordNames.isEmpty ? .sendGeneration : .sendOps }
-    }
-
-    public mutating func recordsSaved(_ names: [String]) {
-        saved.formUnion(names)
-        if stage == .sendOps, opRecordNames.allSatisfy({ saved.contains($0) }) {
-            stage = .sendGeneration
-        }
-        if stage == .sendGeneration, names.contains(PoCConstants.generationRecordName) {
-            stage = .done
-        }
-    }
-}
-
 /// A launch reads the whole zone. A generation record in that read is the restored snapshot, even when this process never saw the zone deletion.
 public enum DirectZoneRead {
     public static func apply(
@@ -146,7 +98,11 @@ public enum DirectZoneRead {
             if case .generation = record { return true }
             return false
         }
-        if hasGeneration, !truncated {
+        if truncated {
+            session.noteRotationState(paused: true, detail: "Waiting for the whole cloud copy.")
+            return
+        }
+        if hasGeneration {
             _ = try session.applyFetched(records: records, rawPayloads: rawPayloads, fetchIsFullSnapshot: true)
             return
         }
@@ -176,19 +132,19 @@ public enum SyncApply {
             if case .ledger(let op) = record { return op }
             return nil
         }
-        let generation = records.compactMap { record -> (Int, String, Int)? in
+        let manifests = records.compactMap { record -> (Int, String, Int)? in
             if case .generation(let generation, let hash, let count) = record {
                 return (generation, hash, count)
             }
             return nil
-        }.last
+        }
+        guard manifests.count <= 1 else { return .stopAndAsk }
+        let generation = manifests.first
         let ops = records.filter { record in
             if case .generation = record { return false }
             return true
         }
-        // A zone deletion means this fetch is the new zone. An incomplete copy waits and sends nothing.
-        let full = fetchIsFullSnapshot || sawZoneDeletion
-        if full {
+        if fetchIsFullSnapshot || sawZoneDeletion || generation != nil {
             let action = try store.adoptFetchedSnapshot(
                 appointments: appointments,
                 ledger: ledger,
@@ -196,7 +152,7 @@ public enum SyncApply {
                 contentHash: generation?.1,
                 opCount: generation?.2,
                 sawZoneDeletion: sawZoneDeletion,
-                fetchIsFullSnapshot: full,
+                fetchIsFullSnapshot: fetchIsFullSnapshot,
                 rawPayloads: rawPayloads
             )
             switch action {
@@ -229,34 +185,27 @@ public final class SyncSession: @unchecked Sendable {
     public private(set) var phase: SyncPhase
     public private(set) var lastEvent: String
     public private(set) var sawZoneDeletion: Bool
-    public private(set) var sequencer: RestoreSequencer
-    public private(set) var pendingGeneration: Int?
-    public private(set) var allowUploadAfterKeychainReset: Bool
+    private var uploadHold: CloudDataLoss?
+    public var needsUploadConfirmation: Bool { lock.withLock { uploadHold != nil && store.canAccessPractice } }
     private let lock = NSLock()
     private let allowCloudSends: Bool
 
     public init(store: LocalStore, allowCloudSends: Bool = true) {
         self.allowCloudSends = allowCloudSends
         self.store = store
-        phase = .pending
-        lastEvent = SyncPhase.pending.text
+        phase = (try? store.rotationState().paused) == true ? .restorePending : .pending
+        do {
+            uploadHold = try store.cloudUploadHold()
+            if let uploadHold { phase = uploadHold == .encryptionReset ? .needsKeychainResetConfirmation : .needsPurgeConfirmation }
+        } catch { phase = .failed }
+        lastEvent = phase.text
         sawZoneDeletion = false
-        sequencer = RestoreSequencer()
-        pendingGeneration = nil
-        allowUploadAfterKeychainReset = true
     }
 
     public var mayUpload: Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard allowCloudSends, store.canAccessPractice else { return false }
-        switch sequencer.stage {
-        case .idle, .done:
-            break
-        default:
-            return true
-        }
-        if phase == .needsKeychainResetConfirmation && !allowUploadAfterKeychainReset { return false }
+        guard uploadPermitted() else { return false }
         switch phase {
         case .pausedQuota, .off, .needsDiscardOrExport, .failed, .restorePending:
             return false
@@ -265,25 +214,28 @@ public final class SyncSession: @unchecked Sendable {
         }
     }
 
-    public var isRestoring: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        switch sequencer.stage {
-        case .idle, .done: return false
-        default: return true
+    func noteIncompleteFetch() {
+        noteRotationState(paused: true, detail: "Waiting for a complete cloud copy. Nothing was sent.")
+    }
+
+    var rotationPermitted: Bool {
+        lock.withLock { uploadPermitted() }
+    }
+
+    /// Called under the session lock. Each cloud request also observes holds written by another session.
+    private func uploadPermitted() -> Bool {
+        guard allowCloudSends, uploadHold == nil, store.canAccessPractice else { return false }
+        do { return try store.cloudUploadHold() == nil } catch { return false }
+    }
+
+    func noteRotationState(paused: Bool, detail: String? = nil) {
+        lock.withLock {
+            guard uploadHold == nil else { return }
+            if paused { phase = .restorePending }
+            else if (try? store.hasImmutableConflict()) == true { phase = .conflict }
+            else { phase = (try? store.outboxIds().isEmpty) == true ? .caughtUp : .pending }
+            lastEvent = detail ?? (paused ? "Showing the previous practice while restore finishes." : phase.text)
         }
-    }
-
-    public func currentSequencer() -> RestoreSequencer {
-        lock.lock()
-        defer { lock.unlock() }
-        return sequencer
-    }
-
-    public func generationBeingUploaded() -> Int? {
-        lock.lock()
-        defer { lock.unlock() }
-        return pendingGeneration
     }
 
     public func noteZoneDeletion() {
@@ -294,12 +246,16 @@ public final class SyncSession: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func noteEncryptedDataReset() {
-        lock.lock()
-        allowUploadAfterKeychainReset = false
-        phase = .needsKeychainResetConfirmation
-        lastEvent = phase.text
-        lock.unlock()
+    func noteCloudDataLoss(_ reason: CloudDataLoss) {
+        lock.withLock {
+            guard store.canAccessPractice else { return }
+            uploadHold = reason
+            phase = reason == .encryptionReset ? .needsKeychainResetConfirmation : .needsPurgeConfirmation
+            do {
+                try store.setCloudUploadHold(reason)
+                lastEvent = phase.text
+            } catch { lastEvent = "Sync stopped. This device could not save the cloud deletion notice." }
+        }
     }
 
     public func noteStarted() {
@@ -317,24 +273,27 @@ public final class SyncSession: @unchecked Sendable {
 
     public func noteAccountUnavailable(_ detail: String) {
         lock.lock()
+        defer { lock.unlock() }
+        guard uploadHold == nil else { return }
         phase = .unavailable
         lastEvent = "iCloud is unavailable (\(detail))."
-        lock.unlock()
     }
 
     public func noteQuota() {
         lock.lock()
+        defer { lock.unlock() }
+        guard uploadHold == nil else { return }
         phase = .pausedQuota
         lastEvent = SyncPhase.pausedQuota.text
-        lock.unlock()
     }
 
     public func noteOffline() {
         lock.lock()
+        defer { lock.unlock() }
+        guard uploadHold == nil else { return }
         let pending = (try? store.outboxIds().isEmpty == false) ?? true
         phase = pending ? .offlinePending : .unavailable
         lastEvent = phase.text
-        lock.unlock()
     }
 
     public func noteSending() {
@@ -349,12 +308,6 @@ public final class SyncSession: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard phase == .syncing else { return }
-        switch sequencer.stage {
-        case .idle, .done:
-            break
-        default:
-            return
-        }
         if (try? store.outboxIds().isEmpty) == false {
             phase = .pending
             lastEvent = SyncPhase.pending.text
@@ -366,17 +319,22 @@ public final class SyncSession: @unchecked Sendable {
 
     public func noteFailed(_ detail: String) {
         lock.lock()
+        defer { lock.unlock() }
+        guard uploadHold == nil else { return }
         phase = .failed
         lastEvent = detail
-        lock.unlock()
     }
 
-    public func confirmKeychainReset() {
-        lock.lock()
-        allowUploadAfterKeychainReset = true
-        phase = .pending
-        lastEvent = "Keychain reset confirmed. The local log can upload."
-        lock.unlock()
+    public func confirmCloudUpload() {
+        lock.withLock {
+            guard uploadHold != nil, store.canAccessPractice else { return }
+            do {
+                try store.setCloudUploadHold(nil)
+                uploadHold = nil
+                phase = .pending
+                lastEvent = "Sync can check the cloud practice again."
+            } catch { lastEvent = "Sync is paused. This device could not save your confirmation." }
+        }
     }
 
     @discardableResult
@@ -417,12 +375,6 @@ public final class SyncSession: @unchecked Sendable {
     public func handleZoneNotFound(keychainReset: Bool) throws -> ZoneNotFoundHandling {
         lock.lock()
         defer { lock.unlock() }
-        if sequencer.stage == .deleteZone {
-            sequencer.zoneDeleteFinished()
-            phase = .restorePending
-            lastEvent = "Restore delete: the zone is already gone. Next step saves the zone."
-            return ZoneNotFoundHandling(phase: .restorePending, saveZone: true, dropPendingSends: false)
-        }
         let restorePending = try store.restorePending()
         let quarantined = try !store.quarantinedIds().isEmpty
         let decision = ZoneNotFoundHandling.decide(
@@ -432,58 +384,11 @@ public final class SyncSession: @unchecked Sendable {
         )
         phase = decision.phase
         if decision.phase == .needsKeychainResetConfirmation {
-            allowUploadAfterKeychainReset = false
+            uploadHold = .encryptionReset
+            try store.setCloudUploadHold(.encryptionReset)
         }
         lastEvent = "zoneNotFound \(decision.phase.rawValue). The local log was kept."
         return decision
-    }
-
-    public func startRestore(snapshot: SnapshotEnvelope) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        try store.replaceWithSnapshot(snapshot)
-        sequencer.start(snapshot: snapshot)
-        pendingGeneration = snapshot.generation
-        phase = .restorePending
-        lastEvent = "Restore snapshot is on this device. The generation record waits until the ops are sent."
-    }
-
-    public func zoneDeleteFinished() {
-        lock.lock()
-        sequencer.zoneDeleteFinished()
-        lock.unlock()
-    }
-
-    public func zoneSaveFinished() {
-        lock.lock()
-        sequencer.zoneSaveFinished()
-        lock.unlock()
-    }
-
-    public func recordsSaved(_ names: [String]) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        sequencer.recordsSaved(names)
-        try store.acknowledge(names.compactMap(UUID.init(uuidString:)))
-        if sequencer.stage == .done, let pendingGeneration {
-            try store.markGenerationUploaded(pendingGeneration)
-            self.pendingGeneration = nil
-            phase = .caughtUp
-            lastEvent = "Restore generation uploaded."
-            return
-        }
-        let restoring: Bool
-        switch sequencer.stage {
-        case .idle, .done: restoring = false
-        default: restoring = true
-        }
-        if try store.outboxIds().isEmpty, !restoring {
-            phase = .caughtUp
-            lastEvent = SyncPhase.caughtUp.text
-        } else if !restoring {
-            phase = .pending
-            lastEvent = SyncPhase.pending.text
-        }
     }
 
     public func noteServerRecordChanged(opId: UUID, recordType: String, payload: String) throws {
@@ -511,8 +416,6 @@ public final class SyncSession: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         store.revokeAccount()
-        sequencer = RestoreSequencer()
-        pendingGeneration = nil
         phase = .off
         lastEvent = "Sign in to open the practice for your iCloud account."
     }

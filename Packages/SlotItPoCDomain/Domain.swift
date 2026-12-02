@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import SlotItDomain
 
@@ -718,16 +717,6 @@ public enum RecurrenceExpander {
     }
 }
 
-public func contentHash(opIds: some Sequence<UUID>) -> String {
-    let canonical = opIds.map(\.uuidString).sorted().joined(separator: "\n")
-    let digest = SHA256.hash(data: Data(canonical.utf8))
-    return digest.map { String(format: "%02x", $0) }.joined()
-}
-
-public func generationIsComplete(contentHash expected: String, opCount: Int, fetchedOpIds: [UUID]) -> Bool {
-    opCount > 0 && fetchedOpIds.count == opCount && contentHash(opIds: fetchedOpIds) == expected
-}
-
 public enum AdoptionAction: Equatable, Sendable {
     case firstLaunchSend
     case sendUnsent
@@ -810,6 +799,14 @@ public enum SyncRecord: Equatable, Sendable, Codable {
     case appointment(AppointmentOp)
     case ledger(LedgerOp)
     case generation(generation: Int, contentHash: String, opCount: Int)
+
+    public var authoredGeneration: Int? {
+        switch self {
+        case .appointment(let op): op.authoredGeneration
+        case .ledger(let op): op.authoredGeneration
+        case .generation: nil
+        }
+    }
 
     public var opId: UUID? {
         switch self {

@@ -243,7 +243,7 @@ final class StoreTests: XCTestCase {
         let attended = LedgerOp.attendance(appointmentId: appointment, reason: .attended, opId: uid(4))
         try store.commit(moved)
         try store.commit(attended)
-        let hash = contentHash(opIds: [c.opId])
+        let hash = try SnapshotEnvelope.digest(appointments: [c], ledger: [])
         let action = try store.adoptFetchedSnapshot(
             appointments: [c],
             ledger: [],

@@ -16,17 +16,19 @@ public struct SnapshotEnvelope: Equatable, Sendable, Codable {
     public var generation: Int
     public var appointmentOps: [AppointmentOp]
     public var ledgerOps: [LedgerOp]
+    public var rawPayloads: [UUID: String]
     public var contentHash: String
 
     public init(
         format: String = "slotit-snapshot",
-        formatVersion: Int = 1,
+        formatVersion: Int = 2,
         appSchemaVersion: Int = 2,
         exportedAt: Date = Date(),
         zoneName: String = PoCConstants.zoneName,
         generation: Int,
         appointmentOps: [AppointmentOp],
         ledgerOps: [LedgerOp],
+        rawPayloads: [UUID: String] = [:],
         contentHash: String
     ) {
         self.format = format
@@ -37,6 +39,7 @@ public struct SnapshotEnvelope: Equatable, Sendable, Codable {
         self.generation = generation
         self.appointmentOps = appointmentOps
         self.ledgerOps = ledgerOps
+        self.rawPayloads = rawPayloads
         self.contentHash = contentHash
     }
 }
@@ -48,6 +51,10 @@ public enum SignOutDecision: Equatable, Sendable {
 
 public enum AccountStoreError: Error {
     case verificationRequired, differentOwner
+}
+
+public enum CloudDataLoss: String, Error, Sendable {
+    case encryptionReset, userPurge
 }
 
 public final class LocalStore {
@@ -130,28 +137,81 @@ public final class LocalStore {
         migrator.registerMigration("account-binding") { db in
             try db.execute(sql: "CREATE TABLE account_binding (owner TEXT PRIMARY KEY NOT NULL)")
         }
+        migrator.registerMigration("rotating-practice") { db in
+            try db.execute(sql: """
+                CREATE TABLE practice_rotation (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), binding BLOB, journal BLOB,
+                    paused INTEGER NOT NULL DEFAULT 0, upload_hold TEXT, wake_state BLOB
+                );
+                INSERT INTO practice_rotation(id) VALUES (1);
+                ALTER TABLE outbox ADD COLUMN rotation_binding BLOB;
+                """)
+        }
         return migrator
     }
 
-    public func commit(_ op: AppointmentOp) throws {
-        let existing = try appointmentOps()
-        try validateAppointmentCommit(op, existing: existing)
-        var stored = op
-        if stored.authoredGeneration == nil {
-            stored.authoredGeneration = try acceptedGeneration()
+    public func rotationWakeState() throws -> Data? {
+        try read { try Data.fetchOne($0, sql: "SELECT wake_state FROM practice_rotation WHERE id = 1") }
+    }
+
+    public func saveRotationWakeState(_ data: Data) throws {
+        try write { try $0.execute(sql: "UPDATE practice_rotation SET wake_state = ? WHERE id = 1", arguments: [data]) }
+    }
+
+    public func cloudUploadHold() throws -> CloudDataLoss? {
+        try read { db in
+            guard let value = try String.fetchOne(db, sql: "SELECT upload_hold FROM practice_rotation WHERE id = 1") else { return nil }
+            guard let reason = CloudDataLoss(rawValue: value) else { throw AccountStoreError.verificationRequired }
+            return reason
         }
+    }
+
+    public func setCloudUploadHold(_ reason: CloudDataLoss?) throws {
+        try write { try $0.execute(sql: "UPDATE practice_rotation SET upload_hold = ? WHERE id = 1", arguments: [reason?.rawValue]) }
+    }
+
+    public func rotationState() throws -> (binding: Data?, journal: Data?, paused: Bool) {
+        try read { db in
+            let row = try Row.fetchOne(db, sql: "SELECT binding, journal, paused FROM practice_rotation WHERE id = 1")!
+            return (row["binding"], row["journal"], row["paused"])
+        }
+    }
+
+    public func setRotationPaused(_ paused: Bool) throws {
+        try write { try $0.execute(sql: "UPDATE practice_rotation SET paused = ? WHERE id = 1", arguments: [paused]) }
+    }
+
+    public func setRotationJournal(_ journal: Data?, paused: Bool) throws {
+        try write { try $0.execute(sql: "UPDATE practice_rotation SET journal = ?, paused = ? WHERE id = 1",
+                                   arguments: [journal, paused]) }
+    }
+
+    private func generationForEdit(_ db: Database) throws -> Int? {
+        guard try Bool.fetchOne(db, sql: "SELECT paused FROM practice_rotation WHERE id = 1") == false
+        else { throw RotationWriteError.waitForRestore }
+        return try Int.fetchOne(db, sql: "SELECT accepted_generation FROM practice_state WHERE id = 1")
+    }
+
+    public func commit(_ op: AppointmentOp) throws {
         try write { db in
+            let generation = try generationForEdit(db)
+            try validateAppointmentCommit(op, existing: fetchAppointments(db))
+            var stored = op
+            guard stored.authoredGeneration == nil || stored.authoredGeneration == generation
+            else { throw RotationWriteError.waitForRestore }
+            stored.authoredGeneration = generation
             try insertAppointment(db, stored, outbox: true)
             try rebuild(db)
         }
     }
 
     public func commit(_ op: LedgerOp) throws {
-        var stored = op
-        if stored.authoredGeneration == nil {
-            stored.authoredGeneration = try acceptedGeneration()
-        }
         try write { db in
+            let generation = try generationForEdit(db)
+            var stored = op
+            guard stored.authoredGeneration == nil || stored.authoredGeneration == generation
+            else { throw RotationWriteError.waitForRestore }
+            stored.authoredGeneration = generation
             try insertLedger(db, stored, outbox: true)
             try rebuild(db)
         }
@@ -198,30 +258,28 @@ public final class LocalStore {
     }
 
     public func exportSnapshot(now: Date = Date()) throws -> SnapshotEnvelope {
-        let appointments = try appointmentOps()
-        let ledger = try ledgerOps()
-        let ids = appointments.map(\.opId) + ledger.map(\.opId)
-        let generation = try acceptedGeneration() ?? 0
-        return SnapshotEnvelope(
-            exportedAt: now,
-            generation: generation,
-            appointmentOps: appointments,
-            ledgerOps: ledger,
-            contentHash: contentHash(opIds: ids)
-        )
+        try read { db in
+            let appointments = try fetchAppointments(db)
+            let ledger = try fetchLedger(db)
+            let raw = try operationPayloads(db)
+            let generation = try Int.fetchOne(db, sql: "SELECT accepted_generation FROM practice_state WHERE id = 1") ?? 0
+            return try SnapshotEnvelope(exportedAt: now, generation: generation, appointmentOps: appointments, ledgerOps: ledger,
+                                        rawPayloads: raw, contentHash: SnapshotEnvelope.digest(appointments: appointments, ledger: ledger,
+                                                                                              rawPayloads: raw))
+        }
     }
 
     /// Install a snapshot locally and clear the outbox. The caller uploads it and then records the new generation.
     public func replaceWithSnapshot(_ snapshot: SnapshotEnvelope) throws {
+        try snapshot.verified()
         try write { db in
             try db.execute(sql: "DELETE FROM appointment_op")
             try db.execute(sql: "DELETE FROM ledger_op")
             try db.execute(sql: "DELETE FROM outbox")
-            try db.execute(sql: "DELETE FROM quarantine")
             try db.execute(sql: "DELETE FROM sync_engine_state")
             try db.execute(sql: "DELETE FROM ck_system_field")
-            for op in snapshot.appointmentOps { try insertAppointment(db, op, outbox: false) }
-            for op in snapshot.ledgerOps { try insertLedger(db, op, outbox: false) }
+            for op in snapshot.appointmentOps { try insertAppointment(db, op, outbox: false, rawPayload: snapshot.rawPayloads[op.opId]) }
+            for op in snapshot.ledgerOps { try insertLedger(db, op, outbox: false, rawPayload: snapshot.rawPayloads[op.opId]) }
             try db.execute(
                 sql: "UPDATE practice_state SET accepted_generation = ?, restore_pending = 1 WHERE id = 1",
                 arguments: [snapshot.generation]
@@ -248,96 +306,155 @@ public final class LocalStore {
         opCount: Int?,
         sawZoneDeletion: Bool,
         fetchIsFullSnapshot: Bool,
-        rawPayloads: [UUID: String] = [:]
+        rawPayloads: [UUID: String] = [:],
+        rotationBinding: Data? = nil,
+        laterRecords: [SyncRecord] = [],
+        laterPayloads: [UUID: String] = [:]
     ) throws -> AdoptionAction {
-        let localAppointments = try appointmentOps()
-        let localLedger = try ledgerOps()
-        let localIds = Set(localAppointments.map(\.opId) + localLedger.map(\.opId))
-        let unsent = try outboxIds()
-        let remoteIds = Set(appointments.map(\.opId) + ledger.map(\.opId))
-        let complete: Bool
-        if let generation, let remoteHash, let opCount {
-            complete = generationIsComplete(contentHash: remoteHash, opCount: opCount, fetchedOpIds: Array(remoteIds))
-            _ = generation
-        } else {
-            complete = false
-        }
-        let action = decideAdoption(AdoptionInput(
-            acceptedGeneration: try acceptedGeneration(),
-            remoteGeneration: complete ? generation : nil,
-            remoteComplete: complete,
-            remoteOpIds: remoteIds,
-            localOpIds: localIds,
-            unsentOpIds: unsent,
-            sawZoneDeletion: sawZoneDeletion,
-            fetchIsFullSnapshot: fetchIsFullSnapshot
-        ))
-        if case .adoptRemoteAndQuarantine(let obsolete) = action, let generation {
-            try write { db in
-                for id in obsolete.sorted(by: { $0.uuidString < $1.uuidString }) {
-                    let appointmentPayload = try String.fetchOne(
-                        db,
-                        sql: "SELECT payload_json FROM appointment_op WHERE op_id = ?",
-                        arguments: [id.uuidString]
-                    )
-                    let ledgerPayload = try String.fetchOne(
-                        db,
-                        sql: "SELECT payload_json FROM ledger_op WHERE op_id = ?",
-                        arguments: [id.uuidString]
-                    )
-                    let payload = appointmentPayload ?? ledgerPayload ?? ""
-                    let recordType = appointmentPayload == nil ? "LedgerOp" : "AppointmentOp"
-                    try db.execute(
-                        sql: """
-                            INSERT OR REPLACE INTO quarantine (op_id, record_type, reason, payload_json)
-                            VALUES (?, ?, 'obsolete-after-restore', ?)
-                            """,
-                        arguments: [id.uuidString, recordType, payload]
-                    )
-                    try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id.uuidString])
-                    try db.execute(sql: "DELETE FROM appointment_op WHERE op_id = ?", arguments: [id.uuidString])
-                    try db.execute(sql: "DELETE FROM ledger_op WHERE op_id = ?", arguments: [id.uuidString])
-                }
-                for op in appointments { try insertAppointment(db, op, outbox: false, rawPayload: rawPayloads[op.opId]) }
-                for op in ledger { try insertLedger(db, op, outbox: false, rawPayload: rawPayloads[op.opId]) }
-                try db.execute(
-                    sql: "UPDATE practice_state SET accepted_generation = ?, restore_pending = 0 WHERE id = 1",
-                    arguments: [generation]
-                )
-                try rebuild(db)
+        let hasManifest = generation != nil || remoteHash != nil || opCount != nil || rotationBinding != nil
+        if hasManifest {
+            guard fetchIsFullSnapshot, let generation, generation >= 0,
+                  let remoteHash, opCount == appointments.count + ledger.count,
+                  (try? SnapshotEnvelope.digest(appointments: appointments, ledger: ledger, rawPayloads: rawPayloads)) == remoteHash
+            else { return .waitForCompleteGeneration }
+        } else if sawZoneDeletion { return .waitForCompleteGeneration }
+
+        var allAppointments = appointments
+        var allLedger = ledger
+        for record in laterRecords {
+            guard let generation, record.authoredGeneration == generation else { return .stopAndAsk }
+            switch record {
+            case .appointment(let op): allAppointments.append(op)
+            case .ledger(let op): allLedger.append(op)
+            case .generation: return .stopAndAsk
             }
         }
-        return action
+        let allRaw = rawPayloads.merging(laterPayloads) { baseline, _ in baseline }
+        let remoteIDs = Set(allAppointments.map(\.opId) + allLedger.map(\.opId))
+        guard remoteIDs.count == allAppointments.count + allLedger.count,
+              Set(laterPayloads.keys).isSubset(of: Set(laterRecords.compactMap(\.opId))),
+              laterRecords.isEmpty || (try? SnapshotEnvelope.digest(appointments: allAppointments, ledger: allLedger, rawPayloads: allRaw)) != nil
+        else { return .stopAndAsk }
+
+        return try write { db in
+            let localRaw = try operationPayloads(db)
+            let localIDs = Set(localRaw.keys)
+            let accepted = try Int.fetchOne(db, sql: "SELECT accepted_generation FROM practice_state WHERE id = 1")
+            let unsent = try String.fetchAll(db, sql: "SELECT op_id FROM outbox")
+            var action = decideAdoption(AdoptionInput(
+                acceptedGeneration: accepted, remoteGeneration: generation, remoteComplete: hasManifest,
+                remoteOpIds: remoteIDs, localOpIds: localIDs, unsentOpIds: Set(unsent.compactMap(UUID.init(uuidString:))),
+                sawZoneDeletion: sawZoneDeletion, fetchIsFullSnapshot: fetchIsFullSnapshot
+            ))
+            if let rotationBinding, action != .stopAndAsk {
+                let binding = try Data.fetchOne(db, sql: "SELECT binding FROM practice_rotation WHERE id = 1")
+                if binding != rotationBinding { action = .adoptRemoteAndQuarantine(localIDs.subtracting(remoteIDs)) }
+            }
+            guard case .adoptRemoteAndQuarantine(let obsolete) = action, let generation else { return action }
+
+            // Repeated immutable identities must agree, including fields unknown to this build.
+            for op in allAppointments {
+                if let local = localRaw[op.opId], try !local.utf8.elementsEqual((allRaw[op.opId] ?? SnapshotEnvelope.payload(op)).utf8) { return .stopAndAsk }
+            }
+            for op in allLedger {
+                if let local = localRaw[op.opId], try !local.utf8.elementsEqual((allRaw[op.opId] ?? SnapshotEnvelope.payload(op)).utf8) { return .stopAndAsk }
+            }
+            for id in obsolete {
+                for (table, type) in [("appointment_op", "AppointmentOp"), ("ledger_op", "LedgerOp")] {
+                    try db.execute(sql: """
+                        INSERT OR REPLACE INTO quarantine (op_id, record_type, reason, payload_json)
+                        SELECT op_id, ?, 'obsolete-after-restore', payload_json FROM \(table) WHERE op_id = ?
+                        """, arguments: [type, id.uuidString])
+                    try db.execute(sql: "DELETE FROM \(table) WHERE op_id = ?", arguments: [id.uuidString])
+                }
+            }
+            try db.execute(sql: "DELETE FROM outbox")
+            for op in allAppointments { try insertAppointment(db, op, outbox: false, rawPayload: allRaw[op.opId]) }
+            for op in allLedger { try insertLedger(db, op, outbox: false, rawPayload: allRaw[op.opId]) }
+            try db.execute(sql: "UPDATE practice_state SET accepted_generation = ?, restore_pending = 0 WHERE id = 1", arguments: [generation])
+            if let rotationBinding {
+                try db.execute(sql: "UPDATE practice_rotation SET binding = ?, journal = NULL, paused = 0 WHERE id = 1",
+                               arguments: [rotationBinding])
+                try db.execute(sql: "DELETE FROM sync_engine_state")
+                try db.execute(sql: "DELETE FROM ck_system_field")
+            }
+            try rebuild(db)
+            return action
+        }
     }
 
     /// Inserts fetched ops. A generation record is ignored here. Only adoption or `markGenerationUploaded` moves the accepted generation.
     public func importRemote(_ records: [SyncRecord], rawPayloads: [UUID: String] = [:]) throws {
         try write { db in
-            for record in records {
-                switch record {
-                case .appointment(let op):
-                    try insertAppointment(db, op, outbox: false, rawPayload: rawPayloads[op.opId])
-                case .ledger(let op):
-                    try insertLedger(db, op, outbox: false, rawPayload: rawPayloads[op.opId])
-                case .generation:
-                    break
-                }
-            }
+            try insertRemote(db, records, rawPayloads: rawPayloads)
             try rebuild(db)
         }
     }
 
-    public func unsentRecords() throws -> [SyncRecord] {
-        let unsent = try outboxIds()
-        let appointments = try appointmentOps().filter { unsent.contains($0.opId) }.map(SyncRecord.appointment)
-        let ledger = try ledgerOps().filter { unsent.contains($0.opId) }.map(SyncRecord.ledger)
-        return appointments + ledger
+    /// Accept a full read of the currently bound zone. A remote echo acknowledges
+    /// a matching write, and an acknowledged identity may never disappear.
+    public func refreshActiveGeneration(_ generation: Int, binding: Data, journal: Data?,
+                                        baselineIDs: Set<UUID>, later: [SyncRecord],
+                                        rawPayloads: [UUID: String]) throws {
+        try write { db in
+            guard let state = try Row.fetchOne(db, sql: "SELECT binding, journal FROM practice_rotation WHERE id = 1"),
+                  state["binding"] as Data? == binding, state["journal"] as Data? == journal,
+                  try Int.fetchOne(db, sql: "SELECT accepted_generation FROM practice_state WHERE id = 1") == generation
+            else { throw RotationWriteError.waitForRestore }
+            let laterIDs = Set(later.compactMap(\.opId))
+            let acknowledged = try String.fetchAll(db, sql: """
+                SELECT op_id FROM appointment_op UNION SELECT op_id FROM ledger_op EXCEPT SELECT op_id FROM outbox
+                """)
+            let present = baselineIDs.union(laterIDs)
+            guard laterIDs.isDisjoint(with: baselineIDs), laterIDs.count == later.count,
+                  later.allSatisfy({ $0.authoredGeneration == generation }),
+                  acknowledged.allSatisfy({ UUID(uuidString: $0).map(present.contains) == true })
+            else { throw SnapshotIntegrityError.damaged }
+            for record in later {
+                guard let id = record.opId else { throw SnapshotIntegrityError.damaged }
+                do {
+                    try insertRemote(db, [record], rawPayloads: rawPayloads)
+                } catch SnapshotIntegrityError.identityCollision {
+                    guard let remote = rawPayloads[id] else { throw SnapshotIntegrityError.damaged }
+                    let kind: String
+                    switch record {
+                    case .appointment: kind = "AppointmentOp"
+                    case .ledger: kind = "LedgerOp"
+                    case .generation: throw SnapshotIntegrityError.damaged
+                    }
+                    try db.execute(sql: """
+                        INSERT OR REPLACE INTO quarantine (op_id, record_type, reason, payload_json)
+                        VALUES (?, ?, 'serverRecordChanged', ?)
+                        """, arguments: [id.uuidString, kind, remote])
+                }
+
+                try db.execute(sql: "DELETE FROM outbox WHERE op_id = ? AND rotation_binding = ?", arguments: [id.uuidString, binding])
+            }
+            try db.execute(sql: "UPDATE practice_rotation SET journal = NULL, paused = 0 WHERE id = 1")
+            try rebuild(db)
+        }
     }
 
-    public func acknowledge(_ opIds: [UUID]) throws {
+    public func unsentRecords(boundTo binding: Data? = nil) throws -> [SyncRecord] {
+        try read { db in
+            let ids: [String]
+            if let binding {
+                ids = try String.fetchAll(db, sql: "SELECT op_id FROM outbox WHERE rotation_binding = ?", arguments: [binding])
+            } else {
+                ids = try String.fetchAll(db, sql: "SELECT op_id FROM outbox")
+            }
+            let unsent = Set(ids.compactMap(UUID.init(uuidString:)))
+            let appointments = try fetchAppointments(db).filter { unsent.contains($0.opId) }.map(SyncRecord.appointment)
+            let ledger = try fetchLedger(db).filter { unsent.contains($0.opId) }.map(SyncRecord.ledger)
+            return appointments + ledger
+        }
+    }
+
+    public func acknowledge(_ opIds: [UUID], boundTo binding: Data? = nil) throws {
         try write { db in
             for id in opIds {
-                try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id.uuidString])
+                try db.execute(sql: "DELETE FROM outbox WHERE op_id = ? AND (? IS NULL OR rotation_binding = ?)",
+                               arguments: [id.uuidString, binding, binding])
             }
         }
     }
@@ -478,6 +595,10 @@ public final class LocalStore {
         }
     }
 
+    public func hasImmutableConflict() throws -> Bool {
+        try read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM quarantine WHERE reason = 'serverRecordChanged')") == true }
+    }
+
     public func quarantineReason(opId: UUID) throws -> String? {
         try read { db in
             try String.fetchOne(db, sql: "SELECT reason FROM quarantine WHERE op_id = ?", arguments: [opId.uuidString])
@@ -573,13 +694,37 @@ extension LocalStore {
     }
 }
 
-private func insertAppointment(_ db: Database, _ op: AppointmentOp, outbox: Bool, rawPayload: String? = nil) throws {
-    let payload: String
-    if let raw = preservedPayload(rawPayload) {
-        payload = raw
-    } else {
-        payload = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+private func insertRemote(_ db: Database, _ records: [SyncRecord], rawPayloads: [UUID: String]) throws {
+    for record in records {
+        switch record {
+        case .appointment(let op):
+            try insertAppointment(db, op, outbox: false, rawPayload: rawPayloads[op.opId])
+        case .ledger(let op):
+            try insertLedger(db, op, outbox: false, rawPayload: rawPayloads[op.opId])
+        case .generation:
+            break
+        }
     }
+}
+
+/// An immutable identity spans both streams. An exact retry needs no new
+/// row or outbox entry. Any other reuse aborts the calling transaction.
+private func isNewOperation(_ db: Database, id: UUID, kind: String, payload: String) throws -> Bool {
+    let rows = try Row.fetchAll(db, sql: """
+        SELECT 'AppointmentOp' AS kind, payload_json FROM appointment_op WHERE op_id = ?
+        UNION ALL SELECT 'LedgerOp', payload_json FROM ledger_op WHERE op_id = ?
+        """, arguments: [id.uuidString, id.uuidString])
+    guard let row = rows.first else { return true }
+    let storedKind: String = row["kind"]
+    let storedPayload: String = row["payload_json"]
+    guard rows.count == 1, storedKind == kind, storedPayload.utf8.elementsEqual(payload.utf8)
+    else { throw SnapshotIntegrityError.identityCollision }
+    return false
+}
+
+private func insertAppointment(_ db: Database, _ op: AppointmentOp, outbox: Bool, rawPayload: String? = nil) throws {
+    let payload = try SnapshotEnvelope.wirePayload(op, raw: rawPayload)
+    guard try isNewOperation(db, id: op.opId, kind: "AppointmentOp", payload: payload) else { return }
     try db.execute(
         sql: """
             INSERT INTO appointment_op (
@@ -587,7 +732,6 @@ private func insertAppointment(_ db: Database, _ op: AppointmentOp, outbox: Bool
                 minutes_from_midnight, time_zone_identifier, duration_minutes, pattern_id, client_id,
                 resolves_op_ids, client_label, authored_generation, payload_json, note
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(op_id) DO NOTHING
             """,
         arguments: [
             op.opId.uuidString, op.appointmentId.uuidString, op.kind.rawValue, op.idempotencyKey,
@@ -598,26 +742,21 @@ private func insertAppointment(_ db: Database, _ op: AppointmentOp, outbox: Bool
     )
     if outbox {
         try db.execute(
-            sql: "INSERT OR IGNORE INTO outbox (op_id, record_type) VALUES (?, 'AppointmentOp')",
+            sql: "INSERT OR IGNORE INTO outbox (op_id, record_type, rotation_binding) SELECT ?, 'AppointmentOp', binding FROM practice_rotation WHERE id = 1",
             arguments: [op.opId.uuidString]
         )
     }
 }
 
 private func insertLedger(_ db: Database, _ op: LedgerOp, outbox: Bool, rawPayload: String? = nil) throws {
-    let payload: String
-    if let raw = preservedPayload(rawPayload) {
-        payload = raw
-    } else {
-        payload = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
-    }
+    let payload = try SnapshotEnvelope.wirePayload(op, raw: rawPayload)
+    guard try isNewOperation(db, id: op.opId, kind: "LedgerOp", payload: payload) else { return }
     try db.execute(
         sql: """
             INSERT INTO ledger_op (
                 op_id, idempotency_key, appointment_id, reason, units, corrects_op_id,
                 resolves_op_ids, chosen_op_id, authored_generation, payload_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(op_id) DO NOTHING
             """,
         arguments: [
             op.opId.uuidString, op.idempotencyKey, op.appointmentId.uuidString, op.reason.rawValue,
@@ -627,10 +766,22 @@ private func insertLedger(_ db: Database, _ op: LedgerOp, outbox: Bool, rawPaylo
     )
     if outbox {
         try db.execute(
-            sql: "INSERT OR IGNORE INTO outbox (op_id, record_type) VALUES (?, 'LedgerOp')",
+            sql: "INSERT OR IGNORE INTO outbox (op_id, record_type, rotation_binding) SELECT ?, 'LedgerOp', binding FROM practice_rotation WHERE id = 1",
             arguments: [op.opId.uuidString]
         )
     }
+}
+
+private func operationPayloads(_ db: Database) throws -> [UUID: String] {
+    let rows = try Row.fetchAll(db, sql: """
+        SELECT op_id, payload_json FROM appointment_op UNION ALL SELECT op_id, payload_json FROM ledger_op
+        """)
+    var payloads: [UUID: String] = [:]
+    for row in rows {
+        guard let id = UUID(uuidString: row["op_id"]), payloads.updateValue(row["payload_json"], forKey: id) == nil
+        else { throw SnapshotIntegrityError.damaged }
+    }
+    return payloads
 }
 
 private func fetchAppointments(_ db: Database) throws -> [AppointmentOp] {
@@ -689,9 +840,7 @@ private func join(_ ids: [UUID]) -> String {
     ids.map(\.uuidString).joined(separator: ",")
 }
 
-private func preservedPayload(_ raw: String?) -> String? {
-    guard let raw, let data = raw.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) != nil else {
-        return nil
-    }
-    return raw
+public enum RotationWriteError: LocalizedError {
+    case waitForRestore
+    public var errorDescription: String? { "The previous practice is read-only while a restore is in progress." }
 }

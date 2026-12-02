@@ -1,0 +1,327 @@
+import Foundation
+import CloudKit
+import SlotItPoCDomain
+import SlotItPoCStore
+@testable import SlotItPoCSync
+import Testing
+
+private actor RotationCloud: PracticeRotationTransport {
+    enum Stop: Equatable {
+        case headRead, partialStage, beforeManifest, beforeRetire, afterRetire
+        case afterPublish(PracticeHead.Phase)
+        case purgeAfterClaim, purgeReadingZone
+    }
+    enum Interrupted: Error { case request }
+    nonisolated let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    deinit { try? FileManager.default.removeItem(at: directory) }
+    private var claimRace = false
+    private var firstClaim: CheckedContinuation<Void, Never>?
+    private var fault: Stop?
+    private var revision: PracticeHeadRevision?
+    private var zones: [String: PracticeZoneContents] = [:]
+    private(set) var retired: [String] = []
+
+    func raceTheNextTwoClaims() { claimRace = true }
+    func stop(_ point: Stop) { fault = point }
+    func removeHead() { revision = nil }
+    func removeManifest(_ binding: PracticeZoneBinding) { zones[binding.zone]?.manifest = nil }
+    func damageActiveHead() {
+        guard var head = revision?.head else { return }
+        head.target = nil
+        revision = PracticeHeadRevision(head: head, tag: Data(UUID().uuidString.utf8))
+    }
+    func removeZone(_ binding: PracticeZoneBinding) { zones[binding.zone] = nil }
+    private func check(_ point: Stop) throws {
+        if fault == point { fault = nil; throw Interrupted.request }
+    }
+
+    func head() throws -> PracticeHeadRevision? { try check(.headRead); return revision }
+
+    func publish(_ head: PracticeHead, replacing previous: PracticeHeadRevision?) async throws {
+        if claimRace, head.phase == .staging {
+            if let firstClaim {
+                claimRace = false
+                self.firstClaim = nil
+                firstClaim.resume()
+            } else {
+                await withCheckedContinuation { firstClaim = $0 }
+            }
+        }
+        guard previous == revision else { throw RotationFailure.changed }
+        revision = PracticeHeadRevision(head: head, tag: Data(UUID().uuidString.utf8))
+        if head.phase == .staging, fault == .purgeAfterClaim { fault = nil; throw CKError(.userDeletedZone) }
+        try check(.afterPublish(head.phase))
+    }
+
+    func createZone(_ binding: PracticeZoneBinding) throws {
+        guard revision?.head.phase == .staging, revision?.head.target == binding, !retired.contains(binding.zone)
+        else { throw RotationFailure.changed }
+        if zones[binding.zone] == nil { zones[binding.zone] = PracticeZoneContents() }
+    }
+
+    func contents(_ binding: PracticeZoneBinding) throws -> PracticeZoneContents? {
+        if fault == .purgeReadingZone { fault = nil; throw CKError(.userDeletedZone) }
+        return zones[binding.zone]
+    }
+
+    func stage(_ snapshot: SnapshotEnvelope, in binding: PracticeZoneBinding) throws {
+        guard revision?.head.phase == .staging, revision?.head.target == binding else { throw RotationFailure.changed }
+        for op in snapshot.appointmentOps.map(SyncRecord.appointment) + snapshot.ledgerOps.map(SyncRecord.ledger) {
+            guard let id = op.opId else { throw RotationFailure.damagedTarget }
+            if zones[binding.zone]?.baseline.contains(op) == false { zones[binding.zone]?.baseline.append(op) }
+            zones[binding.zone]?.raw[id] = snapshot.rawPayloads[id]
+            try check(.partialStage)
+        }
+    }
+
+    func writeManifest(_ binding: PracticeZoneBinding) throws {
+        try check(.beforeManifest)
+        guard revision?.head.phase == .staging, revision?.head.target == binding else { throw RotationFailure.changed }
+        zones[binding.zone]?.manifest = .generation(generation: binding.generation, contentHash: binding.digest,
+                                                   opCount: binding.count)
+    }
+
+    func retireZone(_ binding: PracticeZoneBinding) throws {
+        try check(.beforeRetire)
+        guard revision?.head.phase == .cutover, revision?.head.prior == binding else { throw RotationFailure.unavailable }
+        zones[binding.zone] = nil
+        if !retired.contains(binding.zone) { retired.append(binding.zone) }
+        try check(.afterRetire)
+    }
+
+    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding) throws -> [UUID] {
+        guard zones[binding.zone] != nil, revision?.head.phase == .active, revision?.head.target == binding
+        else { throw RotationFailure.changed }
+        for op in records {
+            if zones[binding.zone]?.later.contains(op) == false { zones[binding.zone]?.later.append(op) }
+            if let id = op.opId { zones[binding.zone]?.raw[id] = raw[id] }
+        }
+        return records.compactMap(\.opId)
+    }
+}
+
+private struct RotationDevice {
+    let home: URL
+    let store: LocalStore
+    let sync: PracticeRotation
+    init(_ cloud: RotationCloud, home: URL? = nil) throws {
+        self.home = home ?? cloud.directory.appending(path: UUID().uuidString)
+        store = try LocalStore(verifiedAccount: "fixture-account", directory: self.home)
+        sync = PracticeRotation(store: store, account: "fixture-account", cloud: cloud)
+    }
+
+    func book(_ minute: Int) throws -> AppointmentOp {
+        let op = AppointmentOp.manualCreate(date: CivilDate(year: 2026, month: 11, day: 18),
+                                            minutes: minute, zone: "Europe/Amsterdam", duration: 20)
+        try store.commit(op)
+        return op
+    }
+}
+
+private func fails(_ operation: () async throws -> Void) async -> Bool {
+    do { try await operation(); return false } catch { return true }
+}
+
+@Test func rotationAbortRetainsThePriorGenerationAcrossRelaunch() async throws {
+    let cloud = RotationCloud()
+    let mac = try RotationDevice(cloud)
+    _ = try mac.book(500)
+    try await mac.sync.begin(mac.store.exportSnapshot())
+    let old = try #require(try await cloud.head()?.head.target)
+    let phone = try RotationDevice(cloud)
+    _ = try await phone.sync.synchronize()
+    let pending = try phone.book(600)
+    _ = try mac.book(700)
+    await cloud.stop(.partialStage)
+    let source = try mac.store.exportSnapshot()
+    #expect(await fails { try await mac.sync.begin(source) })
+    let attempt = try #require(try await cloud.head())
+    #expect(attempt.head.prior == old && attempt.head.phase == .staging)
+    #expect(await fails { try await phone.sync.sendPending() })
+    let reopened = try RotationDevice(cloud, home: phone.home)
+    #expect(try reopened.store.rotationState().paused)
+    #expect(throws: RotationWriteError.self) { try reopened.book(800) }
+    let replacement = try RotationDevice(cloud)
+    #expect(await fails { try await replacement.sync.resume() })
+    try await replacement.sync.abort()
+    let active = try #require(try await cloud.head())
+    #expect(active.head.target == old && active.head.disposition == .aborted)
+    var lateCutover = attempt.head
+    lateCutover.phase = .cutover
+    #expect(await fails { try await cloud.publish(lateCutover, replacing: attempt) })
+    #expect(await cloud.retired.isEmpty)
+    try await reopened.sync.sendPending()
+    try await reopened.sync.sendPending()
+    #expect(try reopened.store.outboxIds().isEmpty)
+    #expect(try await cloud.contents(old)?.later.compactMap(\.opId) == [pending.opId])
+}
+
+@Test(arguments: [RotationCloud.Stop.beforeRetire, .afterRetire])
+private func rotationLostInitiatorRecoversForwardAndFencesOldWork(_ stop: RotationCloud.Stop) async throws {
+    let cloud = RotationCloud()
+    let mac = try RotationDevice(cloud)
+    let booked = try mac.book(500)
+    try mac.store.commit(LedgerOp.attendance(appointmentId: booked.appointmentId, reason: .attended))
+    let source = try mac.store.exportSnapshot()
+    try await mac.sync.begin(source)
+    let phone = try RotationDevice(cloud)
+    let old = try #require(try await phone.sync.synchronize())
+    let obsolete = try phone.book(600)
+    let oldAddress = try #require(try phone.store.rotationState().binding)
+    let oldRecords = try phone.store.unsentRecords(boundTo: oldAddress)
+    #expect(oldRecords.compactMap(\.opId) == [obsolete.opId])
+    let otherAddress = Data("different-zone".utf8)
+    #expect(try phone.store.unsentRecords(boundTo: otherAddress).isEmpty)
+    try phone.store.acknowledge([obsolete.opId], boundTo: otherAddress)
+    #expect(try phone.store.outboxIds() == [obsolete.opId])
+    await cloud.stop(stop)
+    #expect(await fails { try await mac.sync.begin(source) })
+    let frozen = try #require(try await cloud.head())
+    #expect(frozen.head.phase == .cutover)
+    let recovery = try RotationDevice(cloud)
+    #expect(await fails { try await recovery.sync.abort() })
+    try await recovery.sync.resume()
+    let restored = try #require(try await cloud.head()?.head.target)
+    #expect(restored.zone != old.zone && restored.generation > old.generation)
+    #expect(await cloud.retired == [old.zone])
+    #expect(await fails { _ = try await cloud.sendOrdinary(oldRecords, raw: [:], in: old) })
+    try await phone.sync.sendPending()
+    #expect(try phone.store.quarantinedIds() == [obsolete.opId])
+    #expect(try phone.store.outboxIds().isEmpty)
+    #expect(try phone.store.appointmentOps().map(\.opId) == [booked.opId])
+    #expect(try phone.store.materializedBalance() == recovery.store.materializedBalance())
+    let later = try phone.book(800)
+    try await phone.sync.sendPending()
+    let fresh = try RotationDevice(cloud)
+    _ = try await fresh.sync.synchronize()
+    #expect(Set(try fresh.store.appointmentOps().map(\.opId)) == [booked.opId, later.opId])
+    #expect(try await cloud.contents(restored)?.baseline.count == 2)
+    #expect(try await cloud.contents(restored)?.later.count == 1)
+}
+
+@Test func rotationSetupAbortMissingPriorAndLostAcknowledgements() async throws {
+    let cloud = RotationCloud()
+    let first = try RotationDevice(cloud)
+    let empty = try first.store.exportSnapshot()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await first.sync.begin(empty) })
+    let abandoned = try #require(try await cloud.head()?.head.target)
+    let newcomer = try RotationDevice(cloud)
+    #expect(await fails { _ = try await newcomer.sync.synchronize() })
+    try await newcomer.sync.abort()
+    #expect(try await cloud.head()?.head.phase == .uninitialized)
+    #expect(try await newcomer.sync.mayInitialize())
+    // A complete empty target has an explicit manifest, and publication acknowledgements may be lost.
+    await cloud.stop(.afterPublish(.active))
+    try await newcomer.sync.begin(empty)
+    let active = try #require(try await cloud.head()?.head.target)
+    #expect(active.generation > abandoned.generation && abandoned.zone != active.zone)
+    #expect(try await cloud.contents(active)?.manifest != nil)
+    await cloud.stop(.headRead)
+    #expect(await fails { try await newcomer.sync.sendPending() })
+    _ = try newcomer.book(550)
+    try await newcomer.sync.sendPending()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await newcomer.sync.begin(empty) })
+    await cloud.removeZone(active)
+    #expect(await fails { try await first.sync.abort() })
+    let staged = try #require(try await cloud.head())
+    #expect(staged.head.phase == .staging)
+    // No source or journal is necessary to supply a missing manifest over a complete staged baseline.
+    await cloud.stop(.afterPublish(.cutover))
+    try await first.sync.resume()
+    #expect(try await cloud.head()?.head.phase == .active)
+    let final = try #require(try await cloud.head()?.head.target)
+    #expect(final == staged.head.target)
+    await cloud.removeHead()
+    #expect(await fails { try await first.sync.sendPending() })
+    #expect(try first.store.rotationState().paused)
+}
+
+@Test func rotationDamagedCutoverNeedsANewConfirmedTarget() async throws {
+    let cloud = RotationCloud()
+    let mac = try RotationDevice(cloud)
+    let original = try mac.store.exportSnapshot()
+    try await mac.sync.begin(original)
+    let old = try #require(try await cloud.head()?.head.target)
+    _ = try mac.book(520)
+    let nonempty = try mac.store.exportSnapshot()
+    await cloud.stop(.afterRetire)
+    #expect(await fails { try await mac.sync.begin(nonempty) })
+    let damaged = try #require(try await cloud.head()?.head.target)
+    let recovery = try RotationDevice(cloud)
+    #expect(await fails { try await recovery.sync.begin(original, recovering: true) })
+    await cloud.removeZone(damaged)
+    #expect(await fails { try await recovery.sync.resume() })
+    #expect(await fails { try await recovery.sync.abort() })
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await recovery.sync.begin(original, recovering: true) })
+    let newer = try #require(try await cloud.head()?.head.target)
+    #expect(newer.generation > damaged.generation && newer.zone != damaged.zone)
+    #expect(await fails { try await mac.sync.abort() })
+    try await mac.sync.resume()
+    #expect(try await cloud.head()?.head.target == newer)
+    #expect(try await cloud.head()?.head.phase == .active)
+    #expect(try await cloud.contents(old) == nil)
+}
+
+@Test func rotationTwoConcurrentClaimsCanOnlyPublishOneBinding() async throws {
+    let cloud = RotationCloud()
+    let first = try RotationDevice(cloud)
+    let second = try RotationDevice(cloud)
+    _ = try first.book(510)
+    _ = try second.book(630)
+    let left = try first.store.exportSnapshot(), right = try second.store.exportSnapshot()
+    await cloud.raceTheNextTwoClaims()
+    async let failedLeft = fails { try await first.sync.begin(left) }
+    async let failedRight = fails { try await second.sync.begin(right) }
+    let results = await [failedLeft, failedRight]
+    #expect(results.filter { $0 }.count == 1)
+    let binding = try #require(try await cloud.head()?.head.target)
+    #expect(binding.generation == 1 && [left.contentHash, right.contentHash].contains(binding.digest))
+    let loser = results[0] ? first : second
+    _ = try await loser.sync.synchronize()
+    #expect(try loser.store.quarantinedIds().count == 1)
+    #expect(try loser.store.outboxIds().isEmpty)
+}
+
+@Test(arguments: [true, false])
+func rotationPositiveDamagePausesAnAcceptedPracticeAcrossRelaunch(damageHead: Bool) async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    try await device.sync.begin(device.store.exportSnapshot())
+    let target = try #require(try await cloud.head()?.head.target)
+    let pending = try device.book(540)
+    if damageHead { await cloud.damageActiveHead() }
+    else { await cloud.removeManifest(target) }
+    #expect(await fails { try await device.sync.sendPending() })
+    let relaunched = try RotationDevice(cloud, home: device.home)
+    #expect(try relaunched.store.rotationState().paused)
+    #expect(throws: RotationWriteError.self) { try relaunched.book(750) }
+    #expect(try relaunched.store.outboxIds() == [pending.opId])
+}
+
+@Test func rotationPreservesPurgeEvidenceDuringPublicationAndAbort() async throws {
+    let cloud = RotationCloud()
+    let mac = try RotationDevice(cloud)
+    try await mac.sync.begin(mac.store.exportSnapshot())
+    let source = try mac.store.exportSnapshot()
+    await cloud.stop(.purgeAfterClaim)
+    do {
+        try await mac.sync.begin(source)
+        Issue.record("A user purge must interrupt the staging worker even when the head was saved.")
+    } catch {
+        #expect(CloudKitAdapter.cloudDataLoss(error) == .userPurge)
+    }
+    let head = try #require(try await cloud.head())
+    #expect(head.head.phase == .staging)
+    await cloud.stop(.purgeReadingZone)
+    do {
+        try await mac.sync.abort()
+        Issue.record("Abort must preserve an explicit purge reported by the prior zone.")
+    } catch {
+        #expect(CloudKitAdapter.cloudDataLoss(error) == .userPurge)
+    }
+    #expect(try await cloud.head() == head)
+    #expect(await cloud.retired.isEmpty)
+}

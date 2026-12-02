@@ -8,8 +8,9 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
-The owner authorized the remaining [December 1 review work](code-review-20261201.md),
-starting with M11. The review tracks each completed item and its verification.
+The local fixes from the [December 1 code review](code-review-20261201.md)
+are complete. Continue Mac trials with fake clients. Owner acceptance of
+the Mac and signed-device verification remain open.
 
 ### Mac practice backup and restore
 
@@ -487,9 +488,9 @@ drop-in ready to try in the isolated Mac build.
   walkthrough verified attendance followed immediately by switching clients.
   Day and balance views identify failed refreshes and offer retry while keeping
   the last information read successfully.
-- The isolated Mac Release build and Swift test suite passed on December 1,
-  including the opt-in representative practice check. The Release suite
-  passed 195 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+- The universal Mac Release verification build and all 208 product and
+  61 prototype tests passed on December 2, including the opt-in
+  representative practice check. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and
@@ -501,8 +502,10 @@ drop-in ready to try in the isolated Mac build.
 - iPhone design, development, and signed product sync are deferred until
   Mac acceptance. The signed prototype verified delivery in both
   directions to already-running apps after Mac foregrounding or iPhone
-  Wi-Fi return. Background Mac and cellular-only iPhone delivery remain
-  open. [Prototype evidence](PoC-findings.md)
+  Wi-Fi return in the earlier fixed-zone build. The revised prototype
+  passed local restore, account isolation, and encrypted-payload tests.
+  Its Mac and iPhone targets compile. Live rotating-zone recovery,
+  background Mac delivery, and cellular-only iPhone delivery remain open. [Prototype evidence](PoC-findings.md)
 - Before real-client use, complete signed account isolation, conflict,
   delivery, and rotating-zone recovery checks, including a verified export
   and restore drill. Production schema promotion needs separate owner

@@ -73,23 +73,6 @@ final class SyncTests: XCTestCase {
         #endif
     }
 
-    func testRestoreSendsTheGenerationLast() throws {
-        var sequencer = RestoreSequencer()
-        let op = create(id: uid(1), opId: uid(2))
-        let snapshot = SnapshotEnvelope(generation: 2, appointmentOps: [op], ledgerOps: [], contentHash: "x")
-        sequencer.start(snapshot: snapshot)
-        XCTAssertEqual(sequencer.uploadableRecordNames(), [])
-        sequencer.zoneDeleteFinished()
-        XCTAssertEqual(sequencer.uploadableRecordNames(), [])
-        sequencer.zoneSaveFinished()
-        XCTAssertEqual(sequencer.uploadableRecordNames(), [op.opId.uuidString])
-        XCTAssertFalse(sequencer.uploadableRecordNames().contains(PoCConstants.generationRecordName))
-        sequencer.recordsSaved([op.opId.uuidString])
-        XCTAssertEqual(sequencer.uploadableRecordNames(), [PoCConstants.generationRecordName])
-        sequencer.recordsSaved([PoCConstants.generationRecordName])
-        XCTAssertEqual(sequencer.stage, .done)
-    }
-
     func testZoneNotFoundDoesNotWipeTheLog() throws {
         let store = try LocalStore()
         let op = create(id: uid(1), opId: uid(2))
@@ -111,15 +94,10 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(keychain.phase, .needsKeychainResetConfirmation)
         XCTAssertFalse(keychain.saveZone)
         XCTAssertFalse(reset.mayUpload)
-        reset.confirmKeychainReset()
+        reset.confirmCloudUpload()
         XCTAssertTrue(reset.mayUpload)
 
-        let restoring = SyncSession(store: try LocalStore())
-        let snapshot = SnapshotEnvelope(generation: 1, appointmentOps: [op], ledgerOps: [], contentHash: contentHash(opIds: [op.opId]))
-        try restoring.startRestore(snapshot: snapshot)
-        let duringDelete = try restoring.handleZoneNotFound(keychainReset: false)
-        XCTAssertTrue(duringDelete.saveZone)
-        XCTAssertEqual(try restoring.store.appointmentOps().map(\.opId), [op.opId])
+
     }
 
     func testSimulationCreateMoveCancelAndLedger() throws {
@@ -224,7 +202,7 @@ final class SyncTests: XCTestCase {
         try phone.acknowledge([kept.opId])
         try phone.commit(extra)
         let session = SyncSession(store: phone)
-        let hash = contentHash(opIds: [kept.opId])
+        let hash = try SnapshotEnvelope.digest(appointments: [kept], ledger: [])
         try DirectZoneRead.apply(
             records: [
                 .appointment(kept),
@@ -271,7 +249,7 @@ final class SyncTests: XCTestCase {
         try phone.commit(moved)
         try phone.commit(attended)
         let session = SyncSession(store: phone)
-        let hash = contentHash(opIds: [created.opId])
+        let hash = try SnapshotEnvelope.digest(appointments: [created], ledger: [])
         let action = try session.applyFetched(
             records: [
                 .appointment(created),
@@ -301,6 +279,81 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(try phone.outboxIds().count, 1)
         XCTAssertFalse(session.mayUpload)
         XCTAssertEqual(try phone.acceptedGeneration(), 1)
+    }
+
+    func testCloudDataLossHoldsEveryUploadUntilThisAccountConfirms() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try LocalStore(verifiedAccount: "fake-one", directory: folder)
+        let op = create(id: uid(1), opId: uid(2))
+        try store.commit(op)
+        try store.setRotationJournal(Data([5]), paused: true)
+        for reason in [CloudDataLoss.encryptionReset, .userPurge] {
+            let sender = SyncSession(store: store)
+            let observer = SyncSession(store: store)
+            XCTAssertTrue(sender.rotationPermitted)
+            observer.noteCloudDataLoss(reason)
+            XCTAssertFalse(sender.rotationPermitted) // Even a turn that already started checks the persisted hold.
+            observer.noteRotationState(paused: false)
+            observer.noteOffline()
+            XCTAssertEqual(observer.phase, reason == .encryptionReset ? .needsKeychainResetConfirmation : .needsPurgeConfirmation)
+            let reopened = SyncSession(store: try LocalStore(verifiedAccount: "fake-one", directory: folder))
+            XCTAssertFalse(reopened.mayUpload)
+            XCTAssertFalse(reopened.rotationPermitted)
+            XCTAssertTrue(reopened.needsUploadConfirmation)
+            XCTAssertEqual(try reopened.store.outboxIds(), [op.opId])
+            XCTAssertEqual(try reopened.store.rotationState().journal, Data([5]))
+            let other = SyncSession(store: try LocalStore(verifiedAccount: "fake-two", directory: folder))
+            other.confirmCloudUpload()
+            XCTAssertTrue(other.rotationPermitted)
+            XCTAssertFalse(reopened.rotationPermitted)
+            reopened.confirmCloudUpload()
+            XCTAssertTrue(reopened.rotationPermitted)
+        }
+        let purge = CKError(.userDeletedZone)
+        let reset = CKError(.zoneNotFound, userInfo: [CKErrorUserDidResetEncryptedDataKey: true])
+        XCTAssertEqual(CloudKitAdapter.cloudDataLoss(purge), .userPurge)
+        XCTAssertEqual(CloudKitAdapter.cloudDataLoss(reset), .encryptionReset)
+        let partial = CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: ["fake": purge]])
+        XCTAssertEqual(CloudKitAdapter.cloudDataLoss(partial), .userPurge)
+        XCTAssertNil(CloudKitAdapter.cloudDataLoss(CKError(.zoneNotFound)))
+    }
+
+    func testInitialZoneFetchRetriesAndProcessesDeletionBeforeCoordinator() async throws {
+        let session = SyncSession(store: try LocalStore())
+        let gate = InitialZoneFetch()
+        do {
+            try await gate.require { throw CKError(.networkUnavailable) }
+            XCTFail("A failed fetch cannot release the first coordinator turn")
+        } catch {}
+        let canRetry = await gate.canWakeCoordinator
+        XCTAssertTrue(canRetry)
+        try await gate.require {
+            let mayWake = await gate.canWakeCoordinator
+            XCTAssertFalse(mayWake)
+            session.noteCloudDataLoss(.userPurge)
+        }
+        XCTAssertFalse(session.rotationPermitted)
+        try await gate.require { XCTFail("The initial fetch already succeeded") }
+    }
+
+    func testRotatingZonesRequireProtectedRecordsAndDistinguishMissingFromReset() {
+        let zone = CKRecordZone.ID(zoneName: "SlotItPoC-Data-" + UUID().uuidString, ownerName: CKCurrentUserDefaultName)
+        let op = create(id: uid(1), opId: uid(2))
+        let record = RecordCodec.appointmentRecord(op, zoneID: zone, systemFields: nil)
+        record["transportGeneration"] = 1 as NSNumber
+        record["isBaseline"] = true as NSNumber
+        XCTAssertTrue(CloudKitRotationTransport.protectedOperation(record))
+        record["note"] = "fake note" as NSString
+        XCTAssertFalse(CloudKitRotationTransport.protectedOperation(record))
+        record["note"] = nil
+        record.encryptedValues["encryptedOperation"] = nil
+        XCTAssertFalse(CloudKitRotationTransport.protectedOperation(record))
+
+        XCTAssertTrue(CloudKitRotationTransport.zoneIsMissing(CKError(.zoneNotFound)))
+        let reset = CKError(.zoneNotFound, userInfo: [CKErrorUserDidResetEncryptedDataKey: true])
+        XCTAssertFalse(CloudKitRotationTransport.zoneIsMissing(reset))
+        XCTAssertFalse(CloudKitRotationTransport.zoneIsMissing(CKError(.userDeletedZone)))
     }
 
     func testRecordRoundTripAndUnknownPayload() throws {
@@ -404,17 +457,6 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(session.phase, .conflict)
     }
 
-    func testDefaultZoneEngineStateDoesNotCountAsTheCustomZone() throws {
-        XCTAssertFalse(EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: nil))
-        XCTAssertFalse(EngineZoneKnowledge.containsZone("", inEngineStateJSON: Data("{}".utf8)))
-        let defaultOnly = Data("pending zone _defaultZone_ owner __defaultOwner__".utf8)
-        let missing = try JSONSerialization.data(withJSONObject: ["data": defaultOnly.base64EncodedString()])
-        XCTAssertFalse(EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: missing))
-        let custom = Data("zone \(PoCConstants.zoneName) owner __defaultOwner__".utf8)
-        let present = try JSONSerialization.data(withJSONObject: ["data": custom.base64EncodedString()])
-        XCTAssertTrue(EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: present))
-    }
-
     @MainActor
     func testHarnessButtonsKeepAttendanceWhenTheAppointmentIsResolved() throws {
         let model = HarnessModel(store: try LocalStore(), startSync: false)
@@ -462,7 +504,7 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(model.rows.isEmpty)
         XCTAssertNil(model.selected)
         XCTAssertFalse(old.mayUpload)
-        XCTAssertThrowsError(try old.recordsSaved([visit.uuidString]))
+        XCTAssertThrowsError(try old.store.acknowledge([visit]))
         try model.openPractice(verifiedAccount: "fake B", directory: folder)
         XCTAssertTrue(model.rows.isEmpty)
         model.createStefan()
