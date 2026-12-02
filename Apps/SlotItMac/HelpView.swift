@@ -52,7 +52,7 @@ struct HelpView: View {
             guard url.scheme == nil, url.host == nil else { return .discarded }
             let path = url.path.isEmpty ? page : url.path
             guard Self.topics[path] != nil else { return .discarded }
-            navigate(to: path, section: url.fragment)
+            navigate(to: path, section: url.fragment(percentEncoded: false))
             return .handled
         })
     }
