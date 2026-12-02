@@ -55,6 +55,11 @@ package struct OfflineAccountBinding: Codable {
     let account: String
     let archivedToken: Data
 
+    package static func identityUnchanged(from before: NSObject?, to after: NSObject?) -> Bool {
+        guard let before else { return after == nil }
+        return after.map { before.isEqual($0) } ?? false
+    }
+
     package init?(account: String, before: NSObject?, after: NSObject?) {
         guard let before, let after, before.isEqual(after), before is NSSecureCoding,
               let data = try? NSKeyedArchiver.archivedData(withRootObject: before, requiringSecureCoding: true)
@@ -140,8 +145,14 @@ public final class HarnessModel {
                     reload()
                     return
                 }
-                let binding = OfflineAccountBinding(account: account, before: before, after: deviceIdentity)
+                let after = deviceIdentity
                 UserDefaults.standard.removeObject(forKey: bindingKey)
+                guard OfflineAccountBinding.identityUnchanged(from: before, to: after) else {
+                    session.noteAccountUnavailable("the account changed during verification")
+                    reload()
+                    return
+                }
+                let binding = OfflineAccountBinding(account: account, before: before, after: after)
                 try openPractice(verifiedAccount: account, directory: PoCPaths.supportDirectory())
                 if let binding, let data = try? JSONEncoder().encode(binding) {
                     UserDefaults.standard.set(data, forKey: bindingKey)

@@ -472,6 +472,11 @@ final class SyncTests: XCTestCase {
     func testOfflineOpeningRequiresTheSameLocalIdentityAndKeepsSendsPaused() throws {
         let token = NSString(string: "fake token A")
         let other = NSString(string: "fake token B")
+        XCTAssertTrue(OfflineAccountBinding.identityUnchanged(from: nil, to: nil))
+        XCTAssertTrue(OfflineAccountBinding.identityUnchanged(from: token, to: token))
+        XCTAssertFalse(OfflineAccountBinding.identityUnchanged(from: token, to: other))
+        XCTAssertFalse(OfflineAccountBinding.identityUnchanged(from: token, to: nil))
+        XCTAssertFalse(OfflineAccountBinding.identityUnchanged(from: nil, to: other))
         XCTAssertNil(OfflineAccountBinding(account: "A", before: token, after: other))
         XCTAssertNil(OfflineAccountBinding(account: "A", before: nil, after: nil))
         let saved = try XCTUnwrap(OfflineAccountBinding(account: "A", before: token, after: token))
