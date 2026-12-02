@@ -57,6 +57,7 @@ extension PracticeStore {
                 try validateAmounts(decision.regularValue, decision.guestValue)
                 guard decision.scheduled.zone == timeZone,
                       decision.packagePayment == nil || decision.kind == .attended,
+                      decision.requiredPeople.map({ (1...2).contains($0) && decision.packagePayment != nil }) ?? true,
                       decision.noCharge != true || (decision.packagePayment == nil && decision.regularValue == 0 &&
                           decision.guestValue == 0 && decision.guestUsage.rawValue == 0),
                       decision.actual == nil || (decision.kind == .attended && decision.actual?.zone == timeZone),

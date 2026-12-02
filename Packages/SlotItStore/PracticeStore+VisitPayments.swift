@@ -61,9 +61,9 @@ extension PracticeStore {
                                   snapshot: LedgerSnapshot) throws -> [VisitPaymentLine] {
         guard let review = snapshot.outcomes[booking.id], let decision = review.decision,
               let payment = decision.packagePayment else { return [] }
-        guard !review.needsResolution, !snapshot.hasPendingOutcome(booking.id), decision.kind == .attended
+        guard !review.needsResolution, !snapshot.hasPendingOutcome(booking.id), decision.kind == .attended,
+              !snapshot.soloPackageConflicts.contains(booking.id), let headcount = snapshot.requiredSoloPeople(for: review)
         else { throw AttendanceError.outcomeNeedsReview }
-        let headcount = try snapshot.visitGuest(booking.id).attending ? 2 : 1
         let required = GroupPackage(duration: decision.scheduled.duration, people: headcount)
         let settlement: VisitPaymentLine.Settlement?
         let available: GroupPackage?

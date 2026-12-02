@@ -276,6 +276,21 @@ Mac walkthrough checked that a saved two-session purchase shows **2** between
 
 ### Purchase corrections
 
+The owner-approved guest coverage fix is ready to try in **Edit Purchase…**.
+On a receipt saved by the earlier build, the isolated Mac app refused a
+change from two people to one after a client and guest used a session.
+The ledger and pending-edit counts stayed at four. Changing the price per
+session from CAD 100 to CAD 90 saved. After relaunch, the receipt showed
+CAD 180 for two sessions and the client had one two-person session left.
+Session Log showed one two-person debit. The Review Payment store read
+reported two places required and covered. The original fake workspace is
+back in the verification app.
+
+Reopening a downgrade written by the earlier build retained the two-person
+terms, marked the receipt for review and kept the single debit. Store
+checks cover the one-person boundary, payment applied after attendance
+and replay in either order. Ambiguous guest history requires review.
+
 The owner tried and accepted Undo and editing saved purchase terms on Mac.
 **Edit Purchase…** opens from **Purchase Details**.
 Corrections update the receipt, credit, and payment totals together and
@@ -407,7 +422,7 @@ drop-in ready to try in the isolated Mac build.
   visit notes. Full-history queries already delay the Mac UI at this scale.
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
-  passed 192 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+  passed 195 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and

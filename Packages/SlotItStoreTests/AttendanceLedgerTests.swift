@@ -860,3 +860,151 @@ private final class LedgerPractice {
         return peer
     }
 }
+
+private struct SoloReceiptFixture {
+    let practice = LedgerPractice()
+    let store: PracticeStore
+    let booking: Appointment
+    let receiptID = UUID()
+    let receipt: GroupPackagePurchase
+    let pair = GroupPackage(duration: 60, people: 2)
+    let single = GroupPackage(duration: 60, people: 1)
+    let plan = SessionPricing.Plan(name: "Example", prices: [
+        .init(duration: 60, people: 1, cents: 8_000), .init(duration: 60, people: 2, cents: 10_000)
+    ])
+
+    init() throws {
+        store = try practice.open()
+        try store.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 2, plans: [plan]), expectedRevisionID: nil)
+        let client = try store.addClient(name: "Avery Example")
+        booking = try store.book(clientID: client.id, at: practice.time(540, duration: 60))
+        let offer = try store.packagePurchaseOffer(for: .personal(client.id))
+        let quote = offer.quote(pair, sessions: 2, date: practice.date)
+        receipt = try #require(quote)
+    }
+
+    func buy() throws {
+        _ = try store.recordPackagePurchase(receipt, for: .personal(booking.client.id), id: receiptID)
+    }
+
+    func correction(_ package: GroupPackage) throws -> GroupPackagePurchase {
+        try #require(receipt.corrected(date: receipt.date, package: package, sessions: 2,
+                                       planID: plan.id, planName: plan.name, suggestedPrice: 10_000,
+                                       overrides: .init(sessionPrice: 9_000)))
+    }
+}
+
+@Test(arguments: [true, false], [true, false])
+func soloReceiptCorrectionsKeepTheHeadcountRecordedAtAttendance(guest: Bool, boughtBeforeVisit: Bool) throws {
+    let f = try SoloReceiptFixture()
+    let client = f.booking.client.id
+    try f.store.setVisitGuest(.init(attending: guest), appointmentID: f.booking.id)
+    if boughtBeforeVisit { try f.buy() }
+    try f.store.recordAttendance(.init(.attended), appointmentID: f.booking.id)
+    let recorded = try f.store.attendanceReview(appointmentID: f.booking.id)
+    #expect(recorded.decision?.requiredPeople == (guest ? 2 : 1))
+    try f.store.setVisitGuest(.init(attending: !guest), appointmentID: f.booking.id)
+    if !boughtBeforeVisit {
+        #expect(recorded.decision?.packagePayment == .needsPayment)
+        try f.buy()
+        let payment = try #require(f.store.reviewVisitPayment(for: f.booking).first)
+        guard case .solo(let apply) = payment.settlement else {
+            Issue.record("Expected the two-person receipt to cover the saved attendance.")
+            return
+        }
+        try f.store.correctAttendance(appointmentID: f.booking.id, expectedHeads: apply.outcomeHeads,
+                                      replacement: apply.replacement, note: "Apply prepaid session", expectedImpact: apply.impact)
+    }
+    let before = try f.store.packagePurchaseVersion(id: f.receiptID)
+    let attendance = try f.store.attendanceReview(appointmentID: f.booking.id)
+    let counts = try f.practice.ledgerCounts()
+    #expect(attendance.decision?.requiredPeople == (guest ? 2 : 1))
+    #expect(attendance.decision?.packagePayment == .prepaid(f.receiptID))
+    if guest {
+        #expect(throws: GroupPurchaseEditError.sessionsInUse) {
+            try f.store.revisePackagePurchase(id: f.receiptID, to: f.correction(f.single), ifCurrent: before)
+        }
+        #expect(try f.practice.ledgerCounts() == counts)
+        #expect(try f.store.packagePurchaseVersion(id: f.receiptID) == before)
+        #expect(try f.store.soloPackages(clientID: client).balances == [f.pair: 1])
+        #expect(try f.store.attendanceReview(appointmentID: f.booking.id) == attendance)
+    }
+    let allowed = guest ? f.pair : f.single
+    let revised = try f.correction(allowed)
+    _ = try f.store.revisePackagePurchase(id: f.receiptID, to: revised, ifCurrent: before)
+    let reopened = try f.practice.open()
+    let covered = try #require(reopened.reviewVisitPayment(for: f.booking).first)
+    #expect(covered.required == allowed && covered.used == allowed && covered.status == .covered)
+    #expect(try reopened.attendanceReview(appointmentID: f.booking.id) == attendance)
+    #expect(try reopened.packagePurchaseVersion(id: f.receiptID).purchase == revised)
+    #expect(try reopened.dailyValue(on: revised.date).paymentsCollected == revised.charge)
+    #expect(try reopened.soloPackages(clientID: client).balances == [allowed: 1])
+    #expect(try f.practice.ledgerCounts() == counts.map { $0 + 1 })
+}
+
+@Test(arguments: [true, false])
+func replayedLegacySoloDowngradeRetainsCoverageOrRequiresReview(ambiguous: Bool) throws {
+    let f = try SoloReceiptFixture()
+    try f.buy()
+    let id = f.booking.id
+    let client = f.booking.client.id
+    let attendanceTime = try f.practice.time(700).start
+    let guest = LedgerEntry(clientID: client, recordedAt: try f.practice.time(520).start,
+                            fact: .billing(.init(change: .visit(appointmentID: id, .init(attending: true)))))
+    let changedGuest = LedgerEntry(clientID: client, recordedAt: ambiguous ? attendanceTime : try f.practice.time(800).start,
+                                   fact: .billing(.init(change: .visit(appointmentID: id, .init(attending: false)),
+                                                       predecessors: [guest.id])))
+    // The old decision has no headcount and the guest has no separate fee or credit usage.
+    let decision = AttendanceDecision(input: .init(.attended), scheduled: f.booking.time, regularValue: 0,
+                                      guestValue: 0, guestUsage: .none, policyRevision: nil,
+                                      packagePayment: .prepaid(f.receiptID))
+    let attended = LedgerEntry(clientID: client, recordedAt: attendanceTime,
+                               fact: .outcome(.init(appointmentID: id, decision: decision)))
+    let bad = LedgerEntry(clientID: client, recordedAt: try f.practice.time(900).start,
+                          fact: .reviseGroupPurchase(.init(purchaseID: f.receiptID, predecessors: [f.receiptID],
+                                                           purchase: try f.correction(f.single))))
+    let replica = try f.practice.peer()
+    let entries = [guest, attended, changedGuest, bad]
+    for (practice, order) in [(f.practice, entries), (replica, Array(entries.reversed()))] {
+        let store = try practice.open()
+        let before = try practice.ledgerCounts()
+        for entry in order { try store.replayLedgerEntries([entry]) }
+        try store.replayLedgerEntries(order)
+        let reopened = try practice.open()
+        let version = try reopened.packagePurchaseVersion(id: f.receiptID)
+        #expect(version.needsReview && version.purchase == f.receipt && version.headIDs == [bad.id])
+        #expect(try reopened.soloPackages(clientID: client).balances == [f.pair: 1])
+        #expect(try reopened.attendanceReview(appointmentID: id).decision == decision)
+        #expect(try practice.ledgerCounts() == [before[0] + entries.count, before[1]])
+        if ambiguous {
+            #expect(throws: AttendanceError.outcomeNeedsReview) { try reopened.reviewVisitPayment(for: f.booking) }
+        } else {
+            let payment = try #require(reopened.reviewVisitPayment(for: f.booking).first)
+            #expect(payment.required == f.pair && payment.used == f.pair && payment.status == .covered)
+        }
+    }
+}
+
+@Test func mixedVersionSoloOutcomesCompareTheirHistoricalHeadcounts() throws {
+    let practice = LedgerPractice()
+    let time = try practice.time(540, duration: 60)
+    let visitID = UUID()
+    let clientID = UUID()
+    let purchaseID = UUID()
+    let guest = LedgerEntry(clientID: clientID, recordedAt: time.start,
+                            fact: .billing(.init(change: .visit(appointmentID: visitID, .init(attending: true)))))
+    func entry(people: Int?) -> LedgerEntry {
+        let decision = AttendanceDecision(input: .init(.attended), scheduled: time, regularValue: 0, guestValue: 0,
+                                          guestUsage: .none, policyRevision: nil, packagePayment: .prepaid(purchaseID),
+                                          requiredPeople: people)
+        return LedgerEntry(clientID: clientID, recordedAt: time.end,
+                           fact: .outcome(.init(appointmentID: visitID, decision: decision)))
+    }
+    let legacy = entry(people: nil)
+    let pair = entry(people: 2)
+    let solo = entry(people: 1)
+    let equivalent = try #require(LedgerProjection.outcomes([legacy, pair, guest])[visitID])
+    #expect(!equivalent.needsResolution && equivalent.decision?.packagePayment == .prepaid(purchaseID))
+    #expect(equivalent.headIDs == [legacy.id, pair.id])
+    #expect(LedgerProjection.outcomes([solo, guest, legacy])[visitID]?.needsResolution == true)
+}

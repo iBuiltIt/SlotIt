@@ -119,7 +119,8 @@ Show **Edit Purchase…**, correcting a discount, and **⌘Z** / **⇧⌘Z** for
 standalone purchase. Show selecting a purchase and pressing **Delete** or
 choosing **Delete Purchase…** in **Purchase Details**, the confirmation,
 and Undo. Explain how used and transferred sessions constrain corrections
-and deletion.
+and deletion. Include a two-person receipt used for a client and guest.
+Show a price correction and explain why reducing it to one person is refused.
 Review all purchase examples against the current app before updating Help.
 Show upgrading a session at the current rate difference, buying and
 applying a session in one save, and including a drop-in at no charge.

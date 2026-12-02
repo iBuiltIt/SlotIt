@@ -9,6 +9,7 @@
 - [x] **M2 · Booked group forecast after ownership transfer.** Adding a member kept the two-person forecast at CAD 120. Transferring ownership to that member changed it to CAD 150 for the same booked hour. [Mac walkthrough](status.md#practice-overview)
 - [x] **M3 · Overnight client availability.** The booking validator checks each participant’s window on each practice-local day the visit occupies. The Mac walkthrough covered a refused overnight hour, an allowed hour spanning two windows, and an exact-midnight finish. [Mac walkthrough](status.md#overnight-bookings)
 - [x] **M4 · Second visit on the destination date.** Move review shows the proposed and existing times and requires explicit acceptance. The Mac walkthrough verified accept, cancel and a one-minute overlap. Store tests verified the touching endpoint and stale reviews. [Mac walkthrough](status.md#moving-a-visit-to-a-day-with-another-standing-visit)
+- [x] **M5 · Purchase corrections preserve guest coverage.** The Mac refused a one-person downgrade for a legacy guest visit and saved a price correction. Store checks cover solo attendance and replay of an incompatible correction. [Purchase correction checks](status.md#purchase-corrections)
 
 ## Original review of `9a4e95a`
 

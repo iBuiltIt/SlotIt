@@ -755,6 +755,13 @@ the same purchase and keep enough matching sessions for recorded charges
 and transfers. Record the correction as a new ledger operation. Competing
 corrections keep the last agreed terms and mark the purchase for review.
 
+A solo package use records how many places attendance required, including
+a guest with no separate fee. A receipt correction must still cover that
+duration and headcount. A two-person receipt used by a client attending
+alone can be corrected to one person. For older attendance, use the saved
+guest history at the time of recording. If it cannot establish the count,
+require review for a reduction in coverage.
+
 After a standalone purchase, **Edit > Undo Purchase** removes its row,
 cash total, and credit while its sessions are available. **Redo Purchase**
 restores it during the same app session. Reopening SlotIt keeps the last

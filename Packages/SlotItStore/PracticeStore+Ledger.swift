@@ -106,7 +106,7 @@ extension PracticeStore {
                             (decision.actual ?? decision.scheduled).start, id.uuidString))
                 if includingCharges, let payment = decision.packagePayment {
                     let required = GroupPackage(duration: decision.scheduled.duration,
-                                                people: try snapshot.visitGuest(id).attending ? 2 : 1)
+                                                people: snapshot.requiredSoloPeople(for: outcome) ?? 2)
                     let entry = chargeEntry(for: id, groupPayer: false, name: "Solo", time: decision.scheduled,
                                             required: required, payment: payment.purchaseID.map(GroupAttendeePayment.prepaid) ?? .needsPayment,
                                             needsReview: outcome.needsResolution || snapshot.soloPackageConflicts.contains(id), snapshot: snapshot)
@@ -657,49 +657,53 @@ extension PracticeStore {
         if let historical {
             let (policy, revision) = try snapshot.practiceBilling()
             guard !input.chargeMissedVisit || policy.permitsCharge(for: input.kind) else { throw AttendanceError.invalidEntry }
+            let coverage = try soloPackagePayment(input, booking: booking, time: observed,
+                                                  guestUsage: historical.guestUsage, historical: historical, snapshot: snapshot)
             return AttendanceDecision(input: input, scheduled: observed, regularValue: historical.regularValue,
                                       guestValue: historical.guestValue, guestUsage: historical.guestUsage,
                                       policyRevision: input.chargeMissedVisit ? revision : historical.policyRevision,
-                                      packagePayment: try soloPackagePayment(input, booking: booking, time: observed,
-                                                                             guestUsage: historical.guestUsage,
-                                                                             historical: historical, snapshot: snapshot))
+                                      packagePayment: coverage.payment, requiredPeople: coverage.people)
         }
         let terms = try snapshot.terms(for: booking)
         guard !input.chargeMissedVisit || terms.practice.permitsCharge(for: input.kind)
         else { throw AttendanceError.invalidEntry }
+        let coverage = try soloPackagePayment(input, booking: booking, time: observed,
+                                              guestUsage: terms.guest.usage ?? .none, snapshot: snapshot)
         return AttendanceDecision(input: input, scheduled: observed, regularValue: terms.rate,
                                   guestValue: terms.guest.price ?? 0, guestUsage: terms.guest.usage ?? .none,
-                                  policyRevision: terms.revision,
-                                  packagePayment: try soloPackagePayment(input, booking: booking, time: observed,
-                                                                         guestUsage: terms.guest.usage ?? .none,
-                                                                         snapshot: snapshot))
+                                  policyRevision: terms.revision, packagePayment: coverage.payment,
+                                  requiredPeople: coverage.people)
     }
 
     private func soloPackagePayment(_ input: AttendanceInput, booking: BookingState, time: AppointmentTime,
                                     guestUsage: GuestUsage, historical: AttendanceDecision? = nil,
-                                    snapshot: LedgerSnapshot) throws -> SoloPackagePayment? {
-        guard input.kind == .attended, booking.group == nil else { return nil }
-        if let historical, historical.kind == .attended, historical.packagePayment != .needsPayment {
-            return historical.packagePayment
+                                    snapshot: LedgerSnapshot) throws -> (payment: SoloPackagePayment?, people: Int?) {
+        guard input.kind == .attended, booking.group == nil else { return (nil, nil) }
+        let headcount: Int
+        if let historical, historical.kind == .attended {
+            guard let payment = historical.packagePayment else { return (nil, nil) }
+            guard let outcome = snapshot.outcomes[booking.id], let people = snapshot.requiredSoloPeople(for: outcome)
+            else { throw AttendanceError.outcomeNeedsReview }
+            if payment != .needsPayment { return (payment, people) }
+            headcount = people
+        } else {
+            headcount = try snapshot.visitGuest(booking.id).attending ? 2 : 1
         }
         let purchases = snapshot.soloPurchases[booking.clientID, default: []]
-        if !purchases.isEmpty {
-            let headcount = try snapshot.visitGuest(booking.id).attending ? 2 : 1
-            if let record = GroupPurchaseRecord.eligiblePurchase(
-                in: purchases, ownerID: booking.clientID, duration: time.duration, headcount: headcount,
-                remaining: { snapshot.remainingSoloSessions(in: $0, excluding: booking.id) }
-            ) {
-                return .prepaid(record.id)
-            }
+        if let record = GroupPurchaseRecord.eligiblePurchase(
+            in: purchases, ownerID: booking.clientID, duration: time.duration, headcount: headcount,
+            remaining: { snapshot.remainingSoloSessions(in: $0, excluding: booking.id) }
+        ) {
+            return (.prepaid(record.id), headcount)
         }
-        if historical?.packagePayment == .needsPayment { return .needsPayment }
+        if historical?.packagePayment == .needsPayment { return (.needsPayment, headcount) }
         let pricing = try? sessionPricing(from: snapshot).settings
         let usesPackages = !purchases.isEmpty || pricing?.plans.contains { plan in
             plan.prices.contains { $0.people == 1 }
         } == true
         guard usesPackages, snapshot.balance(for: booking.clientID).remainingQuarterUnits < 4 + guestUsage.rawValue
-        else { return nil }
-        return .needsPayment
+        else { return (nil, nil) }
+        return (.needsPayment, headcount)
     }
 
     private func matches(_ decision: AttendanceDecision, input: AttendanceInput) -> Bool {

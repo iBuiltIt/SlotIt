@@ -112,6 +112,7 @@ public struct AttendanceDecision: Equatable, Codable, Sendable {
     public let chargedMissedVisit: Bool
     public let policyRevision: UUID?
     public let packagePayment: SoloPackagePayment?
+    public let requiredPeople: Int?
     public let noCharge: Bool?
 
     public var visitDate: String { (actual ?? scheduled).civilDate }
@@ -132,7 +133,7 @@ public struct AttendanceDecision: Equatable, Codable, Sendable {
 
     public init(input: AttendanceInput, scheduled: AppointmentTime, regularValue: Int, guestValue: Int,
                 guestUsage: GuestUsage, policyRevision: UUID?, packagePayment: SoloPackagePayment? = nil,
-                noCharge: Bool = false) {
+                requiredPeople: Int? = nil, noCharge: Bool = false) {
         kind = input.kind
         actual = input.actual
         reportedCancellation = input.reportedCancellation
@@ -143,6 +144,7 @@ public struct AttendanceDecision: Equatable, Codable, Sendable {
         self.guestUsage = guestUsage
         self.policyRevision = policyRevision
         self.packagePayment = packagePayment
+        self.requiredPeople = requiredPeople
         self.noCharge = noCharge ? true : nil
     }
 }

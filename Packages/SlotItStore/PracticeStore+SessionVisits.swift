@@ -217,7 +217,12 @@ extension PracticeStore {
             let plannedIDs = attached.filter { !saved.away.contains(.client($0)) }
             let plannedGuests = dropIns.count { $0.person == .guest && !saved.away.contains($0.attendeeID) }
             let outcome: AttendanceKind? = decision.map { $0.headcount == 0 ? .noShow : .attended } ?? solo?.decision?.kind
-            let soloGuestAttended = solo?.decision?.kind == .attended && (try? ledger.visitGuest(id).attending) == true
+            let soloGuestAttended: Bool
+            if solo?.decision?.packagePayment != nil, let outcome = ledger.outcomes[id] {
+                soloGuestAttended = ledger.requiredSoloPeople(for: outcome) == 2
+            } else {
+                soloGuestAttended = solo?.decision?.kind == .attended && (try? ledger.visitGuest(id).attending) == true
+            }
             let actualGuests = decision?.guestCount ?? (soloGuestAttended ? 1 : 0)
 
             let attendees = hasOutcome && outcome == .attended ? actualIDs : plannedIDs

@@ -25,6 +25,10 @@ public enum LedgerProjection {
     }
 
     public static func outcomes(_ entries: [LedgerEntry]) -> [UUID: OutcomeState] {
+        outcomes(entries, headcounts: SoloPackageHeadcounts(entries))
+    }
+
+    package static func outcomes(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts) -> [UUID: OutcomeState] {
         let outcomeEntries = entries.compactMap { entry -> (id: UUID, operation: OutcomeOperation)? in
             guard case .outcome(let operation) = entry.fact else { return nil }
             return (entry.id, operation)
@@ -35,14 +39,18 @@ public enum LedgerProjection {
             let pending = graph.ready.count != group.count
             func project(_ ids: Set<UUID>) -> OutcomeState {
                 let heads = graph.heads(in: ids)
-                let ordered = heads.sorted { $0.uuidString < $1.uuidString }.compactMap { operations[$0] }
-                guard let first = ordered.first else {
+                let ordered = heads.sorted { $0.uuidString < $1.uuidString }
+                guard let firstID = ordered.first, let first = operations[firstID] else {
                     return OutcomeState(decision: nil, headIDs: [], needsResolution: false, hasPendingOperations: pending)
                 }
-                if ordered.allSatisfy({ sameOutcome($0.decision, first.decision) }) {
+                let people = headcounts.people(for: firstID, decision: first.decision)
+                if ordered.allSatisfy({ id in
+                    let decision = operations[id]?.decision
+                    return sameOutcome(decision, first.decision) && headcounts.people(for: id, decision: decision) == people
+                }) {
                     return OutcomeState(decision: first.decision, headIDs: heads, needsResolution: false, hasPendingOperations: pending)
                 }
-                let prior = ordered.allSatisfy { !$0.predecessors.isEmpty }
+                let prior = ordered.allSatisfy { operations[$0]?.predecessors.isEmpty == false }
                     ? project(ids.subtracting(heads)).decision : nil
                 return OutcomeState(decision: prior, headIDs: heads, needsResolution: true, hasPendingOperations: pending)
             }
@@ -111,6 +119,84 @@ public enum LedgerProjection {
         let graph = LedgerAncestry(Dictionary(uniqueKeysWithValues: parents))
         let heads = graph.heads(in: graph.ready)
         return revisions.filter { heads.contains($0.id) }.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+}
+
+// Old solo outcomes do not name the guest revision used when attendance was recorded.
+package struct SoloPackageHeadcounts {
+    private var byOperation: [UUID: Set<Int>] = [:]
+
+    package init(_ entries: [LedgerEntry]) {
+        let outcomes = entries.compactMap { entry -> (LedgerEntry, OutcomeOperation)? in
+            guard case .outcome(let op) = entry.fact, op.decision?.packagePayment != nil else { return nil }
+            return (entry, op)
+        }
+        guard outcomes.contains(where: { $0.1.decision?.requiredPeople == nil }) else { return }
+        let byID = Dictionary(uniqueKeysWithValues: outcomes.map { ($0.0.id, $0) })
+        let guestEntries = Dictionary(grouping: entries.compactMap { entry -> (UUID, LedgerEntry)? in
+            guard case .billing(let revision) = entry.fact, case .visit(let id, _) = revision.change else { return nil }
+            return (id, entry)
+        }, by: { $0.0 }).mapValues { $0.map(\.1) }
+
+        for (entry, op) in outcomes {
+            if let saved = op.decision?.requiredPeople {
+                byOperation[entry.id] = [saved]
+                continue
+            }
+            // A later payment or attendance correction can refer back to the same attended visit.
+            var pending = [entry.id]
+            var seen: Set<UUID> = []
+            var counts: Set<Int> = []
+            while let id = pending.popLast() {
+                guard seen.insert(id).inserted, let (item, operation) = byID[id] else { continue }
+                if let recorded = operation.decision?.requiredPeople {
+                    counts.insert(recorded)
+                    continue
+                }
+                let parents = operation.chosenOperationID.map { [$0] } ?? Array(operation.predecessors)
+                let earlier = parents.filter { byID[$0] != nil }
+                if earlier.isEmpty {
+                    counts.formUnion(Self.atRecording(item.recordedAt, revisions: guestEntries[op.appointmentID] ?? []))
+                } else {
+                    pending.append(contentsOf: earlier)
+                }
+            }
+            byOperation[entry.id] = counts
+        }
+    }
+
+    fileprivate func people(for entry: UUID, decision: AttendanceDecision?) -> Int? {
+        if let saved = decision?.requiredPeople { return saved }
+        guard let counts = byOperation[entry], counts.count == 1 else { return nil }
+        return counts.first
+    }
+
+    package func people(for outcome: OutcomeState) -> Int? {
+        if let count = outcome.decision?.requiredPeople { return count }
+        let counts = outcome.headIDs.reduce(into: Set<Int>()) { $0.formUnion(byOperation[$1] ?? [1, 2]) }
+        return counts.count == 1 ? counts.first : nil
+    }
+
+    private static func atRecording(_ date: Date, revisions: [LedgerEntry]) -> Set<Int> {
+        func complete(_ history: [LedgerEntry]) -> Bool {
+            let ids = Set(history.map(\.id))
+            return history.allSatisfy { entry in
+                guard case .billing(let revision) = entry.fact else { return false }
+                return revision.predecessors.isSubset(of: ids)
+            }
+        }
+        // A missing revision may establish a guest at attendance, even if its successor arrived later.
+        let prior = revisions.filter { $0.recordedAt < date }
+        guard complete(revisions), complete(prior) else { return [1, 2] }
+        func people(_ entry: LedgerEntry) -> Int? {
+            guard case .billing(let revision) = entry.fact, case .visit(_, let guest) = revision.change else { return nil }
+            return guest.attending ? 2 : 1
+        }
+        var counts = Set(LedgerProjection.billingHeads(prior).compactMap(people))
+        if counts.isEmpty { counts.insert(1) }
+        // Equally timed facts have no cross-stream ordering.
+        counts.formUnion(revisions.filter { $0.recordedAt == date }.compactMap(people))
+        return counts
     }
 }
 
