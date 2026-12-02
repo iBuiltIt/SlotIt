@@ -88,14 +88,16 @@ public enum RecordCodec {
         case "AppointmentOp":
             guard let op = appointmentOp(from: record), op.opId == UUID(uuidString: record.recordID.recordName) else { return nil }
             var raw = record["payloadJSON"] as? String
-            // Older fake records could keep the note only in its own column. Carry it
-            // forward with the original payload's unknown fields before dropping that column.
-            if let text = raw, let note = op.note,
-               var object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-               object["note"] as? String != note {
-                object["note"] = note
-                guard let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-                raw = String(decoding: data, as: UTF8.self)
+            // Older fake records could keep the note only in its own column. Insert
+            // that member without re-encoding unknown numbers or changing their bytes.
+            if let text = raw, let note = op.note {
+                guard let old = try? JSONDecoder().decode(LegacyNote.self, from: Data(text.utf8)) else { return nil }
+                if old.value != note {
+                    guard !old.hasKey, let opening = text.firstIndex(of: "{"),
+                          let encoded = try? JSONEncoder().encode(note) else { return nil }
+                    let body = text.index(after: opening)
+                    raw = String(text[..<body]) + "\"note\":" + String(decoding: encoded, as: UTF8.self) + "," + text[body...]
+                }
             }
             return DecodedRecord(record: .appointment(op), rawPayload: raw)
         case "LedgerOp":
@@ -123,6 +125,18 @@ public enum RecordCodec {
         if let value = userInfo[CKErrorUserDidResetEncryptedDataKey] as? Bool { return value }
         if let value = userInfo[CKErrorUserDidResetEncryptedDataKey] as? NSNumber { return value.boolValue }
         return false
+    }
+
+    private struct LegacyNote: Decodable {
+        private enum Key: String, CodingKey { case note }
+        let hasKey: Bool
+        let value: String?
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Key.self)
+            hasKey = fields.contains(.note)
+            value = try fields.decodeIfPresent(String.self, forKey: .note)
+        }
     }
 
     private static func appointmentOp(from record: CKRecord) -> AppointmentOp? {

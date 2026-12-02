@@ -363,11 +363,16 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(upgraded.changedKeys().contains("payloadJSON"))
         XCTAssertEqual(RecordCodec.decode(upgraded)?.rawPayload, raw)
         payload.removeValue(forKey: "note")
-        legacy["payloadJSON"] = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self) as CKRecordValue
+        let huge = "123456789012345678901234567890123456789012345678901"
+        let oldBody = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+        let preciseBody = "{\"large\":" + huge + "," + oldBody.dropFirst()
+        legacy["payloadJSON"] = preciseBody as CKRecordValue
         legacy["note"] = op.note as CKRecordValue?
         let migrated = try XCTUnwrap(RecordCodec.decode(legacy))
         let migratedJSON = try XCTUnwrap(migrated.rawPayload)
         XCTAssertTrue(migratedJSON.contains("keep-me"))
+        XCTAssertTrue(migratedJSON.contains(huge))
+        XCTAssertEqual(RecordCodec.decode(legacy)?.rawPayload, migratedJSON)
         XCTAssertEqual(try JSONDecoder().decode(AppointmentOp.self, from: Data(migratedJSON.utf8)), op)
         // A protected record with a missing or corrupt encrypted field never reads a plaintext substitute.
         upgraded["payloadJSON"] = raw as CKRecordValue
