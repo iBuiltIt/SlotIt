@@ -861,7 +861,7 @@ import Testing
     #expect(try other.soloPackages(clientID: recipient.id).balances == [longer: 3])
 }
 
-private final class LedgerPractice {
+final class LedgerPractice {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let date = "2026-11-25"
     var database: URL { directory.appending(path: "Practice.sqlite") }

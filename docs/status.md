@@ -501,6 +501,10 @@ drop-in ready to try in the isolated Mac build.
   original debit. A received refund or choice that awaits funding blocks
   competing refund writes for that client. Old records with incomplete funding
   evidence and unusually large sets of overlapping claims can require review.
+  The replay gate (`swift test -c release --filter replayEveryOrder`) checks
+  all 1,200 delivery orders of five local refund histories. It compares session
+  balances, cash, applied refund IDs, pending and disputed states, and owner
+  choices after each delivery. It also checks relaunch and duplicate replay.
   In local prototype checks, both preview and upload paused edits on observing
   a restore. An initial abort preserved the last verified practice identity
   and generation. After a lost acknowledgement and relaunch, Discard removed
@@ -517,7 +521,7 @@ drop-in ready to try in the isolated Mac build.
   card despite a failed balance read.
   Day and balance views identify failed refreshes and offer retry while keeping
   the last information read successfully.
-- The universal Mac Release verification build and all 226 product and
+- The universal Mac Release verification build and all 229 product and
   77 prototype tests passed on December 2, including the opt-in
   representative practice check. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
