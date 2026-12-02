@@ -104,17 +104,17 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         }
     }
 
-    private func performEngineTurn(_ body: @escaping @Sendable () async -> Void) async {
-        let turn: Task<Void, Never> = turnLock.withLock {
+    private func performEngineTurn<Value: Sendable>(_ body: @escaping @Sendable () async -> Value) async -> Value {
+        let turn = turnLock.withLock {
             let previous = engineTurn
             let next = Task {
                 await previous?.value
-                await body()
+                return await body()
             }
-            engineTurn = next
+            engineTurn = Task { _ = await next.value }
             return next
         }
-        await turn.value
+        return await turn.value
     }
 
     public func retire() {
@@ -149,11 +149,25 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
     }
 
     package func reviewRestoreTarget() async throws -> RestoreTarget {
-        do { return try await boundRotation().reviewTarget() }
-        catch {
-            if let reason = Self.cloudDataLoss(error) { session.noteCloudDataLoss(reason) }
-            throw error
+        let result: Result<RestoreTarget, Error> = await performEngineTurn { [self] in
+            do {
+                let target = try await boundRotation().reviewTarget()
+                if try session.store.rotationState().paused {
+                    session.noteRotationState(paused: true)
+                    onChange?()
+                }
+                return .success(target)
+            } catch {
+                if let reason = Self.cloudDataLoss(error) {
+                    session.noteCloudDataLoss(reason)
+                } else if (try? session.store.rotationState().paused) == true {
+                    session.noteRotationState(paused: true, detail: error.localizedDescription)
+                }
+                onChange?()
+                return .failure(error)
+            }
         }
+        return try result.get()
     }
 
     private func turn(_ body: @escaping @Sendable (PracticeRotation) async throws -> Void) async {

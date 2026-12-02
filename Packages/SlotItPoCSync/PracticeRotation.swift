@@ -134,22 +134,40 @@ final class PracticeRotation: @unchecked Sendable {
         try store.setRotationJournal(JSONEncoder().encode(journal), paused: true)
     }
 
-    private func revision() async throws -> PracticeHeadRevision? {
+    /// Observing any control record ends the right to retry a create-on-absence.
+    /// A successful publication also ends it, even if the following read fails.
+    private func closeAbsentClaim(_ data: Data?) throws {
+        guard let data else { return }
+        let pending = try JSONDecoder().decode(RotationJournal.self, from: data)
+        if pending.mayCreateAbsentHead == true {
+            try saveJournal(for: pending.claim, tag: pending.expectedTag, source: pending.source)
+        }
+    }
+
+    private func revision(retryingAbsentClaim attempt: UUID? = nil) async throws -> PracticeHeadRevision? {
         guard store.accountID == account, store.canAccessPractice else { throw AccountStoreError.differentOwner }
         let result: PracticeHeadRevision?
         do { result = try await cloud.head() }
         catch RotationFailure.invalidHead {
+            try closeAbsentClaim(store.rotationState().journal)
             try store.setRotationPaused(true)
             throw RotationFailure.invalidHead
         }
-        let binding = try localBinding()
+        let state = try store.rotationState()
+        let binding = try state.binding.map { try JSONDecoder().decode(LocalPracticeBinding.self, from: $0) }
         guard let result else {
-            if try binding != nil || store.acceptedGeneration() != nil {
-                try store.setRotationPaused(true)
-                throw RotationFailure.missingHead
+            if try binding == nil && store.acceptedGeneration() == nil {
+                if state.journal == nil && !state.paused { return nil }
+                if let attempt, let data = state.journal {
+                    let pending = try JSONDecoder().decode(RotationJournal.self, from: data)
+                    if pending.mayCreateAbsentHead == true, pending.expectedTag == nil,
+                       pending.claim.attempt == attempt { return nil }
+                }
             }
-            return nil
+            try store.setRotationPaused(true)
+            throw RotationFailure.missingHead
         }
+        try closeAbsentClaim(state.journal)
         let head = result.head
         guard head.account == account, binding == nil || binding?.practice == head.practice else {
             try store.setRotationPaused(true)
@@ -167,6 +185,12 @@ final class PracticeRotation: @unchecked Sendable {
             try store.setRotationPaused(true)
             throw RotationFailure.invalidHead
         }
+        let mustPause = switch head.phase {
+        case .staging, .cutover: true
+        case .active: binding?.zone != head.target
+        case .uninitialized: false
+        }
+        if mustPause && !state.paused { try store.setRotationPaused(true) }
         return result
     }
 
@@ -194,6 +218,7 @@ final class PracticeRotation: @unchecked Sendable {
             if let observed = try await revision(), observed.head == next { return observed }
             throw error
         }
+        if old == nil { try closeAbsentClaim(store.rotationState().journal) }
         guard let observed = try await revision(), observed.head == next else { throw RotationFailure.changed }
         return observed
     }
@@ -240,7 +265,12 @@ final class PracticeRotation: @unchecked Sendable {
     /// A replacement Mac can supply the matching backup, or finish from the acknowledged staged bytes.
     func resume(source supplied: SnapshotEnvelope? = nil, reviewed: RestoreTarget? = nil) async throws {
         let local = try journal()
-        var remote = try await revision(matching: reviewed)
+        var remote: PracticeHeadRevision?
+        if reviewed == nil, let local, local.mayCreateAbsentHead == true {
+            remote = try await revision(retryingAbsentClaim: local.claim.attempt)
+        } else {
+            remote = try await revision(matching: reviewed)
+        }
         if reviewed == nil, let local, local.expectedTag == remote?.tag, remote?.head != local.claim,
            remote != nil || local.mayCreateAbsentHead == true {
             remote = try await transition(local.claim, replacing: remote)
@@ -250,7 +280,6 @@ final class PracticeRotation: @unchecked Sendable {
             _ = try await synchronize()
             return
         }
-        try store.setRotationPaused(true)
         let claim = revision.head
         guard let target = claim.target else { throw RotationFailure.invalidHead }
         if claim.phase == .staging {
@@ -332,7 +361,6 @@ final class PracticeRotation: @unchecked Sendable {
         let head = remote.head
         switch head.phase {
         case .staging, .cutover:
-            try store.setRotationPaused(true)
             throw RotationFailure.staged
         case .uninitialized:
             try store.setRotationJournal(nil, paused: false)
@@ -341,7 +369,6 @@ final class PracticeRotation: @unchecked Sendable {
         }
         guard let target = head.target else { throw RotationFailure.invalidHead }
         let binding = LocalPracticeBinding(practice: head.practice, zone: target)
-        if old != binding { try store.setRotationPaused(true) }
         let (snapshot, contents) = try await verifiedZone(target)
         guard try await revision() == remote else { throw RotationFailure.changed }
         let laterIDs = Set(contents.later.compactMap(\.opId))

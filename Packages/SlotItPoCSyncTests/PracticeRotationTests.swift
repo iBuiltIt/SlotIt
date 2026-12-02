@@ -10,7 +10,7 @@ private actor RotationCloud: PracticeRotationTransport {
     enum Stop: Equatable {
         case headRead, beforeClaim, partialStage, beforeManifest, beforeRetire, afterRetire
         case afterPublish(PracticeHead.Phase)
-        case purgeAfterClaim, purgeReadingZone
+        case purgeAfterClaim, purgeReadingZone, loseHeadAfterClaim
     }
     enum Interrupted: Error { case request }
     nonisolated let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -52,6 +52,10 @@ private actor RotationCloud: PracticeRotationTransport {
         guard previous == revision else { throw RotationFailure.changed }
         revision = PracticeHeadRevision(head: head, tag: Data(UUID().uuidString.utf8))
         if head.phase == .staging, fault == .purgeAfterClaim { fault = nil; throw CKError(.userDeletedZone) }
+        if head.phase == .staging, fault == .loseHeadAfterClaim {
+            fault = nil
+            revision = nil
+        }
         try check(.afterPublish(head.phase))
     }
 
@@ -345,6 +349,7 @@ func aStagedRestoreCannotRecreateAMissingHead(replacementMac: Bool) async throws
     let initiator = try RotationDevice(cloud)
     _ = try initiator.book(540)
     let snapshot = try initiator.store.exportSnapshot()
+    let absent = try await initiator.sync.reviewTarget()
     await cloud.stop(.beforeManifest)
     #expect(await fails { try await initiator.sync.begin(snapshot) })
 
@@ -355,10 +360,44 @@ func aStagedRestoreCannotRecreateAMissingHead(replacementMac: Bool) async throws
     }
     await cloud.removeHead()
     let reopened = try RotationDevice(cloud, home: device.home)
+    let journal = try #require(try reopened.store.rotationState().journal)
+    #expect(await fails { _ = try await reopened.sync.reviewTarget() })
+    #expect(await fails { try await reopened.sync.begin(snapshot, reviewed: absent) })
+    #expect(await fails { try await reopened.sync.begin(snapshot) })
+    #expect(await fails { _ = try await reopened.sync.synchronize() })
     #expect(await fails { try await reopened.sync.resume() })
     #expect(try await cloud.head() == nil)
     #expect(try reopened.store.rotationState().paused)
-    #expect(try reopened.store.rotationState().journal != nil)
+    #expect(try reopened.store.rotationState().journal == journal)
+}
+
+@Test func anAcknowledgedInitialClaimCannotRetryAfterTheHeadVanishesBeforeVerification() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    let pending = try device.book(540)
+    await cloud.stop(.loseHeadAfterClaim)
+    #expect(await fails { try await device.sync.begin(device.store.exportSnapshot()) })
+    let reopened = try RotationDevice(cloud, home: device.home)
+    #expect(await fails { try await reopened.sync.resume() })
+    #expect(try await cloud.head() == nil)
+    #expect(try reopened.store.rotationState().paused)
+    #expect(try reopened.store.outboxIds() == [pending.opId])
+}
+
+@Test func seeingAnotherInitialClaimEndsAnUnconfirmedClaimsRightToRetry() async throws {
+    let cloud = RotationCloud()
+    let first = try RotationDevice(cloud)
+    await cloud.stop(.beforeClaim)
+    #expect(await fails { try await first.sync.begin(first.store.exportSnapshot()) })
+    let second = try RotationDevice(cloud)
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await second.sync.begin(second.store.exportSnapshot()) })
+    #expect(try await first.sync.reviewTarget().isStaging)
+    await cloud.removeHead()
+    let reopened = try RotationDevice(cloud, home: first.home)
+    #expect(await fails { try await reopened.sync.resume() })
+    #expect(try await cloud.head() == nil)
+    #expect(try reopened.store.rotationState().paused)
 }
 
 @Test func initialClaimCanRetryIfItNeverReachedTheCloud() async throws {
@@ -369,10 +408,62 @@ func aStagedRestoreCannotRecreateAMissingHead(replacementMac: Bool) async throws
     #expect(await fails { try await device.sync.begin(device.store.exportSnapshot()) })
     #expect(try await cloud.head() == nil)
     let reopened = try RotationDevice(cloud, home: device.home)
+    let journal = try #require(try reopened.store.rotationState().journal)
+    #expect(await fails { _ = try await reopened.sync.reviewTarget() })
+    #expect(await fails { try await reopened.sync.begin(device.store.exportSnapshot()) })
+    #expect(try reopened.store.rotationState().journal == journal)
     try await reopened.sync.resume()
     #expect(try await cloud.head()?.head.phase == .active)
     #expect(try reopened.store.appointmentOps().map(\.opId) == [booked.opId])
     #expect(try reopened.store.rotationState().journal == nil)
+}
+
+@Test(arguments: [PracticeHead.Phase.staging, .cutover, .active])
+func reviewingRestoreEvidencePausesEditsUntilTheObservedBindingIsVerified(_ phase: PracticeHead.Phase) async throws {
+    let cloud = RotationCloud()
+    let mac = try RotationDevice(cloud)
+    let source = try mac.store.exportSnapshot()
+    try await mac.sync.begin(source)
+    let peer = try RotationDevice(cloud)
+    _ = try await peer.sync.synchronize()
+    let pending = try peer.book(600)
+
+    switch phase {
+    case .staging: await cloud.stop(.beforeManifest)
+    case .cutover: await cloud.stop(.beforeRetire)
+    case .active: break
+    case .uninitialized: return
+    }
+    let interrupted = await fails { try await mac.sync.begin(source) }
+    #expect(interrupted == (phase != .active))
+    #expect(try await cloud.head()?.head.phase == phase)
+    _ = try await peer.sync.reviewTarget()
+
+    let reopened = try RotationDevice(cloud, home: peer.home)
+    #expect(try reopened.store.rotationState().paused)
+    #expect(throws: RotationWriteError.self) { try reopened.book(660) }
+    #expect(try reopened.store.outboxIds() == [pending.opId])
+    if phase == .staging { try await mac.sync.abort() }
+    if phase == .cutover { try await mac.sync.resume() }
+    _ = try await reopened.sync.synchronize()
+    #expect(try !reopened.store.rotationState().paused)
+    #expect(try reopened.store.outboxIds() == (phase == .staging ? [pending.opId] : []))
+}
+
+@Test func observingAnInitialRestorePreventsNewSetupWhenTheHeadDisappears() async throws {
+    let cloud = RotationCloud()
+    let mac = try RotationDevice(cloud)
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await mac.sync.begin(mac.store.exportSnapshot()) })
+    let peer = try RotationDevice(cloud)
+    let pending = try peer.book(600)
+    #expect(try await peer.sync.reviewTarget().isStaging)
+    await cloud.removeHead()
+    let reopened = try RotationDevice(cloud, home: peer.home)
+    #expect(await fails { _ = try await reopened.sync.reviewTarget() })
+    #expect(await fails { _ = try await reopened.sync.mayInitialize() })
+    #expect(throws: RotationWriteError.self) { try reopened.book(660) }
+    #expect(try reopened.store.outboxIds() == [pending.opId])
 }
 
 @Test func discardingUnsentWorkRespectsRestoreAndAcknowledgements() async throws {
