@@ -7,6 +7,30 @@ public enum StoreModuleMarker {
     public static let name = "SlotItPoCStore"
 }
 
+package struct PracticeZoneBinding: Codable, Equatable, Sendable {
+    package let generation: Int
+    package let zone: String
+    package let count: Int
+    package let digest: String
+
+    package init(generation: Int, zone: String, count: Int, digest: String) {
+        self.generation = generation
+        self.zone = zone
+        self.count = count
+        self.digest = digest
+    }
+}
+
+package struct LocalPracticeBinding: Codable, Equatable {
+    package let practice: UUID
+    package let zone: PracticeZoneBinding
+
+    package init(practice: UUID, zone: PracticeZoneBinding) {
+        self.practice = practice
+        self.zone = zone
+    }
+}
+
 public struct SnapshotEnvelope: Equatable, Sendable, Codable {
     public var format: String
     public var formatVersion: Int
@@ -263,7 +287,11 @@ public final class LocalStore {
             let ledger = try fetchLedger(db)
             let raw = try operationPayloads(db)
             let generation = try Int.fetchOne(db, sql: "SELECT accepted_generation FROM practice_state WHERE id = 1") ?? 0
-            return try SnapshotEnvelope(exportedAt: now, generation: generation, appointmentOps: appointments, ledgerOps: ledger,
+            let encoded = try Data.fetchOne(db, sql: "SELECT binding FROM practice_rotation WHERE id = 1")
+            let binding = try encoded.map { try JSONDecoder().decode(LocalPracticeBinding.self, from: $0) }
+            if let binding, binding.zone.generation != generation { throw SnapshotIntegrityError.damaged }
+            return try SnapshotEnvelope(exportedAt: now, zoneName: binding?.zone.zone ?? PoCConstants.zoneName,
+                                        generation: generation, appointmentOps: appointments, ledgerOps: ledger,
                                         rawPayloads: raw, contentHash: SnapshotEnvelope.digest(appointments: appointments, ledger: ledger,
                                                                                               rawPayloads: raw))
         }

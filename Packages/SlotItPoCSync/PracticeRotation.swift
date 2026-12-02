@@ -2,13 +2,6 @@ import Foundation
 import SlotItPoCDomain
 import SlotItPoCStore
 
-struct PracticeZoneBinding: Codable, Equatable, Sendable {
-    let generation: Int
-    let zone: String
-    let count: Int
-    let digest: String
-}
-
 struct PracticeHead: Codable, Equatable, Sendable {
     enum Phase: String, Codable, Sendable { case uninitialized, active, staging, cutover }
     enum Disposition: String, Codable, Sendable { case published, aborted }
@@ -68,11 +61,6 @@ enum RotationFailure: LocalizedError {
     }
 }
 
-private struct LocalBinding: Codable, Equatable {
-    let practice: UUID
-    let zone: PracticeZoneBinding
-}
-
 private struct RotationJournal: Codable {
     let claim: PracticeHead
     let expectedTag: Data?
@@ -122,8 +110,8 @@ final class PracticeRotation: @unchecked Sendable {
         self.cloud = cloud
     }
 
-    private func localBinding() throws -> LocalBinding? {
-        try store.rotationState().binding.map { try JSONDecoder().decode(LocalBinding.self, from: $0) }
+    private func localBinding() throws -> LocalPracticeBinding? {
+        try store.rotationState().binding.map { try JSONDecoder().decode(LocalPracticeBinding.self, from: $0) }
     }
 
     private func journal() throws -> RotationJournal? {
@@ -212,7 +200,7 @@ final class PracticeRotation: @unchecked Sendable {
             else { throw RotationFailure.unavailable }
         }
         if let prior, prior.phase == .active {
-            guard try localBinding() == LocalBinding(practice: prior.practice, zone: prior.target!)
+            guard try localBinding() == LocalPracticeBinding(practice: prior.practice, zone: prior.target!)
             else { throw RotationFailure.changed }
         }
         let highest = prior?.highest ?? 0
@@ -320,7 +308,7 @@ final class PracticeRotation: @unchecked Sendable {
 
     private func synchronizeVerifiedHead() async throws -> PracticeZoneBinding? {
         let state = try store.rotationState()
-        let old = try state.binding.map { try JSONDecoder().decode(LocalBinding.self, from: $0) }
+        let old = try state.binding.map { try JSONDecoder().decode(LocalPracticeBinding.self, from: $0) }
         guard let remote = try await revision() else { return nil }
         let head = remote.head
         switch head.phase {
@@ -333,7 +321,7 @@ final class PracticeRotation: @unchecked Sendable {
         case .active: break
         }
         guard let target = head.target else { throw RotationFailure.invalidHead }
-        let binding = LocalBinding(practice: head.practice, zone: target)
+        let binding = LocalPracticeBinding(practice: head.practice, zone: target)
         if old != binding { try store.setRotationPaused(true) }
         let (snapshot, contents) = try await verifiedZone(target)
         guard try await revision() == remote else { throw RotationFailure.changed }
@@ -357,7 +345,7 @@ final class PracticeRotation: @unchecked Sendable {
     func sendPending() async throws {
         guard let binding = try await synchronize() else { return }
         guard let address = try store.rotationState().binding,
-              try JSONDecoder().decode(LocalBinding.self, from: address).zone == binding else { throw RotationFailure.changed }
+              try JSONDecoder().decode(LocalPracticeBinding.self, from: address).zone == binding else { throw RotationFailure.changed }
         while true {
             let pending = try store.unsentRecords(boundTo: address).filter { record in
                 switch record {
