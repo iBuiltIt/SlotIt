@@ -17,7 +17,7 @@ struct LedgerSnapshot {
     let groupAttendance: GroupAttendanceProjection
     let outcomeClients: [UUID: UUID]
     private let billingRevisions: [BillingScope: [LedgerEntry]]
-    private let refundEntries: [UUID: [LedgerEntry]]
+    private let accountRefunds: [UUID: LedgerProjection.RefundState]
     private let outcomesWaitingForDependency: Set<UUID>
 
     init(_ entries: [LedgerEntry], bookingClients: [UUID: UUID], groupBookingRevisions: [UUID: BookingOperation],
@@ -63,13 +63,24 @@ struct LedgerSnapshot {
                 if let scope = BillingScope(revision.change, clientID: entry.clientID) {
                     billing[scope, default: []].append(entry)
                 }
-            case .refund(let refund): refunds[refund.purchaseID, default: []].append(entry)
-            case .resolveRefunds(let resolution): refunds[resolution.purchaseID, default: []].append(entry)
+            case .refund, .resolveRefunds:
+                if let clientID = entry.clientID { refunds[clientID, default: []].append(entry) }
             default: break
             }
         }
         billingRevisions = billing
-        refundEntries = refunds
+        let receipts = Dictionary(grouping: purchases, by: { $0.entry.clientID })
+        let used = attendance.outcomes.reduce(into: [UUID: Int]()) { totals, item in
+            if let owner = clients[item.key] { totals[owner, default: 0] += item.value.decision?.legacyQuarterUnits ?? 0 }
+        }
+        var states: [UUID: LedgerProjection.RefundState] = [:]
+        for (owner, entries) in refunds {
+            let originals = Dictionary(uniqueKeysWithValues: receipts[owner, default: []].map { ($0.entry.id, $0.purchase) })
+            let purchased = originals.values.reduce(0) { $0 + $1.sessions }
+            let eligible = max(0, purchased * 4 - used[owner, default: 0]) / 4
+            states[owner] = LedgerProjection.accountRefunds(purchases: originals, eligibleSessions: eligible, entries: entries)
+        }
+        accountRefunds = states
     }
 
     private struct CreditState {
@@ -243,8 +254,13 @@ struct LedgerSnapshot {
         outcomesWaitingForDependency.contains(appointmentID) || outcomes[appointmentID]?.hasPendingOperations == true
     }
 
-    func refundState(purchaseID: UUID, purchase: SessionPurchase) -> LedgerProjection.RefundState {
-        LedgerProjection.refunds(for: purchaseID, purchase: purchase, entries: refundEntries[purchaseID, default: []])
+    func refunds(for clientID: UUID) -> LedgerProjection.RefundState {
+        accountRefunds[clientID] ?? .empty
+    }
+
+    func refundState(purchaseID: UUID) -> LedgerProjection.RefundState {
+        guard let owner = byID[purchaseID]?.clientID else { return .empty }
+        return refunds(for: owner).forReceipt(purchaseID)
     }
 
     func packagePurchaseVersion(id: UUID) throws -> GroupPurchaseVersion {
@@ -270,9 +286,7 @@ struct LedgerSnapshot {
     func balance(for clientID: UUID) -> SessionBalance {
         let purchases = purchases.filter { $0.entry.clientID == clientID }
         let purchased = purchases.reduce(0) { $0 + $1.purchase.sessions }
-        let refunded = purchases.reduce(0) {
-            $0 + refundState(purchaseID: $1.entry.id, purchase: $1.purchase).sessions
-        }
+        let refunded = refunds(for: clientID).sessions
         let used = outcomes.reduce(0) { total, pair in
             total + (outcomeClients[pair.key] == clientID ? pair.value.decision?.legacyQuarterUnits ?? 0 : 0)
         }
@@ -321,7 +335,7 @@ struct LedgerSnapshot {
         }
         amounts[.canadianDollar, default: 0] += purchases.reduce(0) { total, item in
             let paid = date == nil || item.purchase.date == date ? item.purchase.amount : 0
-            let refunded = refundState(purchaseID: item.entry.id, purchase: item.purchase).applied.values
+            let refunded = refundState(purchaseID: item.entry.id).applied.values
                 .filter { date == nil || $0.date == date }.reduce(0) { $0 + $1.amount }
             return total + paid - refunded
         }

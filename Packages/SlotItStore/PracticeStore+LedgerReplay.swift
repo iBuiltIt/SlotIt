@@ -348,14 +348,9 @@ extension PracticeStore {
             return revision.purchaseID == prior.id
         case (.reviseGroupPurchase(let lhs), .reviseGroupPurchase(let rhs)):
             return lhs.purchaseID == rhs.purchaseID
-        case (.refund(let lhs), .refund(let rhs)):
-            return lhs.purchaseID == rhs.purchaseID
-        case (.refund(let lhs), .resolveRefunds(let rhs)):
-            return lhs.purchaseID == rhs.purchaseID
-        case (.resolveRefunds(let lhs), .refund(let rhs)):
-            return lhs.purchaseID == rhs.purchaseID
-        case (.resolveRefunds(let lhs), .resolveRefunds(let rhs)):
-            return lhs.purchaseID == rhs.purchaseID
+        case (.refund, .refund), (.refund, .resolveRefunds), (.resolveRefunds, .refund), (.resolveRefunds, .resolveRefunds):
+            // All legacy receipts draw on one client's prepaid sessions.
+            return true
         default:
             return false
         }

@@ -1143,3 +1143,77 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
         #expect(try replica.soloPackageBalances()[owner]?[package] == 0)
     }
 }
+
+@Test func concurrentRefundsAcrossReceiptsRequireAnAccountWideChoice() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Casey Example")
+    let another = try store.addClient(name: "Jamie Example")
+    let purchase = SessionPurchase(date: practice.date, sessions: 1, amount: 8_000)
+    let firstReceipt = try store.recordPurchase(purchase, clientID: client.id)
+    let secondReceipt = try store.recordPurchase(purchase, clientID: client.id)
+    let otherReceipt = try store.recordPurchase(purchase, clientID: another.id)
+    let earlier = try store.refundPurchase(firstReceipt, on: practice.date, sessions: 0, amount: 500)
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    try store.recordAttendance(.init(.attended), appointmentID: visit.id)
+    let peer = try practice.peer()
+    let other = try peer.open()
+    let first = try store.refundPurchase(firstReceipt, on: practice.date, sessions: 1, amount: 7_500)
+    let second = try other.refundPurchase(secondReceipt, on: practice.date, sessions: 1, amount: 8_000)
+    let local = try store.ledgerHistory()
+    let remote = try other.ledgerHistory()
+    try store.replayLedgerEntries(remote)
+    try other.replayLedgerEntries(local.reversed())
+    let heads: Set<UUID> = [first, second]
+    for replica in [store, other] {
+        let firstState = try replica.refundState(purchaseID: firstReceipt)
+        let secondState = try replica.refundState(purchaseID: secondReceipt)
+        #expect(firstState.needsResolution && secondState.needsResolution)
+        #expect(firstState.headIDs == heads && secondState.headIDs == heads)
+        #expect(Set(firstState.applied.keys) == [earlier] && secondState.applied.isEmpty)
+        #expect(try replica.sessionBalance(for: client.id).remainingQuarterUnits == 4)
+        #expect(try replica.dailyValue(on: practice.date).paymentsCollected == 23_500)
+    }
+    #expect(throws: AttendanceError.outcomeChanged) {
+        try store.resolveRefunds(purchaseID: firstReceipt, expectedHeads: [first], keeping: [earlier, first])
+    }
+    #expect(throws: AttendanceError.refundExceedsAvailable) {
+        try store.resolveRefunds(purchaseID: firstReceipt, expectedHeads: heads, keeping: [earlier, first, second])
+    }
+    #expect(try store.refundState(purchaseID: firstReceipt).headIDs == heads)
+    let unrelatedRefund = try store.refundPurchase(otherReceipt, on: practice.date, sessions: 1, amount: 8_000)
+    let foreignParent = LedgerEntry(clientID: client.id, recordedAt: visit.time.end, fact: .refund(.init(
+        purchaseID: firstReceipt, date: practice.date, sessions: 0, amount: 1, predecessors: [unrelatedRefund])))
+    #expect(throws: AttendanceError.invalidEntry) { try store.replayLedgerEntries([foreignParent]) }
+    try store.resolveRefunds(purchaseID: firstReceipt, expectedHeads: heads, keeping: [earlier, second])
+    try store.resolveRefunds(purchaseID: firstReceipt, expectedHeads: heads, keeping: [earlier, second])
+    let history = try store.ledgerHistory()
+    try other.replayLedgerEntries(history.reversed())
+    try other.replayLedgerEntries(history)
+    for replica in [store, other] {
+        #expect(try !replica.refundState(purchaseID: secondReceipt).needsResolution)
+        #expect(try Set(replica.refundState(purchaseID: firstReceipt).applied.keys) == [earlier])
+        #expect(try Set(replica.refundState(purchaseID: secondReceipt).applied.keys) == [second])
+        #expect(try replica.sessionBalance(for: client.id).remainingQuarterUnits == 0)
+        #expect(try replica.dailyValue(on: practice.date).paymentsCollected == 7_500)
+        #expect(Set(try replica.ledgerHistory().map(\.id)).isSuperset(of: heads))
+    }
+}
+
+@Test func validSequentialRefundsStaySettledAfterLaterAttendance() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Casey Example")
+    let receipt = SessionPurchase(date: practice.date, sessions: 1, amount: 8_000)
+    let first = try store.recordPurchase(receipt, clientID: client.id)
+    let second = try store.recordPurchase(receipt, clientID: client.id)
+    try store.refundPurchase(first, on: practice.date, sessions: 1, amount: 7_000)
+    try store.refundPurchase(second, on: practice.date, sessions: 1, amount: 7_000)
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    try store.recordAttendance(.init(.attended), appointmentID: visit.id)
+    // An amount-only refund can still settle despite a subsequent generic attendance debit.
+    try store.refundPurchase(first, on: practice.date, sessions: 0, amount: 1_000)
+    #expect(try store.sessionBalance(for: client.id) == SessionBalance(purchased: 2, refunded: 2, usedQuarterUnits: 4))
+    #expect(try !store.refundState(purchaseID: second).needsResolution)
+    #expect(try store.dailyValue(on: practice.date).paymentsCollected == 1_000)
+}

@@ -73,20 +73,29 @@ public enum LedgerProjection {
         public let headIDs: Set<UUID>
         public let needsResolution: Bool
 
+        package static let empty = RefundState(applied: [:], headIDs: [], needsResolution: false)
+
+        public func forReceipt(_ id: UUID) -> Self {
+            Self(applied: applied.filter { $0.value.purchaseID == id }, headIDs: headIDs, needsResolution: needsResolution)
+        }
+
         public var sessions: Int { applied.values.reduce(0) { $0 + $1.sessions } }
         public var amount: Int { applied.values.reduce(0) { $0 + $1.amount } }
     }
 
-    public static func refunds(for purchaseID: UUID, purchase: SessionPurchase, entries: [LedgerEntry]) -> RefundState {
+    /// Projects one client's complete refund history. Eligible sessions are purchased sessions
+    /// less settled attendance, before subtracting any of the refund claims being evaluated.
+    public static func accountRefunds(purchases: [UUID: SessionPurchase], eligibleSessions: Int,
+                                      entries: [LedgerEntry]) -> RefundState {
         var refunds: [UUID: SessionRefund] = [:]
         var resolutions: [UUID: RefundResolution] = [:]
         var parents: [UUID: Set<UUID>] = [:]
         for entry in entries {
             switch entry.fact {
-            case .refund(let refund) where refund.purchaseID == purchaseID:
+            case .refund(let refund) where purchases[refund.purchaseID] != nil:
                 refunds[entry.id] = refund
                 parents[entry.id] = refund.predecessors
-            case .resolveRefunds(let resolution) where resolution.purchaseID == purchaseID:
+            case .resolveRefunds(let resolution) where purchases[resolution.purchaseID] != nil:
                 resolutions[entry.id] = resolution
                 parents[entry.id] = resolution.predecessors
             default:
@@ -97,18 +106,45 @@ public enum LedgerProjection {
         func project(_ ids: Set<UUID>) -> RefundState {
             let heads = graph.heads(in: ids)
             let activeResolutions = graph.heads(in: ids.intersection(resolutions.keys), transitive: true)
-            let resolutionChoices = activeResolutions.compactMap { resolutions[$0]?.keeping }
+            let kept = Set(activeResolutions.flatMap { resolutions[$0]!.keeping })
             let rejected = Set(activeResolutions.flatMap { id in
                 graph.ancestors(of: id).subtracting(resolutions[id]!.keeping)
             })
             let applied = refunds.filter { ids.contains($0.key) && !rejected.contains($0.key) }
             let state = RefundState(applied: applied, headIDs: heads, needsResolution: false)
-            let disputed = resolutionChoices.dropFirst().contains { $0 != resolutionChoices.first }
-            guard disputed || state.sessions > purchase.sessions || state.amount > purchase.amount else { return state }
+            let disputedIDs = kept.intersection(rejected)
+            var disputedReceipts = Set(disputedIDs.compactMap { refunds[$0]?.purchaseID })
+            for (receiptID, claims) in Dictionary(grouping: applied.values, by: \.purchaseID) {
+                guard let receipt = purchases[receiptID] else { continue }
+                if claims.reduce(0, { $0 + $1.sessions }) > receipt.sessions ||
+                    claims.reduce(0, { $0 + $1.amount }) > receipt.amount {
+                    disputedReceipts.insert(receiptID)
+                }
+            }
+            // A single settled branch already passed the credit check at the time of the refund.
+            // Further attendance must not unwind it. Check merged branches against the shared credit.
+            let common = heads.count > 1 ? graph.commonAncestors(of: heads) : []
+            let competing: Bool
+            if heads.count > 1 && state.sessions > eligibleSessions {
+                let newClaims = Set(applied.compactMap { id, refund in
+                    refund.sessions > 0 && !common.contains(id) ? id : nil
+                })
+                let claimingHeads = heads.filter { id in
+                    newClaims.contains(id) || !graph.ancestors(of: id).isDisjoint(with: newClaims)
+                }
+                competing = claimingHeads.count > 1
+            } else {
+                competing = false
+            }
+            guard competing || !disputedReceipts.isEmpty else { return state }
 
-            // Keep the settled predecessors when the competing head claims cannot be applied together.
-            let prior = project(ids.subtracting(heads))
-            return RefundState(applied: prior.applied, headIDs: heads, needsResolution: true)
+            let prior = project(heads.count > 1 ? common : graph.commonAncestors(of: heads))
+            var settled = prior.applied
+            for (id, refund) in applied where !disputedReceipts.contains(refund.purchaseID) &&
+                (!competing || refund.sessions == 0) {
+                settled[id] = refund
+            }
+            return RefundState(applied: settled, headIDs: heads, needsResolution: true)
         }
         return project(graph.ready)
     }

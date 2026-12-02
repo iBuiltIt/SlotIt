@@ -19,6 +19,7 @@
 - [x] **M12 · Earned value of transferred sessions.** Overview carries the exact fractional value through transfers and rounds each use once. The reported three-credit transfer earns $10.02 per visit, including after a subsequent transfer.
 - [x] **S1 · Competing solo attendance payments.** Replaying a prepaid and an unpaid decision preserves both for resolution. Matching prepaid decisions debit once. Store checks reverse delivery and operation ID order and cover different receipts and waivers.
 - [x] **S2 · Disputed attendance corrections.** Solo and group attendance retain the last decision shared by every branch. Unequal-length branches keep the settled balance until resolution.
+- [x] **S3 · Refunds across legacy receipts.** Two peers refunding the last available credit against different receipts now see both claims disputed. Keeping both was refused. Keeping one converged on zero remaining credit after retry and reverse replay.
 
 ## Original review of `9a4e95a`
 

@@ -466,8 +466,10 @@ drop-in ready to try in the isolated Mac build.
 
 - The [December 1 code review](code-review-20261201.md) recommends continued
   fake-client trials.
-  Product ledger replay can misstate prepaid credit on conflicting edits.
-  The report includes reproductions and proposed regression checks.
+  Local replay checks cover competing attendance payments, unequal
+  correction branches, and refunds on different receipts drawing on the
+  same session balance. Both replicas retain the disputed operations for
+  resolution. Signed multi-device verification remains open.
 - At eight attended visits a day for 50 weeks, measured prepaid practices
   used 2.59 MiB for a five-day week and 3.34 MiB for a seven-day week before
   visit notes. Full-history queries already delay the Mac UI at this scale.

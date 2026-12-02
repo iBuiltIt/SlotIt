@@ -77,7 +77,7 @@ extension PracticeStore {
             for (entry, purchase) in snapshot.purchases where entry.clientID == clientID {
                 log.append((SessionLogEntry(id: .transaction(entry.id), date: purchase.date, activity: .purchase(purchase)),
                             entry.recordedAt, entry.id.uuidString))
-                for (id, refund) in snapshot.refundState(purchaseID: entry.id, purchase: purchase).applied {
+                for (id, refund) in snapshot.refundState(purchaseID: entry.id).applied {
                     log.append((SessionLogEntry(id: .transaction(id), date: refund.date, activity: .refund(refund)),
                                 snapshot.byID[id]?.recordedAt ?? entry.recordedAt, id.uuidString))
                 }
@@ -364,8 +364,8 @@ extension PracticeStore {
     public func refundState(purchaseID: UUID) throws -> LedgerProjection.RefundState {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
-            let (_, purchase) = try purchaseEntry(purchaseID, snapshot: snapshot)
-            return snapshot.refundState(purchaseID: purchaseID, purchase: purchase)
+            _ = try purchaseEntry(purchaseID, snapshot: snapshot)
+            return snapshot.refundState(purchaseID: purchaseID)
         }
     }
 
@@ -403,8 +403,8 @@ extension PracticeStore {
     public func resolveRefunds(purchaseID: UUID, expectedHeads: Set<UUID>, keeping refundIDs: Set<UUID>) throws {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
-            let (clientID, purchase) = try purchaseEntry(purchaseID, snapshot: snapshot)
-            let refunds = snapshot.refundState(purchaseID: purchaseID, purchase: purchase)
+            let (clientID, _) = try purchaseEntry(purchaseID, snapshot: snapshot)
+            let refunds = snapshot.refunds(for: clientID)
             let resolution = RefundResolution(purchaseID: purchaseID, predecessors: expectedHeads, keeping: refundIDs)
             if refunds.headIDs.count == 1, let id = refunds.headIDs.first,
                snapshot.byID[id]?.fact == .resolveRefunds(resolution) { return }
@@ -413,9 +413,12 @@ extension PracticeStore {
             else { throw AttendanceError.invalidEntry }
             let entry = LedgerEntry(clientID: clientID, recordedAt: now(), fact: .resolveRefunds(resolution))
             try validateDependencies(entry, with: snapshot.byID)
-            let updated = LedgerProjection.refunds(for: purchaseID, purchase: purchase, entries: snapshot.entries + [entry])
-            guard !updated.needsResolution else { throw AttendanceError.refundExceedsAvailable }
             try LedgerRecords.append(entry, in: db)
+            let updated = try ledgerSnapshot(db)
+            let extra = updated.refunds(for: clientID).sessions - refunds.sessions
+            guard !updated.refunds(for: clientID).needsResolution,
+                  extra == 0 || extra * 4 <= snapshot.balance(for: clientID).remainingQuarterUnits
+            else { throw AttendanceError.refundExceedsAvailable }
         }
     }
 
@@ -770,7 +773,7 @@ extension PracticeStore {
     private func approvedRefund(purchaseID: UUID, purchase: SessionPurchase, clientID: UUID, date: String,
                                 sessions: Int, amount: Int, note: String?, snapshot: LedgerSnapshot,
                                 in db: Database) throws -> SessionRefund {
-        let refunds = snapshot.refundState(purchaseID: purchaseID, purchase: purchase)
+        let refunds = snapshot.refundState(purchaseID: purchaseID)
         guard !refunds.needsResolution else { throw AttendanceError.outcomeNeedsReview }
         let refund = SessionRefund(purchaseID: purchaseID, date: date, sessions: sessions, amount: amount,
                                    predecessors: refunds.headIDs, note: note)
