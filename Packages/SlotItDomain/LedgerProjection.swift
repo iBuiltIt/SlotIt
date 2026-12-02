@@ -74,16 +74,24 @@ public enum LedgerProjection {
         public var amount: Int { applied.values.reduce(0) { $0 + $1.amount } }
     }
 
-    /// Projects one client's complete refund history. Eligible sessions are purchased sessions
-    /// less settled attendance, before subtracting any of the refund claims being evaluated.
+    /// Projects one client's refund history, including the attendance operations named by funding snapshots.
+    /// Eligible sessions are purchased sessions less settled attendance, before applying any refunds.
     public static func accountRefunds(purchases: [UUID: SessionPurchase], eligibleSessions: Int,
                                       entries: [LedgerEntry]) -> RefundState {
+        let charges = Dictionary(uniqueKeysWithValues: entries.compactMap { entry -> (UUID, (visit: UUID, units: Int))? in
+            guard case .outcome(let op) = entry.fact, let units = op.decision?.legacyQuarterUnits, units > 0 else { return nil }
+            return (entry.id, (op.appointmentID, units))
+        })
+        let purchaseIDs = Set(purchases.keys)
+        let chargeIDs = Set(charges.keys)
         var refunds: [UUID: SessionRefund] = [:]
         var resolutions: [UUID: RefundResolution] = [:]
         var parents: [UUID: Set<UUID>] = [:]
         for entry in entries {
             switch entry.fact {
             case .refund(let refund) where purchases[refund.purchaseID] != nil:
+                if let funding = refund.funding,
+                   !funding.purchases.isSubset(of: purchaseIDs) || !funding.charges.isSubset(of: chargeIDs) { continue }
                 refunds[entry.id] = refund
                 parents[entry.id] = refund.predecessors
             case .resolveRefunds(let resolution) where purchases[resolution.purchaseID] != nil:
@@ -112,32 +120,59 @@ public enum LedgerProjection {
                     disputedReceipts.insert(receiptID)
                 }
             }
-            // A single settled branch already passed the credit check at the time of the refund.
-            // Further attendance must not unwind it. Check merged branches against the shared credit.
             let common = heads.count > 1 ? graph.commonAncestors(of: heads) : []
-            let competing: Bool
-            if heads.count > 1 && state.sessions > eligibleSessions {
-                let newClaims = Set(applied.compactMap { id, refund in
-                    refund.sessions > 0 && !common.contains(id) ? id : nil
-                })
-                let claimingHeads = heads.filter { id in
-                    newClaims.contains(id) || !graph.ancestors(of: id).isDisjoint(with: newClaims)
-                }
-                competing = claimingHeads.count > 1
-            } else {
-                competing = false
-            }
-            guard competing || !disputedReceipts.isEmpty else { return state }
+            let competing = heads.count > 1 ? disputedCreditClaims(applied, heads: heads, common: common, graph: graph,
+                purchases: purchases, charges: charges, eligibleSessions: eligibleSessions) : []
+            guard !competing.isEmpty || !disputedReceipts.isEmpty else { return state }
 
             let prior = project(heads.count > 1 ? common : graph.commonAncestors(of: heads))
             var settled = prior.applied
-            for (id, refund) in applied where !disputedReceipts.contains(refund.purchaseID) &&
-                (!competing || refund.sessions == 0) {
+            for (id, refund) in applied where !disputedReceipts.contains(refund.purchaseID) && !competing.contains(id) {
                 settled[id] = refund
             }
             return RefundState(applied: settled, headIDs: heads, needsResolution: true)
         }
         return project(graph.ready)
+    }
+
+    /// A new receipt cannot fund a dispute between claims that predate it. Check each observed
+    /// pool as well as their union, in case a third branch has already seen additional receipts.
+    private static func disputedCreditClaims(_ applied: [UUID: SessionRefund], heads: Set<UUID>, common: Set<UUID>,
+                                             graph: LedgerAncestry, purchases: [UUID: SessionPurchase],
+                                             charges: [UUID: (visit: UUID, units: Int)], eligibleSessions: Int) -> Set<UUID> {
+        var competing: Set<UUID> = []
+        let claims = applied.filter { $0.value.sessions > 0 }
+        let pools = claims.mapValues { $0.funding?.purchases ?? [$0.purchaseID] }
+        let allReceipts = pools.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+        let legacyReceipts = Set(claims.values.compactMap { $0.funding == nil ? $0.purchaseID : nil })
+        let scopes = Set(pools.values).union([allReceipts, legacyReceipts])
+        for scope in scopes {
+            let scoped = claims.filter { pools[$0.key]!.isSubset(of: scope) }
+            let newClaims = Set(scoped.keys).subtracting(common)
+            let latestClaims = graph.heads(in: newClaims, transitive: true)
+            guard latestClaims.count > 1 else { continue }
+            let claimingHeads = heads.filter { newClaims.contains($0) || !graph.ancestors(of: $0).isDisjoint(with: newClaims) }
+            guard claimingHeads.count > 1 else { continue }
+
+            var used: [UUID: Int] = [:]
+            // A common predecessor can predate a settled attendance correction. The writers
+            // of the competing claims saw the newer balance when they made their decisions.
+            for claim in latestClaims {
+                for id in scoped[claim]?.funding?.charges ?? [] {
+                    if let charge = charges[id] {
+                        used[charge.visit] = max(used[charge.visit, default: 0], charge.units)
+                    }
+                }
+            }
+            let purchased = scope.reduce(0) { $0 + (purchases[$1]?.sessions ?? 0) }
+            let authoredLimit = max(0, purchased * 4 - used.values.reduce(0, +)) / 4
+            // An independent attendance debit may have been unknown to every refund writer.
+            // Later, unobserved receipts cannot retrospectively cover that shortfall.
+            let unobserved = purchases.filter { !scope.contains($0.key) }.values.reduce(0) { $0 + $1.sessions }
+            let eligible = min(authoredLimit, max(0, eligibleSessions - unobserved))
+            if scoped.values.reduce(0, { $0 + $1.sessions }) > eligible { competing.formUnion(newClaims) }
+        }
+        return competing
     }
 
     public static func billingHeads(_ revisions: [LedgerEntry]) -> [LedgerEntry] {

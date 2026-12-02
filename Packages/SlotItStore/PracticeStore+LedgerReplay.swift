@@ -287,6 +287,21 @@ extension PracticeStore {
                 }
             }
         case .refund(let refund):
+            if let funding = refund.funding {
+                guard funding.purchases.contains(refund.purchaseID), funding.purchases.isDisjoint(with: funding.charges)
+                else { throw AttendanceError.invalidEntry }
+                for id in funding.purchases {
+                    if let receipt = entries[id] {
+                        guard receipt.clientID == entry.clientID, case .purchase = receipt.fact else { throw AttendanceError.invalidEntry }
+                    }
+                }
+                for id in funding.charges {
+                    if let charge = entries[id] {
+                        guard charge.clientID == entry.clientID, case .outcome(let op) = charge.fact,
+                              (op.decision?.legacyQuarterUnits ?? 0) > 0 else { throw AttendanceError.invalidEntry }
+                    }
+                }
+            }
             if let purchase = entries[refund.purchaseID] {
                 guard purchase.clientID == entry.clientID, case .purchase(let original) = purchase.fact,
                       refund.date >= original.date, refund.sessions <= original.sessions, refund.amount <= original.amount

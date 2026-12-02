@@ -76,11 +76,16 @@ struct LedgerSnapshot {
             if let owner = clients[item.key] { totals[owner, default: 0] += item.value.decision?.legacyQuarterUnits ?? 0 }
         }
         var states: [UUID: LedgerProjection.RefundState] = [:]
+        let outcomeHistory = refunds.isEmpty ? [:] : Dictionary(grouping: entries.filter {
+            if case .outcome = $0.fact { return true }
+            return false
+        }, by: \.clientID)
         for (owner, entries) in refunds {
             let originals = Dictionary(uniqueKeysWithValues: receipts[owner, default: []].map { ($0.entry.id, $0.purchase) })
             let purchased = originals.values.reduce(0) { $0 + $1.sessions }
             let eligible = max(0, purchased * 4 - used[owner, default: 0]) / 4
-            states[owner] = LedgerProjection.accountRefunds(purchases: originals, eligibleSessions: eligible, entries: entries)
+            states[owner] = LedgerProjection.accountRefunds(purchases: originals, eligibleSessions: eligible,
+                                                          entries: entries + outcomeHistory[owner, default: []])
         }
         accountRefunds = states
     }
@@ -254,6 +259,15 @@ struct LedgerSnapshot {
 
     func hasPendingOutcome(_ appointmentID: UUID) -> Bool {
         outcomesWaitingForDependency.contains(appointmentID) || outcomes[appointmentID]?.hasPendingOperations == true
+    }
+
+    func refundFunding(for clientID: UUID) -> SessionRefund.Funding {
+        let receipts = purchases.compactMap { $0.entry.clientID == clientID ? $0.entry.id : nil }
+        let charges = outcomes.compactMap { appointment, state -> UUID? in
+            guard outcomeClients[appointment] == clientID, (state.decision?.legacyQuarterUnits ?? 0) > 0 else { return nil }
+            return state.settledID
+        }
+        return .init(purchases: Set(receipts), charges: Set(charges))
     }
 
     func refunds(for clientID: UUID) -> LedgerProjection.RefundState {

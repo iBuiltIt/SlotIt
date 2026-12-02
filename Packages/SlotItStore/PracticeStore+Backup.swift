@@ -382,7 +382,12 @@ extension PracticeStore {
             try validateDependencies(entry, with: ledger)
             var required = previousEntries(for: entry)
             switch entry.fact {
-            case .refund(let refund): required.insert(refund.purchaseID)
+            case .refund(let refund):
+                required.insert(refund.purchaseID)
+                if let funding = refund.funding {
+                    required.formUnion(funding.purchases)
+                    required.formUnion(funding.charges)
+                }
             case .resolveRefunds(let resolution): required.insert(resolution.purchaseID)
             case .reviseGroupPurchase(let revision): required.insert(revision.purchaseID)
             case .packageCreditMove(let move): required.formUnion(move.allocations.keys)

@@ -209,6 +209,17 @@ public struct SessionPurchase: Equatable, Codable, Sendable {
 }
 
 public struct SessionRefund: Equatable, Codable, Sendable {
+    public struct Funding: Equatable, Codable, Sendable {
+        public let purchases: Set<UUID>
+        public let charges: Set<UUID>
+
+        public init(purchases: Set<UUID>, charges: Set<UUID>) {
+            self.purchases = purchases
+            self.charges = charges
+        }
+    }
+
+    public let funding: Funding?
     public let purchaseID: UUID
     public let date: String
     public let sessions: Int
@@ -217,7 +228,8 @@ public struct SessionRefund: Equatable, Codable, Sendable {
     public let note: String?
 
     public init(purchaseID: UUID, date: String, sessions: Int, amount: Int,
-                predecessors: Set<UUID> = [], note: String? = nil) {
+                predecessors: Set<UUID> = [], note: String? = nil, funding: Funding? = nil) {
+        self.funding = funding
         self.purchaseID = purchaseID
         self.date = date
         self.sessions = sessions
@@ -284,7 +296,7 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
 
 public struct OutcomeState: Equatable, Sendable {
     public let decision: AttendanceDecision?
-    let settledID: UUID?
+    package let settledID: UUID?
     public let headIDs: Set<UUID>
     public let needsResolution: Bool
     public let hasPendingOperations: Bool
