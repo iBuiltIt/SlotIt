@@ -15,11 +15,15 @@ private actor RotationCloud: PracticeRotationTransport {
     enum Interrupted: Error { case request }
     nonisolated let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     deinit { try? FileManager.default.removeItem(at: directory) }
+    private var holdBeforeReservation = false
     private var holdOrdinary = false
     private var ordinaryRequest: CheckedContinuation<Void, Never>?
     private var ordinaryStarted: CheckedContinuation<Void, Never>?
 
-    func holdNextOrdinaryRequest() { holdOrdinary = true }
+    func holdNextOrdinaryRequest(beforeReservation: Bool = false) {
+        holdBeforeReservation = beforeReservation
+        holdOrdinary = true
+    }
     func waitForOrdinaryRequest() async {
         if ordinaryRequest == nil { await withCheckedContinuation { ordinaryStarted = $0 } }
     }
@@ -108,23 +112,36 @@ private actor RotationCloud: PracticeRotationTransport {
         try check(.afterRetire)
     }
 
-    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding) async throws -> [UUID] {
-        if holdOrdinary {
-            holdOrdinary = false
-            await withCheckedContinuation { continuation in
-                ordinaryRequest = continuation
-                ordinaryStarted?.resume()
-                ordinaryStarted = nil
+    private func waitIfHeld(beforeReservation: Bool) async {
+        guard holdOrdinary, holdBeforeReservation == beforeReservation else { return }
+        holdOrdinary = false
+        await withCheckedContinuation { continuation in
+            ordinaryRequest = continuation
+            ordinaryStarted?.resume()
+            ordinaryStarted = nil
+        }
+    }
+
+    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding,
+                      reserve: @escaping ReserveOrdinaryUpload) async throws -> [UUID] {
+        var saved: [UUID] = []
+        let limit = CloudKitRotationTransport.recordsPerRequest
+        for start in stride(from: 0, to: records.count, by: limit) {
+            let batch = records[start..<min(start + limit, records.count)]
+            await waitIfHeld(beforeReservation: true)
+            try CloudKitRotationTransport.require(.active, binding: binding, observed: revision)
+            guard zones[binding.zone] != nil else { throw RotationFailure.damagedTarget }
+            let pending = try reserve(batch.compactMap(\.opId))
+            await waitIfHeld(beforeReservation: false)
+            for op in batch {
+                guard let id = op.opId, pending.contains(id) else { continue }
+                if zones[binding.zone]?.later.contains(op) == false { zones[binding.zone]?.later.append(op) }
+                zones[binding.zone]?.raw[id] = raw[id]
+                saved.append(id)
             }
+            try check(.lostOrdinaryAcknowledgement)
         }
-        try CloudKitRotationTransport.require(.active, binding: binding, observed: revision)
-        guard zones[binding.zone] != nil else { throw RotationFailure.changed }
-        for op in records {
-            if zones[binding.zone]?.later.contains(op) == false { zones[binding.zone]?.later.append(op) }
-            if let id = op.opId { zones[binding.zone]?.raw[id] = raw[id] }
-        }
-        try check(.lostOrdinaryAcknowledgement)
-        return records.compactMap(\.opId)
+        return saved
     }
 }
 
@@ -221,7 +238,7 @@ private func rotationLostInitiatorRecoversForwardAndFencesOldWork(_ stop: Rotati
     let restored = try #require(try await cloud.head()?.head.target)
     #expect(restored.zone != old.zone && restored.generation > old.generation)
     #expect(await cloud.retired == [old.zone])
-    #expect(await fails { _ = try await cloud.sendOrdinary(oldRecords, raw: [:], in: old) })
+    #expect(await fails { _ = try await cloud.sendOrdinary(oldRecords, raw: [:], in: old, reserve: { Set($0) }) })
     try await phone.sync.sendPending()
     #expect(try phone.store.quarantinedIds() == [obsolete.opId])
     #expect(try phone.store.outboxIds().isEmpty)
@@ -559,7 +576,7 @@ func aReappearingUninitializedHeadMustMatchTheObservedPracticeAndGeneration(othe
     let phone = try RotationDevice(cloud)
     _ = try await phone.sync.synchronize()
     let pending = try phone.book(600)
-    await cloud.holdNextOrdinaryRequest()
+    await cloud.holdNextOrdinaryRequest(beforeReservation: true)
     let sending = Task { [sync = phone.sync] in try await sync.sendPending() }
     await cloud.waitForOrdinaryRequest()
     await cloud.stop(.beforeManifest)
@@ -574,6 +591,43 @@ func aReappearingUninitializedHeadMustMatchTheObservedPracticeAndGeneration(othe
     try await mac.sync.abort()
     try await reopened.sync.sendPending()
     #expect(try reopened.store.outboxIds().isEmpty)
+}
+
+@Test func discardDuringCloudPreflightDropsTheEntireUnsubmittedWrite() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    try await device.sync.begin(device.store.exportSnapshot())
+    _ = try device.book(540)
+    await cloud.holdNextOrdinaryRequest(beforeReservation: true)
+    let sending = Task { [sync = device.sync] in try await sync.sendPending() }
+    await cloud.waitForOrdinaryRequest()
+    let result = try device.store.discardUnsent()
+    #expect(result.discarded == 1 && result.uploading == 0)
+    await cloud.releaseOrdinaryRequest()
+    try await sending.value
+    let peer = try RotationDevice(cloud)
+    _ = try await peer.sync.synchronize()
+    #expect(try peer.store.appointmentOps().isEmpty)
+}
+
+@Test func lostFirstWriteAcknowledgementLeavesLaterRequestsDiscardable() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    try await device.sync.begin(device.store.exportSnapshot())
+    let limit = CloudKitRotationTransport.recordsPerRequest
+    // Independent ledger receipts keep the operation order observable on a fresh peer.
+    let receipts = (0..<(limit + 10)).map { _ in LedgerOp(
+        opId: UUID(), idempotencyKey: UUID().uuidString, appointmentId: UUID(), reason: .purchase, units: 1) }
+    for receipt in receipts { try device.store.commit(receipt) }
+    await cloud.stop(.lostOrdinaryAcknowledgement)
+    #expect(await fails { try await device.sync.sendPending() })
+    let reopened = try RotationDevice(cloud, home: device.home)
+    let result = try reopened.store.discardUnsent()
+    #expect(result.uploading == limit && result.discarded == 10)
+    try await reopened.sync.sendPending()
+    let peer = try RotationDevice(cloud)
+    _ = try await peer.sync.synchronize()
+    #expect(Set(try peer.store.ledgerOps().map(\.opId)) == Set(receipts.prefix(limit).map(\.opId)))
 }
 
 @Test func discardDuringSubmissionKeepsTheUploadAndRemovesOnlyUnsentEdits() async throws {

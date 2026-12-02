@@ -43,6 +43,9 @@ struct PracticeZoneContents: Sendable {
     var manifest: SyncRecord?
 }
 
+/// Called after read-only preflight, immediately before one immutable cloud write.
+typealias ReserveOrdinaryUpload = @Sendable ([UUID]) throws -> Set<UUID>
+
 protocol PracticeRotationTransport: Sendable {
     func head() async throws -> PracticeHeadRevision?
     /// Create only on absence or change only under the expected server change tag.
@@ -54,7 +57,8 @@ protocol PracticeRotationTransport: Sendable {
     func stage(_ snapshot: SnapshotEnvelope, in binding: PracticeZoneBinding) async throws
     func writeManifest(_ binding: PracticeZoneBinding) async throws
     func retireZone(_ binding: PracticeZoneBinding) async throws
-    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding) async throws -> [UUID]
+    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding,
+                      reserve: @escaping ReserveOrdinaryUpload) async throws -> [UUID]
 }
 
 enum RotationFailure: LocalizedError {
@@ -425,14 +429,16 @@ final class PracticeRotation: @unchecked Sendable {
             guard !batch.isEmpty else { return }
             guard let current = try await revision(), current.head.phase == .active, current.head.target == binding
             else { try store.setRotationPaused(true); throw RotationFailure.changed }
-            let reserved = try store.reserveUpload(batch.compactMap(\.opId), boundTo: address)
-            let sending = batch.filter { $0.opId.map(reserved.contains) == true }
-            guard !sending.isEmpty else { continue }
             var raw: [UUID: String] = [:]
-            for record in sending { if let id = record.opId { raw[id] = try store.operationPayload(opId: id) } }
-            let saved = try await cloud.sendOrdinary(sending, raw: raw, in: binding)
+            for record in batch { if let id = record.opId { raw[id] = try store.operationPayload(opId: id) } }
+            let saved = try await cloud.sendOrdinary(batch, raw: raw, in: binding) { [self] ids in
+                try store.reserveUpload(ids, boundTo: address)
+            }
             guard try localBinding()?.zone == binding else { throw RotationFailure.changed }
-            guard !saved.isEmpty, Set(saved).isSubset(of: reserved) else { throw RotationFailure.changed }
+            let expected = Set(batch.compactMap(\.opId))
+            // Discard can remove the entire batch during the transport's preflight.
+            if saved.isEmpty, try !store.outboxIds().isDisjoint(with: expected) { throw RotationFailure.changed }
+            guard Set(saved).isSubset(of: expected) else { throw RotationFailure.changed }
             try store.acknowledge(saved, boundTo: address)
         }
     }

@@ -6,6 +6,7 @@ import SlotItPoCStore
 /// Development-container transport for the prototype. Every data record is addressed
 /// in the zone selected for its generation, including retries of ordinary edits.
 struct CloudKitRotationTransport: PracticeRotationTransport {
+    static let recordsPerRequest = 100
     let database: CKDatabase
     let verifyAccount: @Sendable () async throws -> Void
 
@@ -142,19 +143,21 @@ struct CloudKitRotationTransport: PracticeRotationTransport {
         try snapshot.verified()
         guard snapshot.opCount == binding.count, snapshot.contentHash == binding.digest else { throw Failure.invalidBinding }
         let ops = snapshot.appointmentOps.map(SyncRecord.appointment) + snapshot.ledgerOps.map(SyncRecord.ledger)
-        try await send(ops, raw: snapshot.rawPayloads, in: binding, baseline: true)
+        _ = try await send(ops, raw: snapshot.rawPayloads, in: binding, baseline: true)
     }
 
-    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding) async throws -> [UUID] {
+    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding,
+                      reserve: @escaping ReserveOrdinaryUpload) async throws -> [UUID] {
         guard records.allSatisfy({ $0.authoredGeneration == binding.generation }) else { throw Failure.invalidBinding }
-        try await send(records, raw: raw, in: binding, baseline: false)
-        return records.compactMap(\.opId)
+        return try await send(records, raw: raw, in: binding, baseline: false, reserve: reserve)
     }
 
-    private func send(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding, baseline: Bool) async throws {
+    private func send(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding, baseline: Bool,
+                      reserve: ReserveOrdinaryUpload? = nil) async throws -> [UUID] {
+        var saved: [UUID] = []
         let zone = try Self.zoneID(binding)
-        for start in stride(from: 0, to: records.count, by: 100) {
-            let batch = try records[start..<min(start + 100, records.count)].map { fact in
+        for start in stride(from: 0, to: records.count, by: Self.recordsPerRequest) {
+            let batch = try records[start..<min(start + Self.recordsPerRequest, records.count)].map { fact in
                 let record: CKRecord
                 let bytes: String
                 switch fact {
@@ -173,16 +176,20 @@ struct CloudKitRotationTransport: PracticeRotationTransport {
                 return record
             }
             try await require(baseline ? .staging : .active, binding: binding)
-            try await saveImmutable(batch)
+            let accepted = try await saveImmutable(batch, reserve: reserve)
+            saved.append(contentsOf: accepted.compactMap { UUID(uuidString: $0.recordName) })
         }
+        return saved
     }
 
     /// A lost acknowledgement is safe to retry. A different existing payload
     /// is a collision, even if its known Swift fields happen to decode alike.
-    private func saveImmutable(_ records: [CKRecord]) async throws {
+    @discardableResult private func saveImmutable(_ records: [CKRecord], reserve: ReserveOrdinaryUpload? = nil)
+        async throws -> [CKRecord.ID] {
         try await verifyAccount()
         let fetched = try await database.records(for: records.map(\.recordID))
         var missing: [CKRecord] = []
+        var accepted: [CKRecord.ID] = []
         for record in records {
             guard let result = fetched[record.recordID] else { throw Failure.missingResult }
             do {
@@ -197,21 +204,35 @@ struct CloudKitRotationTransport: PracticeRotationTransport {
                       stored["isBaseline"] as? NSNumber == record["isBaseline"] as? NSNumber,
                       stored["transportGeneration"] as? NSNumber == record["transportGeneration"] as? NSNumber
                 else { throw Failure.damagedRecord }
+                accepted.append(record.recordID)
             } catch let error as CKError where error.code == .unknownItem {
                 missing.append(record)
             }
         }
-        if !missing.isEmpty { try await saveNewOrUnchanged(missing) }
+        if !missing.isEmpty { accepted += try await saveNewOrUnchanged(missing, reserve: reserve) }
+        return accepted
     }
 
-    private func saveNewOrUnchanged(_ records: [CKRecord]) async throws {
+    @discardableResult private func saveNewOrUnchanged(_ records: [CKRecord], reserve: ReserveOrdinaryUpload? = nil)
+        async throws -> [CKRecord.ID] {
         try await verifyAccount()
-        let changes = try await database.modifyRecords(saving: records, deleting: [],
+        let sending: [CKRecord]
+        if let reserve {
+            let ids = records.compactMap { UUID(uuidString: $0.recordID.recordName) }
+            guard ids.count == records.count else { throw Failure.damagedRecord }
+            let pending = try reserve(ids)
+            sending = zip(records, ids).compactMap { pending.contains($1) ? $0 : nil }
+        } else {
+            sending = records
+        }
+        guard !sending.isEmpty else { return [] }
+        let changes = try await database.modifyRecords(saving: sending, deleting: [],
                                                        savePolicy: .ifServerRecordUnchanged, atomically: true)
-        for record in records {
+        for record in sending {
             guard let result = changes.saveResults[record.recordID] else { throw Failure.missingResult }
             _ = try result.get()
         }
         try await verifyAccount()
+        return sending.map(\.recordID)
     }
 }
