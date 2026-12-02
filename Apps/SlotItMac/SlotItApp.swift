@@ -328,6 +328,7 @@ private actor MacPracticeLoader {
 
 private enum WorkspaceRoute: Equatable {
     case calendar
+    case calendarPosition(CalendarDisplayMode, Date)
     case calendarVisit(UUID, Date)
     case overview
     case clients(UUID?)
@@ -341,7 +342,7 @@ private enum WorkspaceRoute: Equatable {
 
     var isCalendar: Bool {
         switch self {
-        case .calendar, .calendarVisit: true
+        case .calendar, .calendarPosition, .calendarVisit: true
         default: false
         }
     }
@@ -362,7 +363,7 @@ struct WorkspaceView: View {
     @State private var day = Date.now
     @State private var calendarMode = CalendarDisplayMode.day
     @State private var calendarClientFilter = ""
-    @State private var calendarVisitToReveal: UUID?
+    @State private var dayJump: DayTimelineJump? = .now
     @State private var overviewDate = Date.now
     @State private var overviewMode = CalendarDisplayMode.week
     @State private var expandedOverviewSubjects = Set<PracticeOverview.Subject>()
@@ -393,11 +394,14 @@ struct WorkspaceView: View {
                 RefreshNotice("Attendance and session balances may be out of date.", action: "Try Again", retry: practice.refreshPackageBalances)
             }
             switch activePlanning?.source ?? route {
-            case .calendar, .calendarVisit:
+            case .calendar, .calendarPosition, .calendarVisit:
                 CalendarView(practice: practice, day: $day, mode: $calendarMode,
-                             clientFilter: $calendarClientFilter, visitToReveal: $calendarVisitToReveal,
+                             clientFilter: $calendarClientFilter, dayJump: $dayJump,
                              createClient: createClient,
-                             openClients: openClients, openPlanning: openPlannedAttendees)
+                             openClients: openClients, openPlanning: openPlannedAttendees,
+                             openVisit: { id, date in
+                                 open(.calendarVisit(id, date), returningTo: .calendarPosition(calendarMode, day))
+                             })
             case .overview:
                 PracticeOverviewView(practice: practice, day: $overviewDate, mode: overviewMode,
                                      expandedSubjects: $expandedOverviewSubjects, visitToReveal: $overviewVisitToReveal,
@@ -415,10 +419,8 @@ struct WorkspaceView: View {
                               openHistory: { open(.groupPurchaseHistory(groupID)) }).id(groupID)
             case .sessions(let clientID):
                 SessionsView(practice: practice, clientID: clientID, openPlanning: openPlannedAttendees,
-                             openCalendar: { date in
-                                 day = date
-                                 calendarMode = .day
-                                 open(.calendar)
+                             openCalendar: { id, date in
+                                 open(.calendarVisit(id, date))
                              }).id(clientID)
             case .plannedAttendees:
                 EmptyView()
@@ -487,7 +489,7 @@ struct WorkspaceView: View {
     }
 
     private func openPlannedAttendees(_ sheet: PlannedAttendeesSheet) {
-        let planning = WorkspacePlanning(sheet: sheet, source: route, draft: sheet.makeDraft())
+        let planning = WorkspacePlanning(sheet: sheet, source: historyRoute, draft: sheet.makeDraft())
         planningHistory[planning.id] = planning
         open(.plannedAttendees(planning.id))
     }
@@ -565,7 +567,7 @@ struct WorkspaceView: View {
                 .disabled(route == .overview)
             Spacer()
             if (activePlanning?.source ?? route).isCalendar {
-                periodPicker("Calendar view", selection: $calendarMode)
+                periodPicker("Calendar view", selection: Binding(get: { calendarMode }, set: selectPeriod))
             } else if route == .overview {
                 periodPicker("Overview period", selection: $overviewMode)
             }
@@ -649,6 +651,7 @@ struct WorkspaceView: View {
 
     private func openCalendar() {
         if !route.isCalendar { open(.calendar) }
+        if calendarMode == .day && practice.calendar.isDateInToday(day) { dayJump = .now }
     }
 
     private func selectPeriod(_ mode: CalendarDisplayMode) {
@@ -664,9 +667,15 @@ struct WorkspaceView: View {
         open(.calendarVisit(visit.id, visit.calendarDate))
     }
 
-    private func open(_ destination: WorkspaceRoute) {
-        guard destination != route else { return }
-        back.append(route)
+    private var historyRoute: WorkspaceRoute {
+        if case .calendarPosition = route { return .calendarPosition(calendarMode, day) }
+        return route
+    }
+
+    private func open(_ destination: WorkspaceRoute, returningTo source: WorkspaceRoute? = nil) {
+        let origin = source ?? historyRoute
+        guard destination != origin else { return }
+        back.append(origin)
         for entry in forward {
             if case .plannedAttendees(let id) = entry { planningHistory.removeValue(forKey: id) }
         }
@@ -679,23 +688,31 @@ struct WorkspaceView: View {
         if case .overview = previous, case .calendarVisit(let id, _) = route {
             overviewVisitToReveal = id
         }
-        forward.append(route)
+        forward.append(historyRoute)
         show(previous)
     }
 
     private func goForward() {
         guard let next = forward.popLast() else { return }
-        back.append(route)
+        back.append(historyRoute)
         show(next)
     }
 
     private func show(_ destination: WorkspaceRoute) {
-        calendarVisitToReveal = nil
+        dayJump = nil
         switch destination {
+        case .calendarPosition(let mode, let date):
+            calendarMode = mode
+            day = date
         case .calendarVisit(let id, let date):
-            day = practice.appointments.first { $0.id == id }?.time.start ?? date
+            day = date
+            if let appointment = practice.appointments.first(where: { $0.id == id }),
+               let interval = practice.calendar.dateInterval(of: .day, for: date),
+               appointment.time.start >= interval.end || appointment.time.end <= interval.start {
+                day = appointment.time.start
+            }
             calendarMode = .day
-            calendarVisitToReveal = id
+            dayJump = .visit(id)
         case .clients(let id):
             lastClientID = id
             if let client = practice.clients.first(where: { $0.id == id }) {

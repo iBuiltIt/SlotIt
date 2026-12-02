@@ -80,7 +80,7 @@ struct SessionsView: View {
     let practice: CalendarPractice
     let clientID: UUID
     let openPlanning: (PlannedAttendeesSheet) -> Void
-    let openCalendar: (Date) -> Void
+    let openCalendar: (UUID, Date) -> Void
 
     private struct SessionRequest: Equatable {
         let clientID: UUID
@@ -565,8 +565,8 @@ struct SessionsView: View {
             attentionActions(for: row, asOf: now)
         }
         Button("Show in Calendar") {
-            if case .booking(let booking) = row.source, let time = booking.time { openCalendar(time.start) }
-            else { openCalendar(row.time.start) }
+            if case .booking(let booking) = row.source, let time = booking.time { openCalendar(row.id, time.start) }
+            else { openCalendar(row.id, row.time.start) }
         }
     }
 

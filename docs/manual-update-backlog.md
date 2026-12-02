@@ -38,6 +38,7 @@ and pictures have been checked in bundled Help. Follow the
   labels, so this change requires no replacements.
 - **Look up a client’s history and details** (`manual/client-history.md`).
   Update the section on finding a visit to use the new History heading.
+  Explain that **Show in Calendar** selects the visit and brings it into view.
   Recapture `client-history.png` with **History: Sam Reed** above the visit list.
 - **See how your practice is doing** (`manual/overview.md`). Say that
   **Earned** excludes sales tax. Recapture
@@ -48,7 +49,13 @@ and pictures have been checked in bundled Help. Follow the
   that Week lists timed blackouts with their hours. Describe the blue one-time
   visits and purple repeating visits with a repeat symbol in Day, Week, and
   Month. Update Month’s instructions to show visible rows alongside the total
-  and describe which visits appear when today overflows. Recapture
-  `calendar-week.png` with the client filter, a timed blackout, and both
-  appointment colors. Recapture `calendar-move.png` with Sam’s full-width
-  purple card and repeat symbol after the move.
+  and describe which visits appear when today overflows. Explain how to open
+  an appointment directly, use **⌘[** and **⌘]** after opening it from Week
+  or Month, and use **Today** to position the Day timeline.
+  Describe the red current-time marker in Day and Week and the red date in
+  Week, Month, and Year. Recapture `calendar-week.png` with the client filter,
+  a timed blackout, both appointment colors, and today's date and time markers.
+  Recapture `calendar-year.png` with today's date circled in red and a
+  different selected date. Recapture `calendar-move.png` with Sam’s full-width
+  purple card and repeat symbol after the move and the current-time marker
+  visible on the same date.

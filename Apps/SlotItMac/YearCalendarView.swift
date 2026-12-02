@@ -37,14 +37,17 @@ struct YearCalendarView: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(year.months, id: \.start) { month in
-                        calendar(for: month)
-                            .id(month.start)
+                TimelineView(.everyMinute) { context in
+                    let today = year.calendar.startOfDay(for: context.date)
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(year.months, id: \.start) { month in
+                            calendar(for: month, today: today)
+                                .id(month.start)
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
             }
             .accessibilityLabel("Year calendar")
             .onChange(of: selection, initial: true) { _, date in
@@ -55,7 +58,7 @@ struct YearCalendarView: View {
         }
     }
 
-    private func calendar(for month: CalendarMonth) -> some View {
+    private func calendar(for month: CalendarMonth, today: Date) -> some View {
         let name = month.start.formatted(dateFormat.month(.wide))
         return VStack(alignment: .leading, spacing: 5) {
             Text(name)
@@ -76,7 +79,7 @@ struct YearCalendarView: View {
                     HStack(spacing: 0) {
                         ForEach(0..<7) { weekday in
                             if week < month.weeks.count, let date = month.weeks[week][weekday] {
-                                dateCell(date)
+                                dateCell(date, isToday: today == date)
                             } else {
                                 Color.clear.frame(maxWidth: .infinity).frame(height: 24)
                             }
@@ -94,12 +97,10 @@ struct YearCalendarView: View {
         .accessibilityLabel(name)
     }
 
-    private func dateCell(_ date: Date) -> some View {
+    private func dateCell(_ date: Date, isToday: Bool) -> some View {
         let isSelected = year.calendar.isDate(selection, inSameDayAs: date)
-        let isToday = year.calendar.isDateInToday(date)
-        return Text(date.formatted(dateFormat.day()))
+        return CalendarDateNumber(number: date.formatted(dateFormat.day()), isToday: isToday, diameter: 22)
             .font(.callout.weight(isToday || isSelected ? .semibold : .regular).monospacedDigit())
-            .foregroundStyle(isToday ? Color.accentColor : .primary)
             .frame(maxWidth: .infinity)
             .frame(height: 24)
             .background {

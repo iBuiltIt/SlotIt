@@ -80,6 +80,57 @@ enum CalendarAppointmentStyle {
     }
 }
 
+struct CalendarCurrentTimeMarker: View {
+    static let tint = Color(red: 0.78, green: 0.13, blue: 0.20)
+    static let height: CGFloat = 18
+
+    let time: String
+    var labelWidth: CGFloat? = nil
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(time)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.horizontal, 2)
+                .background(.background, in: .rect(cornerRadius: 3))
+                .frame(width: labelWidth.map { $0 - 8 }, alignment: .trailing)
+            HStack(spacing: 2) {
+                Circle().fill(Self.tint).frame(width: 6, height: 6)
+                GeometryReader { geometry in
+                    Path { path in
+                        path.move(to: CGPoint(x: 0.5, y: 1))
+                        path.addLine(to: CGPoint(x: geometry.size.width, y: 1))
+                    }
+                    .stroke(Self.tint.opacity(0.48), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 3]))
+                }
+                .frame(height: 2)
+                .clipped()
+            }
+        }
+        .frame(height: Self.height)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Current time, \(time)")
+    }
+}
+
+struct CalendarDateNumber: View {
+    let number: String
+    let isToday: Bool
+    let diameter: CGFloat
+
+    var body: some View {
+        Text(number)
+            .foregroundStyle(isToday ? Color.white : .primary)
+            .frame(width: diameter, height: diameter)
+            .background {
+                if isToday { Circle().fill(CalendarCurrentTimeMarker.tint) }
+            }
+    }
+}
+
 struct CalendarRepeatIcon: View {
     var body: some View {
         Image(systemName: "repeat")
@@ -275,6 +326,8 @@ private struct CalendarOverviewAppointmentRow: View {
     let appointment: CalendarOverviewAppointment
     let calendar: Calendar
     let style: Style
+    let selectDay: () -> Void
+    let openVisit: () -> Void
 
     var body: some View {
         let time = appointment.time?.start.formatted(calendarOverviewClock(calendar))
@@ -305,8 +358,20 @@ private struct CalendarOverviewAppointmentRow: View {
         .background(Color(nsColor: CalendarAppointmentStyle.color(repeating: appointment.isRepeating)).opacity(0.14),
                     in: .rect(cornerRadius: 5))
         .clipped()
+        .contentShape(Rectangle())
+        .gesture(TapGesture(count: 2).onEnded { openVisit() }
+            .exclusively(before: TapGesture().onEnded { selectDay() }))
+        .focusable()
+        .onKeyPress(.return) {
+            openVisit()
+            return .handled
+        }
         .help(label)
-        .accessibilityRepresentation { Text(label) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { openVisit() }
+        .accessibilityAction(named: Text("Show in Day view")) { openVisit() }
     }
 
     private func inlineRow(time: String?) -> some View {
@@ -386,6 +451,7 @@ struct WeekCalendarView: View {
     @Binding var selection: Date
     let query: String
     let openDay: (Date) -> Void
+    let openVisit: (UUID, Date) -> Void
 
     private let headingHeight: CGFloat = 54
     private let rowSpacing: CGFloat = 3
@@ -401,29 +467,36 @@ struct WeekCalendarView: View {
         let entriesByDay = Dictionary(uniqueKeysWithValues: days.map { ($0.id, $0.weekEntries) })
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geometry in
-                let rowsHeight = entriesByDay.values.map { entries in
-                    entries.reduce(0) { $0 + $1.height } + CGFloat(max(0, entries.count - 1)) * rowSpacing
-                }.max() ?? 0
-                let columnHeight = max(geometry.size.height - headingHeight - 1, rowsHeight + 2 * rowInset)
-                ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        Section {
-                            columns(for: days) { day in
-                                entries(entriesByDay[day.id, default: []], for: day, height: columnHeight)
+                TimelineView(.everyMinute) { context in
+                    let today = week.calendar.startOfDay(for: context.date)
+                    let rowsHeight = entriesByDay.map { date, entries in
+                        let hasMarker = date == today
+                        let rowCount = entries.count + (hasMarker ? 1 : 0)
+                        return entries.reduce(hasMarker ? CalendarCurrentTimeMarker.height : 0) { $0 + $1.height }
+                            + CGFloat(max(0, rowCount - 1)) * rowSpacing
+                    }.max() ?? 0
+                    let columnHeight = max(geometry.size.height - headingHeight - 1, rowsHeight + 2 * rowInset)
+                    ScrollView {
+                        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            Section {
+                                columns(for: days) { day in
+                                    entries(entriesByDay[day.id, default: []], for: day, height: columnHeight,
+                                            now: day.date == today ? context.date : nil)
+                                }
+                            } header: {
+                                VStack(spacing: 0) {
+                                    columns(for: days) { heading(for: $0, isToday: $0.date == today) }
+                                    Rectangle().fill(.quaternary).frame(height: 1)
+                                }
+                                .background(.background)
                             }
-                        } header: {
-                            VStack(spacing: 0) {
-                                columns(for: days, content: heading)
-                                Rectangle().fill(.quaternary).frame(height: 1)
-                            }
-                            .background(.background)
                         }
                     }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.visible, axes: .vertical)
+                    .accessibilityLabel("Week schedule")
+                    .id(week.dates.first)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.visible, axes: .vertical)
-                .accessibilityLabel("Week schedule")
-                .id(week.dates.first)
                 .background(.background)
                 .clipShape(.rect(cornerRadius: 10))
                 .overlay {
@@ -460,16 +533,15 @@ struct WeekCalendarView: View {
         }
     }
 
-    private func heading(for day: CalendarOverviewDay) -> some View {
+    private func heading(for day: CalendarOverviewDay, isToday: Bool) -> some View {
         let isSelected = week.calendar.isDate(selection, inSameDayAs: day.date)
         return HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(day.date.formatted(dateFormat.weekday(.abbreviated)))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                Text(day.date.formatted(dateFormat.day()))
+                CalendarDateNumber(number: day.date.formatted(dateFormat.day()), isToday: isToday, diameter: 25)
                     .font(.title2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(week.calendar.isDateInToday(day.date) ? Color.accentColor : .primary)
             }
             .accessibilityHidden(true)
             Spacer(minLength: 0)
@@ -485,19 +557,29 @@ struct WeekCalendarView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day().year()))
+        .accessibilityValue(isToday ? "Today" : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityAction(named: Text("Open in Day view")) { openDay(day.date) }
     }
 
-    private func entries(_ entries: [CalendarWeekEntry], for day: CalendarOverviewDay, height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: rowSpacing) {
+    private func entries(_ entries: [CalendarWeekEntry], for day: CalendarOverviewDay, height: CGFloat, now: Date?) -> some View {
+        let nextEntry = now.flatMap { clock in entries.first { $0.start > clock }?.id }
+        return VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(entries) { entry in
+                if let now, entry.id == nextEntry {
+                    CalendarCurrentTimeMarker(time: now.formatted(calendarOverviewClock(week.calendar)))
+                }
                 switch entry {
                 case .appointment(let appointment):
-                    CalendarOverviewAppointmentRow(appointment: appointment, calendar: week.calendar, style: .week)
+                    CalendarOverviewAppointmentRow(appointment: appointment, calendar: week.calendar, style: .week,
+                                                   selectDay: { selection = day.date },
+                                                   openVisit: { openVisit(appointment.id, day.date) })
                 case .blackout(let occurrence):
                     CalendarWeekBlackoutRow(occurrence: occurrence, calendar: week.calendar)
                 }
+            }
+            if let now, nextEntry == nil {
+                CalendarCurrentTimeMarker(time: now.formatted(calendarOverviewClock(week.calendar)))
             }
         }
         .padding(rowInset)
@@ -505,7 +587,7 @@ struct WeekCalendarView: View {
         .frame(height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Schedule for \(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day()))")
-        .accessibilityHidden(entries.isEmpty)
+        .accessibilityHidden(entries.isEmpty && now == nil)
     }
 }
 
@@ -515,9 +597,10 @@ struct MonthCalendarView: View {
     @Binding var selection: Date
     let query: String
     let openDay: (Date) -> Void
+    let openVisit: (UUID, Date) -> Void
 
     private let weekdayHeight: CGFloat = 26
-    private let dateHeight: CGFloat = 15
+    private let dateHeight: CGFloat = 18
     private let verticalInset: CGFloat = 3
     private let rowSpacing: CGFloat = 2
 
@@ -607,7 +690,9 @@ struct MonthCalendarView: View {
         return VStack(alignment: .leading, spacing: rowSpacing) {
             heading(for: day, isToday: isToday, appointmentCount: overflows ? count : 0)
             ForEach(candidates.prefix(capacity)) { appointment in
-                CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style)
+                CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style,
+                                               selectDay: { selection = day.date },
+                                               openVisit: { openVisit(appointment.id, day.date) })
             }
         }
         .padding(.horizontal, 5)
@@ -624,15 +709,15 @@ struct MonthCalendarView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day().year()))
+        .accessibilityValue(isToday ? "Today" : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityAction(named: Text("Open in Day view")) { openDay(day.date) }
     }
 
     private func heading(for day: CalendarOverviewDay, isToday: Bool, appointmentCount: Int) -> some View {
         HStack(spacing: 4) {
-            Text(day.date.formatted(dateFormat.day()))
+            CalendarDateNumber(number: day.date.formatted(dateFormat.day()), isToday: isToday, diameter: dateHeight)
                 .font(.callout.weight(.semibold).monospacedDigit())
-                .foregroundStyle(isToday ? Color.accentColor : .primary)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
             if appointmentCount > 0 {

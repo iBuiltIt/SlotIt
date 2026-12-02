@@ -7,6 +7,11 @@ extension EnvironmentValues {
     @Entry var travelPracticeZone: TimeZone?
 }
 
+enum DayTimelineJump: Equatable {
+    case visit(UUID)
+    case now
+}
+
 struct RefreshNotice: View {
     let message: String
     let action: String
@@ -129,10 +134,11 @@ struct CalendarView: View {
     @Binding var day: Date
     @Binding var mode: CalendarDisplayMode
     @Binding var clientFilter: String
-    @Binding var visitToReveal: UUID?
+    @Binding var dayJump: DayTimelineJump?
     let createClient: () -> Void
     let openClients: () -> Void
     let openPlanning: (PlannedAttendeesSheet) -> Void
+    let openVisit: (UUID, Date) -> Void
     @State private var dayPreviewFailed = false
     @State private var previewAttempt = 0
     @State private var dayPreviews: (query: DayQuery, visits: [StandingBookingPreview])?
@@ -183,9 +189,11 @@ struct CalendarView: View {
                 .padding(.vertical, mode == .day ? 22 : 16)
             Divider()
             if let week {
-                WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter, openDay: openDay)
+                WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter,
+                                 openDay: openDay, openVisit: openVisit)
             } else if let month {
-                MonthCalendarView(month: month, practice: practice, selection: $day, query: clientFilter, openDay: openDay)
+                MonthCalendarView(month: month, practice: practice, selection: $day, query: clientFilter,
+                                  openDay: openDay, openVisit: openVisit)
             } else if let year {
                 YearCalendarView(year: year, selection: $day) { date in
                     day = date
@@ -278,7 +286,9 @@ struct CalendarView: View {
     @ViewBuilder
     private func calendarContent(_ dayAppointments: [Appointment]) -> some View {
         let blackouts = practice.blackouts(on: day)
-        let query = DayQuery(day: day, planningRevision: practice.visitPlanningRevision, retry: previewAttempt)
+        let calendar = practice.calendar
+        let query = DayQuery(day: calendar.startOfDay(for: day), planningRevision: practice.visitPlanningRevision,
+                             retry: previewAttempt)
         VStack(spacing: 0) {
             if dayAppointments.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
                 ContentUnavailableView {
@@ -287,8 +297,8 @@ struct CalendarView: View {
                     Button("Create your first client", action: createClient)
                 }
                 .contextMenu { backgroundActions }
-            } else if let interval = practice.calendar.dateInterval(of: .day, for: day),
-                      let previews = dayPreviews, previews.query.day == day {
+            } else if let interval = calendar.dateInterval(of: .day, for: day),
+                      let previews = dayPreviews, previews.query.day == interval.start {
                 timeline(interval, appointments: dayAppointments, proposals: previews.visits, blackouts: blackouts)
                     .task(id: [previews.query.planningRevision, practice.sessionNotesRevision, practice.ledgerRevision]) {
                         await loadSessionNotes(for: dayAppointments, proposals: previews.visits.map(\.visit))
@@ -330,7 +340,7 @@ struct CalendarView: View {
         let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
             draft = .new(day: day, startMinute: startMinute)
         }
-        return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours, visitToReveal: $visitToReveal,
+        return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours, jump: $dayJump,
                            appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
                            repeatingBookingIDs: practice.repeatingBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
@@ -420,7 +430,11 @@ struct CalendarView: View {
                 PracticeTimeZoneLabel()
             }
             .layoutPriority(1)
-            Button("Today") { day = .now }
+            Button("Today") {
+                let now = Date.now
+                if mode != .day || !calendar.isDate(day, inSameDayAs: now) { day = now }
+                dayJump = mode == .day ? .now : nil
+            }
             if mode == .week || mode == .month {
                 CalendarClientFilter(query: $clientFilter, focus: $clientFilterFocused)
                     .frame(minWidth: 124, idealWidth: 228, maxWidth: 228)
@@ -609,6 +623,7 @@ struct CalendarView: View {
 
     private func openDay(_ date: Date) {
         day = date
+        dayJump = practice.calendar.isDateInToday(date) ? .now : nil
         mode = .day
     }
 
@@ -690,7 +705,7 @@ private struct DayTimeline: View {
     let day: DateInterval
     let calendar: Calendar
     let hours: PracticeHours
-    @Binding var visitToReveal: UUID?
+    @Binding var jump: DayTimelineJump?
     let appointments: [Appointment]
     let confirmedIDs: Set<UUID>
     let repeatingBookingIDs: Set<UUID>
@@ -742,6 +757,7 @@ private struct DayTimeline: View {
     private let hourHeight: CGFloat = 76
     private let labelWidth: CGFloat = 77
     private let minimumCardHeight: CGFloat = 27
+    private let cardTopInset: CGFloat = 2
 
     private enum CoordinateSpace { case viewport }
     private enum ScrollAnchor: Hashable { case visit(UUID) }
@@ -786,16 +802,21 @@ private struct DayTimeline: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            timelineContent(proxy: proxy)
+            TimelineView(.everyMinute) { context in
+                timelineContent(now: context.date, proxy: proxy)
+            }
         }
     }
 
-    private func timelineContent(proxy: ScrollViewProxy) -> some View {
-        let bounds = timelineBounds
+    private func timelineContent(now: Date, proxy: ScrollViewProxy) -> some View {
+        let request = jump
+        let isToday = day.start <= now && now < day.end
+        let bounds = isToday ? day : workingTimelineBounds
         let preview = dragGestureActive ? drag : nil
         let timed = blackouts.filter { !$0.block.isAllDay }
         let allDay = blackouts.filter { $0.block.isAllDay }
         let cards = placements(in: bounds, timed: timed)
+        let unplaced = proposals.map(\.visit).filter { $0.time == nil }
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 GeometryReader { geometry in
@@ -808,7 +829,8 @@ private struct DayTimeline: View {
                             .onTapGesture { selectedID = nil }
                             .accessibilityHidden(true)
                         ForEach(hourTicks(in: bounds), id: \.self) { tick in
-                            hourLine(tick)
+                            let markerNearTick = isToday && abs(position(of: now, from: tick)) < 12
+                            hourLine(tick, showLabel: !markerNearTick)
                                 .offset(y: position(of: tick, from: bounds.start) - 8)
                                 .allowsHitTesting(false)
                         }
@@ -843,10 +865,13 @@ private struct DayTimeline: View {
                                     }
                                 }
                                 .opacity(preview?.target != nil && preview?.appointment.id == card.id ? 0.3 : 1)
-                                .id(ScrollAnchor.visit(card.id))
                                 .padding(.leading, labelWidth + CGFloat(placement.lane) * laneWidth)
-                                .padding(.top, position(of: max(card.time.start, bounds.start), from: bounds.start) + 2)
+                                .padding(.top, cardTop(card.time, in: bounds))
                                 .padding(.bottom, 36)
+                        }
+                        if isToday {
+                            CalendarCurrentTimeMarker(time: now.formatted(timeFormat), labelWidth: labelWidth)
+                                .offset(y: position(of: now, from: bounds.start) - CalendarCurrentTimeMarker.height / 2)
                         }
                         if let preview, let target = preview.target {
                             let height = cardHeight(target, in: bounds)
@@ -864,7 +889,11 @@ private struct DayTimeline: View {
                     }
                 }
                 .frame(height: position(of: bounds.end, from: bounds.start) + 12)
-                let unplaced = proposals.map(\.visit).filter { $0.time == nil }
+                .background {
+                    TimelineScrollProbe(scroll: scroll)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 if !unplaced.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Needs a new time").font(.headline)
@@ -874,8 +903,19 @@ private struct DayTimeline: View {
                                 CalendarRepeatIcon()
                                 Text(details).foregroundStyle(.secondary)
                             }
+                            .padding(4)
+                            .overlay {
+                                if selectedID == visit.id {
+                                    RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
+                                }
+                            }
+                            .focusable()
+                            .focusEffectDisabled()
+                            .focused($selectedID, equals: visit.id)
                             .help("\(details), Repeating appointment")
-                            .accessibilityRepresentation { Text("\(details), Repeating appointment") }
+                            .accessibilityLabel("\(details), Repeating appointment")
+                            .accessibilityAddTraits(selectedID == visit.id ? .isSelected : [])
+                            .id(ScrollAnchor.visit(visit.id))
                         }
                     }
                     .padding(.leading, labelWidth)
@@ -883,11 +923,6 @@ private struct DayTimeline: View {
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
-            .background {
-                TimelineScrollProbe(scroll: scroll)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
         }
         .accessibilityLabel("Day timeline")
         .coordinateSpace(.named(CoordinateSpace.viewport))
@@ -917,14 +952,24 @@ private struct DayTimeline: View {
             guard let appointmentID = drag?.appointment.id else { return }
             await scrollWhileDragging(appointmentID, in: bounds)
         }
-        .task(id: visitToReveal) {
-            guard let id = visitToReveal else { return }
-            if cards.contains(where: { $0.id == id }) {
-                selectedID = id
-                // The layout includes the space above the card. Its bottom edge is the reveal point.
-                proxy.scrollTo(ScrollAnchor.visit(id), anchor: .bottom)
+        .task(id: request) {
+            guard let request, request != .now || isToday,
+                  await scroll.waitForLayout(), jump == request else { return }
+            switch request {
+            case .visit(let id):
+                if let card = cards.first(where: { $0.id == id })?.card {
+                    selectedID = id
+                    let top = cardTop(card.time, in: bounds)
+                    scroll.reveal(top: top, height: cardHeight(card.time, in: bounds))
+                } else if unplaced.contains(where: { $0.id == id }) {
+                    selectedID = id
+                    proxy.scrollTo(ScrollAnchor.visit(id), anchor: .center)
+                }
+            case .now:
+                selectedID = nil
+                scroll.position(position(of: .now, from: bounds.start), at: 1.0 / 3)
             }
-            visitToReveal = nil
+            jump = nil
         }
         .onChange(of: dragGestureActive) { _, active in
             if !active {
@@ -940,7 +985,7 @@ private struct DayTimeline: View {
         }
     }
 
-    private var timelineBounds: DateInterval {
+    private var workingTimelineBounds: DateInterval {
         let windows = hours.windows(on: calendar.component(.weekday, from: day.start))
         let start = boundary(windows.first?.lowerBound ?? 480)
         let end = boundary(windows.last?.upperBound ?? 1320)
@@ -1005,6 +1050,10 @@ private struct DayTimeline: View {
         max(minimumCardHeight, position(of: min(bounds.end, time.end), from: max(bounds.start, time.start)) - 4)
     }
 
+    private func cardTop(_ time: AppointmentTime, in bounds: DateInterval) -> CGFloat {
+        position(of: max(time.start, bounds.start), from: bounds.start) + cardTopInset
+    }
+
     private func placements(in bounds: DateInterval, timed: [TrainerBlock.Occurrence]) -> [Placement] {
         var cards = appointments.map {
             Card(id: $0.id, client: $0.client, time: $0.time, appointment: $0,
@@ -1047,12 +1096,13 @@ private struct DayTimeline: View {
         return placements
     }
 
-    private func hourLine(_ date: Date) -> some View {
+    private func hourLine(_ date: Date, showLabel: Bool) -> some View {
         HStack(spacing: 8) {
             Text(date.formatted(timeFormat))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: labelWidth - 8, alignment: .trailing)
+                .opacity(showLabel ? 1 : 0)
             Rectangle().fill(.quaternary).frame(height: 1)
         }
         .frame(height: 16)
@@ -1497,6 +1547,51 @@ private final class TimelineScroll {
     var offset: CGFloat {
         guard let clip = scrollView?.contentView else { return 0 }
         return clip.isFlipped ? clip.bounds.minY : -clip.bounds.minY
+    }
+
+    func waitForLayout() async -> Bool {
+        await Task.yield()
+        while !Task.isCancelled {
+            if let anchor, let scrollView, let document = scrollView.documentView,
+               anchor.bounds.height > 0, document.bounds.height >= anchor.bounds.height,
+               scrollView.contentView.bounds.height > 0 {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        return false
+    }
+
+    func position(_ point: CGFloat, at fraction: CGFloat) {
+        guard let scrollView, let top = visiblePosition(of: point) else { return }
+        scroll(by: top - scrollView.contentView.bounds.height * fraction, in: scrollView)
+    }
+
+    func reveal(top: CGFloat, height: CGFloat) {
+        guard let scrollView, let top = visiblePosition(of: top) else { return }
+        let viewportHeight = scrollView.contentView.bounds.height
+        let margin = min(8, max(0, (viewportHeight - height) / 2))
+        if top < margin || height > viewportHeight {
+            scroll(by: top - margin, in: scrollView)
+        } else if top + height > viewportHeight - margin {
+            scroll(by: top + height + margin - viewportHeight, in: scrollView)
+        }
+    }
+
+    private func visiblePosition(of point: CGFloat) -> CGFloat? {
+        guard let anchor, let clip = scrollView?.contentView else { return nil }
+        let y = anchor.isFlipped ? anchor.bounds.minY + point : anchor.bounds.maxY - point
+        let convertedY = anchor.convert(CGPoint(x: anchor.bounds.midX, y: y), to: clip).y
+        return clip.isFlipped ? convertedY - clip.bounds.minY : clip.bounds.maxY - convertedY
+    }
+
+    private func scroll(by delta: CGFloat, in scrollView: NSScrollView) {
+        let clip = scrollView.contentView
+        let proposed = clip.bounds.offsetBy(dx: 0, dy: clip.isFlipped ? delta : -delta)
+        let origin = clip.constrainBoundsRect(proposed).origin
+        guard origin != clip.bounds.origin else { return }
+        clip.scroll(to: origin)
+        scrollView.reflectScrolledClipView(clip)
     }
 
     func contains(_ location: CGPoint) -> Bool {
