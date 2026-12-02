@@ -401,10 +401,16 @@ the same Sunday-first weeks as Calendar.
   start-time order. Timed blackouts show their start and end times with the
   same slate colors as Day and stay visible under a client filter. The
   seven columns scroll together when a day extends below the window, with
-  the dates and blackout indicators at the top. Month shows appointment
-  times and names when the date cell can fit every matching row. Busier
-  cells show an appointment count with a clock symbol. The separate blackout
-  symbol stays visible while filtering. **Filter by client**, beside
+  the dates and blackout indicators at the top. In Day, Week, and Month,
+  one-time appointments are blue. Repeating appointments are purple with a
+  repeat symbol, including saved and moved visits. The Day card’s side stripe
+  still signals low session credit.
+- Month shows as many appointment rows as fit. When rows overflow, the
+  clock shows the total matching appointment count. Other dates fill from
+  the earliest appointment. On an overflowing Today cell, only visits in
+  progress or still to come appear, in start-time order. The rows update as
+  visits end. When all rows fit, Today shows the full schedule. The separate
+  blackout symbol stays visible while filtering. **Filter by client**, beside
   **Today**, keeps its query across Week and Month and matches the client
   name, nickname, group name, and saved group members. Browsing and filtering
   leave booking, attendance, and charge records untouched.

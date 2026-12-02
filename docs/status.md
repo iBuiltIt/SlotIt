@@ -209,6 +209,16 @@ grid. The date picker and **Today** stay available. The arrows and
 **⌥←** / **⌥→** page through the active view. Week and Month share the
 query in **Filter by client**. Double-click any date to open it in Day.
 
+The owner approved blue one-time appointments and purple repeats with a
+repeat symbol in Day, Week, and Month. The isolated Mac walkthrough checked
+booked, moved, and projected repeats. An overflowing Month cell showed two
+rows and the full count of six. Enlarging the window showed all six, including
+earlier visits today. In the compact view, today dropped a visit as it ended,
+filled its place with the next visit, and kept the total at six. Tomorrow
+still showed its earliest visits. The fake practice’s booking, outbox, and
+ledger counts matched before and after browsing. The original verification
+practice was restored.
+
 The Month walkthrough used fake clients. It checked 29 dates in February
 2024, 28 in February 2026, and both directions across December 2026 and
 January 2027. The December 3 cell showed a clock with nine appointments.

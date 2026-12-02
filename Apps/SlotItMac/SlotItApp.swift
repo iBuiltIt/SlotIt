@@ -782,6 +782,7 @@ final class CalendarPractice {
     private(set) var groups: [ClientGroup]
     private(set) var disbandedGroups: [ClientGroup]
     private(set) var confirmedBookingIDs: Set<UUID>
+    private(set) var repeatingBookingIDs: Set<UUID>
     private(set) var visitAttendance: [UUID: VisitAttendance]
     private(set) var sharedAttendanceIDs: Set<UUID>
     private(set) var legacySoloAttendanceIDs: Set<UUID>
@@ -826,6 +827,7 @@ final class CalendarPractice {
         let bookings = snapshot.bookings
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
+        repeatingBookingIDs = Self.repeatingIDs(in: bookings)
         let attendance = CalendarAttendance(solo: snapshot.attendanceReviews, shared: snapshot.groupAttendanceReviews)
         legacySoloAttendanceIDs = attendance.soloIDs
         sharedAttendanceIDs = attendance.sharedIDs
@@ -838,6 +840,10 @@ final class CalendarPractice {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = store.timeZone
         return calendar
+    }
+
+    private static func repeatingIDs(in bookings: [BookingState]) -> Set<UUID> {
+        Set(bookings.lazy.filter { $0.heads.contains { $0.standingSlotID != nil } }.map(\.id))
     }
 
     var clientSidebarDetails: [UUID: String] {
@@ -1118,6 +1124,7 @@ final class CalendarPractice {
         if let states = try? store.bookingStates(), let currentAppointments = try? store.appointments() {
             materializedBookingIDs = Set(states.map(\.id))
             confirmedBookingIDs = Set(states.filter { $0.phase == .confirmed }.map(\.id))
+            repeatingBookingIDs = Self.repeatingIDs(in: states)
             appointments = currentAppointments
         }
         if let currentSlots = try? store.standingSlots() { standingSlots = currentSlots }
@@ -1307,13 +1314,13 @@ final class CalendarPractice {
         if !standingSlots.contains(where: { $0.id == saved.slot.id }) {
             standingSlots.append(saved.slot)
         }
-        update(saved.firstVisit)
+        update(saved.firstVisit, repeating: true)
         return saved.firstVisit
     }
 
     func bookStandingVisit(_ visit: StandingVisit) throws {
         for appointment in try store.bookStandingVisits([visit], recording: recordBookingEdit("Book Visit")) {
-            update(appointment)
+            update(appointment, repeating: true)
         }
     }
 
@@ -1322,7 +1329,8 @@ final class CalendarPractice {
         case .booking(let id):
             try store.saveSessionNote(text, for: id, expectedRevisionID: request.note?.revisionID)
         case .proposal(let visit):
-            update(try store.bookStandingVisit(visit, withSessionNote: text, expectedRevisionID: request.note?.revisionID))
+            update(try store.bookStandingVisit(visit, withSessionNote: text, expectedRevisionID: request.note?.revisionID),
+                   repeating: true)
         }
         sessionNotesRevision += 1
     }
@@ -1382,7 +1390,7 @@ final class CalendarPractice {
 
     func restoreCancelledBooking(_ appointment: Appointment, expectedHeads: Set<UUID>) throws {
         update(try store.restoreCancelledStandingBooking(appointment, expectedHeads: expectedHeads,
-                                                         recording: recordBookingEdit("Restore Visit")))
+                                                         recording: recordBookingEdit("Restore Visit")), repeating: true)
     }
 
     func restoreCancelledOneOff(_ appointment: Appointment, expectedHeads: Set<UUID>) throws {
@@ -1512,13 +1520,13 @@ final class CalendarPractice {
 
     func lockTime(for visit: StandingVisit) throws {
         let appointment = try store.lockStandingVisit(visit, recording: recordBookingEdit("Lock Time"))
-        update(appointment)
+        update(appointment, repeating: true)
         confirmedBookingIDs.insert(appointment.id)
     }
 
     func recordAttendance(_ kind: AttendanceKind, for visit: StandingVisit) throws {
         let saved = try store.saveStandingAttendance(AttendanceInput(kind), for: visit)
-        update(saved.appointment)
+        update(saved.appointment, repeating: true)
         showSavedAttendance(saved.decision, for: saved.appointment.id)
     }
 
@@ -1526,7 +1534,7 @@ final class CalendarPractice {
                              id: UUID) throws -> GroupAttendanceSaveResult {
         let result = try store.saveGroupAttendance(preview, in: session, id: id)
         if case .recorded(let review) = result {
-            if session.standingVisit != nil { update(session.appointment) }
+            if session.standingVisit != nil { update(session.appointment, repeating: true) }
             if review.blocksBookingEdit {
                 sharedAttendanceIDs.insert(session.id)
                 visitAttendance[session.id] = VisitAttendance(groupReview: review)
@@ -1612,7 +1620,7 @@ final class CalendarPractice {
     func saveStandingMove(_ selection: StandingMoveSelection, draft: BookingDraft) throws -> Date {
         let saved = try store.moveBookedStandingVisit(selection, to: appointmentTime(for: draft),
                                                        recording: recordBookingEdit("Move Visit"))
-        update(saved)
+        update(saved, repeating: true)
         return saved.time.start
     }
 
@@ -1622,7 +1630,9 @@ final class CalendarPractice {
         guard let first = changed.first else { throw ScheduleError.appointmentUnavailable }
         if preview.changes.allSatisfy({ $0.originalTime == $0.appointment.time }) { return first.time.start }
         if preview.resolvesBlackout { confirmedBookingIDs.remove(first.id) }
-        for appointment in changed { update(appointment) }
+        for appointment in changed {
+            update(appointment, repeating: preview.repeatingVisitID == appointment.id)
+        }
         return first.time.start
     }
 
@@ -1634,8 +1644,9 @@ final class CalendarPractice {
                                    duration: Int(draft.duration) ?? 0)
     }
 
-    private func update(_ appointment: Appointment) {
+    private func update(_ appointment: Appointment, repeating: Bool = false) {
         materializedBookingIDs.insert(appointment.id)
+        if repeating { repeatingBookingIDs.insert(appointment.id) }
         appointments.removeAll { $0.id == appointment.id }
         appointments.append(appointment)
         appointments.sort { $0.time.start < $1.time.start }

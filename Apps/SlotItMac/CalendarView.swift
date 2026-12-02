@@ -332,6 +332,7 @@ struct CalendarView: View {
         }
         return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours, visitToReveal: $visitToReveal,
                            appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
+                           repeatingBookingIDs: practice.repeatingBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
                            plannedVisitIDs: Set((attendeePlans?.dropIns ?? [:]).keys).union((attendeePlans?.away ?? [:]).keys),
@@ -692,6 +693,7 @@ private struct DayTimeline: View {
     @Binding var visitToReveal: UUID?
     let appointments: [Appointment]
     let confirmedIDs: Set<UUID>
+    let repeatingBookingIDs: Set<UUID>
     let attendance: [UUID: VisitAttendance]
     let sharedAttendanceIDs: Set<UUID>
     let legacySoloAttendanceIDs: Set<UUID>
@@ -850,7 +852,7 @@ private struct DayTimeline: View {
                             let height = cardHeight(target, in: bounds)
                             let card = Card(id: preview.appointment.id, client: preview.appointment.client,
                                             time: target, appointment: preview.appointment)
-                            bookingSurface(remaining: remaining(for: card)) {
+                            bookingSurface(for: card) {
                                 bookedFace(card: card, compact: height < 49)
                             }
                                 .frame(width: width - 5, height: height)
@@ -867,8 +869,13 @@ private struct DayTimeline: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Needs a new time").font(.headline)
                         ForEach(unplaced) { visit in
-                            Text("\(visit.slot.displayName) · This time doesn’t occur on this date")
-                                .foregroundStyle(.secondary)
+                            let details = "\(visit.slot.displayName) · This time doesn’t occur on this date"
+                            HStack(spacing: 6) {
+                                CalendarRepeatIcon()
+                                Text(details).foregroundStyle(.secondary)
+                            }
+                            .help("\(details), Repeating appointment")
+                            .accessibilityRepresentation { Text("\(details), Repeating appointment") }
                         }
                     }
                     .padding(.leading, labelWidth)
@@ -1054,7 +1061,7 @@ private struct DayTimeline: View {
 
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval) -> some View {
         let appointment = card.appointment ?? Appointment(id: card.id, client: card.client, time: card.time, group: card.roster)
-        return bookingSurface(remaining: remaining(for: card)) {
+        return bookingSurface(for: card) {
             HStack(spacing: 0) {
                 bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds)
                 noteButtons(for: card)
@@ -1141,7 +1148,12 @@ private struct DayTimeline: View {
             Button(removalTitle(for: card), role: .destructive, action: remove)
                 .disabled(!canDelete)
         }
-        .help(canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select.")
+        .help(bookingHelp(for: card, canEdit: canEdit))
+    }
+
+    private func bookingHelp(for card: Card, canEdit: Bool) -> String {
+        let actions = canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select."
+        return isRepeating(card) ? "Repeating appointment. \(actions)" : actions
     }
 
     private func noteRequest(for card: Card) -> SessionNoteRequest {
@@ -1260,6 +1272,7 @@ private struct DayTimeline: View {
                             outcome: VisitAttendance? = nil) -> some View {
         let remaining = remaining(for: card)
         return HStack(spacing: 8) {
+            if isRepeating(card) { CalendarRepeatIcon() }
             cardDetails(name: card.name, status: bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome), time: card.time,
                         compact: compact, locked: confirmed,
                         away: outcome == nil ? awayNames(card.id, card.roster) : nil)
@@ -1276,18 +1289,25 @@ private struct DayTimeline: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
-    private func bookingSurface<Content: View>(remaining: Int?, @ViewBuilder content: () -> Content) -> some View {
-        let tint = bookingTint(remaining)
+    private func bookingSurface<Content: View>(for card: Card, @ViewBuilder content: () -> Content) -> some View {
+        let tint = CalendarAppointmentStyle.color(repeating: isRepeating(card))
         return content()
-            .background(tint.opacity(0.17), in: RoundedRectangle(cornerRadius: 7))
+            .background(
+                Color(nsColor: tint).opacity(0.17), in: RoundedRectangle(cornerRadius: 7)
+            )
             .overlay(alignment: .leading) {
-                Capsule().fill(tint).frame(width: 3).padding(.vertical, 5)
+                Capsule().fill(balanceTint(remaining(for: card), tint: tint)).frame(width: 3).padding(.vertical, 5)
                     .allowsHitTesting(false)
             }
     }
 
+    private func isRepeating(_ card: Card) -> Bool {
+        card.proposal != nil || repeatingBookingIDs.contains(card.id)
+    }
+
     private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
-        let status = bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome)
+        var status = bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome)
+        if isRepeating(card) { status.insert("Repeating appointment", at: 0) }
         var label = ([card.name] + status + [timeRange(card.time)]).joined(separator: ", ")
         if card.isBumped { label += ", Overlaps a blackout" }
         switch card.proposalIssue {
@@ -1305,12 +1325,11 @@ private struct DayTimeline: View {
         sessionsRemaining(card.client.id, card.group, card.time.duration)
     }
 
-    private func bookingTint(_ remaining: Int?) -> Color {
-        guard let remaining, remaining < 20 else { return .accentColor }
+    private func balanceTint(_ remaining: Int?, tint: NSColor) -> Color {
+        guard let remaining, remaining < 20 else { return Color(nsColor: tint) }
         guard remaining > 4 else { return Color(nsColor: .systemRed) }
         let fraction = CGFloat(20 - remaining) / 16
-        let tint = NSColor.controlAccentColor.blended(withFraction: fraction, of: .systemRed)
-        return tint.map { Color(nsColor: $0) } ?? .accentColor
+        return Color(nsColor: tint.blended(withFraction: fraction, of: .systemRed) ?? tint)
     }
 
     private func cardDetails(name: String, status: [String], time: AppointmentTime, compact: Bool,

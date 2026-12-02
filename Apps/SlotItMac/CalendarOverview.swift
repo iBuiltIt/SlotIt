@@ -67,6 +67,29 @@ struct CalendarMonth {
     }
 }
 
+enum CalendarAppointmentStyle {
+    static let repeatColor = NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(srgbRed: 0.74, green: 0.60, blue: 0.99, alpha: 1)
+        }
+        return NSColor(srgbRed: 0.46, green: 0.27, blue: 0.78, alpha: 1)
+    }
+
+    static func color(repeating: Bool) -> NSColor {
+        repeating ? repeatColor : .systemBlue
+    }
+}
+
+struct CalendarRepeatIcon: View {
+    var body: some View {
+        Image(systemName: "repeat")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color(nsColor: CalendarAppointmentStyle.repeatColor))
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+}
+
 extension CalendarPractice {
     func appointments(on day: Date) -> [Appointment] {
         guard let interval = calendar.dateInterval(of: .day, for: day) else { return [] }
@@ -120,15 +143,15 @@ private struct CalendarOverviewAppointment: Identifiable {
     let time: AppointmentTime?
     let client: Client
     let group: GroupRoster?
-    let isProjected: Bool
+    let isRepeating: Bool
 
-    init(_ appointment: Appointment) {
+    init(_ appointment: Appointment, isRepeating: Bool) {
         id = appointment.id
         name = appointment.displayName
         time = appointment.time
         client = appointment.client
         group = appointment.group
-        isProjected = false
+        self.isRepeating = isRepeating
     }
 
     init(_ visit: StandingVisit) {
@@ -137,7 +160,7 @@ private struct CalendarOverviewAppointment: Identifiable {
         time = visit.time
         client = visit.slot.client
         group = visit.slot.group?.roster
-        isProjected = true
+        isRepeating = true
     }
 }
 
@@ -179,7 +202,9 @@ private struct CalendarOverviewDay: Identifiable {
     @MainActor
     init(date: Date, practice: CalendarPractice, filter: CalendarOverviewFilter) {
         self.date = date
-        let booked = practice.appointments(on: date).map(CalendarOverviewAppointment.init)
+        let booked = practice.appointments(on: date).map {
+            CalendarOverviewAppointment($0, isRepeating: practice.repeatingBookingIDs.contains($0.id))
+        }
         let projected = practice.standingVisits(on: date).map(CalendarOverviewAppointment.init)
         appointments = (booked + projected).filter(filter.matches).sorted {
             let left = $0.time?.start ?? .distantFuture
@@ -253,13 +278,17 @@ private struct CalendarOverviewAppointmentRow: View {
 
     var body: some View {
         let time = appointment.time?.start.formatted(calendarOverviewClock(calendar))
-        let label = time.map { "\($0), \(appointment.name)" } ?? "\(appointment.name), Needs a new time"
+        let details = time.map { "\($0), \(appointment.name)" } ?? "\(appointment.name), Needs a new time"
+        let label = appointment.isRepeating ? "\(details), Repeating appointment" : details
         Group {
             if style == .monthStacked {
                 ViewThatFits(in: .horizontal) {
                     inlineRow(time: time).fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 0) {
-                        timeLabel(time)
+                        HStack(spacing: 4) {
+                            timeLabel(time)
+                            if appointment.isRepeating { CalendarRepeatIcon() }
+                        }
                         Text(appointment.name)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -273,7 +302,7 @@ private struct CalendarOverviewAppointmentRow: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: style.height)
-        .background(appointment.isProjected ? Color.secondary.opacity(0.09) : Color.accentColor.opacity(0.11),
+        .background(Color(nsColor: CalendarAppointmentStyle.color(repeating: appointment.isRepeating)).opacity(0.14),
                     in: .rect(cornerRadius: 5))
         .clipped()
         .help(label)
@@ -283,6 +312,7 @@ private struct CalendarOverviewAppointmentRow: View {
     private func inlineRow(time: String?) -> some View {
         HStack(spacing: 4) {
             timeLabel(time)
+            if appointment.isRepeating { CalendarRepeatIcon() }
             Text(appointment.name).lineLimit(1)
         }
     }
@@ -504,38 +534,8 @@ struct MonthCalendarView: View {
             GeometryReader { geometry in
                 let width = geometry.size.width / 7
                 let height = max(0, (geometry.size.height - weekdayHeight) / CGFloat(weeks.count))
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        ForEach(month.calendar.shortStandaloneWeekdaySymbols, id: \.self) { weekday in
-                            Text(weekday)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: width, height: weekdayHeight)
-                        }
-                    }
-                    .background(Color.secondary.opacity(0.06))
-                    .accessibilityHidden(true)
-                    ForEach(weeks.indices, id: \.self) { week in
-                        HStack(spacing: 0) {
-                            ForEach(weeks[week].indices, id: \.self) { column in
-                                Group {
-                                    if let day = weeks[week][column] {
-                                        cell(for: day, width: width, height: height).id(day.id)
-                                    } else {
-                                        Color.secondary.opacity(0.05).frame(width: width, height: height)
-                                    }
-                                }
-                                .overlay(alignment: .leading) {
-                                    if column > 0 {
-                                        Rectangle().fill(.quaternary).frame(width: 1).allowsHitTesting(false)
-                                    }
-                                }
-                            }
-                        }
-                        .overlay(alignment: .top) {
-                            Rectangle().fill(.quaternary).frame(height: 1).allowsHitTesting(false)
-                        }
-                    }
+                TimelineView(.everyMinute) { context in
+                    grid(weeks: weeks, width: width, height: height, now: context.date)
                 }
             }
             .background(.background)
@@ -555,20 +555,59 @@ struct MonthCalendarView: View {
         .padding(.vertical, 14)
     }
 
-    private func cell(for day: CalendarOverviewDay, width: CGFloat, height: CGFloat) -> some View {
+    private func grid(weeks: [[CalendarOverviewDay?]], width: CGFloat, height: CGFloat, now: Date) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(month.calendar.shortStandaloneWeekdaySymbols, id: \.self) { weekday in
+                    Text(weekday)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: width, height: weekdayHeight)
+                }
+            }
+            .background(Color.secondary.opacity(0.06))
+            .accessibilityHidden(true)
+            ForEach(weeks.indices, id: \.self) { week in
+                HStack(spacing: 0) {
+                    ForEach(weeks[week].indices, id: \.self) { column in
+                        Group {
+                            if let day = weeks[week][column] {
+                                cell(for: day, width: width, height: height, now: now).id(day.id)
+                            } else {
+                                Color.secondary.opacity(0.05).frame(width: width, height: height)
+                            }
+                        }
+                        .overlay(alignment: .leading) {
+                            if column > 0 {
+                                Rectangle().fill(.quaternary).frame(width: 1).allowsHitTesting(false)
+                            }
+                        }
+                    }
+                }
+                .overlay(alignment: .top) {
+                    Rectangle().fill(.quaternary).frame(height: 1).allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private func cell(for day: CalendarOverviewDay, width: CGFloat, height: CGFloat, now: Date) -> some View {
         let isSelected = month.calendar.isDate(selection, inSameDayAs: day.date)
+        let isToday = month.calendar.isDate(now, inSameDayAs: day.date)
         let count = day.appointments.count
-        let availableHeight = height - dateHeight - 2 * verticalInset
+        let availableHeight = max(0, height - dateHeight - 2 * verticalInset)
         let stackedHeight = CalendarOverviewAppointmentRow.Style.monthStacked.height
         let style: CalendarOverviewAppointmentRow.Style = CGFloat(count) * (stackedHeight + rowSpacing) <= availableHeight
             ? .monthStacked : .month
-        let showAppointments = CGFloat(count) * (style.height + rowSpacing) <= availableHeight
+        let capacity = Int(availableHeight / (style.height + rowSpacing))
+        let overflows = count > capacity
+        let candidates = overflows && isToday ? day.appointments.filter { appointment in
+            appointment.time.map { $0.end > now } ?? false
+        } : day.appointments
         return VStack(alignment: .leading, spacing: rowSpacing) {
-            heading(for: day, appointmentCount: showAppointments ? 0 : count)
-            if showAppointments {
-                ForEach(day.appointments) { appointment in
-                    CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style)
-                }
+            heading(for: day, isToday: isToday, appointmentCount: overflows ? count : 0)
+            ForEach(candidates.prefix(capacity)) { appointment in
+                CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style)
             }
         }
         .padding(.horizontal, 5)
@@ -589,11 +628,11 @@ struct MonthCalendarView: View {
         .accessibilityAction(named: Text("Open in Day view")) { openDay(day.date) }
     }
 
-    private func heading(for day: CalendarOverviewDay, appointmentCount: Int) -> some View {
+    private func heading(for day: CalendarOverviewDay, isToday: Bool, appointmentCount: Int) -> some View {
         HStack(spacing: 4) {
             Text(day.date.formatted(dateFormat.day()))
                 .font(.callout.weight(.semibold).monospacedDigit())
-                .foregroundStyle(month.calendar.isDateInToday(day.date) ? Color.accentColor : .primary)
+                .foregroundStyle(isToday ? Color.accentColor : .primary)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
             if appointmentCount > 0 {

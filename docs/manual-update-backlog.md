@@ -29,6 +29,10 @@ and pictures have been checked in bundled Help. Follow the
   note beginning **Excluding sales tax**. Recapture `overview-month.png`
   with the new tax wording and the expanded group subtotal visible.
 - **Find a visit or change the schedule** (`manual/day-calendar.md`). Explain
-  that Week lists timed blackouts with their hours. Recapture
-  `calendar-week.png` with the client filter active and a timed blackout row
-  visible. Recapture `calendar-move.png` with Sam’s moved visit at full width.
+  that Week lists timed blackouts with their hours. Describe the blue one-time
+  visits and purple repeating visits with a repeat symbol in Day, Week, and
+  Month. Update Month’s instructions to show visible rows alongside the total
+  and describe which visits appear when today overflows. Recapture
+  `calendar-week.png` with the client filter, a timed blackout, and both
+  appointment colors. Recapture `calendar-move.png` with Sam’s full-width
+  purple card and repeat symbol after the move.

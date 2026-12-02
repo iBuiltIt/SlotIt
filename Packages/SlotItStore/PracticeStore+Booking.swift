@@ -115,6 +115,7 @@ public struct BookingMovePreview: Equatable, Sendable {
     public var needsReview: Bool { changes.count > 1 || !otherVisits.isEmpty }
     fileprivate var standingVisit: StandingVisit?
     fileprivate var blackoutConfirmationIDs: Set<UUID>?
+    public var repeatingVisitID: UUID? { standingVisit?.id }
     public var resolvesBlackout: Bool { blackoutConfirmationIDs != nil }
 }
 
