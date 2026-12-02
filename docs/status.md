@@ -211,18 +211,25 @@ Dock remains to be checked.
 
 ### Year calendar view
 
-The owner tried and accepted Year in the isolated Mac build. **Year** shows
-twelve Sunday-first calendars. The date picker and **Today** bring the
-selected month into view. Click a date to select it. Double-click or press
-Return on a focused date to open it in Month.
+The owner approved drawing each month on one canvas. With Year focused,
+use Left and Right to select the adjacent day or Up and Down to move a week.
+Click a date to select it. Double-click or press Return to open Month.
+The date picker and **Today** bring the selected month into view.
 
-The fake-client walkthrough checked all twelve months at the default and
-minimum window sizes. It verified both arrows and both shortcuts, including
-paging from February 29, 2024 to February 28, 2025. **Today** returned to
-December after scrolling away. Double-click and Return both opened
-December 3, 2026 in Month with its nine-appointment indicator. The selected
-date carried back into Year. Booking, outbox, and ledger counts matched
-before and after browsing. The isolated Mac build and Swift test suite passed.
+In the isolated Mac build, the median first mouse switch from Month to
+Year fell from 393 ms to 265 ms across three fresh launches of each
+instrumented build. The measurement ends when the selected month draws.
+The walkthrough checked all four arrow keys, both directions across New
+Year, single-click, double-click, Return, blank cells, and Back. The macOS
+accessibility tree exposed each date with its selected and Today states.
+The **Open in Month view** accessibility action opened the chosen date.
+Spoken VoiceOver output remains to be checked.
+
+Year selects the date on the first mouse click. The median from mouse-down
+to highlight draw fell from 595 ms to 146 ms in three instrumented clicks.
+Double-click opened Month and Back restored the date selected before the
+double-click. The walkthrough also checked wheel scrolling and selecting a
+date in another visible month without moving the viewport.
 [Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
 ### Week and Month calendar views

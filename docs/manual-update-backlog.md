@@ -56,7 +56,9 @@ and pictures have been checked in bundled Help. Follow the
   Describe the red current-time marker in Day and Week and the red date in
   Week, Month, and Year. Recapture `calendar-week.png` with the client filter,
   a timed blackout, both appointment colors, and today's date and time markers.
-  Recapture `calendar-year.png` with today's date circled in red and a
-  different selected date. Recapture `calendar-move.png` with Sam’s full-width
+  Explain how the arrow keys move the selected date in Year and Return opens
+  that date in Month. Recapture `calendar-year.png` with today's date circled
+  in red and a different date selected with the keyboard. Recapture
+  `calendar-move.png` with Sam’s full-width
   purple card and repeat symbol after the move and the current-time marker
   visible on the same date.

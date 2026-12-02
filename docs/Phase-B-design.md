@@ -408,8 +408,13 @@ the same Sunday-first weeks as Calendar.
   scrollable grid. The date picker and **Today** stay above the grid. Year
   highlights today and the selected date. Paging keeps the month and day
   when possible and selects February 28 when February 29 is unavailable.
-  Click a date to select it, then double-click it or press Return on it to
-  open Month at that date. Use **⌘[** and **⌘]** to retrace Year → Month → Day.
+  One click moves the selection immediately. With Year focused, Left and
+  Right move one day and Up and Down move one week. The grid brings the
+  chosen month into view when the selection crosses a month or year boundary.
+  Double-click a date or press Return to open Month at that date. VoiceOver
+  exposes each date with its selection and Today status and an **Open in
+  Month view** action.
+  Use **⌘[** and **⌘]** to retrace Year → Month → Day.
 - Week lists dated appointments, standing visits, and timed blackouts in
   start-time order. Timed blackouts show their start and end times with the
   same slate colors as Day and stay visible under a client filter. The
