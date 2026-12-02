@@ -574,8 +574,8 @@ pricing plan or tax later leaves recorded amounts intact. [Pricing and packages]
 
 [Slice status](status.md#mac-client-card-and-session-log)
 
-**History** on the client card opens one **Session Log** headed by the
-view title and the client’s name. Put the filter selector and search field
+**History** on the client card opens the Session Log with **History:**
+followed by the client’s name. Put the filter selector and search field
 on the left and **New Appointment** on the right. **History** is the
 default filter.
 

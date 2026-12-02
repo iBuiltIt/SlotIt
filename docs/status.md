@@ -460,9 +460,10 @@ checked Control-click, **Clients**, and the saved visit’s own menu.
 
 ### Mac client card and Session Log
 
-Built and ready for the owner to try. **History** opens one searchable
-Session Log with a person-specific **Charged** column and **Expected Charge**
-for scheduled visits. **All Sessions** searches across the filters. The
+**History** opens a searchable Session Log with a title such as
+**History: Sam Reed**, a person-specific **Charged** column, and **Expected Charge**
+for scheduled visits. The isolated Mac walkthrough checked the new title
+from Sam’s card. **All Sessions** searches across the filters. The
 group name opens the member list. Payment issues appear in the recorded
 payer’s **Needs Attention**. Past visits come from saved records across all
 dates. Standing repeats are projected while upcoming or in progress.

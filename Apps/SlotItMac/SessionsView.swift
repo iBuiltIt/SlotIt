@@ -155,9 +155,9 @@ struct SessionsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let client {
-                    Text("Session Log \(client.name)")
+                    Text("History: \(client.name)")
                 } else {
-                    Text("Session Log")
+                    Text("History")
                 }
             }
             .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)

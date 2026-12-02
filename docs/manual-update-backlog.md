@@ -23,6 +23,9 @@ and pictures have been checked in bundled Help. Follow the
   with **⌥1–⌥3**, followed by Day, Week, Month, and Year with **⌘1–⌘4**.
   The current pictures show the toolbar and period pickers without shortcut
   labels, so this change requires no replacements.
+- **Look up a client’s history and details** (`manual/client-history.md`).
+  Update the section on finding a visit to use the new History heading.
+  Recapture `client-history.png` with **History: Sam Reed** above the visit list.
 - **See how your practice is doing** (`manual/overview.md`). Say that
   **Earned** excludes sales tax. Recapture
   `overview-live.png` with **Expected total** below **Hours to work** and the
