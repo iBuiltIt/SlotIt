@@ -45,7 +45,7 @@ public enum SyncPhase: String, Equatable, Sendable {
         case .conflict:
             return "A record conflict needs a look. The local copy was not merged."
         case .needsDiscardOrExport:
-            return "An unsent edit is only on this device. Discard or export before it can be dropped."
+            return "Sign in to the same iCloud account to recover your unsent edits."
         }
     }
 }
@@ -233,8 +233,10 @@ public final class SyncSession: @unchecked Sendable {
     public private(set) var pendingGeneration: Int?
     public private(set) var allowUploadAfterKeychainReset: Bool
     private let lock = NSLock()
+    private let allowCloudSends: Bool
 
-    public init(store: LocalStore) {
+    public init(store: LocalStore, allowCloudSends: Bool = true) {
+        self.allowCloudSends = allowCloudSends
         self.store = store
         phase = .pending
         lastEvent = SyncPhase.pending.text
@@ -247,6 +249,7 @@ public final class SyncSession: @unchecked Sendable {
     public var mayUpload: Bool {
         lock.lock()
         defer { lock.unlock() }
+        guard allowCloudSends, store.canAccessPractice else { return false }
         switch sequencer.stage {
         case .idle, .done:
             break
@@ -504,14 +507,14 @@ public final class SyncSession: @unchecked Sendable {
         }
     }
 
-    public func switchAccounts() throws {
+    public func lockAccount() {
         lock.lock()
         defer { lock.unlock() }
-        try store.quarantineFileAndWipeForAccountSwitch()
+        store.revokeAccount()
         sequencer = RestoreSequencer()
         pendingGeneration = nil
         phase = .off
-        lastEvent = "Account changed. The previous file was copied aside and is not uploaded."
+        lastEvent = "Sign in to open the practice for your iCloud account."
     }
 
     public func discardUnsent() throws {

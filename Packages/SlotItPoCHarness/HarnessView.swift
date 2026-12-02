@@ -1,7 +1,9 @@
+import CloudKit
 import SwiftUI
 import SlotItPoCDomain
 
 public struct HarnessView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var model: HarnessModel
 
     public init(model: HarnessModel) {
@@ -39,13 +41,18 @@ public struct HarnessView: View {
             ForEach(model.quarantineLines, id: \.self) { line in
                 Text(line)
             }
-            buttonRow
+            buttonRow.disabled(!model.session.store.canAccessPractice)
         }
         .padding()
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 640)
         #endif
         .onAppear { model.startIfNeeded() }
+        .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in model.accountChanged() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUbiquityIdentityDidChange)) { _ in model.accountChanged() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.retryAccountIfNeeded() }
+        }
     }
 
     private var buttonRow: some View {

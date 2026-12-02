@@ -297,28 +297,36 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(try waiting.acceptedGeneration(), 1)
     }
 
-    func testSignOutKeepsAnUnsentOpAndAccountSwitchCopiesTheFile() throws {
-        let open = try LocalStore()
-        try open.commit(create(id: uid(1), opId: uid(2)))
-        XCTAssertEqual(try open.signOutRequested(), .needsDiscardOrExport)
-        XCTAssertEqual(try open.appointmentOps().count, 1)
-        try open.discardUnsent()
-        XCTAssertEqual(try open.signOutRequested(), .hidPractice)
-        XCTAssertTrue(try open.isHidden())
-        XCTAssertTrue(try open.appointmentOps().isEmpty)
-
+    func testSignOutLocksUnsentWorkUntilItsVerifiedAccountReturns() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let store = try LocalStore(path: folder.appendingPathComponent("practice.sqlite").path)
-        try store.commit(create(id: uid(1), opId: uid(2)))
-        try store.quarantineFileAndWipeForAccountSwitch()
-        XCTAssertTrue(try store.appointmentOps().isEmpty)
-        let copies = try FileManager.default.contentsOfDirectory(
-            at: folder.appendingPathComponent("QuarantineAccounts"),
-            includingPropertiesForKeys: nil
-        )
-        XCTAssertEqual(copies.count, 1)
+        let a = try LocalStore(verifiedAccount: "fake A", directory: folder)
+        let op = create(id: uid(1), opId: uid(2))
+        try a.commit(op)
+        try a.saveSystemFields(recordName: "example", data: Data([1]))
+        try a.saveEngineState(Data([2]))
+        XCTAssertEqual(try a.signOutRequested(), .needsDiscardOrExport)
+        XCTAssertTrue(try a.isHidden())
+        XCTAssertThrowsError(try a.appointmentOps())
+        XCTAssertThrowsError(try a.exportSnapshot())
+        XCTAssertThrowsError(try a.unsentRecords())
+        XCTAssertThrowsError(try a.acknowledge([op.opId]))
+        XCTAssertThrowsError(try a.discardUnsent())
+        XCTAssertThrowsError(try LocalStore(path: a.filePath))
+
+        let b = try LocalStore(verifiedAccount: "fake B", directory: folder)
+        XCTAssertNotEqual(a.filePath, b.filePath)
+        XCTAssertTrue(try b.appointmentOps().isEmpty)
+        XCTAssertTrue(try b.unsentRecords().isEmpty)
+        XCTAssertNil(try b.systemFields(recordName: "example"))
+        XCTAssertNil(try b.loadEngineState())
+        XCTAssertTrue(try b.exportSnapshot().appointmentOps.isEmpty)
+        XCTAssertEqual(try b.signOutRequested(), .hidPractice)
+        let returned = try LocalStore(verifiedAccount: "fake A", directory: folder)
+        XCTAssertEqual(try returned.exportSnapshot().appointmentOps.map(\.opId), [op.opId])
+        XCTAssertEqual(try returned.outboxIds(), [op.opId])
+        XCTAssertEqual(try returned.loadEngineState(), Data([2]))
+        XCTAssertThrowsError(try a.unsentRecords())
     }
 
     func testImportDoesNotAcceptAGenerationByItself() throws {

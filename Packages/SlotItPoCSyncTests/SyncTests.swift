@@ -384,9 +384,66 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(model.rows[0].title.contains("16:00"))
         model.signOut()
         XCTAssertEqual(model.session.phase, .needsDiscardOrExport)
-        XCTAssertFalse(model.rows.isEmpty)
-        model.discardUnsent()
-        model.signOut()
         XCTAssertTrue(model.rows.isEmpty)
+        XCTAssertEqual(model.balance, 0)
+        XCTAssertTrue(model.conflictLines.isEmpty && model.quarantineLines.isEmpty)
+        XCTAssertNil(model.selected)
+        XCTAssertFalse(model.session.mayUpload)
+        model.createStefan()
+        XCTAssertThrowsError(try model.session.store.exportSnapshot())
     }
+
+    @MainActor
+    func testFailedAccountOpeningClearsThePracticeAndFencesOldCallbacks() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = HarnessModel(store: try LocalStore())
+        try model.openPractice(verifiedAccount: "fake A", directory: folder)
+        model.createStefan()
+        let visit = try XCTUnwrap(model.rows.first?.id)
+        let old = model.session
+        let blocked = folder.appending(path: "occupied")
+        try Data([0]).write(to: blocked)
+        XCTAssertThrowsError(try model.openPractice(verifiedAccount: "fake B", directory: blocked))
+        XCTAssertTrue(model.rows.isEmpty)
+        XCTAssertNil(model.selected)
+        XCTAssertFalse(old.mayUpload)
+        XCTAssertThrowsError(try old.recordsSaved([visit.uuidString]))
+        try model.openPractice(verifiedAccount: "fake B", directory: folder)
+        XCTAssertTrue(model.rows.isEmpty)
+        model.createStefan()
+        XCTAssertNotEqual(model.rows.first?.id, visit)
+        try model.openPractice(verifiedAccount: "fake A", directory: folder)
+        XCTAssertEqual(model.rows.map(\.id), [visit])
+        XCTAssertEqual(try model.session.store.outboxIds().count, 1)
+    }
+
+
+    @MainActor
+    func testOfflineOpeningRequiresTheSameLocalIdentityAndKeepsSendsPaused() throws {
+        let token = NSString(string: "fake token A")
+        let other = NSString(string: "fake token B")
+        XCTAssertNil(OfflineAccountBinding(account: "A", before: token, after: other))
+        XCTAssertNil(OfflineAccountBinding(account: "A", before: nil, after: nil))
+        let saved = try XCTUnwrap(OfflineAccountBinding(account: "A", before: token, after: token))
+        let cached = try JSONDecoder().decode(OfflineAccountBinding.self, from: JSONEncoder().encode(saved))
+        XCTAssertFalse(cached.matches(nil))
+        XCTAssertFalse(cached.matches(other))
+        XCTAssertTrue(cached.matches(NSString(string: "fake token A")))
+        XCTAssertTrue(CloudKitAdapter.mayOpenOffline(after: CKError(.networkUnavailable)))
+        XCTAssertFalse(CloudKitAdapter.mayOpenOffline(after: CKError(.permissionFailure)))
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let online = HarnessModel(store: try LocalStore())
+        try online.openPractice(verifiedAccount: cached.account, directory: folder)
+        online.createStefan()
+        let offline = HarnessModel(store: try LocalStore())
+        try offline.openPractice(verifiedAccount: cached.account, directory: folder, allowCloudSends: false)
+        XCTAssertEqual(offline.rows, online.rows)
+        offline.markAttendance(.attended)
+        XCTAssertFalse(offline.session.mayUpload)
+        XCTAssertEqual(try offline.session.store.outboxIds().count, 2)
+    }
+
 }

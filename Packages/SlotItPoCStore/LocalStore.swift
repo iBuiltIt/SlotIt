@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import SlotItPoCDomain
@@ -45,12 +46,32 @@ public enum SignOutDecision: Equatable, Sendable {
     case needsDiscardOrExport
 }
 
+public enum AccountStoreError: Error {
+    case verificationRequired, differentOwner
+}
+
 public final class LocalStore {
     public let filePath: String?
+    public let accountID: String?
+    private let access = NSLock()
+    private var revoked = false
     private let db: DatabaseQueue
     public static let migrator = makeMigrator()
 
-    public init(path: String? = nil) throws {
+    public convenience init(path: String? = nil) throws {
+        try self.init(path: path, owner: nil)
+    }
+
+    /// Only the verified CloudKit record name selects a database. Legacy unbound files stay in place.
+    public convenience init(verifiedAccount: String, directory: URL) throws {
+        guard !verifiedAccount.isEmpty else { throw AccountStoreError.verificationRequired }
+        let digest = SHA256.hash(data: Data(verifiedAccount.utf8)).map { String(format: "%02x", $0) }.joined()
+        let url = directory.appending(path: "Accounts/").appending(path: digest).appending(path: "practice.sqlite")
+        try self.init(path: url.path, owner: verifiedAccount)
+    }
+
+    private init(path: String?, owner: String?) throws {
+        accountID = owner
         filePath = path
         if let path {
             let directory = (path as NSString).deletingLastPathComponent
@@ -68,12 +89,47 @@ public final class LocalStore {
         }
         try copyBeforePendingMigration()
         try Self.migrator.migrate(db)
+        try db.write { db in
+            let saved = try String.fetchOne(db, sql: "SELECT owner FROM account_binding")
+            if let saved {
+                guard saved == owner else { throw AccountStoreError.differentOwner }
+            } else if let owner {
+                guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM appointment_op UNION ALL SELECT 1 FROM ledger_op)") == false
+                else { throw AccountStoreError.differentOwner }
+                try db.execute(sql: "INSERT INTO account_binding VALUES (?)", arguments: [owner])
+            }
+            if owner != nil { try db.execute(sql: "UPDATE practice_state SET hidden = 0 WHERE id = 1") }
+        }
+        revoked = try db.read { try Int.fetchOne($0, sql: "SELECT hidden FROM practice_state WHERE id = 1") == 1 }
+    }
+
+    public var canAccessPractice: Bool { access.withLock { !revoked } }
+
+    public func revokeAccount() {
+        access.withLock { revoked = true }
+    }
+
+    private func read<T>(_ body: (Database) throws -> T) throws -> T {
+        try access.withLock {
+            guard !revoked else { throw AccountStoreError.verificationRequired }
+            return try db.read(body)
+        }
+    }
+
+    private func write<T>(_ body: (Database) throws -> T) throws -> T {
+        try access.withLock {
+            guard !revoked else { throw AccountStoreError.verificationRequired }
+            return try db.write(body)
+        }
     }
 
     public static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1", migrate: migrateV1)
         migrator.registerMigration("v2", migrate: migrateV2)
+        migrator.registerMigration("account-binding") { db in
+            try db.execute(sql: "CREATE TABLE account_binding (owner TEXT PRIMARY KEY NOT NULL)")
+        }
         return migrator
     }
 
@@ -84,7 +140,7 @@ public final class LocalStore {
         if stored.authoredGeneration == nil {
             stored.authoredGeneration = try acceptedGeneration()
         }
-        try db.write { db in
+        try write { db in
             try insertAppointment(db, stored, outbox: true)
             try rebuild(db)
         }
@@ -95,48 +151,48 @@ public final class LocalStore {
         if stored.authoredGeneration == nil {
             stored.authoredGeneration = try acceptedGeneration()
         }
-        try db.write { db in
+        try write { db in
             try insertLedger(db, stored, outbox: true)
             try rebuild(db)
         }
     }
 
     public func appointmentOps() throws -> [AppointmentOp] {
-        try db.read { try fetchAppointments($0) }
+        try read { try fetchAppointments($0) }
     }
 
     public func ledgerOps() throws -> [LedgerOp] {
-        try db.read { try fetchLedger($0) }
+        try read { try fetchLedger($0) }
     }
 
     public func projection() throws -> PracticeProjection {
-        try db.read { db in
+        try read { db in
             PracticeProjection.make(appointments: try fetchAppointments(db), ledger: try fetchLedger(db))
         }
     }
 
     public func outboxIds() throws -> Set<UUID> {
-        try db.read { db in
+        try read { db in
             let rows = try String.fetchAll(db, sql: "SELECT op_id FROM outbox")
             return Set(rows.compactMap(UUID.init(uuidString:)))
         }
     }
 
     public func quarantinedIds() throws -> Set<UUID> {
-        try db.read { db in
+        try read { db in
             let rows = try String.fetchAll(db, sql: "SELECT op_id FROM quarantine")
             return Set(rows.compactMap(UUID.init(uuidString:)))
         }
     }
 
     public func acceptedGeneration() throws -> Int? {
-        try db.read { db in
+        try read { db in
             try Int.fetchOne(db, sql: "SELECT accepted_generation FROM practice_state WHERE id = 1")
         }
     }
 
     public func materializedBalance() throws -> Int {
-        try db.read { db in
+        try read { db in
             try Int.fetchOne(db, sql: "SELECT balance FROM ledger_view WHERE id = 1") ?? 0
         }
     }
@@ -157,7 +213,7 @@ public final class LocalStore {
 
     /// Install a snapshot locally and clear the outbox. The caller uploads it and then records the new generation.
     public func replaceWithSnapshot(_ snapshot: SnapshotEnvelope) throws {
-        try db.write { db in
+        try write { db in
             try db.execute(sql: "DELETE FROM appointment_op")
             try db.execute(sql: "DELETE FROM ledger_op")
             try db.execute(sql: "DELETE FROM outbox")
@@ -175,7 +231,7 @@ public final class LocalStore {
     }
 
     public func markGenerationUploaded(_ generation: Int) throws {
-        try db.write { db in
+        try write { db in
             try db.execute(
                 sql: "UPDATE practice_state SET accepted_generation = ?, restore_pending = 0 WHERE id = 1",
                 arguments: [generation]
@@ -217,7 +273,7 @@ public final class LocalStore {
             fetchIsFullSnapshot: fetchIsFullSnapshot
         ))
         if case .adoptRemoteAndQuarantine(let obsolete) = action, let generation {
-            try db.write { db in
+            try write { db in
                 for id in obsolete.sorted(by: { $0.uuidString < $1.uuidString }) {
                     let appointmentPayload = try String.fetchOne(
                         db,
@@ -256,7 +312,7 @@ public final class LocalStore {
 
     /// Inserts fetched ops. A generation record is ignored here. Only adoption or `markGenerationUploaded` moves the accepted generation.
     public func importRemote(_ records: [SyncRecord], rawPayloads: [UUID: String] = [:]) throws {
-        try db.write { db in
+        try write { db in
             for record in records {
                 switch record {
                 case .appointment(let op):
@@ -279,7 +335,7 @@ public final class LocalStore {
     }
 
     public func acknowledge(_ opIds: [UUID]) throws {
-        try db.write { db in
+        try write { db in
             for id in opIds {
                 try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id.uuidString])
             }
@@ -287,22 +343,21 @@ public final class LocalStore {
     }
 
     public func signOutRequested() throws -> SignOutDecision {
-        if try outboxIds().isEmpty {
-            try db.write { db in
-                try db.execute(sql: "DELETE FROM appointment_op")
-                try db.execute(sql: "DELETE FROM ledger_op")
-                try db.execute(sql: "DELETE FROM appointment_view")
-                try db.execute(sql: "DELETE FROM ledger_view")
-                try db.execute(sql: "UPDATE practice_state SET hidden = 1, restore_pending = 0 WHERE id = 1")
+        try access.withLock {
+            guard !revoked else { return .hidPractice }
+            // Revoke first, even if saving the hidden state fails.
+            revoked = true
+            return try db.write { db in
+                let pending = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM outbox)") == true
+                try db.execute(sql: "UPDATE practice_state SET hidden = 1 WHERE id = 1")
+                return pending ? .needsDiscardOrExport : .hidPractice
             }
-            return .hidPractice
         }
-        return .needsDiscardOrExport
     }
 
     public func discardUnsent() throws {
         let unsent = try outboxIds()
-        try db.write { db in
+        try write { db in
             for id in unsent {
                 try db.execute(sql: "DELETE FROM appointment_op WHERE op_id = ?", arguments: [id.uuidString])
                 try db.execute(sql: "DELETE FROM ledger_op WHERE op_id = ?", arguments: [id.uuidString])
@@ -312,39 +367,29 @@ public final class LocalStore {
         }
     }
 
-    public func isHidden() throws -> Bool {
-        try db.read { db in
-            try Int.fetchOne(db, sql: "SELECT hidden FROM practice_state WHERE id = 1") == 1
-        }
-    }
-
-    public func revealAfterSignIn() throws {
-        try db.write { db in
-            try db.execute(sql: "UPDATE practice_state SET hidden = 0 WHERE id = 1")
-        }
-    }
+    public func isHidden() throws -> Bool { !canAccessPractice }
 
     public func saveEngineState(_ data: Data) throws {
-        try db.write { db in
+        try write { db in
             try db.execute(sql: "DELETE FROM sync_engine_state")
             try db.execute(sql: "INSERT INTO sync_engine_state (id, blob) VALUES (1, ?)", arguments: [data])
         }
     }
 
     public func loadEngineState() throws -> Data? {
-        try db.read { db in
+        try read { db in
             try Data.fetchOne(db, sql: "SELECT blob FROM sync_engine_state WHERE id = 1")
         }
     }
 
     public func debugSetPayload(opId: UUID, json: String) throws {
-        try db.write { db in
+        try write { db in
             try db.execute(sql: "UPDATE appointment_op SET payload_json = ? WHERE op_id = ?", arguments: [json, opId.uuidString])
         }
     }
 
     public func resavePayloadPreservingUnknown(opId: UUID) throws {
-        try db.write { db in
+        try write { db in
             guard let json = try String.fetchOne(db, sql: "SELECT payload_json FROM appointment_op WHERE op_id = ?", arguments: [opId.uuidString]) else {
                 return
             }
@@ -359,19 +404,19 @@ public final class LocalStore {
     }
 
     public func debugPayload(opId: UUID) throws -> String? {
-        try db.read { db in
+        try read { db in
             try String.fetchOne(db, sql: "SELECT payload_json FROM appointment_op WHERE op_id = ?", arguments: [opId.uuidString])
         }
     }
 
     public func note(opId: UUID) throws -> String? {
-        try db.read { db in
+        try read { db in
             try String.fetchOne(db, sql: "SELECT note FROM appointment_op WHERE op_id = ?", arguments: [opId.uuidString])
         }
     }
 
     public func appointmentPhases() throws -> [(id: String, phase: String)] {
-        try db.read { db in
+        try read { db in
             try Row.fetchAll(db, sql: "SELECT appointment_id, phase FROM appointment_view ORDER BY appointment_id").map { row in
                 let id: String = row["appointment_id"]
                 let phase: String = row["phase"]
@@ -381,19 +426,19 @@ public final class LocalStore {
     }
 
     public func restorePending() throws -> Bool {
-        try db.read { db in
+        try read { db in
             try Int.fetchOne(db, sql: "SELECT restore_pending FROM practice_state WHERE id = 1") == 1
         }
     }
 
     public func hasFetchedZone() throws -> Bool {
-        try db.read { db in
+        try read { db in
             try Int.fetchOne(db, sql: "SELECT has_fetched_zone FROM practice_state WHERE id = 1") == 1
         }
     }
 
     public func setHasFetchedZone(_ value: Bool) throws {
-        try db.write { db in
+        try write { db in
             try db.execute(
                 sql: "UPDATE practice_state SET has_fetched_zone = ? WHERE id = 1",
                 arguments: [value ? 1 : 0]
@@ -402,7 +447,7 @@ public final class LocalStore {
     }
 
     public func saveSystemFields(recordName: String, data: Data) throws {
-        try db.write { db in
+        try write { db in
             try db.execute(
                 sql: "INSERT OR REPLACE INTO ck_system_field (record_name, blob) VALUES (?, ?)",
                 arguments: [recordName, data]
@@ -411,14 +456,14 @@ public final class LocalStore {
     }
 
     public func systemFields(recordName: String) throws -> Data? {
-        try db.read { db in
+        try read { db in
             try Data.fetchOne(db, sql: "SELECT blob FROM ck_system_field WHERE record_name = ?", arguments: [recordName])
         }
     }
 
     /// Keeps the local op. Removes it from the outbox so it is not uploaded again and merged.
     public func quarantine(opId: UUID, recordType: String, reason: String, payload: String) throws {
-        try db.write { db in
+        try write { db in
             try db.execute(
                 sql: """
                     INSERT OR REPLACE INTO quarantine (op_id, record_type, reason, payload_json)
@@ -431,40 +476,8 @@ public final class LocalStore {
     }
 
     public func quarantineReason(opId: UUID) throws -> String? {
-        try db.read { db in
+        try read { db in
             try String.fetchOne(db, sql: "SELECT reason FROM quarantine WHERE op_id = ?", arguments: [opId.uuidString])
-        }
-    }
-
-    /// Copies the file aside, then empties the open database. The copy is not uploaded.
-    public func quarantineFileAndWipeForAccountSwitch() throws {
-        if let filePath {
-            try db.inDatabase { try $0.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
-            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-            let folder = ((filePath as NSString).deletingLastPathComponent as NSString)
-                .appendingPathComponent("QuarantineAccounts/\(stamp)")
-            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-            let destination = (folder as NSString).appendingPathComponent("practice.sqlite")
-            if !FileManager.default.fileExists(atPath: destination) {
-                try FileManager.default.copyItem(atPath: filePath, toPath: destination)
-            }
-        }
-        try db.write { db in
-            try db.execute(sql: "DELETE FROM appointment_op")
-            try db.execute(sql: "DELETE FROM ledger_op")
-            try db.execute(sql: "DELETE FROM outbox")
-            try db.execute(sql: "DELETE FROM quarantine")
-            try db.execute(sql: "DELETE FROM sync_engine_state")
-            try db.execute(sql: "DELETE FROM ck_system_field")
-            try db.execute(sql: "DELETE FROM appointment_view")
-            try db.execute(sql: "DELETE FROM ledger_view")
-            try db.execute(
-                sql: """
-                    UPDATE practice_state
-                    SET accepted_generation = NULL, restore_pending = 0, hidden = 0, has_fetched_zone = 0
-                    WHERE id = 1
-                    """
-            )
         }
     }
 

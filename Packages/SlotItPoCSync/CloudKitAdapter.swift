@@ -42,14 +42,13 @@ enum EngineZoneKnowledge {
 public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked Sendable {
     public let session: SyncSession
     public var onChange: (@Sendable () -> Void)?
+    public var onAccountChange: (@Sendable () -> Void)?
     public let zoneID: CKRecordZone.ID
     private let container: CKContainer
     private var engine: CKSyncEngine?
     private var fetched: [SyncRecord] = []
     private var fetchedPayloads: [UUID: String] = [:]
     private var fetchLooksComplete = false
-    /// Set inside `handleEvent`. The send runs on a later turn so it is not inside the delegate callback.
-    private var sendUnsentAfterEvent = false
     /// Restore queues the next zone or record change inside an event. Send that on a later turn.
     private var sendRestoreAfterEvent = false
     /// A zone deletion can arrive before the new zone's records. Fetch again instead of uploading.
@@ -65,27 +64,52 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         super.init()
     }
 
-    public func start() async {
-        let status: CKAccountStatus
+    public static func verifiedAccountName() async throws -> String? {
+        let container = CKContainer(identifier: PoCConstants.containerIdentifier)
+        switch try await container.accountStatus() {
+        case .available: return try await container.userRecordID().recordName
+        case .noAccount: return nil
+        case .temporarilyUnavailable, .couldNotDetermine: throw CKError(.accountTemporarilyUnavailable)
+        case .restricted: throw CKError(.permissionFailure)
+        @unknown default: throw CKError(.internalError)
+        }
+    }
+
+    public static func mayOpenOffline(after error: Error) -> Bool {
+        guard let error = error as? CKError else { return false }
+        return [.networkFailure, .networkUnavailable, .accountTemporarilyUnavailable, .serviceUnavailable].contains(error.code)
+    }
+
+    private func verifyBinding() async -> Bool {
+        guard session.store.canAccessPractice, let expected = session.store.accountID else { return false }
         do {
-            status = try await container.accountStatus()
+            guard try await Self.verifiedAccountName() == expected else {
+                session.lockAccount()
+                onAccountChange?()
+                return false
+            }
+            return session.store.canAccessPractice
         } catch {
+            if !Self.mayOpenOffline(after: error) {
+                session.lockAccount()
+                onAccountChange?()
+            }
             session.noteAccountUnavailable(error.localizedDescription)
             onChange?()
-            return
+            return false
         }
-        switch status {
-        case .available:
-            break
-        case .noAccount:
-            session.noteNoAccount()
-            onChange?()
-            return
-        default:
-            session.noteAccountUnavailable(String(describing: status))
-            onChange?()
-            return
-        }
+    }
+
+    public func retire() {
+        if session.store.canAccessPractice { session.lockAccount() }
+        guard let engine else { return }
+        engine.state.remove(pendingRecordZoneChanges: engine.state.pendingRecordZoneChanges)
+        engine.state.remove(pendingDatabaseChanges: engine.state.pendingDatabaseChanges)
+        Task { await engine.cancelOperations() }
+    }
+
+    public func start() async {
+        guard await verifyBinding() else { return }
         let stored = try? session.store.loadEngineState()
         let knowsZone = EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: stored)
         let serialization = stored.flatMap { try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) }
@@ -100,6 +124,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         // Read the zone before the engine exists. A direct read while the engine is fetching never returned on a fresh install.
         await wipeDevelopmentZoneIfAsked()
         await importRecordsTheEngineMissed()
+        guard session.store.canAccessPractice else { return }
         engine = CKSyncEngine(configuration)
         session.noteStarted()
         trace("engine knowsZone=\(knowsZone)")
@@ -115,7 +140,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
 
     private func fetchEngineChanges(label: String) async {
         await performEngineTurn { [weak self] in
-            guard let self else { return }
+            guard let self, await self.verifyBinding() else { return }
             do {
                 try await self.engine?.fetchChanges()
                 let count = (try? self.session.store.appointmentOps().count) ?? -1
@@ -143,7 +168,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
 
     /// Launch argument for the Phase A reset only. Deletes `SlotItPoC` in the development container.
     private func wipeDevelopmentZoneIfAsked() async {
-        guard CommandLine.arguments.contains("--wipe-development-zone") else { return }
+        guard CommandLine.arguments.contains("--wipe-development-zone"), await verifyBinding() else { return }
         trace("wipe begin")
         do {
             _ = try await container.privateCloudDatabase.modifyRecordZones(saving: [], deleting: [zoneID])
@@ -173,6 +198,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
             var truncated = true
             for _ in 0..<40 {
                 let page = try await container.privateCloudDatabase.recordZoneChanges(inZoneWith: zoneID, since: token)
+                guard await verifyBinding() else { return }
                 trace("direct page \(page.modificationResultsByID.count)")
                 for (_, result) in page.modificationResultsByID {
                     guard case .success(let modification) = result,
@@ -193,6 +219,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
             }
             if truncated { trace("direct truncated") }
             let missing = decodedRecords.compactMap(\.opId).filter { !known.contains($0) }
+            guard await verifyBinding() else { return }
             trace("direct missing \(missing)")
             try DirectZoneRead.apply(
                 records: decodedRecords,
@@ -223,13 +250,13 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
 
     /// Saving an existing zone is idempotent. Skip this when a restore is waiting, and when this device already tracks the zone, so a deleted zone is not recreated on launch.
     private func registerCustomZoneIfNeeded() async {
-        guard let engine, session.mayUpload, !session.isRestoring else { return }
+        guard engine != nil, session.mayUpload, !session.isRestoring else { return }
         if (try? session.store.restorePending()) == true { return }
         let stored = try? session.store.loadEngineState()
         if EngineZoneKnowledge.containsZone(PoCConstants.zoneName, inEngineStateJSON: stored) { return }
         let zone = CKRecordZone(zoneID: zoneID)
         await performEngineTurn { [weak self] in
-            guard let self, let engine = self.engine else { return }
+            guard let self, let engine = self.engine, await self.verifyBinding() else { return }
             engine.state.add(pendingDatabaseChanges: [.saveZone(zone)])
             do {
                 try await engine.sendChanges()
@@ -246,7 +273,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
     }
 
     private func sendUnsentNow() async {
-        guard let engine, session.mayUpload, !session.isRestoring else { return }
+        guard let engine, session.mayUpload, !session.isRestoring, await verifyBinding() else { return }
         let records = (try? session.store.unsentRecords()) ?? []
         let changes = records.compactMap { record -> CKSyncEngine.PendingRecordZoneChange? in
             guard let opId = record.opId else { return nil }
@@ -265,6 +292,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
     }
 
     public func beginRestore(snapshot: SnapshotEnvelope) async {
+        guard await verifyBinding() else { return }
         do {
             try session.startRestore(snapshot: snapshot)
         } catch {
@@ -280,6 +308,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
     }
 
     public func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+        guard session.store.canAccessPractice else { return }
         switch event {
         case .stateUpdate(let update):
             if let data = try? JSONEncoder().encode(update.stateSerialization) {
@@ -372,14 +401,6 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         @unknown default:
             session.noteFailed("Unknown CloudKit event.")
         }
-        if sendUnsentAfterEvent {
-            sendUnsentAfterEvent = false
-            // `DispatchQueue.async` runs after `handleEvent` returns. `Task` alone can call `sendChanges` inside this callback, which traps.
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                Task { await self.enqueueUnsent() }
-            }
-        }
         if sendRestoreAfterEvent {
             sendRestoreAfterEvent = false
             DispatchQueue.main.async { [weak self] in
@@ -399,7 +420,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
 
     private func sendEngineChanges(label: String) async {
         await performEngineTurn { [weak self] in
-            guard let self else { return }
+            guard let self, await self.verifyBinding() else { return }
             do {
                 try await self.engine?.sendChanges()
                 self.trace("\(label) send returned \(self.session.currentSequencer().stage)")
@@ -413,7 +434,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         _ context: CKSyncEngine.SendChangesContext,
         syncEngine: CKSyncEngine
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
-        guard session.mayUpload else { return nil }
+        guard session.mayUpload, await verifyBinding() else { return nil }
         let pending = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
         let allowed = Set(session.currentSequencer().uploadableRecordNames())
         let restoring = session.isRestoring
@@ -430,6 +451,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
     }
 
     private func makeRecord(_ recordID: CKRecord.ID) -> CKRecord? {
+        guard session.mayUpload, recordID.zoneID == zoneID else { return nil }
         let system = try? session.store.systemFields(recordName: recordID.recordName)
         if recordID.recordName == PoCConstants.generationRecordName {
             guard let generation = session.generationBeingUploaded() else { return nil }
@@ -454,19 +476,13 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
     }
 
     private func handleAccount(_ change: CKSyncEngine.Event.AccountChange.ChangeType, syncEngine: CKSyncEngine) async {
-        switch change {
-        case .signOut:
-            try? session.signOut()
-        case .switchAccounts:
-            try? session.switchAccounts()
-            let pending = syncEngine.state.pendingRecordZoneChanges
-            syncEngine.state.remove(pendingRecordZoneChanges: pending)
-        case .signIn:
-            try? session.store.revealAfterSignIn()
-            sendUnsentAfterEvent = true
-        @unknown default:
-            session.noteFailed("Unknown iCloud account change.")
-        }
+        if case .signIn(let current) = change, current.recordName == session.store.accountID { return }
+        session.lockAccount()
+        syncEngine.state.remove(pendingRecordZoneChanges: syncEngine.state.pendingRecordZoneChanges)
+        syncEngine.state.remove(pendingDatabaseChanges: syncEngine.state.pendingDatabaseChanges)
+        fetched.removeAll()
+        fetchedPayloads.removeAll()
+        onAccountChange?()
     }
 
     private func handleFailedSave(

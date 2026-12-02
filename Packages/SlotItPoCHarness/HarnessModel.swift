@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import SlotItPoCDomain
 import SlotItPoCStore
@@ -45,15 +46,35 @@ public enum PoCPaths {
         return directory
     }
 
-    public static func storeURL() throws -> URL {
-        try supportDirectory().appendingPathComponent("practice.sqlite")
+}
+
+/// Only a device identity that remained the same throughout a successful CloudKit lookup
+/// can unlock this account locally on an offline launch. Neither a cached record name nor
+/// an unavailable Documents identity establishes who is using the device.
+package struct OfflineAccountBinding: Codable {
+    let account: String
+    let archivedToken: Data
+
+    package init?(account: String, before: NSObject?, after: NSObject?) {
+        guard let before, let after, before.isEqual(after), before is NSSecureCoding,
+              let data = try? NSKeyedArchiver.archivedData(withRootObject: before, requiringSecureCoding: true)
+        else { return nil }
+        self.account = account
+        archivedToken = data
+    }
+
+    package func matches(_ token: NSObject?) -> Bool {
+        guard let token, token is NSSecureCoding,
+              let decoded = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [type(of: token)], from: archivedToken)
+        else { return false }
+        return token.isEqual(decoded)
     }
 }
 
 @MainActor
 @Observable
 public final class HarnessModel {
-    public let session: SyncSession
+    public private(set) var session: SyncSession
     public private(set) var rows: [HarnessRow] = []
     public private(set) var conflictLines: [String] = []
     public private(set) var quarantineLines: [String] = []
@@ -65,38 +86,109 @@ public final class HarnessModel {
     private var adapter: CloudKitAdapter?
     private let wantsSync: Bool
     private var started = false
+    private var accountLookup = UUID()
+    private let bindingKey = "offline-cloud-account"
+
+    private var deviceIdentity: NSObject? { FileManager.default.ubiquityIdentityToken as? NSObject }
 
     public init(store: LocalStore, startSync: Bool = false) {
         session = SyncSession(store: store)
         wantsSync = startSync
+        if startSync { session.lockAccount() }
         reload()
     }
 
     public convenience init() {
-        if let url = try? PoCPaths.storeURL(), let store = try? LocalStore(path: url.path) {
-            self.init(store: store, startSync: true)
-        } else {
-            self.init(store: try! LocalStore(), startSync: false)
-        }
+        self.init(store: try! LocalStore(), startSync: true)
     }
 
     public func startIfNeeded() {
         guard wantsSync, !started else { return }
         started = true
-        let entitled = CloudKitEntitlement.containerIsEntitled()
-        PoCTrace.write("startIfNeeded entitled=\(entitled)")
-        guard entitled else {
+        refreshAccount()
+    }
+
+    public func accountChanged() {
+        guard wantsSync else { return }
+        UserDefaults.standard.removeObject(forKey: bindingKey)
+        refreshAccount()
+    }
+
+    public func retryAccountIfNeeded() {
+        if wantsSync && started && adapter == nil { refreshAccount() }
+    }
+
+    private func refreshAccount() {
+        adapter?.retire()
+        session.lockAccount()
+        adapter = nil
+        reload()
+        let lookup = UUID()
+        accountLookup = lookup
+        guard CloudKitEntitlement.containerIsEntitled() else {
             phaseText = SyncPhase.unavailable.text
-            lastEvent = "This build has no iCloud entitlement. Edits stay on this device."
             return
         }
+        let before = deviceIdentity
+        Task {
+            do {
+                let result = try await CloudKitAdapter.verifiedAccountName()
+                guard lookup == accountLookup else { return }
+                guard let account = result else {
+                    UserDefaults.standard.removeObject(forKey: bindingKey)
+                    session.noteNoAccount()
+                    reload()
+                    return
+                }
+                let binding = OfflineAccountBinding(account: account, before: before, after: deviceIdentity)
+                UserDefaults.standard.removeObject(forKey: bindingKey)
+                try openPractice(verifiedAccount: account, directory: PoCPaths.supportDirectory())
+                if let binding, let data = try? JSONEncoder().encode(binding) {
+                    UserDefaults.standard.set(data, forKey: bindingKey)
+                }
+                startAdapter()
+            } catch {
+                guard lookup == accountLookup else { return }
+                if CloudKitAdapter.mayOpenOffline(after: error),
+                   let data = UserDefaults.standard.data(forKey: bindingKey),
+                   let binding = try? JSONDecoder().decode(OfflineAccountBinding.self, from: data),
+                   binding.matches(deviceIdentity), let directory = try? PoCPaths.supportDirectory() {
+                    do {
+                        try openPractice(verifiedAccount: binding.account, directory: directory, allowCloudSends: false)
+                        session.noteOffline()
+                        reload()
+                        return
+                    } catch { /* An inaccessible account file stays closed. */ }
+                }
+                session.noteAccountUnavailable("the account could not be verified")
+                reload()
+            }
+        }
+    }
+
+    package func openPractice(verifiedAccount: String, directory: URL, allowCloudSends: Bool = true) throws {
+        session.lockAccount()
+        reload()
+        let store = try LocalStore(verifiedAccount: verifiedAccount, directory: directory)
+        session = SyncSession(store: store, allowCloudSends: allowCloudSends)
+        reload()
+    }
+
+    private func startAdapter() {
         let adapter = CloudKitAdapter(session: session)
         adapter.onChange = { [weak self] in
             Task { @MainActor in self?.reload() }
         }
+        adapter.onAccountChange = { [weak self, weak adapter] in
+            Task { @MainActor in
+                guard let self, self.adapter === adapter else { return }
+                self.accountChanged()
+            }
+        }
         self.adapter = adapter
         Task {
             await adapter.start()
+            guard self.adapter === adapter, session.store.canAccessPractice else { return }
             if CommandLine.arguments.contains("--create-stefan") {
                 createStefan()
                 PoCTrace.write("create-stefan requested")
@@ -211,9 +303,15 @@ public final class HarnessModel {
     }
 
     public func signOut() {
+        if wantsSync { UserDefaults.standard.removeObject(forKey: bindingKey) }
+        accountLookup = UUID()
+        defer {
+            adapter?.retire()
+            adapter = nil
+            reload()
+        }
         do {
             try session.signOut()
-            reload()
         } catch {
             lastError = String(describing: error)
         }
@@ -232,8 +330,9 @@ public final class HarnessModel {
         do {
             let snapshot = try session.store.exportSnapshot()
             let data = try JSONEncoder().encode(snapshot)
-            let url = try PoCPaths.supportDirectory().appendingPathComponent("export-snapshot.json")
-            try data.write(to: url)
+            guard let path = session.store.filePath else { throw AccountStoreError.verificationRequired }
+            let url = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("export-snapshot.json")
+            try data.write(to: url, options: .atomic)
             lastEvent = "Exported \(url.path)"
             phaseText = session.phase.text
         } catch {
@@ -265,14 +364,21 @@ public final class HarnessModel {
     }
 
     public func reload() {
+        guard session.store.canAccessPractice else {
+            rows = []
+            selected = nil
+            balance = 0
+            conflictLines = []
+            quarantineLines = []
+            lastError = nil
+            phaseText = session.phase.text
+            lastEvent = session.lastEvent
+            return
+        }
         do {
             let projection = try session.store.projection()
-            if try session.store.isHidden() {
-                rows = []
-            } else {
-                rows = projection.schedule.appointments.map { row in
-                    HarnessRow(id: row.appointmentId, title: title(for: row))
-                }
+            rows = projection.schedule.appointments.map { row in
+                HarnessRow(id: row.appointmentId, title: title(for: row))
             }
             balance = projection.ledger.balanceContribution
             conflictLines = conflictText(projection)

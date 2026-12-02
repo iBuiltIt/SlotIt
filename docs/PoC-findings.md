@@ -21,6 +21,15 @@ offline steps, so rerun these cases with verified network isolation.
 
 ## Recovery and transport limits
 
+The current prototype keeps a separate database, export directory and engine
+state per verified CloudKit account. Signing out closes the old handle,
+including access to unsent operations. Fake-account tests cover an A → B → A
+switch, relaunch, failed account opening, and late callbacks. A cold offline
+launch can reopen a cached binding only when the device's current iCloud
+identity token matches the token observed with the verified account. Network
+sending requires fresh verification. Older, unbound prototype stores remain
+in their original location.
+
 A fresh-zone reinstall and a fixed-zone restore retest with an unsent
 create passed. In the retest the phone relaunched, adopted the snapshot,
 and quarantined the unsent create. The first attempt had replayed that
