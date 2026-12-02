@@ -1,0 +1,396 @@
+import CryptoKit
+import Foundation
+import GRDB
+import SlotItDomain
+
+public enum PracticeBackupError: LocalizedError {
+    case unsupported, damaged, occupied
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupported: "This backup uses a format this version of SlotIt can’t open."
+        case .damaged: "SlotIt couldn’t verify the backup. Choose another backup file."
+        case .occupied: "This practice already has saved work. Open an empty practice to restore a backup."
+        }
+    }
+}
+
+public struct PracticeBackupSummary {
+    public let date: Date
+    public let clients: Int
+    public let bookings: Int
+    public let pending: Int
+    public let payments: [BillingCurrency: Int]
+    public let remainingSessions: Decimal
+    public let linkedFiles: [String]
+}
+
+public struct PracticeRestorePreview {
+    public let summary: PracticeBackupSummary
+    fileprivate let content: BackupContent
+}
+
+// Version 1 stores the product's local record streams. Relations, stream-local
+// ordering, and individual pending intents are needed to reproduce the saved view.
+private enum BackupSchema {
+    static let operations = """
+        appointment_op client_profile_op client_schedule_op practice_hours_op ledger_op
+        client_group_revision standing_slot standing_slot_end standing_slot_revision standing_series_deletion
+        standing_edit_operation trainer_block_op scheduled_drop_in scheduled_drop_in_stop
+        scheduled_drop_in_skip scheduled_drop_in_revision scheduled_drop_in_history planned_attendees_revision
+        session_attention_op session_note_op
+        """.split(whereSeparator: \.isWhitespace).map(String.init)
+
+    static let tables = (operations + """
+        client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
+        appointment_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
+        practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
+        standing_slot_revision_outbox standing_series_deletion_outbox standing_edit_outbox trainer_block_outbox
+        scheduled_drop_in_outbox scheduled_drop_in_stop_outbox scheduled_drop_in_skip_outbox scheduled_drop_in_revision_outbox
+        scheduled_drop_in_history_outbox planned_attendees_outbox session_attention_outbox session_note_outbox
+        """.split(whereSeparator: \.isWhitespace).map(String.init)).sorted()
+
+    static func check(_ db: Database) throws {
+        let names = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")
+        guard Set(names) == Set(tables + ["practice", "backup_state", "client_file_location", "grdb_migrations"]) else {
+            throw PracticeBackupError.unsupported
+        }
+    }
+}
+
+// JSON payload columns contain their original UTF-8 text, including unknown
+// optional fields. Identifiers are UUID strings. No SQLite file or bookmark is embedded.
+private enum BackupValue: Codable {
+    case null, integer(Int64), real(Double), string(String)
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let n = try? value.decode(Int64.self) { self = .integer(n) }
+        else if let n = try? value.decode(Double.self) { self = .real(n) }
+        else { self = .string(try value.decode(String.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case .integer(let n): try value.encode(n)
+        case .real(let n): try value.encode(n)
+        case .string(let s): try value.encode(s)
+        }
+    }
+
+    init(_ value: DatabaseValue, column: ColumnInfo) throws {
+        switch value.storage {
+        case .null: self = .null
+        case .int64(let n): self = .integer(n)
+        case .double(let n): self = .real(n)
+        case .string(let s): self = .string(s)
+        case .blob(let data):
+            if column.type.uppercased() == "BLOB", let json = String(data: data, encoding: .utf8) {
+                self = .string(json)
+            } else if let id = UUID.fromDatabaseValue(value) {
+                self = .string(id.uuidString.lowercased())
+            } else { throw PracticeBackupError.unsupported }
+        }
+    }
+
+    func databaseValue(for column: ColumnInfo, table: String) throws -> DatabaseValue {
+        switch (self, column.type.uppercased()) {
+        case (.null, _) where !column.isNotNull && column.name != "sequence": return .null
+        case (.integer(let n), "INTEGER"), (.integer(let n), "REAL"): return n.databaseValue
+        case (.real(let n), "REAL"): return n.databaseValue
+        case (.string(let s), "BLOB"): return Data(s.utf8).databaseValue
+        case (.string(let s), "TEXT"):
+            let idColumn = column.name == "id" || column.name.hasSuffix("_id")
+            let revisionSubject = table == "scheduled_drop_in_history" && column.name == "subject" && !["plan", "stop"].contains(s)
+            if idColumn || revisionSubject {
+                guard let id = UUID(uuidString: s) else { throw PracticeBackupError.damaged }
+                return id.databaseValue
+            }
+            return s.databaseValue
+        default: throw PracticeBackupError.damaged
+        }
+    }
+}
+
+private struct BackupTable: Codable {
+    let columns: [String]
+    let rows: [[BackupValue]]
+
+    init(_ table: String, in db: Database) throws {
+        let info = try db.columns(in: table)
+        columns = info.map(\.name)
+        // These three streams use arrival order to select the current local revision.
+        let orderedByArrival = ["planned_attendees_revision", "scheduled_drop_in_revision", "scheduled_drop_in_history"]
+        let order = orderedByArrival.contains(table) ? "rowid" : columns.joined(separator: ", ")
+        rows = try Row.fetchAll(db, sql: "SELECT * FROM \(table) ORDER BY \(order)").map { row in
+            try info.map { try BackupValue(row[$0.name], column: $0) }
+        }
+    }
+
+    func insert(into table: String, in db: Database) throws {
+        let info = try db.columns(in: table)
+        guard columns == info.map(\.name) else { throw PracticeBackupError.unsupported }
+        let placeholders = Array(repeating: "?", count: info.count).joined(separator: ",")
+        let insert = try db.makeStatement(sql: "INSERT INTO \(table) VALUES (\(placeholders))")
+        for row in rows {
+            guard row.count == info.count else { throw PracticeBackupError.damaged }
+            let values = try zip(row, info).map { try $0.databaseValue(for: $1, table: table) }
+            try insert.execute(arguments: StatementArguments(values))
+        }
+    }
+}
+
+private struct BackupContent: Codable {
+    let practiceID: UUID
+    let timeZone: String
+    let generation: Int // Zero denotes an unbound local practice.
+    let tables: [String: BackupTable]
+    let linkedFiles: [String]
+
+    var operationCount: Int { BackupSchema.operations.reduce(0) { $0 + (tables[$1]?.rows.count ?? 0) } }
+    var pending: Int { tables.filter { $0.key.hasSuffix("_outbox") }.values.reduce(0) { $0 + $1.rows.count } }
+
+    // The file checksum also covers local ordering, pending work, inventory, and
+    // the date shown in the preview. A second digest identifies the business
+    // records independently of local insertion order and acknowledgement state.
+    func digest(exportedAt: Date) throws -> String {
+        struct Contents: Encodable { let exportedAt: Date; let content: BackupContent }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return Self.hash(try encoder.encode(Contents(exportedAt: exportedAt, content: self)))
+    }
+
+    func operationDigest() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var streams: [String: [String]] = [:]
+        let jsonColumns: Set<String> = ["details", "defaults", "windows", "payload", "group_roster",
+                                        "away", "drop_ins", "removed_recurring"]
+        for (name, table) in tables where !name.hasSuffix("_outbox") {
+            streams[name] = try table.rows.map { row in
+                guard row.count == table.columns.count else { throw PracticeBackupError.damaged }
+                var fields: [String: BackupValue] = [:]
+                for (column, value) in zip(table.columns, row) where column != "sequence" {
+                    if jsonColumns.contains(column), case .string(let json) = value {
+                        let object = try JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed)
+                        let bytes = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes])
+                        fields[column] = .string(String(decoding: bytes, as: UTF8.self))
+                    } else { fields[column] = value }
+                }
+                return Self.hash(try encoder.encode(fields))
+            }.sorted()
+        }
+        return Self.hash(try encoder.encode(streams))
+    }
+
+    private static func hash(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func install(in db: Database) throws {
+        guard generation == 0, TimeZone(identifier: timeZone) != nil,
+              Set(tables.keys) == Set(BackupSchema.tables) else { throw PracticeBackupError.unsupported }
+        try db.execute(sql: "PRAGMA defer_foreign_keys=ON")
+        for name in BackupSchema.tables {
+            try tables[name]?.insert(into: name, in: db)
+        }
+        try db.checkForeignKeys()
+        try db.execute(sql: "UPDATE practice SET time_zone = ?", arguments: [timeZone])
+        try db.execute(sql: "UPDATE backup_state SET practice_id = ?, verified_at = NULL", arguments: [practiceID])
+    }
+}
+
+private struct PracticeBackupFile: Codable {
+    let format: String
+    let formatVersion: Int
+    let appSchemaVersion: Int
+    let exportedAt: Date
+    let operationCount: Int
+    let contentHash: String
+    let operationHash: String
+    let content: BackupContent
+
+    static func read(_ url: URL) throws -> Self {
+        let data = try Data(contentsOf: url)
+        struct Header: Decodable { let format: String; let formatVersion: Int; let appSchemaVersion: Int }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, header.appSchemaVersion == 1
+        else { throw PracticeBackupError.unsupported }
+        guard let file = try? decoder.decode(Self.self, from: data),
+              file.operationCount == file.content.operationCount, try file.content.digest(exportedAt: file.exportedAt) == file.contentHash,
+              try file.content.operationDigest() == file.operationHash
+        else { throw PracticeBackupError.damaged }
+        return file
+    }
+}
+
+extension PracticeStore {
+    private func requireEmptyForRestore(_ db: Database) throws {
+        try BackupSchema.check(db)
+        for table in BackupSchema.tables + ["client_file_location"] {
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table))") == true {
+                throw PracticeBackupError.occupied
+            }
+        }
+    }
+
+    public func lastVerifiedBackup() throws -> Date? {
+        try db.read { try Double.fetchOne($0, sql: "SELECT verified_at FROM backup_state").map(Date.init(timeIntervalSince1970:)) }
+    }
+
+    public func exportBackup(to url: URL) throws -> PracticeBackupSummary {
+        let date = now()
+        let content = try db.read { db in
+            try BackupSchema.check(db)
+            guard let id = try UUID.fetchOne(db, sql: "SELECT practice_id FROM backup_state") else {
+                throw PracticeBackupError.damaged
+            }
+            let profiles = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.profile)
+            var files: [String] = []
+            for profile in profiles {
+                for reference in profile.details.references where reference.target == .desktopFile {
+                    let location = try String.fetchOne(db, sql: """
+                        SELECT url FROM client_file_location WHERE client_id=? AND reference_id=?
+                        """, arguments: [profile.client.id, reference.id])
+                    let path = location.flatMap(URL.init(string:))?.path
+                    files.append([profile.client.name, reference.label, path].compactMap { $0 }.joined(separator: " · "))
+                }
+            }
+            let tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
+            return BackupContent(practiceID: id, timeZone: timeZone.identifier, generation: 0, tables: tables, linkedFiles: files.sorted())
+        }
+        let file = try PracticeBackupFile(format: "slotit-snapshot", formatVersion: 1, appSchemaVersion: 1, exportedAt: date,
+                                          operationCount: content.operationCount, contentHash: content.digest(exportedAt: date),
+                                          operationHash: content.operationDigest(), content: content)
+        let summary = try stage(file).summary
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        try encoder.encode(file).write(to: url, options: .atomic)
+        let written = try PracticeBackupFile.read(url)
+        guard written.contentHash == file.contentHash else { throw PracticeBackupError.damaged }
+        try db.write { try $0.execute(sql: "UPDATE backup_state SET verified_at = ? WHERE practice_id = ?",
+                                     arguments: [date.timeIntervalSince1970, content.practiceID]) }
+        return summary
+    }
+
+    public func previewRestore(from url: URL) throws -> PracticeRestorePreview {
+        try db.read(requireEmptyForRestore)
+        return try stage(PracticeBackupFile.read(url))
+    }
+
+    private func stage(_ file: PracticeBackupFile) throws -> PracticeRestorePreview {
+        guard let zone = TimeZone(identifier: file.content.timeZone) else { throw PracticeBackupError.damaged }
+        let staging = try PracticeStore(queue: DatabaseQueue(), initialTimeZone: zone, now: now)
+        do {
+            let summary = try staging.db.write { db in
+                try file.content.install(in: db)
+                try staging.validateRestoredHistory(db)
+                return try staging.backupSummary(file.content, date: file.exportedAt, in: db)
+            }
+            return PracticeRestorePreview(summary: summary, content: file.content)
+        } catch let error as PracticeBackupError { throw error }
+        catch { throw PracticeBackupError.damaged }
+    }
+
+    public func restoreBackup(_ preview: PracticeRestorePreview) throws {
+        guard let zone = TimeZone(identifier: preview.content.timeZone) else { throw PracticeBackupError.damaged }
+        try db.write { db in
+            try requireEmptyForRestore(db)
+            try preview.content.install(in: db)
+        }
+        timeZone = zone
+    }
+
+    private func backupSummary(_ content: BackupContent, date: Date, in db: Database) throws -> PracticeBackupSummary {
+        let ledger = try ledgerSnapshot(db)
+        let clients = try UUID.fetchAll(db, sql: "SELECT client_id FROM current_client")
+        let legacyQuarterUnits = clients.reduce(0) { $0 + ledger.balance(for: $1).remainingQuarterUnits }
+        let packages = ledger.groupPurchases + ledger.soloPurchases.values.flatMap { $0 }
+        let packageSessions = packages.reduce(0) { $0 + ledger.remainingCredit(in: $1) }
+        return try PracticeBackupSummary(date: date, clients: clients.count,
+                                  bookings: Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT appointment_id) FROM appointment_op") ?? 0,
+                                  pending: content.pending, payments: ledger.payments(),
+                                  remainingSessions: Decimal(packageSessions) + Decimal(legacyQuarterUnits) / 4,
+                                  linkedFiles: content.linkedFiles)
+    }
+}
+
+extension PracticeStore {
+    private func validateRestoredHistory(_ db: Database) throws {
+        let bookings = try BookingRecords.operations(in: db)
+        let byID = Dictionary(uniqueKeysWithValues: bookings.map { ($0.id, $0) })
+        let visitIDs = Set(bookings.map(\.appointmentID))
+        for booking in bookings {
+            guard booking.time.zone == timeZone,
+                  booking.predecessors.allSatisfy({ byID[$0]?.appointmentID == booking.appointmentID }),
+                  booking.chosenOperationID.map(booking.predecessors.contains) ?? true else {
+                throw PracticeBackupError.damaged
+            }
+        }
+        for history in Dictionary(grouping: bookings, by: \.appointmentID).values {
+            var applied: Set<UUID> = []
+            var remaining = history
+            while !remaining.isEmpty {
+                let ready = remaining.filter { $0.predecessors.isSubset(of: applied) }
+                guard !ready.isEmpty else { throw PracticeBackupError.damaged }
+                applied.formUnion(ready.map(\.id))
+                remaining.removeAll { applied.contains($0.id) }
+            }
+        }
+
+        var ledger: [UUID: LedgerEntry] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT * FROM ledger_op") {
+            let entry = try JSONDecoder().decode(LedgerEntry.self, from: row["payload"])
+            guard entry.id == row["id"], entry.clientID == row["client_id"],
+                  ledger.updateValue(entry, forKey: entry.id) == nil else { throw PracticeBackupError.damaged }
+        }
+        for entry in ledger.values {
+            try validateLedgerEntry(entry, in: db)
+            try validateDependencies(entry, with: ledger)
+            var required = previousEntries(for: entry)
+            switch entry.fact {
+            case .refund(let refund): required.insert(refund.purchaseID)
+            case .resolveRefunds(let resolution): required.insert(resolution.purchaseID)
+            case .reviseGroupPurchase(let revision): required.insert(revision.purchaseID)
+            case .packageCreditMove(let move): required.formUnion(move.allocations.keys)
+            case .outcome(let outcome):
+                guard visitIDs.contains(outcome.appointmentID) else { throw PracticeBackupError.damaged }
+                if let id = outcome.decision?.packagePayment?.purchaseID { required.insert(id) }
+                if let id = outcome.decision?.policyRevision { required.insert(id) }
+            case .groupAttendance(let outcome):
+                guard outcome.bookingHeads.allSatisfy({ byID[$0]?.appointmentID == outcome.appointmentID })
+                else { throw PracticeBackupError.damaged }
+                if let id = outcome.decision?.purchaseID { required.insert(id) }
+                if let decision = outcome.decision { required.formUnion(decision.attendeePayments.values.compactMap(\.purchaseID)) }
+            case .billing, .purchase, .groupPurchase: break
+            }
+            guard required.allSatisfy({ ledger[$0] != nil }) else { throw PracticeBackupError.damaged }
+        }
+
+        _ = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.profile)
+        _ = try ScheduledDropIns.schedules(in: db, seriesID: nil, includingHidden: true)
+        _ = try ScheduledDropIns.revisions(in: db, seriesID: nil, includingHidden: true)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        _ = try SessionAttentionRecords.current(in: db, calendar: calendar)
+        _ = try PracticeDataRecords.hours(in: db)
+        _ = try ClientScheduleRecords(in: db, zone: timeZone)
+        _ = try TrainerBlockRecords.active(in: db, zone: timeZone)
+        _ = try standingSlots(in: db)
+        _ = try Self.currentBookings(db)
+        let notes = try SessionNoteRecords.current(in: db)
+        guard notes.keys.allSatisfy(visitIDs.contains) else { throw PracticeBackupError.damaged }
+        for row in try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_revision") {
+            _ = try PlannedAttendeeRecords.decodeAway(row)
+            _ = try PlannedAttendeeRecords.decodeDropIns(row)
+            _ = try PlannedAttendeeRecords.decodeRemovals(row)
+        }
+    }
+}

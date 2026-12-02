@@ -8,6 +8,25 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Mac practice backup and restore
+
+The owner approved the first R1 trial. In the isolated Mac app, **File >
+Back Up Practice…** writes and verifies a portable JSON snapshot. **File >
+Restore Practice…** previews it and recovers an empty local practice.
+On a fresh installation, close the initial pricing settings without saving
+to reach the empty calendar. Populated-practice replacement and CloudKit
+recovery are future work. Linked documents need their own backup.
+[Local recovery contract](Phase-B-design.md#first-local-mac-recovery-trial)
+
+The offline walkthrough used a fresh workspace on the same Mac. Export and
+restore agreed on 16 fake clients, 26 bookings, CAD 2,110.20 in net payments,
+15 sessions of credit and 149 pending edits. The recovered records, IDs and
+pending intents matched the source, including moved visits, notes and transfers.
+After relaunch, the December 4 card showed both notes. Avery’s and Parker’s
+balances and both transfers matched, and a new note edit saved. Cancel kept the
+destination empty. A populated practice refused restore. The original fake
+workspace is back in the verification app.
+
 ### Practice Overview
 
 Owner-approved and ready to try in the isolated Mac build. Open **Overview**
@@ -309,10 +328,12 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The isolated Mac build and Swift test suite passed on December 1.
-  Swift reported 173 product tests and 42 prototype tests. The opt-in
-  performance check was skipped. Store tests covered drop-in
-  payment from both issue states, a stale rate quote, a duplicate save, and
+- The isolated Mac Release build and Swift test suite passed on December 1,
+  including the opt-in representative practice check. The Release suite
+  passed 178 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+  and acknowledged edits, damaged and unsupported files, interrupted restore
+  and retry, and a destination that gained saved work after preview.
+  Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the
   practice-midnight wake and a new payment issue while attendance was asleep.
 - Development data is disposable. Reset incompatible local databases and

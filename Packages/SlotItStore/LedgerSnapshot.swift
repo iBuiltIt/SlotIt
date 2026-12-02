@@ -296,18 +296,18 @@ struct LedgerSnapshot {
         }
     }
 
-    func payments(on date: String) -> [BillingCurrency: Int] {
+    func payments(on date: String? = nil) -> [BillingCurrency: Int] {
         var amounts: [BillingCurrency: Int] = [:]
-        for record in groupPurchases + soloPurchases.values.flatMap({ $0 }) where record.purchase.date == date && !record.isMovedCredit {
+        for record in groupPurchases + soloPurchases.values.flatMap({ $0 }) where (date == nil || record.purchase.date == date) && !record.isMovedCredit {
             amounts[record.purchase.currency, default: 0] += record.purchase.charge
         }
-        for (_, upgrade) in visitUpgrades where upgrade.quote.date == date {
+        for (_, upgrade) in visitUpgrades where date == nil || upgrade.quote.date == date {
             amounts[upgrade.quote.currency, default: 0] += upgrade.quote.charge
         }
         amounts[.canadianDollar, default: 0] += purchases.reduce(0) { total, item in
-            let paid = item.purchase.date == date ? item.purchase.amount : 0
+            let paid = date == nil || item.purchase.date == date ? item.purchase.amount : 0
             let refunded = refundState(purchaseID: item.entry.id, purchase: item.purchase).applied.values
-                .filter { $0.date == date }.reduce(0) { $0 + $1.amount }
+                .filter { date == nil || $0.date == date }.reduce(0) { $0 + $1.amount }
             return total + paid - refunded
         }
         return amounts.filter { $0.value != 0 }

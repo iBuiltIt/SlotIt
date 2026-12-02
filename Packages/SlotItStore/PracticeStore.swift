@@ -20,12 +20,16 @@ public struct ClientProfileSnapshot: Equatable, Sendable {
 public final class PracticeStore {
     let db: DatabaseQueue
     let now: () -> Date
-    public let timeZone: TimeZone
+    public internal(set) var timeZone: TimeZone
 
-    public init(url: URL, initialTimeZone: TimeZone = .current, now: @escaping () -> Date = Date.init) throws {
-        self.now = now
+    public convenience init(url: URL, initialTimeZone: TimeZone = .current, now: @escaping () -> Date = Date.init) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        db = try DatabaseQueue(path: url.path)
+        try self.init(queue: DatabaseQueue(path: url.path), url: url, initialTimeZone: initialTimeZone, now: now)
+    }
+
+    init(queue: DatabaseQueue, url: URL? = nil, initialTimeZone: TimeZone, now: @escaping () -> Date) throws {
+        self.now = now
+        db = queue
         try db.inDatabase { try $0.execute(sql: "PRAGMA journal_mode = WAL") }
 
         var migrator = DatabaseMigrator()
@@ -128,6 +132,14 @@ public final class PracticeStore {
         migrator.registerMigration(SessionAttentionRecords.migration, migrate: SessionAttentionRecords.migrate)
         migrator.registerMigration("trainer-block-rules", migrate: TrainerBlockRecords.migrateRules)
         migrator.registerMigration(SessionNoteRecords.migration, migrate: SessionNoteRecords.migrate)
+        migrator.registerMigration("practice-backup-identity") { db in
+            try db.execute(sql: """
+                CREATE TABLE backup_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), practice_id TEXT NOT NULL, verified_at REAL
+                )
+                """)
+            try db.execute(sql: "INSERT INTO backup_state VALUES (1, ?, NULL)", arguments: [UUID()])
+        }
         let backupLabel = try db.read { db -> String? in
             guard try db.tableExists("practice") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
@@ -155,9 +167,10 @@ public final class PracticeStore {
             if !applied.contains(StandingEditOperations.migration) { return StandingEditOperations.migration }
             if !applied.contains(GroupRecords.ownershipMigration) { return GroupRecords.ownershipMigration }
             if !applied.contains(SessionAttentionRecords.migration) { return SessionAttentionRecords.migration }
-            return applied.contains(SessionNoteRecords.migration) ? nil : SessionNoteRecords.migration
+            if !applied.contains(SessionNoteRecords.migration) { return SessionNoteRecords.migration }
+            return applied.contains("practice-backup-identity") ? nil : "practice-backup-identity"
         }
-        if let backupLabel { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
+        if let backupLabel, let url { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
         try migrator.migrate(db)
         let zoneID = try db.write { db in
             try db.execute(

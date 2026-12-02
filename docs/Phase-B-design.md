@@ -224,6 +224,32 @@ Store sensitive payload fields, including personal information, scheduling detai
 
 **Export on Mac.** Write a consistent, versioned `slotit-snapshot` JSON file with practice identity, export time, source generation, app schema version, canonical operation hash and count, and original op IDs. Include committed local work still pending in the outbox and identify that count in the summary. Verify the written export by reading and hashing it. Show date, client and booking counts, ledger summary, and reference inventory. Record the date of last verified export. Import verifies format, hash, supported semantics, and operation dependencies, then dry-runs the projection before changing the practice. Local-only replacement can complete offline.
 
+### First local Mac recovery trial
+
+**File > Back Up Practice…** saves the current practice. **File > Restore
+Practice…** previews the file and restores it into an empty local practice.
+Any saved business record, including pricing or hours alone, makes the
+destination occupied. Check again in the transaction that installs the
+reviewed records. Cancel, a failed check, or an interrupted transaction
+leaves the current practice available. A verified snapshot of an empty
+practice is valid.
+
+Local format version 1 uses generation zero for an unbound practice.
+`content.tables` maps each record stream to named columns and rows. IDs
+are UUID strings, JSON payload columns carry their original UTF-8 text,
+and pending rows retain their stream and operation ID. Preserve local
+sequence where it affects the projected view. The file includes the
+practice time zone and an inventory of linked documents. Device file-access
+bookmarks stay on the source Mac.
+
+`operationCount` counts operation records across streams. `operationHash`
+is a SHA-256 digest over the named business streams and their supporting
+relations. Each stream contains sorted SHA-256 hashes of its rows, keyed
+by column name, with JSON object keys sorted and local sequence omitted.
+`contentHash` covers the export time and all snapshot content, including
+local ordering and pending edits. Both use compact, sorted-key UTF-8 JSON.
+Verify the file before recording the last successful export.
+
 ### Approved design for cloud-bound Replace
 
 Follow [the rotating-zone protocol in ADR-001](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24).

@@ -322,7 +322,7 @@ extension PracticeStore {
         guard local.allSatisfy({ $0.clientID == clientID && $0.group == nil }) else { throw AttendanceError.invalidEntry }
     }
 
-    private func previousEntries(for entry: LedgerEntry) -> Set<UUID> {
+    func previousEntries(for entry: LedgerEntry) -> Set<UUID> {
         switch entry.fact {
         case .billing(let revision): revision.predecessors
         case .outcome(let outcome): outcome.predecessors

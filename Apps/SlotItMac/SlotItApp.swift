@@ -19,6 +19,7 @@ struct SlotItApp: App {
         .defaultSize(width: 760, height: 540)
         .commands {
             WorkspaceCommands()
+            PracticeBackupCommands(practice: $practice, draftGuard: profileUndoMenu.profileDraftGuard)
             ProfileUndoCommands(menu: profileUndoMenu)
             CommandGroup(replacing: .help) { HelpCommand() }
         }
@@ -31,6 +32,7 @@ struct SlotItApp: App {
 
         Settings {
             PricingSettingsView(practice: practice)
+                .id(practice.map(ObjectIdentifier.init))
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
         }
     }
@@ -182,6 +184,7 @@ struct CalendarWindow: View {
         Group {
             if let practice {
                 WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard)
+                    .id(ObjectIdentifier(practice))
                     .task { showStartupSettingsIfNeeded(for: practice) }
             } else if couldNotOpen {
                 ContentUnavailableView {

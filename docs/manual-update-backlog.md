@@ -5,6 +5,16 @@ user-visible change needs instructions or new pictures. Combine related
 items and remove work verified in the app. Follow the
 [manual build and check process](help.md#build-and-check).
 
+## Mac practice backup and recovery
+
+Show **File > Back Up Practice…**, the last verified backup date, and how to
+choose storage for a readable practice file. Show **File > Restore Practice…**
+in an empty practice, reviewing the date, bookings, credit, payments, pending
+edits and linked files, then reopening the recovered calendar. Explain how to
+back up linked documents separately and how to recognize an occupied
+destination or a file that SlotIt cannot verify.
+[Backup and restore](Phase-B-design.md#first-local-mac-recovery-trial)
+
 ## Practice Overview
 
 Show opening **Overview** with **⌘3**, switching periods, and using the
