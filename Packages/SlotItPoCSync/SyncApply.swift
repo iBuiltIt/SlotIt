@@ -423,10 +423,16 @@ public final class SyncSession: @unchecked Sendable {
     public func discardUnsent() throws {
         lock.lock()
         defer { lock.unlock() }
-        try store.discardUnsent()
+        let result = try store.discardUnsent()
         if try store.outboxIds().isEmpty, phase == .needsDiscardOrExport || phase == .pending {
             phase = .off
         }
-        lastEvent = "Unsent edits discarded on this device."
+        if result.uploading > 0 {
+            lastEvent = result.discarded > 0
+                ? "Unsent edits discarded. Edits that may already be in iCloud were kept."
+                : "These edits may already be in iCloud. They were kept on this device."
+        } else {
+            lastEvent = result.discarded > 0 ? "Unsent edits discarded on this device." : "There are no unsent edits to discard."
+        }
     }
 }

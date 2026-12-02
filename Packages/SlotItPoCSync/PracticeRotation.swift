@@ -404,11 +404,14 @@ final class PracticeRotation: @unchecked Sendable {
             guard !batch.isEmpty else { return }
             guard let current = try await revision(), current.head.phase == .active, current.head.target == binding
             else { try store.setRotationPaused(true); throw RotationFailure.changed }
+            let reserved = try store.reserveUpload(batch.compactMap(\.opId), boundTo: address)
+            let sending = batch.filter { $0.opId.map(reserved.contains) == true }
+            guard !sending.isEmpty else { continue }
             var raw: [UUID: String] = [:]
-            for record in batch { if let id = record.opId { raw[id] = try store.operationPayload(opId: id) } }
-            let saved = try await cloud.sendOrdinary(batch, raw: raw, in: binding)
+            for record in sending { if let id = record.opId { raw[id] = try store.operationPayload(opId: id) } }
+            let saved = try await cloud.sendOrdinary(sending, raw: raw, in: binding)
             guard try localBinding()?.zone == binding else { throw RotationFailure.changed }
-            guard !saved.isEmpty, Set(saved).isSubset(of: Set(batch.compactMap(\.opId))) else { throw RotationFailure.changed }
+            guard !saved.isEmpty, Set(saved).isSubset(of: reserved) else { throw RotationFailure.changed }
             try store.acknowledge(saved, boundTo: address)
         }
     }

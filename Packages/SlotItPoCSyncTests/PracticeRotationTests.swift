@@ -10,11 +10,24 @@ private actor RotationCloud: PracticeRotationTransport {
     enum Stop: Equatable {
         case headRead, beforeClaim, partialStage, beforeManifest, beforeRetire, afterRetire
         case afterPublish(PracticeHead.Phase)
-        case purgeAfterClaim, purgeReadingZone, loseHeadAfterClaim
+        case purgeAfterClaim, purgeReadingZone, loseHeadAfterClaim, lostOrdinaryAcknowledgement
     }
     enum Interrupted: Error { case request }
     nonisolated let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     deinit { try? FileManager.default.removeItem(at: directory) }
+    private var holdOrdinary = false
+    private var ordinaryRequest: CheckedContinuation<Void, Never>?
+    private var ordinaryStarted: CheckedContinuation<Void, Never>?
+
+    func holdNextOrdinaryRequest() { holdOrdinary = true }
+    func waitForOrdinaryRequest() async {
+        if ordinaryRequest == nil { await withCheckedContinuation { ordinaryStarted = $0 } }
+    }
+    func releaseOrdinaryRequest() {
+        ordinaryRequest?.resume()
+        ordinaryRequest = nil
+    }
+
     private var claimRace = false
     private var firstClaim: CheckedContinuation<Void, Never>?
     private var fault: Stop?
@@ -95,13 +108,22 @@ private actor RotationCloud: PracticeRotationTransport {
         try check(.afterRetire)
     }
 
-    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding) throws -> [UUID] {
+    func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding) async throws -> [UUID] {
         guard zones[binding.zone] != nil, revision?.head.phase == .active, revision?.head.target == binding
         else { throw RotationFailure.changed }
+        if holdOrdinary {
+            holdOrdinary = false
+            await withCheckedContinuation { continuation in
+                ordinaryRequest = continuation
+                ordinaryStarted?.resume()
+                ordinaryStarted = nil
+            }
+        }
         for op in records {
             if zones[binding.zone]?.later.contains(op) == false { zones[binding.zone]?.later.append(op) }
             if let id = op.opId { zones[binding.zone]?.raw[id] = raw[id] }
         }
+        try check(.lostOrdinaryAcknowledgement)
         return records.compactMap(\.opId)
     }
 }
@@ -464,6 +486,47 @@ func reviewingRestoreEvidencePausesEditsUntilTheObservedBindingIsVerified(_ phas
     #expect(await fails { _ = try await reopened.sync.mayInitialize() })
     #expect(throws: RotationWriteError.self) { try reopened.book(660) }
     #expect(try reopened.store.outboxIds() == [pending.opId])
+}
+
+@Test func aLimitedUploadStartsWithTheEarlierLocalWrites() async throws {
+    let device = try RotationDevice(RotationCloud())
+    try await device.sync.begin(device.store.exportSnapshot())
+    let created = try device.book(540)
+    let attended = LedgerOp.attendance(appointmentId: created.appointmentId, reason: .attended)
+    try device.store.commit(attended)
+    let another = try device.book(600)
+    let binding = try #require(try device.store.rotationState().binding)
+    let ordered = try device.store.unsentRecords(boundTo: binding).compactMap(\.opId)
+    #expect(ordered == [created.opId, attended.opId, another.opId])
+}
+
+@Test func discardDuringSubmissionKeepsTheUploadAndRemovesOnlyUnsentEdits() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    try await device.sync.begin(device.store.exportSnapshot())
+    let submitted = try device.book(540)
+    await cloud.holdNextOrdinaryRequest()
+    await cloud.stop(.lostOrdinaryAcknowledgement)
+    let sending = Task { [sync = device.sync] in try await sync.sendPending() }
+    await cloud.waitForOrdinaryRequest()
+    let unsent = try device.book(600)
+    let session = SyncSession(store: device.store)
+    try session.discardUnsent()
+    #expect(session.lastEvent == "Unsent edits discarded. Edits that may already be in iCloud were kept.")
+    #expect(try device.store.appointmentOps().map(\.opId) == [submitted.opId])
+    await cloud.releaseOrdinaryRequest()
+    #expect(await fails { try await sending.value })
+
+    let reopened = try RotationDevice(cloud, home: device.home)
+    let retry = SyncSession(store: reopened.store)
+    try retry.discardUnsent()
+    #expect(retry.lastEvent == "These edits may already be in iCloud. They were kept on this device.")
+    #expect(try reopened.store.outboxIds() == [submitted.opId])
+    _ = try await reopened.sync.synchronize()
+    #expect(try reopened.store.outboxIds().isEmpty)
+    #expect(try reopened.store.appointmentOps().map(\.opId) == [submitted.opId])
+    let binding = try #require(try reopened.store.rotationState().binding)
+    #expect(try reopened.store.reserveUpload([unsent.opId, submitted.opId], boundTo: binding).isEmpty)
 }
 
 @Test func discardingUnsentWorkRespectsRestoreAndAcknowledgements() async throws {

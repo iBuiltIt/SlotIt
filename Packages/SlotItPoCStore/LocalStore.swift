@@ -171,6 +171,13 @@ public final class LocalStore {
                 ALTER TABLE outbox ADD COLUMN rotation_binding BLOB;
                 """)
         }
+        migrator.registerMigration("outbox-submission") { db in
+            // Older bound rows may already have reached iCloud without an acknowledgement.
+            try db.execute(sql: """
+                ALTER TABLE outbox ADD COLUMN upload_started INTEGER NOT NULL DEFAULT 0;
+                UPDATE outbox SET upload_started = 1 WHERE rotation_binding IS NOT NULL;
+                """)
+        }
         return migrator
     }
 
@@ -465,16 +472,43 @@ public final class LocalStore {
 
     public func unsentRecords(boundTo binding: Data? = nil) throws -> [SyncRecord] {
         try read { db in
-            let ids: [String]
-            if let binding {
-                ids = try String.fetchAll(db, sql: "SELECT op_id FROM outbox WHERE rotation_binding = ?", arguments: [binding])
-            } else {
-                ids = try String.fetchAll(db, sql: "SELECT op_id FROM outbox")
+            // Local writes enter the outbox in causal order. Preserve it across batches
+            // so a submitted correction keeps the original operation it depends on.
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT o.record_type, COALESCE(a.payload_json, l.payload_json) AS payload, a.note
+                FROM outbox o LEFT JOIN appointment_op a ON a.op_id = o.op_id
+                LEFT JOIN ledger_op l ON l.op_id = o.op_id
+                WHERE ? IS NULL OR o.rotation_binding = ? ORDER BY o.rowid
+                """, arguments: [binding, binding])
+            return try rows.map { row in
+                guard let payload: String = row["payload"] else { throw SnapshotIntegrityError.damaged }
+                let bytes = Data(payload.utf8)
+                switch row["record_type"] as String {
+                case "AppointmentOp":
+                    var op = try JSONDecoder().decode(AppointmentOp.self, from: bytes)
+                    op.note = row["note"]
+                    return .appointment(op)
+                case "LedgerOp": return .ledger(try JSONDecoder().decode(LedgerOp.self, from: bytes))
+                default: throw SnapshotIntegrityError.damaged
+                }
             }
-            let unsent = Set(ids.compactMap(UUID.init(uuidString:)))
-            let appointments = try fetchAppointments(db).filter { unsent.contains($0.opId) }.map(SyncRecord.appointment)
-            let ledger = try fetchLedger(db).filter { unsent.contains($0.opId) }.map(SyncRecord.ledger)
-            return appointments + ledger
+        }
+    }
+
+    /// Reserve only operations still pending at dispatch. A lost acknowledgement leaves
+    /// the reservation in place across relaunch until a retry or cloud echo settles it.
+    package func reserveUpload(_ ids: [UUID], boundTo binding: Data) throws -> Set<UUID> {
+        try write { db in
+            _ = try generationForEdit(db)
+            guard try Data.fetchOne(db, sql: "SELECT binding FROM practice_rotation WHERE id = 1") == binding
+            else { throw RotationWriteError.waitForRestore }
+            var reserved: Set<UUID> = []
+            for id in ids {
+                try db.execute(sql: "UPDATE outbox SET upload_started = 1 WHERE op_id = ? AND rotation_binding = ?",
+                               arguments: [id.uuidString, binding])
+                if db.changesCount > 0 { reserved.insert(id) }
+            }
+            return reserved
         }
     }
 
@@ -500,12 +534,12 @@ public final class LocalStore {
         }
     }
 
-    public func discardUnsent() throws {
+    @discardableResult public func discardUnsent() throws -> (discarded: Int, uploading: Int) {
         try write { db in
             _ = try generationForEdit(db)
             let unsent = try String.fetchAll(db, sql: """
                 SELECT op_id FROM outbox
-                WHERE rotation_binding IS (SELECT binding FROM practice_rotation WHERE id = 1)
+                WHERE upload_started = 0 AND rotation_binding IS (SELECT binding FROM practice_rotation WHERE id = 1)
                 """)
             for id in unsent {
                 try db.execute(sql: "DELETE FROM appointment_op WHERE op_id = ?", arguments: [id])
@@ -513,6 +547,11 @@ public final class LocalStore {
                 try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id])
             }
             try rebuild(db)
+            let uploading = try Int.fetchOne(db, sql: """
+                SELECT count(*) FROM outbox WHERE upload_started = 1
+                AND rotation_binding IS (SELECT binding FROM practice_rotation WHERE id = 1)
+                """) ?? 0
+            return (unsent.count, uploading)
         }
     }
 
