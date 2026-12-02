@@ -82,7 +82,19 @@ struct SessionsView: View {
     let openPlanning: (PlannedAttendeesSheet) -> Void
     let openCalendar: (Date) -> Void
 
+    private struct SessionRequest: Equatable {
+        let clientID: UUID
+        let daysAhead: Int
+        let searchDay: Date?
+        let planning: Int
+        let notes: Int
+        let balances: Int
+        let refresh: Int
+    }
+
+    @State private var refresh = 0
     @State private var visits: [SessionVisit]?
+    @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
     @State private var daysAhead = PracticeStore.sessionProjectionDays
     @State private var filter = VisitFilter.history
     @State private var search = ""
@@ -198,12 +210,7 @@ struct SessionsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task { reload() }
-        .onChange(of: includesProjections) { reload() }
-        .onChange(of: searchDay) { if includesProjections { reload() } }
-        .onChange(of: practice.visitPlanningRevision) { reload() }
-        .onChange(of: practice.sessionNotesRevision) { reload() }
-        .onChange(of: practice.packageBalanceRevision) { reload() }
+        .task(id: request) { await load(request) }
         .sheet(item: $draft, onDismiss: reload) { value in
             BookingEditor(practice: practice, draft: value) { _ in reload() }
         }
@@ -631,7 +638,7 @@ struct SessionsView: View {
         return visitAttendanceActions(for: appointment, outcome: practice.visitAttendance[appointment.id], hasAttendeePlan: false,
                                       hasSharedOutcome: practice.sharedAttendanceIDs.contains(appointment.id),
                                       hasSoloOutcome: practice.legacySoloAttendanceIDs.contains(appointment.id),
-                                      corrections: { practice.attendanceCorrections(for: appointment) },
+                                      corrections: { corrections[appointment.id] ?? [] },
                                       record: { kind in perform { try practice.recordAttendance(kind, for: appointment) } },
                                       openGroup: { _ in
                                           perform { attendance = try practice.store.groupAttendanceSession(for: appointment) }
@@ -669,17 +676,32 @@ struct SessionsView: View {
         }
     }
 
-    private func reload() {
-        let now = Date.now
-        var days: [Date] = []
-        if includesProjections {
-            days = practice.store.sessionProjectionDates(asOf: now, daysAhead: daysAhead)
-            if let searchDay, let earliestDay = days.first, searchDay >= earliestDay { days.append(searchDay) }
-        }
+    private var request: SessionRequest {
+        SessionRequest(clientID: clientID, daysAhead: includesProjections ? daysAhead : 0,
+            searchDay: includesProjections ? searchDay : nil, planning: practice.visitPlanningRevision,
+            notes: practice.sessionNotesRevision, balances: practice.packageBalanceRevision, refresh: refresh)
+    }
+
+    private func reload() { refresh += 1 }
+
+    private func load(_ query: SessionRequest) async {
         do {
-            visits = try practice.store.sessionVisits(for: clientID, projecting: days)
+            let (rows, menus) = try await practice.reader.read { store in
+                var days: [Date] = []
+                if query.daysAhead > 0 {
+                    days = store.sessionProjectionDates(asOf: .now, daysAhead: query.daysAhead)
+                    if let date = query.searchDay, let first = days.first, date >= first { days.append(date) }
+                }
+                let visits = try store.sessionVisits(for: query.clientID, projecting: days)
+                let recorded = Set(visits.filter { $0.outcome != nil }.map(\.id))
+                return (visits, try store.attendanceCorrectionMenus(for: recorded))
+            }
+            guard !Task.isCancelled, query == request else { return }
+            visits = rows
+            corrections = menus
             loadFailed = false
         } catch {
+            guard !Task.isCancelled, query == request else { return }
             loadFailed = true
         }
     }

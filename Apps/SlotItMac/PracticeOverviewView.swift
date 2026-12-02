@@ -121,7 +121,7 @@ struct PracticeOverviewView: View {
     private func load(_ period: DateInterval?) async {
         guard let period else { return }
         while !Task.isCancelled {
-            let report = try? practice.store.practiceOverview(in: period)
+            let report = try? await practice.reader.read { try $0.practiceOverview(in: period) }
             guard !Task.isCancelled else { return }
             result = ReportResult(period: period, report: report)
             guard let refreshAt = report?.refreshAt else { return }

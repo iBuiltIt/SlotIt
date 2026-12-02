@@ -23,6 +23,7 @@ public enum PracticeOpenError: Error {
 
 public final class PracticeStore {
     let db: DatabaseQueue
+    let projectionCache: PracticeReadCache?
     let now: () -> Date
     public internal(set) var timeZone: TimeZone
 
@@ -46,12 +47,27 @@ public final class PracticeStore {
         try self.init(queue: DatabaseQueue(path: url.path), url: url, initialTimeZone: initialTimeZone, now: now)
     }
 
+    init(reading url: URL, now: @escaping @Sendable () -> Date) throws {
+        var config = Configuration()
+        config.readonly = true
+        db = try DatabaseQueue(path: url.path, configuration: config)
+        self.now = now
+        projectionCache = PracticeReadCache()
+        let zoneID = try db.read { db in
+            guard try !Self.migrator.hasBeenSuperseded(db) else { throw PracticeOpenError.newerPractice }
+            return try String.fetchOne(db, sql: "SELECT time_zone FROM practice WHERE id = 1")
+        }
+        guard let zoneID, let zone = TimeZone(identifier: zoneID) else { throw ScheduleError.invalidTime }
+        timeZone = zone
+    }
+
     convenience init(inMemoryWith zone: TimeZone, now: @escaping () -> Date) throws {
         try self.init(queue: DatabaseQueue(), url: nil, initialTimeZone: zone, now: now)
     }
 
     private init(queue: DatabaseQueue, url: URL?, initialTimeZone: TimeZone, now: @escaping () -> Date) throws {
         self.now = now
+        projectionCache = nil
         db = queue
         try db.inDatabase { db in
             if try Self.migrator.hasBeenSuperseded(db) { throw PracticeOpenError.newerPractice }
@@ -228,10 +244,12 @@ public final class PracticeStore {
     }
 
     public func clientProfiles() throws -> [ClientProfile] {
-        try db.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.profile)
-                .sorted { $0.client.name.localizedStandardCompare($1.client.name) == .orderedAscending }
-        }
+        try db.read { try clientProfiles(in: $0) }
+    }
+
+    func clientProfiles(in db: Database) throws -> [ClientProfile] {
+        try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.profile)
+            .sorted { $0.client.name.localizedStandardCompare($1.client.name) == .orderedAscending }
     }
 
     @discardableResult
@@ -790,12 +808,13 @@ public final class PracticeStore {
         return try PracticeDataRecords.client(row)
     }
 
-    static func currentBookings(_ db: Database, for clientID: UUID? = nil) throws -> [Appointment] {
+    static func currentBookings(_ db: Database, for clientID: UUID? = nil, states: [BookingState]? = nil) throws -> [Appointment] {
         let clients = try Row.fetchAll(db, sql: """
             SELECT * FROM current_client WHERE (? IS NULL OR client_id = ?)
             """, arguments: [clientID, clientID]).map(PracticeDataRecords.client)
         let byID = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
-        return try BookingSchedule.project(BookingRecords.operations(in: db)).compactMap { state in
+        let bookings = try states ?? BookingSchedule.project(BookingRecords.operations(in: db))
+        return try bookings.compactMap { state in
             guard let time = state.time, clientID == nil || (state.group?.members.contains { $0.id == clientID } ?? (state.clientID == clientID)) else { return nil }
             let client = try byID[state.clientID] ?? Self.client(withID: state.clientID, in: db)
             return Appointment(id: state.id, client: client, time: time, group: state.group)

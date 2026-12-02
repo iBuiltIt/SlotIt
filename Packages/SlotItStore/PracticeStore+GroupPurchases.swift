@@ -104,13 +104,15 @@ extension PracticeStore {
     }
 
     public func soloPackageBalances() throws -> [UUID: [GroupPackage: Int]] {
-        try db.read { db in
-            let snapshot = try ledgerSnapshot(db)
-            return snapshot.soloPurchases.mapValues { purchases in
-                packageBalances(purchases) { snapshot.remainingSoloSessions(in: $0) }
-            }
+        try db.read { try soloPackageBalances(from: ledgerSnapshot($0)) }
+    }
+
+    func soloPackageBalances(from snapshot: LedgerSnapshot) -> [UUID: [GroupPackage: Int]] {
+        snapshot.soloPurchases.mapValues { purchases in
+            packageBalances(purchases) { snapshot.remainingSoloSessions(in: $0) }
         }
     }
+
 
     func currentGroupMembers(_ id: UUID, in db: Database) throws -> Set<UUID> {
         Set(try UUID.fetchAll(db, sql: "SELECT client_id FROM client_group_member WHERE group_id = ?", arguments: [id]))

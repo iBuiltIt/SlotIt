@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct PracticeBackupCommands: Commands {
     @Binding var practice: CalendarPractice?
     let draftGuard: ProfileDraftGuard
+    let reloadWorkspace: () -> Void
     @FocusedValue(\.workspaceNavigation) private var workspace
 
     var body: some Commands {
@@ -55,11 +56,7 @@ struct PracticeBackupCommands: Commands {
             showFailure("Couldn’t restore the practice", error: error)
             return
         }
-        do { practice = try CalendarPractice(store: store) }
-        catch {
-            practice = nil
-            showFailure("Your practice was restored. Reopen the calendar to see it.", error: error)
-        }
+        reloadWorkspace()
     }
 
     private func summaryAlert(_ title: String, summary: PracticeBackupSummary) -> NSAlert {

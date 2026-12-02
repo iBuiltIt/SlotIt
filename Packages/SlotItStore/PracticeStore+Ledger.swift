@@ -208,16 +208,19 @@ extension PracticeStore {
 
     public func attendanceReviews() throws -> [UUID: AttendanceReview] {
         try db.read { db in
-            let snapshot = try ledgerSnapshot(db)
-            var reviews: [UUID: AttendanceReview] = [:]
-            for booking in try bookingStates(in: db) where booking.canEdit {
-                let review = attendanceReview(for: booking, snapshot: snapshot)
-                if review.decision != nil || review.hasLedgerConflict || review.hasPendingOutcome {
-                    reviews[booking.id] = review
-                }
-            }
-            return reviews
+            try attendanceReviews(for: bookingStates(in: db), snapshot: ledgerSnapshot(db))
         }
+    }
+
+    func attendanceReviews(for bookings: [BookingState], snapshot: LedgerSnapshot) -> [UUID: AttendanceReview] {
+        var reviews: [UUID: AttendanceReview] = [:]
+        for booking in bookings where booking.canEdit {
+            let review = attendanceReview(for: booking, snapshot: snapshot)
+            if review.decision != nil || review.hasLedgerConflict || review.hasPendingOutcome {
+                reviews[booking.id] = review
+            }
+        }
+        return reviews
     }
 
     func attendanceReview(for booking: BookingState, snapshot: LedgerSnapshot) -> AttendanceReview {
@@ -450,16 +453,40 @@ extension PracticeStore {
             guard booking.time == appointment.time, booking.clientID == appointment.client.id
             else { throw BookingError.appointmentChanged }
             let snapshot = try ledgerSnapshot(db)
-            guard let current = snapshot.outcomes[appointment.id] else { throw AttendanceError.outcomeChanged }
-            return try replacements.compactMap { replacement in
-                do {
-                    let impact = try correctionImpact(booking: booking, expectedHeads: current.headIDs,
-                                                      replacement: replacement, snapshot: snapshot)
-                    return AttendanceCorrectionPreview(appointmentID: appointment.id, bookingHeads: booking.headIDs,
-                                                       outcomeHeads: current.headIDs, replacement: replacement, impact: impact)
-                } catch AttendanceError.billingTermsNeedReview {
-                    return nil
+            return try correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot)
+        }
+    }
+
+    /// Available menu actions for the visible bookings, using one booking and ledger snapshot.
+    public func attendanceCorrectionMenus(for ids: Set<UUID>) throws -> [UUID: [AttendanceCorrectionPreview]] {
+        guard !ids.isEmpty else { return [:] }
+        return try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            var result: [UUID: [AttendanceCorrectionPreview]] = [:]
+            for booking in try bookingStates(in: db) where ids.contains(booking.id) && booking.group == nil && booking.canEdit {
+                let replacements: [AttendanceInput?]
+                switch snapshot.outcomes[booking.id]?.decision?.kind {
+                case .attended: replacements = [nil]
+                case .noShow: replacements = [AttendanceInput(.attended), nil]
+                default: continue
                 }
+                result[booking.id] = try? correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot)
+            }
+            return result
+        }
+    }
+
+    private func correctionPreviews(for booking: BookingState, replacements: [AttendanceInput?],
+                                    snapshot: LedgerSnapshot) throws -> [AttendanceCorrectionPreview] {
+        guard let current = snapshot.outcomes[booking.id] else { throw AttendanceError.outcomeChanged }
+        return try replacements.compactMap { replacement in
+            do {
+                let impact = try correctionImpact(booking: booking, expectedHeads: current.headIDs,
+                                                  replacement: replacement, snapshot: snapshot)
+                return AttendanceCorrectionPreview(appointmentID: booking.id, bookingHeads: booking.headIDs,
+                                                  outcomeHeads: current.headIDs, replacement: replacement, impact: impact)
+            } catch AttendanceError.billingTermsNeedReview {
+                return nil
             }
         }
     }
@@ -730,6 +757,8 @@ extension PracticeStore {
     }
 
     func ledgerSnapshot(_ db: Database) throws -> LedgerSnapshot {
+        try projectionCache?.refresh(in: db)
+        if let cached = projectionCache?.ledger { return cached }
         let rows = try Row.fetchAll(db, sql: "SELECT DISTINCT appointment_id, client_id FROM appointment_op WHERE group_roster IS NULL")
         var clients: [UUID: UUID] = [:]
         for row in rows { clients[row["appointment_id"]] = row["client_id"] }
@@ -743,10 +772,12 @@ extension PracticeStore {
         let noCharge = try UUID.fetchAll(db, sql: """
             SELECT client_id FROM current_client WHERE json_extract(CAST(details AS TEXT), '$.noCharge') = 1
             """)
-        return LedgerSnapshot(entries, bookingClients: clients,
+        let snapshot = LedgerSnapshot(entries, bookingClients: clients,
                               groupBookingRevisions: Dictionary(uniqueKeysWithValues: groupRevisions.map { ($0.id, $0) }),
                               noChargeClientIDs: Set(noCharge),
                               conflictedProfileIDs: try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM client_profile_dispute")))
+        projectionCache?.ledger = snapshot
+        return snapshot
     }
 
     private func writeBilling(_ change: BillingChange, clientID: UUID?, in db: Database) throws {

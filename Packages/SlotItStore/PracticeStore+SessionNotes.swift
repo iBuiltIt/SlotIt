@@ -13,9 +13,17 @@ public struct CalendarSessionNotes: Equatable, Sendable {
 }
 
 extension PracticeStore {
+    func currentSessionNotes(in db: Database) throws -> [UUID: SessionNote] {
+        try projectionCache?.refresh(in: db)
+        if let cached = projectionCache?.notes { return cached }
+        let notes = try SessionNoteRecords.current(in: db)
+        projectionCache?.notes = notes
+        return notes
+    }
+
     public func calendarSessionNotes(for appointments: [Appointment], proposals: [StandingVisit]) throws -> CalendarSessionNotes {
         try db.read { db in
-            let notes = try SessionNoteRecords.current(in: db)
+            let notes = try currentSessionNotes(in: db)
             let bookedIDs = Set(appointments.map(\.id))
             let visibleIDs = bookedIDs.union(proposals.map(\.id))
             let current = notes.filter { visibleIDs.contains($0.key) }

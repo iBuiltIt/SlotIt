@@ -8,11 +8,12 @@ struct SlotItApp: App {
     @NSApplicationDelegateAdaptor(ProfileUndoMenu.self) private var profileUndoMenu
     @State private var checkedStartupSettings = false
     @State private var practice: CalendarPractice?
+    @State private var openAttempt = 0
 
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
             CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
-                           checkedStartupSettings: $checkedStartupSettings, practice: $practice)
+                           checkedStartupSettings: $checkedStartupSettings, practice: $practice, openAttempt: $openAttempt)
                 .environment(\.quitDraftGuard, profileUndoMenu.profileDraftGuard)
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
                 .frame(minWidth: 640, minHeight: 420)
@@ -24,7 +25,10 @@ struct SlotItApp: App {
                 Button("Quit SlotIt") { profileUndoMenu.profileDraftGuard.requestQuit() }
                     .keyboardShortcut("q")
             }
-            PracticeBackupCommands(practice: $practice, draftGuard: profileUndoMenu.profileDraftGuard)
+            PracticeBackupCommands(practice: $practice, draftGuard: profileUndoMenu.profileDraftGuard) {
+                practice = nil
+                openAttempt += 1
+            }
             ProfileUndoCommands(menu: profileUndoMenu)
             CommandGroup(replacing: .help) { HelpCommand() }
         }
@@ -185,6 +189,7 @@ struct CalendarWindow: View {
     @Binding var practice: CalendarPractice?
     @Environment(\.openSettings) private var openSettings
     @State private var openFailure: String?
+    @Binding var openAttempt: Int
 
     var body: some View {
         Group {
@@ -196,13 +201,16 @@ struct CalendarWindow: View {
                 ContentUnavailableView {
                     Label(openFailure, systemImage: "calendar.badge.exclamationmark")
                 } actions: {
-                    Button("Try again", action: open)
+                    Button("Try again") {
+                        self.openFailure = nil
+                        openAttempt += 1
+                    }
                 }
             } else {
                 ProgressView("Opening calendar…")
             }
         }
-        .task { if practice == nil { open() } }
+        .task(id: openAttempt) { if practice == nil { await open() } }
     }
 
     private func showStartupSettingsIfNeeded(for practice: CalendarPractice) {
@@ -213,13 +221,17 @@ struct CalendarWindow: View {
         }
     }
 
-    private func open() {
+    private func open() async {
         do {
-            practice = try CalendarPractice(store: openMacPracticeStore())
+            let opened = try await CalendarPractice.open()
+            guard !Task.isCancelled else { return }
+            practice = opened
             openFailure = nil
         } catch PracticeOpenError.newerPractice {
+            guard !Task.isCancelled else { return }
             openFailure = newerPracticeMessage
         } catch {
+            guard !Task.isCancelled else { return }
             openFailure = "SlotIt couldn’t open your calendar"
         }
     }
@@ -227,9 +239,21 @@ struct CalendarWindow: View {
 
 let newerPracticeMessage = "Update SlotIt to open this practice."
 
+private var macPracticeURL: URL {
+    URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory).appending(path: "Practice.sqlite")
+}
+
 func openMacPracticeStore() throws -> PracticeStore {
-    let directory = URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory)
-    return try PracticeStore(url: directory.appending(path: "Practice.sqlite"))
+    try PracticeStore(url: macPracticeURL)
+}
+
+private actor MacPracticeLoader {
+    func open() async throws -> sending (PracticeStore, PracticeReader, PracticeWorkspaceSnapshot) {
+        let store = try openMacPracticeStore()
+        let reader = try PracticeReader(url: macPracticeURL)
+        let snapshot = try await reader.read { try $0.workspaceSnapshot() }
+        return (store, reader, snapshot)
+    }
 }
 
 private enum WorkspaceRoute: Equatable {
@@ -643,6 +667,7 @@ enum VisitAttendance: String {
 @MainActor
 final class CalendarPractice {
     let store: PracticeStore
+    let reader: PracticeReader
     let hours: PracticeHours
     private(set) var clients: [Client]
     private var clientIdentityDetails: [UUID: String]
@@ -670,33 +695,39 @@ final class CalendarPractice {
     private static let undoLimit = 100
     private var materializedBookingIDs: Set<UUID>
 
-    init(store: PracticeStore) throws {
+    static func open() async throws -> CalendarPractice {
+        let (store, reader, snapshot) = try await MacPracticeLoader().open()
+        return CalendarPractice(store: store, reader: reader, snapshot: snapshot)
+    }
+
+    private init(store: PracticeStore, reader: PracticeReader, snapshot: PracticeWorkspaceSnapshot) {
         self.store = store
-        hours = try store.practiceHours()
-        let profiles = try store.clientProfiles()
+        self.reader = reader
+        hours = snapshot.hours
+        let profiles = snapshot.profiles
         clients = profiles.map(\.client)
         clientIdentityDetails = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, Self.identityDetail(for: $0)) })
         clientReferences = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, $0.details.references) })
         noChargeClientIDs = Set(profiles.filter { $0.details.noCharge == true }.map(\.client.id))
-        appointments = try store.appointments()
-        standingSlots = try store.standingSlots()
-        trainerBlocks = try store.trainerBlocks()
-        groups = try store.clientGroups()
-        disbandedGroups = try store.disbandedClientGroups()
-        let bookings = try store.bookingStates()
+        appointments = snapshot.appointments
+        standingSlots = snapshot.standingSlots
+        trainerBlocks = snapshot.trainerBlocks
+        groups = snapshot.groups
+        disbandedGroups = snapshot.disbandedGroups
+        let bookings = snapshot.bookings
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
-        let legacyReviews = try store.attendanceReviews()
+        let legacyReviews = snapshot.attendanceReviews
         legacySoloAttendanceIDs = Set(legacyReviews.filter { $0.value.decision != nil }.keys)
         var attendance = legacyReviews.compactMapValues(VisitAttendance.init(review:))
-        let sharedReviews = try store.groupAttendanceReviews()
+        let sharedReviews = snapshot.groupAttendanceReviews
         sharedAttendanceIDs = Set(sharedReviews.filter { $0.value.blocksBookingEdit }.keys)
         for (id, review) in sharedReviews where review.blocksBookingEdit {
             attendance[id] = VisitAttendance(groupReview: review)
         }
         visitAttendance = attendance
-        sessionBalances = try store.sessionBalances()
-        soloPackageBalances = try store.soloPackageBalances()
+        sessionBalances = snapshot.sessionBalances
+        soloPackageBalances = snapshot.soloPackageBalances
     }
 
     var calendar: Calendar {
@@ -1300,7 +1331,8 @@ final class CalendarPractice {
     func refreshSessionAttention() async {
         while !Task.isCancelled {
             let refreshAt: Date
-            if let summary = try? store.sessionAttentionSummary() {
+            if let summary = try? await reader.read({ try $0.sessionAttentionSummary() }) {
+                guard !Task.isCancelled else { return }
                 attentionClientIDs = summary.clientIDs
                 refreshAt = summary.refreshAt
             } else {
@@ -1403,18 +1435,6 @@ final class CalendarPractice {
         refreshSoloAttendance(for: appointment.id)
         refreshBalance(for: appointment.client.id)
         refreshPackageBalances()
-    }
-
-    func attendanceCorrections(for appointment: Appointment) -> [AttendanceCorrectionPreview] {
-        let current: AttendanceKind
-        let replacements: [AttendanceInput?]
-        switch visitAttendance[appointment.id] {
-        case .attended, .needsReview, .needsPayment: (current, replacements) = (.attended, [nil])
-        case .noShow: (current, replacements) = (.noShow, [AttendanceInput(.attended), nil])
-        default: return []
-        }
-        let previews = try? store.previewAttendanceCorrections(for: appointment, replacements: replacements)
-        return previews?.filter { $0.impact.previous?.kind == current } ?? []
     }
 
     private func refreshSoloAttendance(for appointmentID: UUID? = nil) {

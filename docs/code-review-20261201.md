@@ -29,6 +29,8 @@
 - [x] **Prototype account isolation in local tests.** Switching between two simulated owners closed the first practice and isolated its pending operations, exports, and engine state. A matching, previously verified device identity allowed an offline reopen with sending paused. A real signed account switch remains a release check.
 - [x] **Cloud payload privacy in the prototype codec.** Inspection of both operation record types found an ordinary format marker and an encrypted payload. Tests covered older plaintext records, preservation of unfamiliar fields, and refusal of an invalid or missing encrypted envelope. Inspection of the deployed schema remains a release gate.
 
+- [x] **Mac responsiveness.** Workspace and history queries use a background reader. In a 2,802-booking practice, recording attendance and immediately changing clients showed the newly selected client’s Session Log. Store checks compared the reader with the committed attendance and correction choices.
+
 **Device protection.** On December 2, `fdesetup status` reported FileVault on
 for the Mac used for development. Verify the owner's eventual practice Mac
 and selected backup destination before storing real client records.

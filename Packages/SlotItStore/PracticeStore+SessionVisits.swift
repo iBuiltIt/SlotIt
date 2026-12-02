@@ -155,7 +155,7 @@ extension PracticeStore {
         let blocks = validation.blocks
         let absences = validation.absences
         let savedAttention = try SessionAttentionRecords.current(in: db, calendar: sessionCalendar)
-        let notes = clientID != nil && visitID == nil ? try SessionNoteRecords.current(in: db) : [:]
+        let notes = clientID != nil && visitID == nil ? try currentSessionNotes(in: db) : [:]
         var visitsByClient: [UUID: [SessionVisit]] = [:]
         var seen = Set<UUID>()
 

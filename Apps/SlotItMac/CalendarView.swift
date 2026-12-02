@@ -99,6 +99,7 @@ struct CalendarView: View {
     private struct DayQuery: Equatable {
         let day: Date
         let planningRevision: Int
+        let retry: Int
     }
 
     let practice: CalendarPractice
@@ -110,6 +111,7 @@ struct CalendarView: View {
     let openClients: () -> Void
     let openPlanning: (PlannedAttendeesSheet) -> Void
     @State private var dayPreviewFailed = false
+    @State private var previewAttempt = 0
     @State private var dayPreviews: (query: DayQuery, visits: [StandingBookingPreview])?
     @State private var draft: BookingDraft?
     @State private var error: String?
@@ -119,6 +121,7 @@ struct CalendarView: View {
     @State private var paymentAppointment: Appointment?
     @State private var noteRequest: SessionNoteRequest?
     @State private var sessionNotes: CalendarSessionNotes?
+    @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
@@ -195,8 +198,16 @@ struct CalendarView: View {
         .task(id: practice.visitPlanningRevision) {
             attendeePlans = try? practice.store.dayAttendeePlans()
         }
-        .task(id: dayAppointments) { loadBookedStandingStarts(for: dayAppointments) }
-        .onChange(of: practice.standingSlots) { loadBookedStandingStarts(for: dayAppointments) }
+        .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.packageBalanceRevision,
+                                  planning: practice.visitPlanningRevision)) {
+            let ids = Set(dayAppointments.map(\.id))
+            let menus = try? await practice.reader.read { try $0.attendanceCorrectionMenus(for: ids) }
+            guard !Task.isCancelled else { return }
+            corrections = menus ?? [:]
+        }
+        .task(id: BookedStartsQuery(appointments: dayAppointments, slots: practice.standingSlots)) {
+            await loadBookedStandingStarts(for: dayAppointments)
+        }
         .sheet(item: $groupAttendance) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode, recordSolo: sheet.recordSolo)
         }
@@ -239,7 +250,7 @@ struct CalendarView: View {
     @ViewBuilder
     private func calendarContent(_ dayAppointments: [Appointment]) -> some View {
         let blackouts = practice.blackouts(on: day)
-        let query = DayQuery(day: day, planningRevision: practice.visitPlanningRevision)
+        let query = DayQuery(day: day, planningRevision: practice.visitPlanningRevision, retry: previewAttempt)
         VStack(spacing: 0) {
             if dayAppointments.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
                 ContentUnavailableView {
@@ -257,18 +268,20 @@ struct CalendarView: View {
                     .id(interval.start)
             }
         }
-        .onChange(of: query, initial: true) { loadDayPreviews(query) }
+        .task(id: query) { await loadDayPreviews(query) }
         .alert("Couldn’t load repeating visits", isPresented: $dayPreviewFailed) {
-            Button("Try again") { loadDayPreviews(query) }
+            Button("Try again") { previewAttempt += 1 }
             Button("Close", role: .cancel) {}
         }
     }
 
-    private func loadDayPreviews(_ query: DayQuery) {
+    private func loadDayPreviews(_ query: DayQuery) async {
         do {
-            let previews = try practice.store.previewStandingBookings(firstDate: query.day, lastDate: query.day)
+            let previews = try await practice.reader.read { try $0.previewStandingBookings(firstDate: query.day, lastDate: query.day) }
+            guard !Task.isCancelled else { return }
             dayPreviews = (query, previews.filter { $0.visit.slot.isActive(on: $0.visit.civilDate) })
         } catch {
+            guard !Task.isCancelled else { return }
             dayPreviews = (query, [])
             dayPreviewFailed = true
         }
@@ -276,7 +289,9 @@ struct CalendarView: View {
 
     private func loadSessionNotes(for appointments: [Appointment], proposals: [StandingVisit]) async {
         while !Task.isCancelled {
-            sessionNotes = try? practice.store.calendarSessionNotes(for: appointments, proposals: proposals)
+            let notes = try? await practice.reader.read { try $0.calendarSessionNotes(for: appointments, proposals: proposals) }
+            guard !Task.isCancelled else { return }
+            sessionNotes = notes
             guard let refreshAt = sessionNotes?.refreshAt else { return }
             try? await Task.sleep(for: .seconds(max(0.1, refreshAt.timeIntervalSinceNow)))
         }
@@ -305,7 +320,7 @@ struct CalendarView: View {
                            move: move, moveOccurrence: move, setConfirmation: setConfirmation, lockOccurrence: lockOccurrence,
                            recordAttendance: recordAttendance, openGroupAttendance: openGroupAttendance,
                            recordOccurrenceAttendance: recordAttendance, openOccurrenceAttendance: openGroupAttendance,
-                           attendanceCorrections: practice.attendanceCorrections,
+                           attendanceCorrections: { corrections[$0.id] ?? [] },
                            correctAttendance: correctAttendance, reviewPayment: { paymentAppointment = $0 },
                            deleteBooking: requestDeletion, deleteProposal: { requestDeletion($0) },
                            newAppointment: addAppointment, openClients: openClients, blackouts: blackouts,
@@ -585,9 +600,22 @@ struct CalendarView: View {
         draft = .edit(visit)
     }
 
-    private func loadBookedStandingStarts(for appointments: [Appointment]) {
+    private struct CorrectionQuery: Equatable {
+        let appointments: [Appointment]
+        let revision: Int
+        let planning: Int
+    }
+
+    private struct BookedStartsQuery: Equatable {
+        let appointments: [Appointment]
+        let slots: [StandingSlot]
+    }
+
+    private func loadBookedStandingStarts(for appointments: [Appointment]) async {
         let ids = Set(appointments.map(\.id))
-        bookedStandingStarts = (try? practice.store.standingBookingStarts(for: ids)) ?? [:]
+        let starts = try? await practice.reader.read { try $0.standingBookingStarts(for: ids) }
+        guard !Task.isCancelled else { return }
+        bookedStandingStarts = starts ?? [:]
     }
 
     private func dropIns(for id: UUID, roster: GroupRoster?) -> [PlannedDropIn] {

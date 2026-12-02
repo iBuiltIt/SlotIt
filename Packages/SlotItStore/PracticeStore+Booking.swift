@@ -872,7 +872,11 @@ extension PracticeStore {
     }
 
     func bookingStates(in db: Database) throws -> [BookingState] {
-        try BookingSchedule.project(BookingRecords.operations(in: db))
+        try projectionCache?.refresh(in: db)
+        if let cached = projectionCache?.bookings { return cached }
+        let states = try BookingSchedule.project(BookingRecords.operations(in: db))
+        projectionCache?.bookings = states
+        return states
     }
 
     func standingSchedule(slots: [StandingSlot], states: [BookingState]? = nil, in db: Database) throws -> StandingSchedule {
