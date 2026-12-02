@@ -3,7 +3,7 @@ set -e
 
 usage() {
   printf '%s\n' 'Usage: ./run.sh [--clean]' \
-    '  --clean  Permanently delete the regular Mac build’s local data before building.'
+    '  --clean  Build the verification app and reset its disposable practice.'
 }
 
 if [ "$#" -gt 1 ]; then
@@ -20,6 +20,11 @@ esac
 cd "$(dirname "$0")"
 
 bundle_id=dev.slotit.SlotIt
+build_dir=.build/mac
+if [ "${1-}" = --clean ]; then
+  bundle_id=dev.slotit.KeyboardVerification
+  build_dir=.build/mac-verification
+fi
 if ! swift -e '
 import AppKit
 import Darwin
@@ -38,14 +43,22 @@ exit(1)
   exit 1
 fi
 
+xcodebuild -project SlotIt.xcodeproj -scheme SlotIt -destination 'platform=macOS' \
+  -derivedDataPath "$build_dir" "PRODUCT_BUNDLE_IDENTIFIER=$bundle_id" build
+
+app_bundle="$PWD/$build_dir/Build/Products/Debug/SlotIt.app"
 if [ "${1-}" = --clean ]; then
-  rm -rf "${HOME:?}/Library/Containers/$bundle_id/Data/Library/Application Support/SlotIt"
+  built_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_bundle/Contents/Info.plist")
+  if [ "$built_id" != dev.slotit.KeyboardVerification ]; then
+    printf '%s\n' 'The build did not produce the verification app.' >&2
+    exit 1
+  fi
+  verification_dir=/private/tmp/slotit-keyboard-verification
+  mkdir -p "$verification_dir"
+  ditto "$app_bundle" "$verification_dir/SlotIt.app"
+  app_bundle="$verification_dir/SlotIt.app"
+  rm -rf "${HOME:?}/Library/Containers/dev.slotit.KeyboardVerification/Data/Library/Application Support/SlotIt"
 fi
-
-xcodebuild -project SlotIt.xcodeproj -scheme SlotIt \
-  -destination 'platform=macOS' -derivedDataPath .build/mac build
-
-app_bundle="$PWD/.build/mac/Build/Products/Debug/SlotIt.app"
 # Tell Launch Services to reread the bundle after an in-place Xcode build.
 touch -cm "$app_bundle"
 open "$app_bundle"

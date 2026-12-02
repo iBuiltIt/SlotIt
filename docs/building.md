@@ -13,8 +13,10 @@ open .build/mac/Build/Products/Debug/SlotIt.app
 
 Run `./run.sh` to build and launch the regular Mac app with its current
 data. The launcher updates the bundle timestamp so macOS rereads the icon
-after an in-place build. Run `./run.sh --clean` to permanently delete its
-local data, including migration backups, before building and launching.
+after an in-place build. Run `./run.sh --clean` to build and launch the
+verification app with an empty practice. After the verification build
+succeeds and is copied into place, the launcher permanently deletes that
+app’s disposable practice and its migration backups.
 
 The app targets macOS 14 and uses an ad-hoc signature for local development.
 The SlotIt target compiles `Apps/SlotItMac/AppIcon.icon` into the app bundle.

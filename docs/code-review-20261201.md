@@ -23,6 +23,7 @@
 - [x] **S4 · Competing attendee and client revisions.** Opposite insertion orders preserved the same conflicting alternatives and blocked attendance for the affected visit. Selecting a revision required all current heads. The resolved attendance previews matched, and both disputed and resolved histories survived backup and restore.
 - [x] **S5 · Independent recurring plan and stop IDs.** Create and stop could be acknowledged in either order. A receiving store stopped projecting future visits. Reopening an older database and restoring its portable export assigned the same distinct ID to its stop.
 - [x] **S6 · The last legacy credit in a batch.** With one credit and two eligible visits, batch and sequential recording both consumed one credit and marked one visit Needs Payment. An interrupted batch rolled back, and retry preserved the result.
+- [x] **Developer reset.** `./run.sh --clean` targets the verification app and clears its disposable practice after a successful build and copy. A launcher check used separate practice markers and preserved the regular one through both success and injected build failure. [Launcher](building.md#slotit-for-mac)
 
 ## Original review of `9a4e95a`
 
