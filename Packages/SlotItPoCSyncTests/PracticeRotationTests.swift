@@ -366,3 +366,21 @@ func aStagedRestoreCannotRecreateAMissingHead(replacementMac: Bool) async throws
     #expect(try reopened.store.appointmentOps().map(\.opId) == [booked.opId])
     #expect(try reopened.store.rotationState().journal == nil)
 }
+
+@Test func discardingUnsentWorkRespectsRestoreAndAcknowledgements() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    let baseline = try device.book(540)
+    try await device.sync.begin(device.store.exportSnapshot())
+    let acknowledged = try device.book(600)
+    try await device.sync.sendPending()
+    let pending = try device.book(660)
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await device.sync.begin(device.store.exportSnapshot()) })
+    #expect(throws: RotationWriteError.self) { try device.store.discardUnsent() }
+    #expect(try device.store.outboxIds() == [pending.opId])
+    try await device.sync.abort()
+    try device.store.discardUnsent()
+    #expect(Set(try device.store.appointmentOps().map(\.opId)) == [baseline.opId, acknowledged.opId])
+    #expect(try device.store.outboxIds().isEmpty)
+}

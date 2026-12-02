@@ -501,12 +501,16 @@ public final class LocalStore {
     }
 
     public func discardUnsent() throws {
-        let unsent = try outboxIds()
         try write { db in
+            _ = try generationForEdit(db)
+            let unsent = try String.fetchAll(db, sql: """
+                SELECT op_id FROM outbox
+                WHERE rotation_binding IS (SELECT binding FROM practice_rotation WHERE id = 1)
+                """)
             for id in unsent {
-                try db.execute(sql: "DELETE FROM appointment_op WHERE op_id = ?", arguments: [id.uuidString])
-                try db.execute(sql: "DELETE FROM ledger_op WHERE op_id = ?", arguments: [id.uuidString])
-                try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id.uuidString])
+                try db.execute(sql: "DELETE FROM appointment_op WHERE op_id = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM ledger_op WHERE op_id = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id])
             }
             try rebuild(db)
         }
