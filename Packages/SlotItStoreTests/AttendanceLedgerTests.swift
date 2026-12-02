@@ -1235,6 +1235,17 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
             #expect(review.decision?.kind == (sameAncestry ? .attended : .noShow))
         }
     }
+    // One writer knows both original IDs, the other only the already corrected copy.
+    let corrected = record(.attended, parents: [roots[0].id])
+    let x = record(.professionalCancellation, parents: [corrected.id, roots[1].id])
+    let y = record(.professionalCancellation, parents: [corrected.id])
+    let e = record(.lateCancellation, parents: [x.id]), f = record(nil, parents: [y.id])
+    let withDuplicateParent = roots + [corrected, x, y, e, f]
+    for order in [withDuplicateParent, withDuplicateParent.reversed()] {
+        let review = try #require(LedgerProjection.outcomes(order)[visit])
+        #expect(review.needsResolution && review.headIDs == [e.id, f.id])
+        #expect(review.decision?.kind == .professionalCancellation)
+    }
     let receipt = UUID()
     for pair in [[record(.attended, payment: .prepaid(receipt)), record(.attended, payment: .prepaid(UUID()))],
                  [record(.attended), record(.attended, waived: true)]] {

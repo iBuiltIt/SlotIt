@@ -292,7 +292,12 @@ struct LedgerAncestry {
                 predecessors[id, default: []].allSatisfy { representative[$0] != nil }
             }
             for id in next.sorted(by: orderedBy) {
-                let previous = Set(predecessors[id, default: []].compactMap { representative[$0] })
+                var previous = Set(predecessors[id, default: []].compactMap { representative[$0] })
+                // A raw head can be a duplicate of an earlier decision on another branch.
+                // Naming it alongside its descendant still describes the same causal past.
+                if previous.count > 1 {
+                    previous.subtract(previous.flatMap { Self.ancestors(of: $0, in: parents) })
+                }
                 if let duplicate = siblings[previous]?.first(where: { equivalent(id, $0) }) {
                     representative[id] = duplicate
                 } else {
@@ -316,6 +321,10 @@ struct LedgerAncestry {
     }
 
     func ancestors(of id: UUID) -> Set<UUID> {
+        Self.ancestors(of: id, in: predecessors)
+    }
+
+    private static func ancestors(of id: UUID, in predecessors: [UUID: Set<UUID>]) -> Set<UUID> {
         var seen: Set<UUID> = []
         var remaining = Array(predecessors[id, default: []])
         while let previous = remaining.popLast() {
