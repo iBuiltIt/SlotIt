@@ -109,8 +109,6 @@ private actor RotationCloud: PracticeRotationTransport {
     }
 
     func sendOrdinary(_ records: [SyncRecord], raw: [UUID: String], in binding: PracticeZoneBinding) async throws -> [UUID] {
-        guard zones[binding.zone] != nil, revision?.head.phase == .active, revision?.head.target == binding
-        else { throw RotationFailure.changed }
         if holdOrdinary {
             holdOrdinary = false
             await withCheckedContinuation { continuation in
@@ -119,6 +117,8 @@ private actor RotationCloud: PracticeRotationTransport {
                 ordinaryStarted = nil
             }
         }
+        try CloudKitRotationTransport.require(.active, binding: binding, observed: revision)
+        guard zones[binding.zone] != nil else { throw RotationFailure.changed }
         for op in records {
             if zones[binding.zone]?.later.contains(op) == false { zones[binding.zone]?.later.append(op) }
             if let id = op.opId { zones[binding.zone]?.raw[id] = raw[id] }
@@ -488,6 +488,57 @@ func reviewingRestoreEvidencePausesEditsUntilTheObservedBindingIsVerified(_ phas
     #expect(try reopened.store.outboxIds() == [pending.opId])
 }
 
+@Test func aVerifiedInitialAbortDoesNotAuthorizeRecreatingAMissingControlRecord() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    let pending = try device.book(600)
+    let source = try device.store.exportSnapshot()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await device.sync.begin(source) })
+    try await device.sync.abort()
+    #expect(try await device.sync.mayInitialize())
+    #expect(try !device.store.rotationState().paused)
+
+    await cloud.removeHead()
+    let reopened = try RotationDevice(cloud, home: device.home)
+    #expect(await fails { _ = try await reopened.sync.reviewTarget() })
+    #expect(await fails { _ = try await reopened.sync.mayInitialize() })
+    #expect(await fails { try await reopened.sync.begin(source) })
+    #expect(try await cloud.head() == nil)
+    #expect(try reopened.store.rotationState().paused)
+    #expect(try reopened.store.outboxIds() == [pending.opId])
+}
+
+@Test(arguments: [false, true])
+func aReappearingUninitializedHeadMustMatchTheObservedPracticeAndGeneration(otherPractice: Bool) async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    let source = try device.store.exportSnapshot()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await device.sync.begin(source) })
+    try await device.sync.abort()
+    let aborted = try #require(try await cloud.head())
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await device.sync.begin(source) })
+    try await device.sync.abort()
+    let latest = try #require(try await cloud.head())
+    let alternate = otherPractice
+        ? PracticeHead(account: latest.head.account, practice: UUID(), phase: .uninitialized,
+                       highest: latest.head.highest, target: nil, prior: nil, attempt: latest.head.attempt, disposition: .aborted)
+        : aborted.head
+    await cloud.removeHead()
+    try await cloud.publish(alternate, replacing: nil)
+
+    let reopened = try RotationDevice(cloud, home: device.home)
+    #expect(await fails { _ = try await reopened.sync.synchronize() })
+    #expect(throws: RotationWriteError.self) { try reopened.book(660) }
+    await cloud.removeHead()
+    try await cloud.publish(latest.head, replacing: nil)
+    _ = try await reopened.sync.synchronize()
+    _ = try reopened.book(660)
+    #expect(try await reopened.sync.mayInitialize())
+}
+
 @Test func aLimitedUploadStartsWithTheEarlierLocalWrites() async throws {
     let device = try RotationDevice(RotationCloud())
     try await device.sync.begin(device.store.exportSnapshot())
@@ -498,6 +549,31 @@ func reviewingRestoreEvidencePausesEditsUntilTheObservedBindingIsVerified(_ phas
     let binding = try #require(try device.store.rotationState().binding)
     let ordered = try device.store.unsentRecords(boundTo: binding).compactMap(\.opId)
     #expect(ordered == [created.opId, attended.opId, another.opId])
+}
+
+@Test func aRestoreSeenByTheTransportBeforeSubmissionPausesThePreviousPractice() async throws {
+    let cloud = RotationCloud()
+    let mac = try RotationDevice(cloud)
+    let source = try mac.store.exportSnapshot()
+    try await mac.sync.begin(source)
+    let phone = try RotationDevice(cloud)
+    _ = try await phone.sync.synchronize()
+    let pending = try phone.book(600)
+    await cloud.holdNextOrdinaryRequest()
+    let sending = Task { [sync = phone.sync] in try await sync.sendPending() }
+    await cloud.waitForOrdinaryRequest()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await mac.sync.begin(source) })
+    await cloud.releaseOrdinaryRequest()
+    #expect(await fails { try await sending.value })
+
+    let reopened = try RotationDevice(cloud, home: phone.home)
+    #expect(try reopened.store.rotationState().paused)
+    #expect(throws: RotationWriteError.self) { try reopened.book(660) }
+    #expect(try reopened.store.outboxIds() == [pending.opId])
+    try await mac.sync.abort()
+    try await reopened.sync.sendPending()
+    #expect(try reopened.store.outboxIds().isEmpty)
 }
 
 @Test func discardDuringSubmissionKeepsTheUploadAndRemovesOnlyUnsentEdits() async throws {

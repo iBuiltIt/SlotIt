@@ -64,8 +64,13 @@ struct CloudKitRotationTransport: PracticeRotationTransport {
     }
 
     private func require(_ phase: PracticeHead.Phase, binding: PracticeZoneBinding) async throws {
-        guard let current = try await head()?.head, current.phase == phase,
-              (phase == .cutover ? current.prior : current.target) == binding else { throw Failure.changedHead }
+        try Self.require(phase, binding: binding, observed: await head())
+    }
+
+    static func require(_ phase: PracticeHead.Phase, binding: PracticeZoneBinding, observed: PracticeHeadRevision?) throws {
+        guard let current = observed?.head, current.phase == phase,
+              (phase == .cutover ? current.prior : current.target) == binding
+        else { throw RotationPreflightChanged(revision: observed) }
     }
 
     func createZone(_ binding: PracticeZoneBinding) async throws {

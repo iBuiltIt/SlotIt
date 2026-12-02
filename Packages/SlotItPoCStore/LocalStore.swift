@@ -178,6 +178,12 @@ public final class LocalStore {
                 UPDATE outbox SET upload_started = 1 WHERE rotation_binding IS NOT NULL;
                 """)
         }
+        migrator.registerMigration("observed-practice-head") { db in
+            try db.execute(sql: """
+                ALTER TABLE practice_rotation ADD COLUMN observed_practice TEXT;
+                ALTER TABLE practice_rotation ADD COLUMN highest_observed INTEGER;
+                """)
+        }
         return migrator
     }
 
@@ -210,6 +216,31 @@ public final class LocalStore {
 
     public func setRotationPaused(_ paused: Bool) throws {
         try write { try $0.execute(sql: "UPDATE practice_rotation SET paused = ? WHERE id = 1", arguments: [paused]) }
+    }
+
+    package func hasObservedControlHead() throws -> Bool {
+        try read { db in
+            try Bool.fetchOne(db, sql: "SELECT observed_practice IS NOT NULL FROM practice_rotation WHERE id = 1") == true
+        }
+    }
+
+    /// Keep this evidence through an abort to Uninitialized, even when the device has no adopted zone.
+    package func observeControlHead(practice: UUID, highest: Int, pauseEdits: Bool) throws -> Bool {
+        try write { db in
+            let row = try Row.fetchOne(db, sql: "SELECT observed_practice, highest_observed, paused FROM practice_rotation WHERE id = 1")!
+            let observed: String? = row["observed_practice"]
+            let previous: Int? = row["highest_observed"]
+            if let observed, observed != practice.uuidString || highest < (previous ?? 0) {
+                try db.execute(sql: "UPDATE practice_rotation SET paused = 1 WHERE id = 1")
+                return false
+            }
+            if observed == nil || previous != highest || (pauseEdits && !(row["paused"] as Bool)) {
+                try db.execute(sql: """
+                    UPDATE practice_rotation SET observed_practice = ?, highest_observed = ?, paused = MAX(paused, ?) WHERE id = 1
+                    """, arguments: [practice.uuidString, highest, pauseEdits])
+            }
+            return true
+        }
     }
 
     public func setRotationJournal(_ journal: Data?, paused: Bool) throws {

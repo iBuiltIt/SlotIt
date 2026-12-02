@@ -22,6 +22,11 @@ struct PracticeHeadRevision: Equatable, Sendable {
     let tag: Data
 }
 
+/// A final transport check can observe a restore after the coordinator checked the active zone.
+struct RotationPreflightChanged: Error {
+    let revision: PracticeHeadRevision?
+}
+
 /// Identifies the account and the exact control record shown for a restore decision.
 package struct RestoreTarget: Equatable, Sendable {
     fileprivate let account: String
@@ -153,10 +158,14 @@ final class PracticeRotation: @unchecked Sendable {
             try store.setRotationPaused(true)
             throw RotationFailure.invalidHead
         }
+        return try observe(result, retryingAbsentClaim: attempt)
+    }
+
+    private func observe(_ result: PracticeHeadRevision?, retryingAbsentClaim attempt: UUID? = nil) throws -> PracticeHeadRevision? {
         let state = try store.rotationState()
         let binding = try state.binding.map { try JSONDecoder().decode(LocalPracticeBinding.self, from: $0) }
         guard let result else {
-            if try binding == nil && store.acceptedGeneration() == nil {
+            if try binding == nil && store.acceptedGeneration() == nil && !store.hasObservedControlHead() {
                 if state.journal == nil && !state.paused { return nil }
                 if let attempt, let data = state.journal {
                     let pending = try JSONDecoder().decode(RotationJournal.self, from: data)
@@ -190,7 +199,8 @@ final class PracticeRotation: @unchecked Sendable {
         case .active: binding?.zone != head.target
         case .uninitialized: false
         }
-        if mustPause && !state.paused { try store.setRotationPaused(true) }
+        guard try store.observeControlHead(practice: head.practice, highest: head.highest, pauseEdits: mustPause)
+        else { throw RotationFailure.invalidHead }
         return result
     }
 
@@ -389,6 +399,17 @@ final class PracticeRotation: @unchecked Sendable {
     }
 
     func sendPending() async throws {
+        do { try await sendPendingToActiveZone() }
+        catch let change as RotationPreflightChanged {
+            _ = try observe(change.revision)
+            throw RotationFailure.changed
+        } catch RotationFailure.invalidHead {
+            try store.setRotationPaused(true)
+            throw RotationFailure.invalidHead
+        }
+    }
+
+    private func sendPendingToActiveZone() async throws {
         guard let binding = try await synchronize() else { return }
         guard let address = try store.rotationState().binding,
               try JSONDecoder().decode(LocalPracticeBinding.self, from: address).zone == binding else { throw RotationFailure.changed }
