@@ -72,10 +72,10 @@ struct LedgerSnapshot {
         }
         billingRevisions = billing
         let receipts = Dictionary(grouping: purchases, by: { $0.entry.clientID })
-        var settledCharges: [UUID: [UUID: Int]] = [:]
+        var settledCharges: [UUID: [OutcomeState]] = [:]
         for (visit, outcome) in attendance.outcomes {
-            if let owner = clients[visit], let id = outcome.settledID, let units = outcome.decision?.legacyQuarterUnits, units > 0 {
-                settledCharges[owner, default: [:]][id] = units
+            if let owner = clients[visit], !outcome.debitOrigins.isEmpty {
+                settledCharges[owner, default: []].append(outcome)
             }
         }
         var states: [UUID: LedgerProjection.RefundState] = [:]
@@ -83,10 +83,11 @@ struct LedgerSnapshot {
         for (owner, entries) in refunds {
             let originals = Dictionary(uniqueKeysWithValues: receipts[owner, default: []].map { ($0.entry.id, $0.purchase) })
             let purchased = originals.values.reduce(0) { $0 + $1.sessions }
-            let charges = settledCharges[owner, default: [:]]
-            let eligible = max(0, purchased * 4 - charges.values.reduce(0, +)) / 4
+            let charges = settledCharges[owner, default: []]
+            let used = charges.reduce(0) { $0 + $1.debitOrigins.count }
+            let eligible = max(0, purchased * 4 - used) / 4
             states[owner] = LedgerProjection.accountRefunds(purchases: originals, eligibleSessions: eligible,
-                                                          entries: entries + outcomeHistory[owner, default: []], settledChargeIDs: Set(charges.keys))
+                                                          entries: entries + outcomeHistory[owner, default: []], settledOutcomes: charges)
         }
         accountRefunds = states
     }
@@ -269,6 +270,17 @@ struct LedgerSnapshot {
             return state.settledID
         }
         return .init(purchases: Set(receipts), charges: Set(charges))
+    }
+
+    func refundCreditReleases(for clientID: UUID) -> Set<UUID>? {
+        var releases: Set<UUID> = []
+        for entry in entries where entry.clientID == clientID {
+            guard case .outcome(let operation) = entry.fact, let priorUnits = operation.decision?.legacyQuarterUnits,
+                  let current = outcomes[operation.appointmentID], priorUnits > (current.decision?.legacyQuarterUnits ?? 0)
+            else { continue }
+            releases.formUnion(current.headIDs)
+        }
+        return releases.isEmpty ? nil : releases
     }
 
     func debitContext(for decision: AttendanceDecision?, clientID: UUID?) -> OutcomeOperation.RefundContext? {

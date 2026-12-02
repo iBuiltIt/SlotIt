@@ -838,7 +838,8 @@ extension PracticeStore {
         guard !refunds.needsResolution, !refunds.hasPendingOperations else { throw AttendanceError.outcomeNeedsReview }
         let refund = SessionRefund(purchaseID: purchaseID, date: date, sessions: sessions, amount: amount,
                                    predecessors: refunds.headIDs, note: note,
-                                   funding: sessions > 0 ? snapshot.refundFunding(for: clientID) : nil)
+                                   funding: sessions > 0 ? snapshot.refundFunding(for: clientID) : nil,
+                                   creditReleases: sessions > 0 ? snapshot.refundCreditReleases(for: clientID) : nil)
         let entry = LedgerEntry(clientID: clientID, recordedAt: now(), fact: .refund(refund))
         try validateLedgerEntry(entry, in: db)
         guard date >= purchase.date, sessions <= purchase.sessions - refunds.sessions,

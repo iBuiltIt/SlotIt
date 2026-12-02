@@ -233,6 +233,8 @@ public struct SessionRefund: Equatable, Codable, Sendable {
     }
 
     public let funding: Funding?
+    /// Attendance revisions that returned previously used sessions to this account.
+    public let creditReleases: Set<UUID>?
     public let purchaseID: UUID
     public let date: String
     public let sessions: Int
@@ -241,7 +243,9 @@ public struct SessionRefund: Equatable, Codable, Sendable {
     public let note: String?
 
     public init(purchaseID: UUID, date: String, sessions: Int, amount: Int,
-                predecessors: Set<UUID> = [], note: String? = nil, funding: Funding? = nil) {
+                predecessors: Set<UUID> = [], note: String? = nil, funding: Funding? = nil,
+                creditReleases: Set<UUID>? = nil) {
+        self.creditReleases = creditReleases
         self.funding = funding
         self.purchaseID = purchaseID
         self.date = date
@@ -323,6 +327,8 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
 public struct OutcomeState: Equatable, Sendable {
     public let decision: AttendanceDecision?
     package let settledID: UUID?
+    /// For each settled legacy debit quarter, the operations that first spent it.
+    package let debitOrigins: [Set<UUID>]
     public let headIDs: Set<UUID>
     public let needsResolution: Bool
     public let hasPendingOperations: Bool

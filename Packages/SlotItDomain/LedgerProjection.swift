@@ -29,25 +29,55 @@ public enum LedgerProjection {
     }
 
     package static func outcomes(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts) -> [UUID: OutcomeState] {
-        let outcomeEntries = entries.compactMap { entry -> (id: UUID, operation: OutcomeOperation)? in
-            guard case .outcome(let operation) = entry.fact else { return nil }
-            return (entry.id, operation)
+        var groups: [UUID: [UUID: OutcomeOperation]] = [:]
+        for entry in entries {
+            if case .outcome(let operation) = entry.fact { groups[operation.appointmentID, default: [:]][entry.id] = operation }
         }
-        return Dictionary(grouping: outcomeEntries, by: { $0.operation.appointmentID }).mapValues { group in
-            let history = LedgerAncestry(Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0.operation.predecessors) }))
-            let operations = Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0.operation) })
-            func equivalent(_ left: UUID, _ right: UUID) -> Bool {
-                let first = operations[left]?.decision, second = operations[right]?.decision
-                return sameOutcome(first, second) &&
-                    headcounts.people(for: left, decision: first) == headcounts.people(for: right, decision: second)
+        return groups.mapValues { projectOutcome($0, headcounts: headcounts) }
+    }
+
+    private static func projectOutcome(_ operations: [UUID: OutcomeOperation], headcounts: SoloPackageHeadcounts) -> OutcomeState {
+        let history = LedgerAncestry(operations.mapValues(\.predecessors))
+        func equivalent(_ left: UUID, _ right: UUID) -> Bool {
+            let first = operations[left]?.decision, second = operations[right]?.decision
+            return sameOutcome(first, second) &&
+                headcounts.people(for: left, decision: first) == headcounts.people(for: right, decision: second)
+        }
+        let ordered: (UUID, UUID) -> Bool = { $0.uuidString < $1.uuidString }
+        var copies: [UUID: Set<UUID>] = [:]
+        var orderedEffects: [UUID] = []
+        let graph = history.coalescingAttendance(orderedBy: ordered, equivalent: equivalent) { id, representative in
+            if id == representative { orderedEffects.append(id) }
+            copies[representative, default: []].insert(id)
+        }
+        let effect = graph.settledAttendanceHeads(graph.heads(in: graph.ready), equivalent: equivalent)
+        let id = effect.ids.min(by: ordered)
+        // A time edit or owner choice can retain an existing debit. Trace each retained
+        // quarter to its first use. Equivalent records are witnesses to one use.
+        var origins: [UUID: [Set<UUID>]] = [:]
+        func combinedOrigins(_ heads: Set<UUID>) -> [Set<UUID>] {
+            var result: [Set<UUID>] = []
+            for head in heads {
+                guard let evidence = origins[head] else { continue }
+                if result.isEmpty { result = evidence }
+                else {
+                    for index in evidence.indices { result[index].formUnion(evidence[index]) }
+                }
             }
-            let ordered: (UUID, UUID) -> Bool = { $0.uuidString < $1.uuidString }
-            let graph = history.coalescingAttendance(orderedBy: ordered, equivalent: equivalent)
-            let effect = graph.settledAttendance(in: graph.ready, orderedBy: ordered, equivalent: equivalent)
-            return OutcomeState(decision: effect.id.flatMap { operations[$0]?.decision }, settledID: effect.id,
-                                headIDs: history.heads(in: history.ready), needsResolution: effect.conflict,
-                                hasPendingOperations: history.ready.count != group.count)
+            return result
         }
+        if let id, (operations[id]?.decision?.legacyQuarterUnits ?? 0) > 0 {
+            for node in orderedEffects {
+                let units = operations[node]?.decision?.legacyQuarterUnits ?? 0
+                guard units > 0 else { continue }
+                let parents = graph.settledAttendanceHeads(graph.predecessors[node, default: []], equivalent: equivalent)
+                let retained = combinedOrigins(parents.ids).prefix(units)
+                origins[node] = Array(retained) + Array(repeating: copies[node, default: [node]], count: units - retained.count)
+            }
+        }
+        return OutcomeState(decision: id.flatMap { operations[$0]?.decision }, settledID: id, debitOrigins: combinedOrigins(effect.ids),
+                            headIDs: history.heads(in: history.ready), needsResolution: effect.conflict,
+                            hasPendingOperations: history.ready.count != operations.count)
     }
 
     private static func sameOutcome(_ left: AttendanceDecision?, _ right: AttendanceDecision?) -> Bool {
@@ -86,6 +116,18 @@ public enum LedgerProjection {
     /// Eligible sessions are purchased sessions less settled attendance, before applying any refunds.
     public static func accountRefunds(purchases: [UUID: SessionPurchase], eligibleSessions: Int,
                                       entries: [LedgerEntry], settledChargeIDs: Set<UUID>? = nil) -> RefundState {
+        let current = settledChargeIDs.map { ids in
+            let visits = Set(entries.compactMap { entry -> UUID? in
+                guard ids.contains(entry.id), case .outcome(let operation) = entry.fact else { return nil }
+                return operation.appointmentID
+            })
+            return outcomes(entries).filter { visits.contains($0.key) }.map(\.value)
+        }
+        return accountRefunds(purchases: purchases, eligibleSessions: eligibleSessions, entries: entries, settledOutcomes: current)
+    }
+
+    package static func accountRefunds(purchases: [UUID: SessionPurchase], eligibleSessions: Int,
+                                       entries: [LedgerEntry], settledOutcomes: [OutcomeState]?) -> RefundState {
         let charges = Dictionary(uniqueKeysWithValues: entries.compactMap { entry -> (UUID, RefundCharge)? in
             guard case .outcome(let op) = entry.fact, let units = op.decision?.legacyQuarterUnits, units > 0 else { return nil }
             return (entry.id, RefundCharge(visit: op.appointmentID, units: units, context: op.refundContext))
@@ -98,13 +140,16 @@ public enum LedgerProjection {
         let outcomeIDs = LedgerAncestry(Dictionary(uniqueKeysWithValues: outcomeParents)).ready
         let purchaseIDs = Set(purchases.keys)
         let chargeIDs = Set(charges.keys).intersection(outcomeIDs)
-        let currentCharges = settledChargeIDs.map { ids in charges.filter { ids.contains($0.key) } }
+        let currentCharges = settledOutcomes?.flatMap { outcome in
+            outcome.debitOrigins.map { origins in origins.compactMap { charges[$0] } }
+        }
         var refunds: [UUID: SessionRefund] = [:]
         var resolutions: [UUID: RefundResolution] = [:]
         var parents: [UUID: Set<UUID>] = [:]
         for entry in entries {
             switch entry.fact {
             case .refund(let refund) where purchases[refund.purchaseID] != nil:
+                if let releases = refund.creditReleases, !releases.isSubset(of: outcomeIDs) { continue }
                 if let funding = refund.funding,
                    !funding.purchases.isSubset(of: purchaseIDs) || !funding.charges.isSubset(of: chargeIDs) { continue }
                 refunds[entry.id] = refund
@@ -143,6 +188,17 @@ public enum LedgerProjection {
             var competing = heads.count > 1 ? disputedCreditClaims(applied, common: common, graph: graph,
                 resolutions: choices, purchases: purchases, charges: charges, currentCharges: currentCharges,
                 eligibleSessions: eligibleSessions) : []
+            // An ordinary refund can join branches that looked compatible before
+            // a remote debit arrived. Only an owner choice settles those claims.
+            let reviewed = Set(activeResolutions.flatMap { graph.ancestors(of: $0) })
+            for (id, refund) in applied where refund.predecessors.count > 1 && !reviewed.contains(id) {
+                let past = graph.ancestors(of: id)
+                let priorClaims = applied.filter { past.contains($0.key) }
+                let priorChoices = choices.filter { past.contains($0.key) }
+                competing.formUnion(disputedCreditClaims(priorClaims, common: graph.commonAncestors(of: refund.predecessors),
+                    graph: graph, resolutions: priorChoices, purchases: purchases, charges: charges,
+                    currentCharges: currentCharges, eligibleSessions: eligibleSessions))
+            }
             // A choice can compete with an independent visit even when no other refund
             // branch is open. Keep its raw head so the owner can supersede the choice.
             for (id, choice) in choices {
@@ -181,7 +237,7 @@ public enum LedgerProjection {
     private static func disputedCreditClaims(_ applied: [UUID: SessionRefund], common: Set<UUID>,
                                              graph: LedgerAncestry, resolutions: [UUID: RefundResolution],
                                              purchases: [UUID: SessionPurchase],
-                                             charges: [UUID: RefundCharge], currentCharges: [UUID: RefundCharge]?,
+                                             charges: [UUID: RefundCharge], currentCharges: [[RefundCharge]]?,
                                              eligibleSessions: Int, checkingChoice: Bool = false) -> Set<UUID> {
         let claims = applied.filter { $0.value.sessions > 0 }
         // A resolution certifies the retained claims together against its reviewed credit.
@@ -216,13 +272,14 @@ public enum LedgerProjection {
         var resources: [Set<UUID>: Set<UUID>] = [:]
         for id in branches {
             let pool = pools[id]!
-            resources[pool, default: pool].formUnion((funding[id] ?? claims[id]?.funding)?.charges ?? legacyReceipts)
+            let reviewed = (funding[id] ?? claims[id]?.funding)?.charges
+            resources[pool, default: pool].formUnion(reviewed.map { Set($0.compactMap { charges[$0]?.visit }) } ?? legacyReceipts)
         }
-        for (id, charge) in currentCharges ?? [:] {
+        for charge in (currentCharges ?? []).joined() {
             if let pool = charge.context?.purchases, !pool.isEmpty {
-                resources[pool, default: pool].insert(id)
+                resources[pool, default: pool].insert(charge.visit)
             } else {
-                for pool in Array(resources.keys) { resources[pool]?.insert(id) }
+                for pool in Array(resources.keys) { resources[pool]?.insert(charge.visit) }
             }
         }
         if currentCharges == nil {
@@ -290,13 +347,12 @@ public enum LedgerProjection {
                 if let currentCharges {
                     // A later visit can spend fresh credit or overdraw. It cannot withdraw
                     // refunds the writer had already accepted before recording attendance.
-                    let independentUnits = currentCharges.values.reduce(0) { units, charge in
-                        if let context = charge.context {
-                            if competing.isSubset(of: context.appliedRefunds) { return units }
-                            if !context.purchases.isSubset(of: scope) { return units }
+                    let independentUnits = currentCharges.filter { witnesses in
+                        witnesses.contains { charge in
+                            guard let context = charge.context else { return true }
+                            return !competing.isSubset(of: context.appliedRefunds) && context.purchases.isSubset(of: scope)
                         }
-                        return units + charge.units
-                    }
+                    }.count
                     availableNow = purchased * 4 - independentUnits
                 } else {
                     // Callers with only an account balance have no causal evidence about a debit.
@@ -419,8 +475,12 @@ struct LedgerAncestry {
 
     /// Concurrent copies can have different IDs at every step. Match both the effect
     /// and its causal parents so an unrelated repeat of a decision stays a separate event.
-    func coalescingAttendance(orderedBy: (UUID, UUID) -> Bool, equivalent: (UUID, UUID) -> Bool) -> Self {
-        guard ready.count > 1 else { return self }
+    func coalescingAttendance(orderedBy: (UUID, UUID) -> Bool, equivalent: (UUID, UUID) -> Bool,
+                              recordCopy: (UUID, UUID) -> Void = { _, _ in }) -> Self {
+        guard ready.count > 1 else {
+            if let id = ready.first { recordCopy(id, id) }
+            return self
+        }
         var representative: [UUID: UUID] = [:]
         var siblings: [Set<UUID>: [UUID]] = [:]
         var parents: [UUID: Set<UUID>] = [:]
@@ -438,10 +498,12 @@ struct LedgerAncestry {
                 }
                 if let duplicate = siblings[previous]?.first(where: { equivalent(id, $0) }) {
                     representative[id] = duplicate
+                    recordCopy(id, duplicate)
                 } else {
                     representative[id] = id
                     siblings[previous, default: []].append(id)
                     parents[id] = previous
+                    recordCopy(id, id)
                 }
             }
             remaining.subtract(next)
@@ -451,11 +513,15 @@ struct LedgerAncestry {
 
     func settledAttendance(in ids: Set<UUID>, orderedBy: (UUID, UUID) -> Bool,
                            equivalent: (UUID, UUID) -> Bool) -> (id: UUID?, conflict: Bool) {
-        let current = heads(in: ids)
-        guard let first = current.min(by: orderedBy) else { return (nil, false) }
-        if current.allSatisfy({ equivalent(first, $0) }) { return (first, false) }
-        let previous = settledAttendance(in: commonAncestors(of: current), orderedBy: orderedBy, equivalent: equivalent)
-        return (previous.id, true)
+        let effect = settledAttendanceHeads(heads(in: ids), equivalent: equivalent)
+        return (effect.ids.min(by: orderedBy), effect.conflict)
+    }
+
+    func settledAttendanceHeads(_ heads: Set<UUID>, equivalent: (UUID, UUID) -> Bool) -> (ids: Set<UUID>, conflict: Bool) {
+        guard let first = heads.first else { return ([], false) }
+        if heads.allSatisfy({ equivalent(first, $0) }) { return (heads, false) }
+        let previous = settledAttendanceHeads(self.heads(in: commonAncestors(of: heads)), equivalent: equivalent)
+        return (previous.ids, true)
     }
 
     func ancestors(of id: UUID) -> Set<UUID> {

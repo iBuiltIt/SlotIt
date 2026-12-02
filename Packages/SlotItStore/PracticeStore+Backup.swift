@@ -384,6 +384,7 @@ extension PracticeStore {
             switch entry.fact {
             case .refund(let refund):
                 required.insert(refund.purchaseID)
+                required.formUnion(refund.creditReleases ?? [])
                 if let funding = refund.funding {
                     required.formUnion(funding.purchases)
                     required.formUnion(funding.charges)

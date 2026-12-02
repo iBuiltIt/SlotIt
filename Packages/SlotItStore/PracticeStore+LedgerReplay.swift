@@ -316,6 +316,14 @@ extension PracticeStore {
                 }
             }
         case .refund(let refund):
+            if let releases = refund.creditReleases {
+                guard refund.funding != nil, refund.sessions > 0 else { throw AttendanceError.invalidEntry }
+                for id in releases {
+                    if let outcome = entries[id] {
+                        guard outcome.clientID == entry.clientID, case .outcome = outcome.fact else { throw AttendanceError.invalidEntry }
+                    }
+                }
+            }
             if let funding = refund.funding {
                 try validateFunding(funding, for: refund.purchaseID)
             }
@@ -339,11 +347,14 @@ extension PracticeStore {
                 else { throw AttendanceError.invalidEntry }
             }
             if ancestors.allSatisfy({ entries[$0] != nil }) {
-                // A later independent debit can reopen a prior choice, including after
-                // another refund has been written on top of that choice.
-                guard resolution.predecessors.count > 1 || ancestors.contains(where: {
-                    if case .resolveRefunds = entries[$0]?.fact { return true }
-                    return false
+                // A debit can reveal a conflict after a later refund joined the
+                // concurrent branches, or after the owner previously chose between them.
+                guard resolution.predecessors.count > 1 || ancestors.contains(where: { id in
+                    switch entries[id]?.fact {
+                    case .resolveRefunds: return true
+                    case .refund(let refund): return refund.predecessors.count > 1
+                    default: return false
+                    }
                 }) else { throw AttendanceError.invalidEntry }
                 guard resolution.keeping.isSubset(of: ancestors), resolution.keeping.allSatisfy({
                     if case .refund = entries[$0]?.fact { return true }

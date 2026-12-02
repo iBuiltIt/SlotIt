@@ -1384,7 +1384,7 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
     }
 }
 
-@Test func independentlyRecordedAttendanceCanDisputeConcurrentRefunds() throws {
+@Test(arguments: [false, true]) func independentlyRecordedAttendanceCanDisputeConcurrentRefunds(cashAfterMerge: Bool) throws {
     let practice = LedgerPractice()
     let first = try practice.open()
     let client = try first.addClient(name: "Jordan Example")
@@ -1394,8 +1394,16 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
     let booking = try first.book(clientID: client.id, at: practice.time(540))
     let refundPeer = try practice.peer(), attendancePeer = try practice.peer()
     let second = try refundPeer.open(), attendee = try attendancePeer.open()
-    let x = try first.refundPurchase(a, on: practice.date, sessions: 1, amount: 6_000)
+    let x = try first.refundPurchase(a, on: practice.date, sessions: 1, amount: 5_500)
     let y = try second.refundPurchase(b, on: practice.date, sessions: 1, amount: 6_000)
+    var heads: Set<UUID> = [x, y]
+    var settled: Set<UUID> = []
+    if cashAfterMerge {
+        try first.replayLedgerEntries(second.ledgerHistory())
+        let cash = try first.refundPurchase(a, on: practice.date, sessions: 0, amount: 500)
+        heads = [cash]
+        settled = [cash]
+    }
     try attendee.recordAttendance(.init(.attended), appointmentID: booking.id)
     let left = try first.ledgerHistory(), right = try second.ledgerHistory(), visit = try attendee.ledgerHistory()
     try second.replayLedgerEntries(visit + left)
@@ -1405,9 +1413,13 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
     try attendee.replayLedgerEntries(first.ledgerHistory().reversed())
     for replica in [first, second, attendee] {
         let review = try replica.refundState(purchaseID: a)
-        #expect(review.headIDs == [x, y] && review.needsResolution && review.applied.isEmpty)
+        #expect(review.headIDs == heads && review.needsResolution && Set(review.applied.keys) == settled)
         #expect(try replica.sessionBalance(for: client.id).refunded == 0)
     }
+    try first.resolveRefunds(purchaseID: a, expectedHeads: heads, keeping: settled.union([x]))
+    try second.replayLedgerEntries(first.ledgerHistory())
+    #expect(try !second.refundState(purchaseID: a).needsResolution)
+    #expect(try second.sessionBalance(for: client.id).refunded == 1)
 }
 
 @Test func refundsAfterAChargeWasReversedUseTheCorrectedBalance() throws {
@@ -1698,4 +1710,87 @@ func refundResolutionWaitsForTheCreditThatAuthorizedIt(reverseCharge: Bool, lega
         #expect(try Set(replica.refundState(purchaseID: a).applied.keys) == keep)
         #expect(try replica.sessionBalance(for: client.id).refunded == 1)
     }
+}
+
+@Test(arguments: [false, true]) func duplicateVisitKeepsItsIndependentRefundClaim(independentIDFirst: Bool) throws {
+    let practice = LedgerPractice(), left = try practice.open()
+    let client = try left.addClient(name: "Riley Example")
+    let receipt = SessionPurchase(date: practice.date, sessions: 1, amount: 6_000)
+    let a = try left.recordPurchase(receipt, clientID: client.id)
+    let b = try left.recordPurchase(receipt, clientID: client.id)
+    let visit = try left.book(clientID: client.id, at: practice.time(540))
+    let refundPeer = try practice.peer(), right = try refundPeer.open()
+    let attendancePeer = try practice.peer(), attendee = try attendancePeer.open()
+    let x = try left.refundPurchase(a, on: practice.date, sessions: 1, amount: 6_000)
+    let y = try right.refundPurchase(b, on: practice.date, sessions: 1, amount: 6_000)
+    try left.replayLedgerEntries(right.ledgerHistory())
+    let low = try #require(UUID(uuidString: "10000000-0000-0000-0000-000000000000"))
+    let high = try #require(UUID(uuidString: "F0000000-0000-0000-0000-000000000000"))
+    try left.recordAttendance(.init(.attended), appointmentID: visit.id, id: independentIDFirst ? high : low)
+    try attendee.recordAttendance(.init(.attended), appointmentID: visit.id, id: independentIDFirst ? low : high)
+    #expect(try left.sessionBalance(for: client.id).refunded == 2)
+    let history = try left.ledgerHistory()
+    try left.replayLedgerEntries(attendee.ledgerHistory())
+    try attendee.replayLedgerEntries(history.reversed())
+    for replica in [left, attendee] {
+        let state = try replica.refundState(purchaseID: a)
+        #expect(state.needsResolution && state.headIDs == [x, y] && state.applied.isEmpty)
+        #expect(try replica.sessionBalance(for: client.id) == SessionBalance(purchased: 2, refunded: 0, usedQuarterUnits: 4))
+    }
+}
+
+@Test(arguments: [false, true]) func correctingActualTimeCannotRefinanceAnIndependentDebit(resolveAttendance: Bool) throws {
+    let practice = LedgerPractice(), left = try practice.open()
+    let client = try left.addClient(name: "Riley Example")
+    let receipt = SessionPurchase(date: practice.date, sessions: 1, amount: 6_000)
+    let a = try left.recordPurchase(receipt, clientID: client.id)
+    let b = try left.recordPurchase(receipt, clientID: client.id)
+    let visit = try left.book(clientID: client.id, at: practice.time(540))
+    let refundPeer = try practice.peer(), right = try refundPeer.open()
+    let attendancePeer = try practice.peer(), attendee = try attendancePeer.open()
+    let x = try left.refundPurchase(a, on: practice.date, sessions: 1, amount: 6_000)
+    let y = try right.refundPurchase(b, on: practice.date, sessions: 1, amount: 6_000)
+    let debit = UUID(), edit = UUID()
+    try attendee.recordAttendance(.init(.attended), appointmentID: visit.id, id: debit)
+    let editPeer = try attendancePeer.peer(), editor = try editPeer.open()
+    let later = try attendee.recordPurchase(receipt, clientID: client.id)
+    try attendee.correctAttendance(appointmentID: visit.id, expectedHeads: [debit],
+        replacement: .init(.attended, actual: practice.time(555)), note: "Corrected the visit time", id: edit)
+    if resolveAttendance {
+        let otherEdit = UUID()
+        try editor.correctAttendance(appointmentID: visit.id, expectedHeads: [debit], replacement: .init(.noShow),
+                                     note: "Recorded a different outcome", id: otherEdit)
+        try attendee.replayLedgerEntries(editor.ledgerHistory())
+        try attendee.resolveAttendance(appointmentID: visit.id, expectedHeads: [edit, otherEdit], choosing: edit)
+    }
+    let changes = try attendee.ledgerHistory()
+    let refunds = try right.ledgerHistory()
+    try right.replayLedgerEntries(left.ledgerHistory() + changes.reversed())
+    try left.replayLedgerEntries(refunds)
+    try left.replayLedgerEntries(changes.filter { ![edit, later, debit].contains($0.id) })
+    for id in [edit, later, debit] { try left.replayLedgerEntries(changes.filter { $0.id == id }) }
+    for replica in [left, right] {
+        let state = try replica.refundState(purchaseID: a)
+        #expect(state.needsResolution && state.headIDs == [x, y] && state.applied.isEmpty)
+        #expect(try replica.sessionBalance(for: client.id) == SessionBalance(purchased: 3, refunded: 0, usedQuarterUnits: 4))
+    }
+}
+
+@Test func aRefundWaitsForTheAttendanceCorrectionThatReleasedItsCredit() throws {
+    let practice = LedgerPractice(), store = try practice.open()
+    let client = try store.addClient(name: "Riley Example")
+    let receipt = try store.recordPurchase(.init(date: practice.date, sessions: 1, amount: 6_000), clientID: client.id)
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    let debit = UUID(), reversal = UUID()
+    try store.recordAttendance(.init(.attended), appointmentID: visit.id, id: debit)
+    let peer = try practice.peer(), other = try peer.open()
+    try store.correctAttendance(appointmentID: visit.id, expectedHeads: [debit], replacement: nil, note: "Visit cleared", id: reversal)
+    let refund = try store.refundPurchase(receipt, on: practice.date, sessions: 1, amount: 6_000)
+    let history = try store.ledgerHistory()
+    try other.replayLedgerEntries(history.filter { $0.id == refund })
+    #expect(try other.sessionBalance(for: client.id) == SessionBalance(purchased: 1, refunded: 0, usedQuarterUnits: 4))
+    #expect(try other.dailyValue(on: practice.date).paymentsCollected == 6_000)
+    try other.replayLedgerEntries(history.filter { $0.id == reversal })
+    #expect(try other.refundState(purchaseID: receipt) == store.refundState(purchaseID: receipt))
+    #expect(try other.sessionBalance(for: client.id) == SessionBalance(purchased: 1, refunded: 1, usedQuarterUnits: 0))
 }
