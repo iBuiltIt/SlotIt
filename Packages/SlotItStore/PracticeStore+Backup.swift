@@ -43,7 +43,7 @@ private enum BackupSchema {
 
     static let tables = (operations + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
-        appointment_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
+        appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
         standing_slot_revision_outbox standing_series_deletion_outbox standing_edit_outbox trainer_block_outbox
         scheduled_drop_in_outbox scheduled_drop_in_stop_outbox scheduled_drop_in_skip_outbox scheduled_drop_in_revision_outbox
@@ -122,8 +122,8 @@ private struct BackupTable: Codable {
     init(_ table: String, in db: Database) throws {
         let info = try db.columns(in: table)
         columns = info.map(\.name)
-        // These three streams use arrival order to select the current local revision.
-        let orderedByArrival = ["planned_attendees_revision", "scheduled_drop_in_revision", "scheduled_drop_in_history"]
+        // Preserve the original sequence of local recurring-plan edits.
+        let orderedByArrival = ["scheduled_drop_in_revision", "scheduled_drop_in_history"]
         let order = orderedByArrival.contains(table) ? "rowid" : columns.joined(separator: ", ")
         rows = try Row.fetchAll(db, sql: "SELECT * FROM \(table) ORDER BY \(order)").map { row in
             try info.map { try BackupValue(row[$0.name], column: $0) }
@@ -192,8 +192,12 @@ private struct BackupContent: Codable {
     }
 
     func install(in db: Database) throws {
+        let known = Set(BackupSchema.tables)
+        // Snapshots predating multi-parent resolutions contain only the
+        // predecessor_id columns. They have no extra edges to restore.
+        let singleParentSchema = known.subtracting(RevisionStream.allCases.map(\.parents))
         guard generation == 0, TimeZone(identifier: timeZone) != nil,
-              Set(tables.keys) == Set(BackupSchema.tables) else { throw PracticeBackupError.unsupported }
+              Set(tables.keys) == known || Set(tables.keys) == singleParentSchema else { throw PracticeBackupError.unsupported }
         try db.execute(sql: "PRAGMA defer_foreign_keys=ON")
         for name in BackupSchema.tables {
             try tables[name]?.insert(into: name, in: db)
@@ -251,19 +255,22 @@ extension PracticeStore {
             guard let id = try UUID.fetchOne(db, sql: "SELECT practice_id FROM backup_state") else {
                 throw PracticeBackupError.damaged
             }
-            let profiles = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.profile)
-            var files: [String] = []
+            let profiles = try Row.fetchAll(db, sql: "SELECT *, id AS revision_id FROM client_profile_head")
+                .map(PracticeDataRecords.profile)
+            var files: [UUID: [UUID: Set<String>]] = [:]
             for profile in profiles {
                 for reference in profile.details.references where reference.target == .desktopFile {
                     let location = try String.fetchOne(db, sql: """
                         SELECT url FROM client_file_location WHERE client_id=? AND reference_id=?
                         """, arguments: [profile.client.id, reference.id])
                     let path = location.flatMap(URL.init(string:))?.path
-                    files.append([profile.client.name, reference.label, path].compactMap { $0 }.joined(separator: " · "))
+                    let label = [profile.client.name, reference.label, path].compactMap { $0 }.joined(separator: " · ")
+                    files[profile.client.id, default: [:]][reference.id, default: []].insert(label)
                 }
             }
             let tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
-            return BackupContent(practiceID: id, timeZone: timeZone.identifier, generation: 0, tables: tables, linkedFiles: files.sorted())
+            let inventory = files.values.flatMap { $0.values.flatMap { $0 } }.sorted()
+            return BackupContent(practiceID: id, timeZone: timeZone.identifier, generation: 0, tables: tables, linkedFiles: inventory)
         }
         let file = try PracticeBackupFile(format: "slotit-snapshot", formatVersion: 1, appSchemaVersion: 1, exportedAt: date,
                                           operationCount: content.operationCount, contentHash: content.digest(exportedAt: date),
@@ -374,7 +381,8 @@ extension PracticeStore {
             guard required.allSatisfy({ ledger[$0] != nil }) else { throw PracticeBackupError.damaged }
         }
 
-        _ = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.profile)
+        for stream in RevisionStream.allCases { try stream.validateHistory(in: db) }
+        _ = try Row.fetchAll(db, sql: "SELECT *, id AS revision_id FROM client_profile_op").map(PracticeDataRecords.profile)
         _ = try ScheduledDropIns.schedules(in: db, seriesID: nil, includingHidden: true)
         _ = try ScheduledDropIns.revisions(in: db, seriesID: nil, includingHidden: true)
         var calendar = Calendar(identifier: .gregorian)

@@ -56,6 +56,7 @@ enum PracticeDataRecords {
     static func profile(for clientID: UUID, in db: Database) throws -> ClientProfile {
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM current_client WHERE client_id = ?", arguments: [clientID])
         else { throw ScheduleError.clientUnavailable }
+        guard row["has_profile_conflict"] as Bool == false else { throw PracticeRevisionConflict.client(clientID) }
         return try profile(row)
     }
 
@@ -70,22 +71,25 @@ enum PracticeDataRecords {
 
     private static func client(_ row: Row, details: ClientDetails) -> Client {
         Client(id: row["client_id"], name: row["name"], activeFrom: row["active_from"],
-               inactiveFrom: row["inactive_from"], archivePeriods: details.archivePeriods ?? [], nickname: details.nickname)
+               inactiveFrom: row["inactive_from"], archivePeriods: details.archivePeriods ?? [], nickname: details.nickname,
+               hasProfileConflict: row.hasColumn("has_profile_conflict") && row["has_profile_conflict"])
     }
 
     static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, copying source: UUID? = nil, in db: Database) throws {
+        let heads = try predecessor.map { _ in try RevisionStream.profile.headIDs(for: profile.client.id, in: db) } ?? []
         let details = try ProfileDetailsJSON.encode(profile.details, copying: source ?? predecessor, in: db)
         try db.execute(sql: """
             INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """, arguments: [profile.revisionID, profile.client.id, predecessor, profile.client.name, profile.details.activeFrom,
                               profile.details.inactiveFrom, details])
+        if let predecessor { try RevisionStream.profile.attach(heads.subtracting([predecessor]), to: profile.revisionID, in: db) }
         try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [profile.revisionID])
     }
 
     static func assignUnassignedPricePlans(to defaultPlanID: @autoclosure () throws -> UUID?, in db: Database) throws {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT * FROM current_client WHERE json_extract(CAST(details AS TEXT), '$.soloPricingPlanID') IS NULL
+            SELECT * FROM current_client WHERE NOT has_profile_conflict AND json_extract(CAST(details AS TEXT), '$.soloPricingPlanID') IS NULL
             """)
         guard !rows.isEmpty, let planID = try defaultPlanID() else { return }
         for row in rows {

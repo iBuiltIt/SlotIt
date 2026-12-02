@@ -10,6 +10,7 @@ struct LedgerSnapshot {
     let soloPurchases: [UUID: [GroupPurchaseRecord]]
     let soloPackageClaims: [UUID: Int]
     let soloPackageConflicts: Set<UUID>
+    let conflictedProfileIDs: Set<UUID>
     let noChargeClientIDs: Set<UUID>
     let groupPurchases: [GroupPurchaseRecord]
     let purchaseVersions: [UUID: GroupPurchaseVersion]
@@ -21,7 +22,8 @@ struct LedgerSnapshot {
     private let outcomesWaitingForDependency: Set<UUID>
 
     init(_ entries: [LedgerEntry], bookingClients: [UUID: UUID], groupBookingRevisions: [UUID: BookingOperation],
-         noChargeClientIDs: Set<UUID> = []) {
+         noChargeClientIDs: Set<UUID> = [], conflictedProfileIDs: Set<UUID> = []) {
+        self.conflictedProfileIDs = conflictedProfileIDs
         self.entries = entries
         self.noChargeClientIDs = noChargeClientIDs
         byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })

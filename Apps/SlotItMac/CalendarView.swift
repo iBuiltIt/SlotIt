@@ -122,8 +122,7 @@ struct CalendarView: View {
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
-    @State private var plannedDropIns: [UUID: [PlannedDropIn]] = [:]
-    @State private var plannedAway: [UUID: Set<PlannedAttendeeID>] = [:]
+    @State private var attendeePlans: DayAttendeePlans?
     @State private var blackout: BlackoutPresentation?
     @State private var blackoutCancellation: Appointment?
     @State private var afterBlackout: (() -> Void)?
@@ -194,8 +193,7 @@ struct CalendarView: View {
             }
         }
         .task(id: practice.visitPlanningRevision) {
-            plannedDropIns = (try? practice.store.plannedDropIns()) ?? [:]
-            plannedAway = (try? practice.store.plannedAttendeeAbsences()) ?? [:]
+            attendeePlans = try? practice.store.dayAttendeePlans()
         }
         .task(id: dayAppointments) { loadBookedStandingStarts(for: dayAppointments) }
         .onChange(of: practice.standingSlots) { loadBookedStandingStarts(for: dayAppointments) }
@@ -293,7 +291,8 @@ struct CalendarView: View {
                            appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
-                           plannedVisitIDs: Set(plannedDropIns.keys).union(plannedAway.keys),
+                           plannedVisitIDs: Set((attendeePlans?.dropIns ?? [:]).keys).union((attendeePlans?.away ?? [:]).keys),
+                           conflictedPlans: attendeePlans?.conflicts ?? [],
                            sessionsRemaining: practice.sessionsRemaining,
                            dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
                            bookedStandingStarts: bookedStandingStarts,
@@ -593,18 +592,18 @@ struct CalendarView: View {
 
     private func dropIns(for id: UUID, roster: GroupRoster?) -> [PlannedDropIn] {
         guard let roster else { return [] }
-        return PlannedDropIn.attendees(oneTime: plannedDropIns[id, default: []], recurring: [], roster: roster)
+        return PlannedDropIn.attendees(oneTime: attendeePlans?.dropIns[id] ?? [], recurring: [], roster: roster)
     }
 
     private func dropInNames(_ id: UUID, roster: GroupRoster?) -> String? {
-        let away = plannedAway[id, default: []]
+        let away = attendeePlans?.away[id] ?? []
         let people = dropIns(for: id, roster: roster).filter { !away.contains($0.attendeeID) }
         guard !people.isEmpty else { return nil }
         return people.map { practice.dropInName($0.person) }.joined(separator: ", ")
     }
 
     private func awayNames(_ id: UUID, roster: GroupRoster?) -> String? {
-        guard let away = plannedAway[id] else { return nil }
+        guard let away = attendeePlans?.away[id] else { return nil }
         let regulars = roster?.members.filter { away.contains(.client($0.id)) }
             .map { practice.dropInName(.client($0.id)) } ?? []
         let incoming = dropIns(for: id, roster: roster)
@@ -620,6 +619,8 @@ struct CalendarView: View {
     private func openPlannedAttendees(_ target: PlannedAttendeesTarget, recurringSlot: StandingSlot?) {
         do {
             openPlanning(try PlannedAttendeesSheet.open(target, recurringSlot: recurringSlot, practice: practice))
+        } catch let conflict as PracticeRevisionConflict {
+            error = conflict.localizedDescription
         } catch BookingError.visitHasRecordedOutcome {
             error = "Attendance has already been recorded for this visit."
         } catch {
@@ -639,6 +640,7 @@ private struct DayTimeline: View {
     let sharedAttendanceIDs: Set<UUID>
     let legacySoloAttendanceIDs: Set<UUID>
     let plannedVisitIDs: Set<UUID>
+    let conflictedPlans: Set<UUID>
     let sessionsRemaining: (UUID?, GroupRoster?, Int?) -> Int?
     let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
@@ -1171,7 +1173,8 @@ private struct DayTimeline: View {
     private func bookingStatusLabels(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> [String] {
         let scheduling: String? = card.isBumped || card.proposalIssue != nil ? "Needs a new time" : (confirmed ? "Time locked" : nil)
         let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
-        return [scheduling, attendance].compactMap { $0 }
+        let plan = outcome == nil && conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
+        return [scheduling, plan, attendance].compactMap { $0 }
     }
 
     private func bookedFace(card: Card, compact: Bool, confirmed: Bool = false,

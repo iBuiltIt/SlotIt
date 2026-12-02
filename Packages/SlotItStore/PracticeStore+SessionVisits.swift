@@ -143,6 +143,7 @@ extension PracticeStore {
         let owners = Dictionary(uniqueKeysWithValues: try GroupRecords.groups(in: db).compactMap { group in
             group.ownerID.map { (group.id, $0) }
         })
+        let plans = try PlannedAttendeeRecords.plans(in: db)
         let recurring = try recurringDropIns(in: db, bookingStates: bookings)
         var validation = try bookingValidation(bookings: bookings, in: db)
         if let earliest = days.min() {
@@ -171,9 +172,10 @@ extension PracticeStore {
                 guard booking?.occupiedTimes.contains(where: { $0.start < period.end && $0.end > period.start }) == true
                 else { return }
             }
-            let saved = try PlannedAttendeeRecords.current(for: id, in: db)
-            let dropIns = PlannedDropIn.attendees(oneTime: saved.dropIns,
-                recurring: recurring[id, default: []].filter { !saved.removedRecurring.contains($0.id) }, roster: roster)
+            let saved = plans.settled[id]
+            let disputed = plans.conflicts.contains(id)
+            let dropIns = PlannedDropIn.attendees(oneTime: saved?.dropIns ?? [],
+                recurring: disputed ? [] : recurring[id, default: []].filter { saved?.removedRecurring.contains($0.id) != true }, roster: roster)
             let regularIDs = Set(roster.members.map(\.id))
             let plannedClients = dropIns.compactMap { dropIn -> UUID? in
                 if case .client(let id) = dropIn.person { return id }
@@ -189,7 +191,9 @@ extension PracticeStore {
                 blackouts = blocks.filter { $0.overlaps(time) }
             }
             let hasOutcome = decision != nil || solo?.decision != nil
-            let allowExpectedCharge = !hasOutcome && !blocked && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
+            let disputedProfile = !attached.isDisjoint(with: ledger.conflictedProfileIDs) ||
+                (soloHostID ?? owners[roster.id]).map(ledger.conflictedProfileIDs.contains) == true
+            let allowExpectedCharge = !disputed && !disputedProfile && !hasOutcome && !blocked && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
             let expectedPayer = soloHostID ?? owners[roster.id] ?? (period == nil ? nil : booking?.clientID)
             let recordedPayer = decision?.payerID ?? shared?.settled?.soloHostID ??
                 decision?.purchaseID.flatMap { ledger.byID[$0]?.clientID }
@@ -210,12 +214,12 @@ extension PracticeStore {
                        absences.contains { absence in regularIDs.contains { absence.overlaps(clientID: $0, time: time) } })) {
                 sharedIssues.append(.needsNewTime)
             }
-            if solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true ||
+            if ((!hasOutcome && disputed) || disputedProfile) || solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true ||
                 solo?.hasActiveCancellation == true || shared?.needsReview == true {
                 sharedIssues.append(.attendanceReview)
             }
-            let plannedIDs = attached.filter { !saved.away.contains(.client($0)) }
-            let plannedGuests = dropIns.count { $0.person == .guest && !saved.away.contains($0.attendeeID) }
+            let plannedIDs = attached.filter { !disputed && saved?.away.contains(.client($0)) != true }
+            let plannedGuests = dropIns.count { $0.person == .guest && saved?.away.contains($0.attendeeID) != true }
             let outcome: AttendanceKind? = decision.map { $0.headcount == 0 ? .noShow : .attended } ?? solo?.decision?.kind
             let soloGuestAttended: Bool
             if solo?.decision?.packagePayment != nil, let outcome = ledger.outcomes[id] {

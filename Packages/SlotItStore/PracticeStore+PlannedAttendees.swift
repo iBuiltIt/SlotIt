@@ -68,6 +68,30 @@ public struct PlannedAttendeesHistoryState: Equatable, Sendable {
     }
 }
 
+public struct DayAttendeePlans: Sendable {
+    public let away: [UUID: Set<PlannedAttendeeID>]
+    public let dropIns: [UUID: [PlannedDropIn]]
+    public let conflicts: Set<UUID>
+}
+
+public struct PlannedAttendeeRevision: Equatable, Sendable {
+    public let id: UUID
+    public let away: Set<PlannedAttendeeID>
+    public let dropIns: [PlannedDropIn]
+    public let removedRecurring: Set<UUID>
+
+    init(_ row: Row) throws {
+        id = row["id"]
+        away = try PlannedAttendeeRecords.decodeAway(row)
+        dropIns = try PlannedAttendeeRecords.decodeDropIns(row)
+        removedRecurring = try PlannedAttendeeRecords.decodeRemovals(row)
+    }
+
+    func hasSamePlan(as other: Self) -> Bool {
+        away == other.away && dropIns == other.dropIns && removedRecurring == other.removedRecurring
+    }
+}
+
 enum PlannedAttendeeRecords {
     static let migration = "planned-attendees"
     static let dropInMigration = "one-time-planned-drop-ins"
@@ -98,17 +122,29 @@ enum PlannedAttendeeRecords {
 
     static func current(for visitID: UUID, in db: Database) throws
         -> (id: UUID?, away: Set<PlannedAttendeeID>, dropIns: [PlannedDropIn], removedRecurring: Set<UUID>) {
-        guard let row = try Row.fetchOne(db, sql: """
-            SELECT id, away, drop_ins, removed_recurring FROM planned_attendees_revision WHERE visit_id = ? ORDER BY rowid DESC LIMIT 1
-            """, arguments: [visitID]) else { return (nil, [], [], []) }
-        return (row["id"], try decodeAway(row), try decodeDropIns(row), try decodeRemovals(row))
+        let rows = try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_head WHERE visit_id = ? ORDER BY id",
+                                    arguments: [visitID])
+        guard let first = try settled(rows, visitID: visitID) else { return (nil, [], [], []) }
+        return (first.id, first.away, first.dropIns, first.removedRecurring)
     }
 
-    static func latest(in db: Database) throws -> [Row] {
-        try Row.fetchAll(db, sql: """
-            SELECT visit_id, away, drop_ins, removed_recurring FROM planned_attendees_revision
-            WHERE rowid IN (SELECT MAX(rowid) FROM planned_attendees_revision GROUP BY visit_id)
-            """)
+    private static func settled(_ rows: [Row], visitID: UUID) throws -> PlannedAttendeeRevision? {
+        guard let first = try rows.first.map(PlannedAttendeeRevision.init) else { return nil }
+        for row in rows.dropFirst() where try !first.hasSamePlan(as: PlannedAttendeeRevision(row)) {
+            throw PracticeRevisionConflict.attendees(visitID)
+        }
+        return first
+    }
+
+    static func plans(in db: Database) throws -> (settled: [UUID: PlannedAttendeeRevision], conflicts: Set<UUID>) {
+        let rows = try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_head ORDER BY id")
+        var plans: [UUID: PlannedAttendeeRevision] = [:]
+        var conflicts: Set<UUID> = []
+        for (visitID, heads) in Dictionary(grouping: rows, by: { $0["visit_id"] as UUID }) {
+            do { plans[visitID] = try settled(heads, visitID: visitID) }
+            catch PracticeRevisionConflict.attendees { conflicts.insert(visitID) }
+        }
+        return (plans, conflicts)
     }
 
     static func originalRevisionID(_ id: UUID?, in db: Database) throws -> UUID? {
@@ -120,10 +156,12 @@ enum PlannedAttendeeRecords {
 
     static func append(id: UUID, visitID: UUID, after previous: UUID?, away: Set<PlannedAttendeeID>,
                        dropIns: [PlannedDropIn], removed: Set<UUID>, in db: Database) throws {
+        let heads = try RevisionStream.attendees.headIDs(for: visitID, in: db)
         let encoded = try dropIns.isEmpty ? nil : JSONEncoder().encode(dropIns)
         let encodedRemovals = try removed.isEmpty ? nil : JSONEncoder().encode(removed)
         try db.execute(sql: "INSERT INTO planned_attendees_revision VALUES (?, ?, ?, ?, ?, ?)",
                        arguments: [id, visitID, previous, try JSONEncoder().encode(away), encoded, encodedRemovals])
+        if let previous { try RevisionStream.attendees.attach(heads.subtracting([previous]), to: id, in: db) }
         try db.execute(sql: "INSERT INTO planned_attendees_outbox VALUES (?)", arguments: [id])
     }
 
@@ -145,10 +183,7 @@ enum PlannedAttendeeRecords {
 extension PracticeStore {
     public func plannedAttendeeAbsences() throws -> [UUID: Set<PlannedAttendeeID>] {
         try db.read { db in
-            try PlannedAttendeeRecords.latest(in: db).reduce(into: [:]) { result, row in
-                    let away = try PlannedAttendeeRecords.decodeAway(row)
-                    if !away.isEmpty { result[row["visit_id"]] = away }
-                }
+            try PlannedAttendeeRecords.plans(in: db).settled.compactMapValues { $0.away.isEmpty ? nil : $0.away }
         }
     }
 

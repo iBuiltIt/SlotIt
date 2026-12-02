@@ -195,6 +195,7 @@ public final class PracticeStore {
                 """)
             try db.execute(sql: "INSERT INTO backup_state VALUES (1, ?, NULL)", arguments: [UUID()])
         }
+        migrator.registerMigration("profile-and-attendee-heads", migrate: RevisionStream.migrate)
         return migrator
     }()
 
@@ -734,7 +735,7 @@ public final class PracticeStore {
         let historical = try GroupRecords.disbandedGroups(in: db)
         let groups = Dictionary(uniqueKeysWithValues: (active + historical).map { ($0.id, $0) })
         return try Row.fetchAll(db, sql: """
-            SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details,
+            SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details, client.has_profile_conflict,
                    COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date,
                    edit.series_id, edit.first_cycle_index, root.first_date AS series_first_date,
                    root.recurrence AS series_recurrence,

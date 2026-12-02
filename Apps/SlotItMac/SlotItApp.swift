@@ -1558,6 +1558,7 @@ extension View {
 }
 
 func saveMessage(_ error: Error) -> String {
+    if let conflict = error as? PracticeRevisionConflict { return conflict.localizedDescription }
     if let purchaseError = error as? GroupPurchaseEditError {
         return switch purchaseError {
         case .changed: "This purchase has changed. Open it again from Purchases."

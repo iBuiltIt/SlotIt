@@ -439,21 +439,28 @@ extension PracticeStore {
     }
 
     public func plannedDropIns() throws -> [UUID: [PlannedDropIn]] {
+        try dayAttendeePlans().dropIns
+    }
+
+    public func dayAttendeePlans() throws -> DayAttendeePlans {
         try db.read { db in
             var result = try recurringDropIns(in: db)
-            for row in try PlannedAttendeeRecords.latest(in: db) {
-                let oneTime = try PlannedAttendeeRecords.decodeDropIns(row)
-                let removals = try PlannedAttendeeRecords.decodeRemovals(row)
+            let plans = try PlannedAttendeeRecords.plans(in: db)
+            for visitID in plans.conflicts { result.removeValue(forKey: visitID) }
+            for (visitID, plan) in plans.settled {
+                let oneTime = plan.dropIns
+                let removals = plan.removedRecurring
                 guard !oneTime.isEmpty || !removals.isEmpty else { continue }
-                let visitID: UUID = row["visit_id"]
                 let recurring = result[visitID, default: []].filter { !removals.contains($0.id) }
                 let planned = oneTime + recurring
                 result[visitID] = planned.isEmpty ? nil : planned
             }
-            return result.mapValues { dropIns in
+            let dropIns = result.mapValues { dropIns in
                 var seen = Set<PlannedAttendeeID>()
                 return dropIns.filter { seen.insert($0.attendeeID).inserted }
             }
+            return DayAttendeePlans(away: plans.settled.compactMapValues { $0.away.isEmpty ? nil : $0.away },
+                                    dropIns: dropIns, conflicts: plans.conflicts)
         }
     }
 

@@ -252,7 +252,7 @@ extension PracticeStore {
             let projected = try bookingStates(in: db).reduce(into: 0) { total, booking in
                 let outcome = snapshot.outcomes[booking.id]
                 guard booking.group == nil, booking.time?.civilDate == date, booking.overlappingBookingIDs.isEmpty,
-                      !snapshot.noChargeClientIDs.contains(booking.clientID),
+                      !snapshot.noChargeClientIDs.contains(booking.clientID), !snapshot.conflictedProfileIDs.contains(booking.clientID),
                       snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true,
                       outcome?.decision == nil, outcome?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id)
                 else { return }
@@ -649,6 +649,9 @@ extension PracticeStore {
             else { throw AttendanceError.appointmentNotEligible }
             observed = time
         }
+        if historical == nil, snapshot.conflictedProfileIDs.contains(booking.clientID) {
+            throw PracticeRevisionConflict.client(booking.clientID)
+        }
         let noCharge = historical.map { $0.noCharge == true } ?? snapshot.noChargeClientIDs.contains(booking.clientID)
         if noCharge {
             let (policy, revision) = try snapshot.practiceBilling()
@@ -743,7 +746,8 @@ extension PracticeStore {
             """)
         return LedgerSnapshot(entries, bookingClients: clients,
                               groupBookingRevisions: Dictionary(uniqueKeysWithValues: groupRevisions.map { ($0.id, $0) }),
-                              noChargeClientIDs: Set(noCharge))
+                              noChargeClientIDs: Set(noCharge),
+                              conflictedProfileIDs: try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM client_profile_dispute")))
     }
 
     private func writeBilling(_ change: BillingChange, clientID: UUID?, in db: Database) throws {

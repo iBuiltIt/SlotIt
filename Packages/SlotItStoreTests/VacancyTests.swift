@@ -390,6 +390,14 @@ func stripClientProfilesAndHoursSchema(from db: Database) throws {
         CREATE UNIQUE INDEX standing_occurrence ON appointment_op(standing_id, occurrence_date);
         DELETE FROM grdb_migrations WHERE identifier = 'booking-lifecycle';
         DROP VIEW current_client;
+        DROP VIEW client_profile_dispute;
+        DROP VIEW client_profile_state;
+        DROP VIEW client_profile_head;
+        DROP VIEW planned_attendees_head;
+        DROP TABLE client_profile_parent;
+        DROP TABLE planned_attendees_parent;
+        DROP INDEX planned_attendees_revision_predecessor;
+        DELETE FROM grdb_migrations WHERE identifier = 'profile-and-attendee-heads';
         DROP TABLE client_file_location;
         DELETE FROM grdb_migrations WHERE identifier = 'client-file-bookmarks';
         DROP TABLE practice_data_outbox;

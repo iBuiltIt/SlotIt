@@ -907,6 +907,7 @@ extension PracticeStore {
         var occupied: [(clientID: UUID, group: GroupRoster?, appointmentID: UUID, time: AppointmentTime)]
         let blocks: [TrainerBlock]
         let hours: PracticeHours
+        let disputedProfiles: Set<UUID>
         let availability: [UUID: [Int: WeeklyAvailability]]
         let absences: [ClientAbsence]
         let schedule: StandingSchedule
@@ -926,7 +927,9 @@ extension PracticeStore {
         return BookingValidation(
             slots: slots, states: Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) }),
             occupied: states.flatMap { state in state.occupiedTimes.map { (state.clientID, state.group, state.id, $0) } },
-            blocks: blocks, hours: hours, availability: records.availability, absences: absences, schedule: schedule,
+            blocks: blocks, hours: hours,
+            disputedProfiles: try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM client_profile_dispute")),
+            availability: records.availability, absences: absences, schedule: schedule,
             overlappingVisit: schedule.overlapLookup(during: absences)
         )
     }
@@ -1020,6 +1023,7 @@ extension PracticeStore {
             throw ScheduleError.standingVisitUnavailable
         }
         for id in appointment.participantIDs {
+            if validation.disputedProfiles.contains(id) { throw PracticeRevisionConflict.client(id) }
             let client = id == appointment.client.id ? appointment.client : try Self.client(withID: id, in: db)
             guard client.isActive(on: time.civilDate) else { throw ScheduleError.clientInactive }
         }

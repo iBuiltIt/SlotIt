@@ -439,6 +439,12 @@ visit kept its guest and its one-session charge to a three-person package.
 Only the plan stop and its pending edit were added.
 [Planned attendees](Phase-B-design.md#planned-attendees)
 
+If a restored practice contains competing attendee plans, Day marks the
+affected visit **Attendee plan needs review**. Store checks cover opposite
+delivery orders, conflicting client profiles, unchanged neighboring visits,
+and explicit resolution against all current revisions. The product has no
+live remote importer for either stream.
+
 **Save Repeating Appointment** saves the series and first dated booking
 together. An elapsed first visit appears in **Needs Attention** for
 attendance. Later dates follow the series until booked.

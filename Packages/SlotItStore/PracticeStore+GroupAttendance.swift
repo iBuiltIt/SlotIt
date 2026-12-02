@@ -221,6 +221,12 @@ extension PracticeStore {
                                 reassignPayerTo: UUID? = nil, db: Database) throws
         -> GroupAttendancePreview {
         let roster = session.roster
+        var affectedClients = Set(roster.members.map(\.id)).union(attendees ?? [])
+        affectedClients.insert(session.appointment.client.id)
+        if let reassignPayerTo { affectedClients.insert(reassignPayerTo) }
+        if let disputed = affectedClients.intersection(snapshot.conflictedProfileIDs).sorted(by: { $0.uuidString < $1.uuidString }).first {
+            throw PracticeRevisionConflict.client(disputed)
+        }
         let soloHost = session.appointment.group == nil ? session.appointment.client.id : nil
         guard session.review?.hasPendingOperations != true else { throw AttendanceError.outcomeNeedsReview }
         let previous = session.review?.decision
@@ -270,6 +276,7 @@ extension PracticeStore {
         let group = try soloHost == nil && !legacyGroupCredit && savedPayer == nil && attendees != nil
             ? groupForBilling(roster.id, in: db) : nil
         let payer = savedPayer ?? group?.ownerID
+        if let payer, snapshot.conflictedProfileIDs.contains(payer) { throw PracticeRevisionConflict.client(payer) }
         let payments = groupAttendeePayments(attendees ?? [], in: session, snapshot: snapshot,
                                              applyingPersonalSessionFor: appliesPersonalSessionFor, additionalOwnSessions: additionalOwnSessions,
                                              selfChargingMembers: selfChargingMembers, payerID: payer)

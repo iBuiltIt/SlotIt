@@ -8,19 +8,21 @@ public struct Client: Identifiable, Equatable, Sendable {
     public let activeFrom: String?
     public let inactiveFrom: String?
     public let archivePeriods: [ClientArchivePeriod]
+    public let hasProfileConflict: Bool
 
     public init(id: UUID, name: String, activeFrom: String? = nil, inactiveFrom: String? = nil,
-                archivePeriods: [ClientArchivePeriod] = [], nickname: String? = nil) {
+                archivePeriods: [ClientArchivePeriod] = [], nickname: String? = nil, hasProfileConflict: Bool = false) {
         self.id = id
         self.name = name
         self.nickname = nickname
         self.activeFrom = activeFrom
         self.inactiveFrom = inactiveFrom
+        self.hasProfileConflict = hasProfileConflict
         self.archivePeriods = archivePeriods
     }
 
     public func isActive(on civilDate: String) -> Bool {
-        (activeFrom.map { $0 <= civilDate } ?? true) && !isArchived(on: civilDate)
+        !hasProfileConflict && (activeFrom.map { $0 <= civilDate } ?? true) && !isArchived(on: civilDate)
     }
 
     public func isArchived(on civilDate: String) -> Bool {

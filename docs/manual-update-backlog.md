@@ -110,6 +110,7 @@ repeats. [Mac blackouts](Phase-B-design.md#mac-blackouts)
 Include the practice-hours and overlap checks, keyboard date entry, and editing
 personal and group repeats. Show adding one-time and recurring attendees or guests,
 editing a plan, marking someone away, and using Back to return to a draft.
+Explain **Attendee plan needs review** on a visit with conflicting plans.
 [Calendar actions](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) · [Planned attendees](Phase-B-design.md#planned-attendees)
 
 ## Attendance, purchases, and payment
