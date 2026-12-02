@@ -55,7 +55,9 @@ From **Needs Attention**, choose **Sleep Until…** and pick a wake date.
 Show the date and **Wake Now** in **All Sessions**.
 Include the charge tooltip and **Review Payment…** in the payer’s **Needs
 Attention**. Show the **+N** beside the group name for drop-ins who
-attended. Show the group name opening the members list and **Purchases**
+attended. From a recorded repeat, show **Actions → Planned Attendees…**
+opening the upcoming recurring plans and **End Plan…** preserving the past
+visit. Show the group name opening the members list and **Purchases**
 opening the account history.
 
 Show adding, editing, and clearing a [session note](Phase-B-design.md#session-notes)

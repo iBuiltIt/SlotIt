@@ -526,13 +526,13 @@ struct SessionsView: View {
                 } else {
                     attendanceActions(for: appointment, row: row)
                 }
-                if row.blackouts.isEmpty && row.outcome == nil && !row.issues.contains(.attendanceReview) {
+                if row.blackouts.isEmpty && !row.issues.contains(.attendanceReview) {
                     let slot = standingSlot(for: row)
-                    if appointment.time.end > now && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
-                                                                                   outcome: practice.visitAttendance[appointment.id]) {
+                    if PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
+                                                     outcome: practice.visitAttendance[appointment.id]) {
                         Button("Planned Attendees…") { openAttendees(.booking(appointment), slot: slot) }
                     }
-                    if appointment.time.end > now {
+                    if row.outcome == nil && appointment.time.end > now {
                         Button(booking.phase == .confirmed ? "Unlock Time" : "Lock Time") {
                             perform {
                                 try practice.setConfirmation(booking.phase != .confirmed, for: appointment,
@@ -548,7 +548,9 @@ struct SessionsView: View {
                             }
                         }
                     }
-                    Button("Delete…", role: .destructive) { deletion = row }
+                    if row.outcome == nil {
+                        Button("Delete…", role: .destructive) { deletion = row }
+                    }
                 }
             }
         }

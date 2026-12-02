@@ -420,6 +420,14 @@ the smaller session and include a drop-in at no charge. The Session Log
 shows **+N** beside the group name for the drop-ins who attended.
 [Payment contract](Phase-B-design.md#review-payment)
 
+From a recorded repeat, **Actions → Planned Attendees…** opens upcoming
+recurring plans. Day and Session Log showed the same two upcoming guest
+visits in the isolated Mac trial. Ending the plan from Session Log left
+only the two regular members on the next visit after relaunch. The past
+visit kept its guest and its one-session charge to a three-person package.
+Only the plan stop and its pending edit were added.
+[Planned attendees](Phase-B-design.md#planned-attendees)
+
 **Save Repeating Appointment** saves the series and first dated booking
 together. An elapsed first visit appears in **Needs Attention** for
 attendance. Later dates follow the series until booked.
