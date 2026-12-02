@@ -16,6 +16,11 @@ destination or a file that SlotIt cannot verify. Cover the update message
 when the installed app is too old to open the local practice.
 [Backup and restore](Phase-B-design.md#first-local-mac-recovery-trial)
 
+## Refreshing attendees and balances
+
+Show how to retry a failed attendee or balance refresh, including the difference
+between an unavailable value and the last value read successfully.
+
 ## Practice Overview
 
 Show opening **Overview** with **⌘3**, switching periods, and using the

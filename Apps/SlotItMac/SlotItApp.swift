@@ -319,6 +319,9 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             navigationBar
             Divider()
+            if practice.balanceRefreshFailed {
+                RefreshNotice("Session balances may be out of date.", action: "Retry Balances", retry: practice.refreshPackageBalances)
+            }
             switch activePlanning?.source ?? route {
             case .calendar, .calendarVisit:
                 CalendarView(practice: practice, day: $day, mode: $calendarMode,
@@ -685,6 +688,10 @@ final class CalendarPractice {
     private(set) var soloPackageBalances: [UUID: [GroupPackage: Int]]
     private(set) var noChargeClientIDs: Set<UUID>
     private(set) var packageBalanceRevision = 0
+    private(set) var balanceRefreshFailed = false
+    private(set) var dayAttendeePlans: DayAttendeePlans?
+    private(set) var attendeePlansFailed = false
+    @ObservationIgnored private var balanceRefresh: Task<Void, Never>?
     private(set) var pricingSettingsRevision = 0
     private(set) var visitPlanningRevision = 0
     private(set) var sessionNotesRevision = 0
@@ -878,7 +885,7 @@ final class CalendarPractice {
         let profile = try store.addClientProfile(name: draft.name, details: draft.savedDetails(),
                                                  fileLocations: draft.fileLocations)
         updateClient(profile)
-        refreshBalance(for: profile.client.id)
+        refreshPackageBalances()
         return profile.client
     }
 
@@ -1088,13 +1095,31 @@ final class CalendarPractice {
         }
     }
 
-    func refreshBalance(for clientID: UUID) {
-        sessionBalances[clientID] = try? store.sessionBalance(for: clientID)
+    func refreshDayAttendees() async {
+        do {
+            let updated = try await reader.read { try $0.dayAttendeePlans() }
+            try Task.checkCancellation()
+            dayAttendeePlans = updated
+            attendeePlansFailed = false
+        } catch {
+            if !Task.isCancelled { attendeePlansFailed = true }
+        }
     }
 
     func refreshPackageBalances() {
-        if let balances = try? store.soloPackageBalances() { soloPackageBalances = balances }
-        packageBalanceRevision += 1
+        balanceRefresh?.cancel()
+        balanceRefresh = Task {
+            do {
+                let updated = try await reader.read { try $0.balanceSnapshot() }
+                try Task.checkCancellation()
+                sessionBalances = updated.sessions
+                soloPackageBalances = updated.packages
+                balanceRefreshFailed = false
+                packageBalanceRevision += 1
+            } catch {
+                if !Task.isCancelled { balanceRefreshFailed = true }
+            }
+        }
     }
 
     func recordPackagePurchase(_ purchase: GroupPackagePurchase, for account: PackagePurchaseAccount,
@@ -1390,7 +1415,6 @@ final class CalendarPractice {
         let appointment = try store.recordStandingAttendance(AttendanceInput(kind), for: visit)
         update(appointment)
         refreshSoloAttendance(for: appointment.id)
-        refreshBalance(for: appointment.client.id)
         refreshPackageBalances()
     }
 
@@ -1433,7 +1457,6 @@ final class CalendarPractice {
         try store.recordAttendance(AttendanceInput(kind), appointmentID: appointment.id,
                                    expectedBookingHeads: booking.headIDs)
         refreshSoloAttendance(for: appointment.id)
-        refreshBalance(for: appointment.client.id)
         refreshPackageBalances()
     }
 
@@ -1458,9 +1481,6 @@ final class CalendarPractice {
             ? "Applied prepaid session" : (outcome.map { "Changed attendance to \($0.rawValue)" } ?? "Cleared attendance")
         defer {
             refreshGroupAttendance()
-            if let clientID = appointments.first(where: { $0.id == preview.appointmentID })?.client.id {
-                refreshBalance(for: clientID)
-            }
         }
         try store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
                                     replacement: preview.replacement, note: note,

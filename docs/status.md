@@ -485,6 +485,8 @@ drop-in ready to try in the isolated Mac build.
   visit notes. Day notes, correction choices, Session Log, Overview, attention,
   and workspace reads run on a background reader. A 2,802-booking Mac
   walkthrough verified attendance followed immediately by switching clients.
+  Day and balance views identify failed refreshes and offer retry while keeping
+  the last information read successfully.
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
   passed 195 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending

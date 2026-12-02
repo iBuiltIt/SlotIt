@@ -52,7 +52,7 @@ struct GroupPackagesView: View {
                     if let earlier = practice.sessionBalances[memberID], earlier.remainingQuarterUnits > 0 {
                         PackageDetailRow(label: "Earlier sessions", value: sessionCountText(earlier.remainingQuarterUnits))
                     } else if practice.sessionBalances[memberID] == nil {
-                        Button("Reload Earlier Sessions") { practice.refreshBalance(for: memberID) }
+                        Button("Reload Earlier Sessions", action: practice.refreshPackageBalances)
                     } else if balances != nil, available?.isEmpty == true {
                         Text("No available sessions").foregroundStyle(.secondary)
                     }

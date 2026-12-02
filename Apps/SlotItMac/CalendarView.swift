@@ -7,6 +7,29 @@ extension EnvironmentValues {
     @Entry var travelPracticeZone: TimeZone?
 }
 
+struct RefreshNotice: View {
+    let message: String
+    let action: String
+    let retry: () -> Void
+
+    init(_ message: String, action: String, retry: @escaping () -> Void) {
+        self.message = message
+        self.action = action
+        self.retry = retry
+    }
+
+    var body: some View {
+        HStack {
+            Label(message, systemImage: "exclamationmark.triangle")
+            Button(action, action: retry)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+    }
+}
+
 struct PracticeTimeZoneLabel: View {
     @Environment(\.travelPracticeZone) private var zone
 
@@ -125,7 +148,8 @@ struct CalendarView: View {
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
-    @State private var attendeePlans: DayAttendeePlans?
+    @State private var attendeeRetry = 0
+    private var attendeePlans: DayAttendeePlans? { practice.dayAttendeePlans }
     @State private var blackout: BlackoutPresentation?
     @State private var blackoutCancellation: Appointment?
     @State private var afterBlackout: (() -> Void)?
@@ -168,6 +192,10 @@ struct CalendarView: View {
                     mode = .month
                 }
             } else {
+                if practice.attendeePlansFailed {
+                    RefreshNotice(attendeePlans == nil ? "Planned attendees are unavailable." : "Planned attendees may be out of date.",
+                                  action: "Retry Attendees") { attendeeRetry += 1 }
+                }
                 calendarContent(dayAppointments)
             }
         }
@@ -195,8 +223,8 @@ struct CalendarView: View {
                 sheetParent = nil
             }
         }
-        .task(id: practice.visitPlanningRevision) {
-            attendeePlans = try? practice.store.dayAttendeePlans()
+        .task(id: [practice.visitPlanningRevision, attendeeRetry]) {
+            await practice.refreshDayAttendees()
         }
         .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.packageBalanceRevision,
                                   planning: practice.visitPlanningRevision)) {
@@ -1617,7 +1645,8 @@ struct BookingEditor: View {
                     }
                 }
                 if let remaining = sessionsRemaining {
-                    LabeledContent("Sessions remaining", value: sessionCountText(remaining))
+                    LabeledContent(practice.balanceRefreshFailed ? "Sessions remaining (last read)" : "Sessions remaining",
+                                   value: sessionCountText(remaining))
                 }
                 if let current = draft.standingMove?.appointment.time {
                     let format = Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
