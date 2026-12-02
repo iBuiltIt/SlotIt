@@ -482,16 +482,15 @@ extension PracticeStore {
     public func reconcileAttendance(_ selection: [UUID: AttendanceInput]) throws {
         try db.write { db in
             let bookings = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
-            var snapshot = try ledgerSnapshot(db)
             for id in selection.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
                 guard let input = selection[id], let booking = bookings[id], let time = booking.time, !input.kind.isCancellation,
                       booking.group == nil, booking.canEdit, booking.overlappingBookingIDs.isEmpty
                 else { throw AttendanceError.appointmentNotEligible }
+                let snapshot = try ledgerSnapshot(db)
                 if hasUnrecordedOutcome(booking.id, ledger: snapshot) {
                     try requireAvailableForAttendance(time, in: db)
                 }
                 try record(input, booking: booking, id: UUID(), snapshot: snapshot, in: db)
-                if !snapshot.soloPurchases.isEmpty { snapshot = try ledgerSnapshot(db) }
             }
         }
     }

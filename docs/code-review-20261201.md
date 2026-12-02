@@ -22,6 +22,7 @@
 - [x] **S3 · Refunds across legacy receipts.** Two peers refunding the last available credit against different receipts now see both claims disputed. Keeping both was refused. Keeping one converged on zero remaining credit after retry and reverse replay.
 - [x] **S4 · Competing attendee and client revisions.** Opposite insertion orders preserved the same conflicting alternatives and blocked attendance for the affected visit. Selecting a revision required all current heads. The resolved attendance previews matched, and both disputed and resolved histories survived backup and restore.
 - [x] **S5 · Independent recurring plan and stop IDs.** Create and stop could be acknowledged in either order. A receiving store stopped projecting future visits. Reopening an older database and restoring its portable export assigned the same distinct ID to its stop.
+- [x] **S6 · The last legacy credit in a batch.** With one credit and two eligible visits, batch and sequential recording both consumed one credit and marked one visit Needs Payment. An interrupted batch rolled back, and retry preserved the result.
 
 ## Original review of `9a4e95a`
 

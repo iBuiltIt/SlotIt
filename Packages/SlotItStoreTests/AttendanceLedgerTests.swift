@@ -534,6 +534,42 @@ import Testing
     #expect(try practice.ledgerCounts() == [2, 2])
 }
 
+@Test func batchAttendanceAllocatesTheLastLegacyCreditLikeSequentialRecording() throws {
+    let practice = LedgerPractice()
+    let batch = try practice.open()
+    let client = try batch.addClient(name: "Robin Example")
+    let pricing = SessionPricing.Plan(name: "Standard", prices: [.init(duration: 90, people: 1, cents: 7_500)])
+    try batch.saveSessionPricing(.init(durations: [90], plans: [pricing]), expectedRevisionID: nil)
+    _ = try batch.recordPurchase(.init(date: practice.date, sessions: 1, amount: 7_500), clientID: client.id)
+    let bookings = try [540, 720].map { try batch.book(clientID: client.id, at: practice.time($0)) }
+        .sorted { $0.id.uuidString < $1.id.uuidString }
+    let peer = try practice.peer()
+    let sequential = try peer.open()
+    let attended = AttendanceInput(.attended)
+    let inputs = Dictionary(uniqueKeysWithValues: bookings.map { ($0.id, attended) })
+    let before = try practice.ledgerCounts()
+    let queue = try DatabaseQueue(path: practice.database.path)
+    try queue.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER interrupt_second_charge BEFORE INSERT ON ledger_outbox
+            WHEN (SELECT COUNT(*) FROM ledger_outbox) > \(before[1])
+            BEGIN SELECT RAISE(ABORT, 'interrupted batch'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try batch.reconcileAttendance(inputs) }
+    #expect(try practice.ledgerCounts() == before)
+    #expect(try batch.sessionBalance(for: client.id).remainingQuarterUnits == 4)
+    try queue.write { try $0.execute(sql: "DROP TRIGGER interrupt_second_charge") }
+    try batch.reconcileAttendance(inputs)
+    try batch.reconcileAttendance(inputs)
+    for booking in bookings { try sequential.recordAttendance(attended, appointmentID: booking.id) }
+    let decisions = try bookings.map { try batch.attendanceReview(appointmentID: $0.id).decision }
+    #expect(decisions == (try bookings.map { try sequential.attendanceReview(appointmentID: $0.id).decision }))
+    #expect(decisions.map { $0?.packagePayment } == [nil, .needsPayment])
+    #expect(try batch.sessionBalance(for: client.id).remainingQuarterUnits == 0)
+    #expect(try practice.ledgerCounts() == before.map { $0 + 2 })
+}
+
 @Test func optedInNoShowChargeRequiresExplicitSelectionAndWaitsForItsPolicyOnReplay() throws {
     let practice = LedgerPractice()
     let store = try practice.open()
