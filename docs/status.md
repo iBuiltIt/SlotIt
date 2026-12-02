@@ -108,6 +108,10 @@ no previous note. **Book Visit & Save Note** on December 4 left both icons
 visible. Return added lines, and a longer note scrolled within the editor.
 Both notes and their tooltip text survived relaunch. A physical-pointer
 hover check remains open.
+With two same-day bookings visible in Day, recording **No Show** on the
+10 a.m. visit removed its note preview from the 11 a.m. card. The original
+note still opened on the 10 a.m. card. Clearing attendance restored the
+preview with the same text and source date.
 Store checks cover note edits after a move, shared group notes, a no-show
 and a skipped repeat, the time a preview becomes available, stale saves,
 and rollback and retry of the booking and pending sync writes.

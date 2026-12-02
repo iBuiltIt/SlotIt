@@ -10,6 +10,9 @@
 - [x] **M3 · Overnight client availability.** The booking validator checks each participant’s window on each practice-local day the visit occupies. The Mac walkthrough covered a refused overnight hour, an allowed hour spanning two windows, and an exact-midnight finish. [Mac walkthrough](status.md#overnight-bookings)
 - [x] **M4 · Second visit on the destination date.** Move review shows the proposed and existing times and requires explicit acceptance. The Mac walkthrough verified accept, cancel and a one-minute overlap. Store tests verified the touching endpoint and stale reviews. [Mac walkthrough](status.md#moving-a-visit-to-a-day-with-another-standing-visit)
 - [x] **M5 · Purchase corrections preserve guest coverage.** The Mac refused a one-person downgrade for a legacy guest visit and saved a price correction. Store checks cover solo attendance and replay of an incompatible correction. [Purchase correction checks](status.md#purchase-corrections)
+- [x] **M6 · Localized pricing values** (`ccbcc04`). Renaming a plan in Arabic (Egypt), Persian (Iran), and Canadian English preserved its ID, price, tax, and discount. [Pricing checks](status.md#client-owned-pricing-plans)
+- [x] **M7 · Quit with unsaved notes or pricing** (`25f3d2d`). Review returned to the draft after failed saves. Leaving without saving preserved the previously saved note and price after relaunch. [Quit walkthrough](status.md#quit-with-unsaved-edits)
+- [x] **M8 · Previous note after a no-show.** Recording No Show on the earlier Day card removed its note preview from the later card. Clearing attendance brought the preview back while both cards stayed on screen. [Day walkthrough](status.md#session-notes)
 
 ## Original review of `9a4e95a`
 

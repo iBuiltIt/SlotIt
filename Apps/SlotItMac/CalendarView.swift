@@ -237,7 +237,7 @@ struct CalendarView: View {
             } else if let interval = practice.calendar.dateInterval(of: .day, for: day),
                       let previews = dayPreviews, previews.query.day == day {
                 timeline(interval, appointments: dayAppointments, proposals: previews.visits, blackouts: blackouts)
-                    .task(id: [previews.query.planningRevision, practice.sessionNotesRevision]) {
+                    .task(id: [previews.query.planningRevision, practice.sessionNotesRevision, practice.packageBalanceRevision]) {
                         await loadSessionNotes(for: dayAppointments, proposals: previews.visits.map(\.visit))
                     }
                     .id(interval.start)
