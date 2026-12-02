@@ -199,8 +199,27 @@ private struct BackupContent: Codable {
         guard generation == 0, TimeZone(identifier: timeZone) != nil,
               Set(tables.keys) == known || Set(tables.keys) == singleParentSchema else { throw PracticeBackupError.unsupported }
         try db.execute(sql: "PRAGMA defer_foreign_keys=ON")
+        let legacyStopIDs = tables["scheduled_drop_in_stop"]?.columns == ["id", "effective_date"]
         for name in BackupSchema.tables {
-            try tables[name]?.insert(into: name, in: db)
+            if legacyStopIDs, name == "scheduled_drop_in_stop", let stops = tables[name] {
+                for row in stops.rows {
+                    guard row.count == 2, case .string(let rawID) = row[0],
+                          let scheduleID = UUID(uuidString: rawID), case .string(let date) = row[1] else {
+                        throw PracticeBackupError.damaged
+                    }
+                    try ScheduledDropIns.insertInitialStop(scheduleID: scheduleID, date: date, pending: false, in: db)
+                }
+            } else if legacyStopIDs, name == "scheduled_drop_in_stop_outbox", let pending = tables[name] {
+                guard pending.columns == ["op_id"] else { throw PracticeBackupError.unsupported }
+                for row in pending.rows {
+                    guard row.count == 1, case .string(let rawID) = row[0], let scheduleID = UUID(uuidString: rawID),
+                          let stopID = try UUID.fetchOne(db, sql: "SELECT id FROM scheduled_drop_in_stop WHERE schedule_id = ?",
+                                                         arguments: [scheduleID]) else { throw PracticeBackupError.damaged }
+                    try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [stopID])
+                }
+            } else {
+                try tables[name]?.insert(into: name, in: db)
+            }
         }
         try db.checkForeignKeys()
         try db.execute(sql: "UPDATE practice SET time_zone = ?", arguments: [timeZone])

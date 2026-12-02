@@ -196,6 +196,7 @@ public final class PracticeStore {
             try db.execute(sql: "INSERT INTO backup_state VALUES (1, ?, NULL)", arguments: [UUID()])
         }
         migrator.registerMigration("profile-and-attendee-heads", migrate: RevisionStream.migrate)
+        migrator.registerMigration("scheduled-drop-in-stop-identities", migrate: ScheduledDropIns.migrateStopIDs)
         return migrator
     }()
 

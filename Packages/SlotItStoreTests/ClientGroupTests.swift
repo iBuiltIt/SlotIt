@@ -2350,6 +2350,67 @@ func deletingWeeklyAppointmentCancelsDatedBookingsButKeepsAttendance(isGroup: Bo
     #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_stop_outbox") } == 1)
 }
 
+@Test(arguments: [false, true])
+func recurringPlanAndStopCanBeDeliveredAndAcknowledgedIndependently(acknowledgeStopFirst: Bool) throws {
+    let source = GroupPractice()
+    let sender = try source.open()
+    let host = try sender.addClient(name: "Taylor Example")
+    let first = try source.time("2026-12-03")
+    let slot = try sender.addStandingSlot(clientID: host.id, startingAt: first)
+    let baseline = source.directory.appending(path: "Baseline.json")
+    _ = try sender.exportBackup(to: baseline)
+    let target = GroupPractice()
+    let receiver = try target.open()
+    try receiver.restoreBackup(receiver.previewRestore(from: baseline))
+
+    let plan = try sender.previewScheduledDropIn(slotID: slot.id, person: .guest, startDate: first.civilDate,
+                                                ending: .visits(3), id: UUID())
+    try sender.saveScheduledDropIn(plan)
+    let queue = try DatabaseQueue(path: source.database.path)
+    try queue.write { try $0.execute(sql: """
+        CREATE TRIGGER interrupt_stop BEFORE INSERT ON scheduled_drop_in_stop_outbox
+        BEGIN SELECT RAISE(ABORT, 'interrupted stop'); END
+        """) }
+    #expect(throws: DatabaseError.self) { try sender.endScheduledDropIn(plan) }
+    #expect(try sender.scheduledDropInPlans(for: slot.seriesID) == [plan])
+    try queue.write { try $0.execute(sql: "DROP TRIGGER interrupt_stop") }
+    let stopped = try sender.endScheduledDropIn(plan)
+    #expect(try source.open().endScheduledDropIn(plan) == stopped)
+    let stopID = try #require(try queue.read { try UUID.fetchOne($0, sql: """
+        SELECT stop.id FROM scheduled_drop_in_stop stop
+        JOIN scheduled_drop_in_stop_outbox pending ON pending.op_id = stop.id
+        WHERE stop.schedule_id = ?
+        """, arguments: [plan.id]) })
+    #expect(stopID != plan.id)
+    #expect(try queue.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM scheduled_drop_in_outbox") } == [plan.id])
+
+    // Stage the immutable records themselves on the receiver, without copying either local outbox.
+    let received = try DatabaseQueue(path: target.database.path)
+    try received.write { db in
+        try db.execute(sql: "ATTACH DATABASE ? AS sender", arguments: [source.database.path])
+        try db.execute(sql: "INSERT INTO scheduled_drop_in SELECT * FROM sender.scheduled_drop_in")
+    }
+    #expect(try receiver.scheduledDropInPlans(for: slot.seriesID) == [plan])
+    try received.write { db in
+        try db.execute(sql: "INSERT INTO scheduled_drop_in_stop SELECT * FROM sender.scheduled_drop_in_stop")
+    }
+    #expect(try receiver.scheduledDropInPlans(for: slot.seriesID) == [stopped])
+    #expect(try receiver.plannedDropIns().isEmpty)
+    let firstAck = acknowledgeStopFirst ? stopID : plan.id
+    let secondAck = acknowledgeStopFirst ? plan.id : stopID
+    try queue.write { db in
+        for id in [firstAck, secondAck] {
+            try db.execute(sql: "DELETE FROM scheduled_drop_in_outbox WHERE op_id = ?", arguments: [id])
+            try db.execute(sql: "DELETE FROM scheduled_drop_in_stop_outbox WHERE op_id = ?", arguments: [id])
+            let pending = try UUID.fetchAll(db, sql: """
+                SELECT op_id FROM scheduled_drop_in_outbox UNION ALL SELECT op_id FROM scheduled_drop_in_stop_outbox
+                """)
+            #expect(pending == (id == firstAck ? [secondAck] : []))
+        }
+    }
+    #expect(try sender.endScheduledDropIn(plan) == stopped)
+}
+
 @Test func plannedAttendeesCanEndPlansOutsideTheSelectedVisit() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-01")

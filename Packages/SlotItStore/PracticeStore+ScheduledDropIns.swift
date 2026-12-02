@@ -114,6 +114,45 @@ enum ScheduledDropIns {
             """)
     }
 
+    // Peers upgrading the same legacy stop and copies restored from an older
+    // portable backup must assign that fact the same identity.
+    static func initialStopID(scheduleID: UUID, date: String) -> UUID {
+        ScheduleIdentity.version5(namespace: scheduleID, name: "scheduled-drop-in-stop:" + date)
+    }
+
+    static func migrateStopIDs(_ db: Database) throws {
+        let previous = try Row.fetchAll(db, sql: """
+            SELECT stop.id, stop.effective_date, pending.op_id IS NOT NULL AS pending
+            FROM scheduled_drop_in_stop stop
+            LEFT JOIN scheduled_drop_in_stop_outbox pending ON pending.op_id = stop.id
+            """)
+        try db.execute(sql: """
+            DROP TABLE scheduled_drop_in_stop_outbox;
+            DROP TABLE scheduled_drop_in_stop;
+            CREATE TABLE scheduled_drop_in_stop (
+                id TEXT PRIMARY KEY NOT NULL,
+                schedule_id TEXT NOT NULL UNIQUE REFERENCES scheduled_drop_in(id),
+                effective_date TEXT NOT NULL,
+                CHECK (id != schedule_id)
+            );
+            CREATE TABLE scheduled_drop_in_stop_outbox (
+                op_id TEXT PRIMARY KEY NOT NULL REFERENCES scheduled_drop_in_stop(id)
+            );
+            """)
+        for row in previous {
+            try insertInitialStop(scheduleID: row["id"], date: row["effective_date"], pending: row["pending"], in: db)
+        }
+    }
+
+    static func insertInitialStop(scheduleID: UUID, date: String, pending: Bool, in db: Database) throws {
+        let stopID = initialStopID(scheduleID: scheduleID, date: date)
+        try db.execute(sql: "INSERT INTO scheduled_drop_in_stop (id, schedule_id, effective_date) VALUES (?, ?, ?)",
+                       arguments: [stopID, scheduleID, date])
+        if pending {
+            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [stopID])
+        }
+    }
+
     static func migrateSkips(_ db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE scheduled_drop_in_skip (
@@ -193,7 +232,7 @@ enum ScheduledDropIns {
         try Row.fetchAll(db, sql: """
             SELECT plan.*, CASE WHEN stop_override.id IS NULL THEN stop.effective_date
                 ELSE stop_override.effective_date END AS effective_date FROM scheduled_drop_in plan
-            LEFT JOIN scheduled_drop_in_stop stop ON stop.id = plan.id
+            LEFT JOIN scheduled_drop_in_stop stop ON stop.schedule_id = plan.id
             LEFT JOIN scheduled_drop_in_history stop_override ON stop_override.id = (
                 SELECT id FROM scheduled_drop_in_history WHERE schedule_id = plan.id AND subject = 'stop'
                 ORDER BY rowid DESC LIMIT 1
@@ -340,8 +379,10 @@ extension PracticeStore {
     @discardableResult
     public func endScheduledDropIn(_ plan: ScheduledDropInPlan) throws -> ScheduledDropInPlan {
         try db.write { db in
-            guard try scheduledDropInPlans(in: db, seriesID: plan.schedule.seriesID)
-                .first(where: { $0.id == plan.id }) == plan else { throw ScheduledDropInError.scheduleChanged }
+            guard let current = try scheduledDropInPlans(in: db, seriesID: plan.schedule.seriesID)
+                .first(where: { $0.id == plan.id }) else { throw ScheduledDropInError.scheduleChanged }
+            if current.schedule.stoppedBefore != nil { return current }
+            guard current == plan else { throw ScheduledDropInError.scheduleChanged }
             try endScheduledDropIn(plan.schedule, in: db)
             guard let saved = try scheduledDropInPlans(in: db, seriesID: plan.schedule.seriesID)
                 .first(where: { $0.id == plan.id }) else { throw ScheduledDropInError.scheduleChanged }
@@ -368,7 +409,7 @@ extension PracticeStore {
     func endScheduledDropIn(_ schedule: ScheduledDropIn, in db: Database, requireExisting: Bool = false) throws {
         if requireExisting {
             guard try Bool.fetchOne(db, sql: """
-                SELECT EXISTS (SELECT 1 FROM scheduled_drop_in_stop WHERE id = ?)
+                SELECT EXISTS (SELECT 1 FROM scheduled_drop_in_stop WHERE schedule_id = ?)
                     OR EXISTS (SELECT 1 FROM scheduled_drop_in_history
                                WHERE schedule_id = ? AND subject = 'stop' AND effective_date IS NOT NULL)
                 """, arguments: [schedule.id, schedule.id]) == true else { throw ScheduledDropInError.scheduleChanged }
@@ -379,13 +420,12 @@ extension PracticeStore {
         if saved.stoppedBefore != nil { return }
         guard saved == schedule else { throw ScheduledDropInError.scheduleChanged }
         let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
-        if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scheduled_drop_in_stop WHERE id = ?)",
+        if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scheduled_drop_in_stop WHERE schedule_id = ?)",
                              arguments: [saved.id]) == true {
             try ScheduledDropIns.appendHistory(scheduleID: saved.id, subject: "stop".databaseValue,
                                                effectiveDate: today, in: db)
         } else {
-            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop VALUES (?, ?)", arguments: [saved.id, today])
-            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [saved.id])
+            try ScheduledDropIns.insertInitialStop(scheduleID: saved.id, date: today, pending: true, in: db)
         }
     }
 

@@ -439,6 +439,10 @@ visit kept its guest and its one-session charge to a three-person package.
 Only the plan stop and its pending edit were added.
 [Planned attendees](Phase-B-design.md#planned-attendees)
 
+Plan creation and its initial stop now have separate immutable operation
+IDs. Before adding a remote importer, handle competing initial stop dates
+for one plan. The local schema accepts a single initial stop per plan.
+
 If a restored practice contains competing attendee plans, Day marks the
 affected visit **Attendee plan needs review**. Store checks cover opposite
 delivery orders, conflicting client profiles, unchanged neighboring visits,
