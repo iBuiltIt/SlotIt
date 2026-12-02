@@ -1471,8 +1471,9 @@ final class CalendarPractice {
         return saved.time.start
     }
 
-    func saveMove(_ preview: BookingMovePreview) throws -> Date {
-        let changed = try store.saveBookingMove(preview, recording: recordBookingEdit("Move Visit"))
+    func saveMove(_ preview: BookingMovePreview, acceptingSameDayVisits: Bool = false) throws -> Date {
+        let changed = try store.saveBookingMove(preview, acceptingSameDayVisits: acceptingSameDayVisits,
+                                               recording: recordBookingEdit("Move Visit"))
         guard let first = changed.first else { throw ScheduleError.appointmentUnavailable }
         if preview.changes.allSatisfy({ $0.originalTime == $0.appointment.time }) { return first.time.start }
         if preview.resolvesBlackout { confirmedBookingIDs.remove(first.id) }

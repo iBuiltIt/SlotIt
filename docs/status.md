@@ -200,6 +200,23 @@ Store tests covered both monthly patterns, preserved visit identities, retry,
 Undo and Redo, and a monthly pattern with no date for an existing booking.
 [Series editing](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
+### Moving a visit to a day with another standing visit
+
+In **Edit Date & Time…**, a cross-date move now shows any other standing
+visits a participant has on the destination date. Review the times, then
+choose **Move and Keep Both Visits** or **Cancel**.
+
+The isolated Mac trial moved a Wednesday booking to Thursday at 18:00
+alongside a 09:00–10:00 standing visit. Cancelling kept Wednesday’s card
+and the pending edit count. Accepting kept the booking ID, showed both
+Thursday cards, cleared Wednesday and added one pending booking edit.
+09:59 was refused and 10:00 reached review. Store tests saved the 10:00
+move for a participant shared with a group. For both a booked source and
+an unbooked repeat, moving the other visit after preview invalidated the
+review and wrote no move or pending edit. The original fake workspace is
+back in the verification app.
+[Move acceptance case A3](Phase-B-design.md#automated-domain-and-local-store-cases)
+
 ### Overnight bookings
 
 The owner-approved availability fix is ready to try in **New Appointment…**.
@@ -390,7 +407,7 @@ drop-in ready to try in the isolated Mac build.
   visit notes. Full-history queries already delay the Mac UI at this scale.
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
-  passed 190 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+  passed 192 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and

@@ -102,7 +102,17 @@ public struct BookingMovePreview: Equatable, Sendable {
         fileprivate let expectedHeads: Set<UUID>
     }
 
+    public struct OtherVisit: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let time: AppointmentTime
+        public let name: String
+        public let sharedMembers: [GroupRoster.Member]
+        public let isBooked: Bool
+    }
+
     public let changes: [Change]
+    public let otherVisits: [OtherVisit]
+    public var needsReview: Bool { changes.count > 1 || !otherVisits.isEmpty }
     fileprivate var standingVisit: StandingVisit?
     fileprivate var blackoutConfirmationIDs: Set<UUID>?
     public var resolvesBlackout: Bool { blackoutConfirmationIDs != nil }
@@ -343,7 +353,7 @@ extension PracticeStore {
         try db.read { try standingVisitMovePreview(visit, to: time, in: $0) }
     }
 
-    public func saveBookingMove(_ preview: BookingMovePreview,
+    public func saveBookingMove(_ preview: BookingMovePreview, acceptingSameDayVisits: Bool = false,
                                 recording: ((BookingEditReceipt) -> Void)? = nil) throws -> [Appointment] {
         guard let selected = preview.changes.first else { throw BookingError.invalidOperation }
         return try writeBookingEdit(preview.changes.map(\.appointment.id), recording: recording) { db in
@@ -352,6 +362,7 @@ extension PracticeStore {
             } ?? bookingMovePreview(appointmentID: selected.appointment.id, to: selected.appointment.time,
                                     resolvingBlackout: preview.blackoutConfirmationIDs != nil, in: db)
             guard current == preview else { throw BookingError.appointmentChanged }
+            guard current.otherVisits.isEmpty || acceptingSameDayVisits else { throw BookingError.sameDayVisitNeedsReview }
             let states = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
             for change in current.changes.reversed() where change.originalTime != change.appointment.time {
                 if let visit = current.standingVisit, change.appointment.id == visit.id {
@@ -898,6 +909,7 @@ extension PracticeStore {
         let hours: PracticeHours
         let availability: [UUID: [Int: WeeklyAvailability]]
         let absences: [ClientAbsence]
+        let schedule: StandingSchedule
         let overlappingVisit: (AppointmentTime, UUID) -> StandingVisit?
     }
 
@@ -914,7 +926,7 @@ extension PracticeStore {
         return BookingValidation(
             slots: slots, states: Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) }),
             occupied: states.flatMap { state in state.occupiedTimes.map { (state.clientID, state.group, state.id, $0) } },
-            blocks: blocks, hours: hours, availability: records.availability, absences: absences,
+            blocks: blocks, hours: hours, availability: records.availability, absences: absences, schedule: schedule,
             overlappingVisit: schedule.overlapLookup(during: absences)
         )
     }
@@ -935,8 +947,9 @@ extension PracticeStore {
         let target = Appointment(id: selected.id, client: client, time: time, group: selected.group)
         let first = BookingMovePreview.Change(appointment: target, originalTime: original, expectedHeads: selected.headIDs)
         let changes = try bookingMoveChanges(first, using: validation, allowDisplacement: !resolvingBlackout, in: db)
-        if time != original { try checkCrossDateMove(selected, to: time, accepted: false, in: db) }
-        return BookingMovePreview(changes: changes, blackoutConfirmationIDs: resolvingBlackout ? selected.confirmationIDs : nil)
+        let others = try otherStandingVisits(from: original.civilDate, to: target, using: validation, in: db)
+        return BookingMovePreview(changes: changes, otherVisits: others,
+                                  blackoutConfirmationIDs: resolvingBlackout ? selected.confirmationIDs : nil)
     }
 
     private func standingVisitMovePreview(_ selected: StandingVisit, to time: AppointmentTime, in db: Database) throws
@@ -951,10 +964,8 @@ extension PracticeStore {
         let blocked = validation.blocks.contains { $0.overlaps(original) }
         if blocked && original == time { throw ScheduleError.trainerBlocked }
         let changes = try bookingMoveChanges(first, using: validation, allowDisplacement: !blocked, in: db)
-        if time != original {
-            try checkCrossDateMove(from: visit.civilDate, appointment: target, accepted: false, in: db)
-        }
-        return BookingMovePreview(changes: changes, standingVisit: visit)
+        let others = try otherStandingVisits(from: visit.civilDate, to: target, using: validation, in: db)
+        return BookingMovePreview(changes: changes, otherVisits: others, standingVisit: visit)
     }
 
     private func bookingMoveChanges(_ first: BookingMovePreview.Change, using validation: BookingValidation,
@@ -1188,13 +1199,40 @@ extension PracticeStore {
     private func checkCrossDateMove(from sourceDate: String, appointment: Appointment, accepted: Bool,
                                     in db: Database) throws {
         guard !accepted, sourceDate != appointment.time.civilDate else { return }
-        let schedule = try standingSchedule(slots: standingSlots(in: db), in: db)
-        let absences = try ClientScheduleRecords(in: db, zone: timeZone).absences.values.map(\.absence)
-        let participants = Set(appointment.participantIDs)
-        if schedule.visits(on: appointment.time.start, during: absences).contains(where: {
-            $0.id != appointment.id && !participants.isDisjoint(with: $0.slot.participantIDs)
-        }) {
-            throw BookingError.sameDayVisitNeedsReview
+        let others = try otherStandingVisits(from: sourceDate, to: appointment, using: bookingValidation(in: db), in: db)
+        if !others.isEmpty { throw BookingError.sameDayVisitNeedsReview }
+    }
+
+    private func otherStandingVisits(from sourceDate: String, to target: Appointment, using validation: BookingValidation,
+                                     in db: Database) throws -> [BookingMovePreview.OtherVisit] {
+        guard sourceDate != target.time.civilDate else { return [] }
+        let participants = Set(target.participantIDs)
+        var others: [BookingMovePreview.OtherVisit] = []
+
+        func include(_ id: UUID, at time: AppointmentTime, roster: GroupRoster, booked: Bool) {
+            let shared = roster.members.filter { participants.contains($0.id) }
+            guard !shared.isEmpty else { return }
+            others.append(.init(id: id, time: time, name: roster.name, sharedMembers: shared, isBooked: booked))
+        }
+
+        for visit in validation.schedule.visits(on: target.time.start, during: validation.absences) where visit.id != target.id {
+            guard let time = visit.time else { continue }
+            include(visit.id, at: time, roster: visit.slot.group?.roster ?? .solo(visit.slot.client), booked: false)
+        }
+        // Committing an occurrence removes its proposal. Use its saved time and roster from then on.
+        for state in validation.states.values where state.id != target.id && state.canEdit {
+            guard let time = state.time, time.civilDate == target.time.civilDate,
+                  state.heads.first?.standingSlotID != nil else { continue }
+            if let group = state.group {
+                include(state.id, at: time, roster: group, booked: true)
+            } else if participants.contains(state.clientID) {
+                let client = try Self.client(withID: state.clientID, in: db)
+                include(state.id, at: time, roster: .solo(client), booked: true)
+            }
+        }
+        return others.sorted {
+            if $0.time.start != $1.time.start { return $0.time.start < $1.time.start }
+            return $0.id.uuidString < $1.id.uuidString
         }
     }
 }

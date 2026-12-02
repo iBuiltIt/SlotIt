@@ -210,7 +210,7 @@ struct CalendarView: View {
         .sheet(isPresented: Binding(get: { pendingMove != nil }, set: { if !$0 { pendingMove = nil } })) {
             if let pendingMove {
                 MoveReview(preview: pendingMove, cancel: { self.pendingMove = nil }) {
-                    day = try practice.saveMove(pendingMove)
+                    day = try practice.saveMove(pendingMove, acceptingSameDayVisits: !pendingMove.otherVisits.isEmpty)
                     self.pendingMove = nil
                 }
             }
@@ -534,7 +534,7 @@ struct CalendarView: View {
     }
 
     private func applyMove(_ preview: BookingMovePreview) throws {
-        if preview.changes.count > 1 {
+        if preview.needsReview {
             pendingMove = preview
         } else {
             day = try practice.saveMove(preview)
@@ -1521,7 +1521,7 @@ struct BookingEditor: View {
             }
         } else if let movePreview {
             MoveReview(preview: movePreview, cancel: { self.movePreview = nil }) {
-                didSave(try practice.saveMove(movePreview))
+                didSave(try practice.saveMove(movePreview, acceptingSameDayVisits: !movePreview.otherVisits.isEmpty))
                 dismiss()
             }
         } else {
@@ -1816,7 +1816,7 @@ struct BookingEditor: View {
         } else if draft.appointmentID != nil || draft.occurrenceToMove != nil {
             let preview = try practice.previewMove(draft)
             guard preview.changes.first?.originalTime == draft.originalTime else { throw BookingError.appointmentChanged }
-            if preview.changes.count > 1 {
+            if preview.needsReview {
                 movePreview = preview
                 return
             }
@@ -2038,27 +2038,50 @@ private struct MoveReview: View {
     @Environment(\.timeZone) private var timeZone
     @State private var error: String?
 
+    private var saveTitle: String {
+        switch preview.otherVisits.count {
+        case 0: "Save moves"
+        case 1: "Move and Keep Both Visits"
+        default: "Move and Keep All Visits"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Review visit moves").font(.headline)
+            Text(preview.otherVisits.isEmpty ? "Review visit moves" : "Review visits on the new date").font(.headline)
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
                     ForEach(preview.changes, id: \.appointment.id) { change in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(change.appointment.displayName).fontWeight(.medium)
-                            Text("\(startLabel(change.originalTime)) → \(startLabel(change.appointment.time))")
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("From \(startLabel(change.originalTime)) to \(startLabel(change.appointment.time))")
+                            if preview.otherVisits.isEmpty {
+                                Text("\(startLabel(change.originalTime)) → \(startLabel(change.appointment.time))")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("From \(startLabel(change.originalTime)) to \(startLabel(change.appointment.time))")
+                            } else {
+                                Text("From \(visitLabel(change.originalTime))")
+                                Text("Move to \(visitLabel(change.appointment.time))")
+                            }
+                        }
+                    }
+                    ForEach(preview.otherVisits) { visit in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(visit.name).fontWeight(.medium)
+                            let names = visit.sharedMembers.map(\.name).joined(separator: ", ")
+                            if names != visit.name { Text("Also attending: \(names)") }
+                            Text(visit.isBooked ? "Keep booked visit \(visitLabel(visit.time))" :
+                                    "Keep standing visit \(visitLabel(visit.time))")
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: min(CGFloat(preview.changes.count) * 49, 250))
+            .frame(height: preview.otherVisits.isEmpty ? min(CGFloat(preview.changes.count) * 49, 250) :
+                    min(CGFloat(1 + preview.otherVisits.count) * 75, 300))
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
-                Button("Save moves") {
+                Button(saveTitle) {
                     do { try save() }
                     catch { self.error = saveMessage(error) }
                 }
@@ -2068,6 +2091,13 @@ private struct MoveReview: View {
         .padding(22)
         .frame(width: 410)
         .saveError($error)
+    }
+
+    private func visitLabel(_ time: AppointmentTime) -> String {
+        let format = Date.FormatStyle(calendar: calendar, timeZone: time.zone)
+        let dated = format.weekday(.abbreviated).month(.abbreviated).day().hour().minute()
+        let endFormat = calendar.isDate(time.start, inSameDayAs: time.end) ? format.hour().minute() : dated
+        return "\(time.start.formatted(dated)) – \(time.end.formatted(endFormat))"
     }
 
     private func startLabel(_ time: AppointmentTime) -> String {

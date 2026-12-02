@@ -102,3 +102,77 @@ import Testing
     #expect(try store.appointments() == [displaced, selected])
     #expect(try practice.operationCounts() == [5, 5])
 }
+
+@Test(arguments: [false, true])
+func crossDateMoveRequiresAcceptanceOfTheCurrentStandingVisit(bookedSource: Bool) throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let peer = try practice.open()
+    let client = try store.addClient(name: "Avery Example")
+    let original = try practice.time("2026-12-02", at: 900, duration: 60)
+    let morning = try practice.time("2026-12-03", at: 540, duration: 60)
+    let evening = try practice.time(morning.civilDate, at: 1080, duration: 60)
+    let sourceSlot = try store.addStandingSlot(clientID: client.id, startingAt: original)
+    let source = try #require(sourceSlot.visit(on: original.start))
+    let otherSlot = try store.addStandingSlot(clientID: client.id, startingAt: morning)
+    let other = try #require(otherSlot.visit(on: morning.start))
+    if bookedSource { _ = try store.bookStandingVisit(slotID: sourceSlot.id, on: original.start) }
+    let before = try practice.operationCounts()
+
+    func preview(_ time: AppointmentTime) throws -> BookingMovePreview {
+        if bookedSource { return try store.previewBookingMove(appointmentID: source.id, to: time) }
+        return try store.previewStandingVisitMove(source, to: time)
+    }
+
+    let touching = try preview(practice.time(morning.civilDate, at: 600, duration: 60))
+    #expect(touching.needsReview && touching.otherVisits.map(\.id) == [other.id])
+    #expect(throws: ScheduleError.standingOverlap(client: client.name)) {
+        try preview(practice.time(morning.civilDate, at: 599, duration: 60))
+    }
+    let reviewed = try preview(evening)
+    #expect(reviewed.otherVisits.map(\.time) == [morning])
+    #expect(reviewed.otherVisits.first?.isBooked == false)
+    #expect(throws: BookingError.sameDayVisitNeedsReview) { try store.saveBookingMove(reviewed) }
+    #expect(try practice.operationCounts() == before)
+    #expect(try store.appointments().map(\.time) == (bookedSource ? [original] : []))
+
+    let earlier = try practice.time(morning.civilDate, at: 480, duration: 60)
+    let changed = try peer.moveStandingVisit(slotID: otherSlot.id, on: morning.start, to: earlier)
+    let afterPeerEdit = try practice.operationCounts()
+    #expect(throws: BookingError.appointmentChanged) {
+        try store.saveBookingMove(reviewed, acceptingSameDayVisits: true)
+    }
+    #expect(try practice.operationCounts() == afterPeerEdit)
+    let refreshed = try preview(evening)
+    #expect(refreshed.otherVisits.map(\.id) == [changed.id])
+    #expect(refreshed.otherVisits.map(\.time) == [earlier])
+    #expect(refreshed.otherVisits.first?.isBooked == true)
+    let saved = try #require(store.saveBookingMove(refreshed, acceptingSameDayVisits: true).first)
+    #expect(saved.id == source.id && saved.time == evening)
+    #expect(try peer.appointments() == [changed, saved])
+    #expect(try peer.projectedStandingVisits(on: original.start).isEmpty)
+    #expect(try practice.operationCounts() == afterPeerEdit.map { $0 + 1 })
+}
+
+@Test func crossDateMoveReviewsTheSharedGroupMemberAndSavesAtTheEndpoint() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    try store.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 2), expectedRevisionID: nil)
+    let owner = try store.addClient(name: "Avery Example")
+    let partner = try store.addClient(name: "Blair Example")
+    let group = try store.createClientGroup(memberIDs: [owner.id, partner.id], defaults: .init(duration: 60, name: "Demo Pair"))
+    let morning = try practice.time("2026-12-03", at: 540, duration: 60)
+    let edge = try practice.time(morning.civilDate, at: 600, duration: 60)
+    let booking = try store.book(clientID: partner.id, at: practice.time("2026-12-02", at: 900, duration: 60))
+    let initial = try store.previewBookingMove(appointmentID: booking.id, to: edge)
+    #expect(!initial.needsReview)
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: morning)
+    #expect(throws: BookingError.appointmentChanged) { try store.saveBookingMove(initial) }
+    let refreshed = try store.previewBookingMove(appointmentID: booking.id, to: edge)
+    let other = try #require(refreshed.otherVisits.first)
+    #expect(other.id == slot.visit(on: morning.start)?.id && other.name == "Demo Pair")
+    #expect(other.sharedMembers.map(\.id) == [partner.id])
+    #expect(try store.saveBookingMove(refreshed, acceptingSameDayVisits: true).first?.time == edge)
+    #expect(try store.projectedStandingVisits(on: edge.start).map(\.id) == [other.id])
+    #expect(try practice.operationCounts() == [2, 2])
+}

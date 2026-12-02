@@ -1124,7 +1124,10 @@ drop-in count, cash and session balances, and a retry after interruption.
   it would displace one. Holds, recorded outcomes, trainer blocks, standing
   reservations, practice hours, and client availability are checked before
   any change is saved. Cross-date moves and duration edits use the single-visit
-  rules.
+  rules. When the new date has another standing visit for a participant,
+  show the proposed move and the other visit’s date and time, including a
+  repeat already booked. **Move and Keep Both Visits** accepts that review.
+  Recheck both visits when saving. A changed review requires fresh acceptance.
 - The Mac day timeline has a right-click menu with **Lock Time** or
   **Unlock Time** for a visit. The iPhone tap menu and drag
   resizing remain future slices.
