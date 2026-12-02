@@ -890,29 +890,32 @@ extension PracticeStore {
         try BookingRecords.append(operation, pendingUpload: true, in: db)
     }
 
-    private struct BookingValidation {
+    struct BookingValidation {
         let slots: [StandingSlot]
         let states: [UUID: BookingState]
-        let occupied: [(clientID: UUID, group: GroupRoster?, appointmentID: UUID, time: AppointmentTime)]
+        var occupied: [(clientID: UUID, group: GroupRoster?, appointmentID: UUID, time: AppointmentTime)]
         let blocks: [TrainerBlock]
         let hours: PracticeHours
         let availability: [UUID: [Int: WeeklyAvailability]]
         let absences: [ClientAbsence]
-        let schedule: StandingSchedule
+        let overlappingVisit: (AppointmentTime, UUID) -> StandingVisit?
     }
 
-    private func bookingValidation(slots proposedSlots: [StandingSlot]? = nil, in db: Database) throws -> BookingValidation {
+    func bookingValidation(slots proposedSlots: [StandingSlot]? = nil, bookings: [BookingState]? = nil,
+                           in db: Database) throws -> BookingValidation {
         let slots = try proposedSlots ?? standingSlots(in: db)
-        let states = try bookingStates(in: db)
+        let states = try bookings ?? bookingStates(in: db)
         let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
         let hours = try PracticeDataRecords.hours(in: db)
         let records = try ClientScheduleRecords(in: db, zone: timeZone)
+        let absences = records.absences.values.map(\.absence)
+        let schedule = StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks, practiceHours: hours,
+                                        bookingStates: states)
         return BookingValidation(
             slots: slots, states: Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) }),
             occupied: states.flatMap { state in state.occupiedTimes.map { (state.clientID, state.group, state.id, $0) } },
-            blocks: blocks, hours: hours, availability: records.availability, absences: records.absences.values.map(\.absence),
-            schedule: StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks, practiceHours: hours,
-                                       bookingStates: states)
+            blocks: blocks, hours: hours, availability: records.availability, absences: absences,
+            overlappingVisit: schedule.overlapLookup(during: absences)
         )
     }
 
@@ -1036,7 +1039,7 @@ extension PracticeStore {
                 }
             }
         }
-        if let visit = validation.schedule.overlappingVisit(at: time, excluding: appointment.id, during: validation.absences) {
+        if let visit = validation.overlappingVisit(time, appointment.id) {
             throw ScheduleError.standingOverlap(client: visit.slot.displayName)
         }
     }
@@ -1100,7 +1103,7 @@ extension PracticeStore {
         return appointment
     }
 
-    private func standingBookingPreview(_ visit: StandingVisit, using validation: BookingValidation,
+    func standingBookingPreview(_ visit: StandingVisit, using validation: BookingValidation,
                                         in db: Database) throws -> StandingBookingPreview {
         if let booking = validation.states[visit.id] {
             return StandingBookingPreview(visit: visit, issue: nil, booking: booking)

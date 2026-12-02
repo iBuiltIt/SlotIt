@@ -144,12 +144,15 @@ extension PracticeStore {
             group.ownerID.map { (group.id, $0) }
         })
         let recurring = try recurringDropIns(in: db, bookingStates: bookings)
-        let slots = try standingSlots(in: db)
-        let hours = try PracticeDataRecords.hours(in: db)
-        let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
-        let absences = try ClientScheduleRecords(in: db, zone: timeZone).absences.values.map(\.absence)
-        let schedule = StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks, practiceHours: hours,
-                                        bookingStates: bookings)
+        var validation = try bookingValidation(bookings: bookings, in: db)
+        if let earliest = days.min() {
+            let firstDay = sessionCalendar.startOfDay(for: earliest)
+            // Only proposed destinations use this lookup. Keep overnight bookings that reach the first day.
+            validation.occupied.removeAll { $0.time.end <= firstDay }
+        }
+        let hours = validation.hours
+        let blocks = validation.blocks
+        let absences = validation.absences
         let savedAttention = try SessionAttentionRecords.current(in: db, calendar: sessionCalendar)
         let notes = clientID != nil && visitID == nil ? try SessionNoteRecords.current(in: db) : [:]
         var visitsByClient: [UUID: [SessionVisit]] = [:]
@@ -212,7 +215,7 @@ extension PracticeStore {
             let outcome: AttendanceKind? = decision.map { $0.headcount == 0 ? .noShow : .attended } ?? solo?.decision?.kind
             let soloGuestAttended = solo?.decision?.kind == .attended && (try? ledger.visitGuest(id).attending) == true
             let actualGuests = decision?.guestCount ?? (soloGuestAttended ? 1 : 0)
-            let allowExpectedCharge = !hasOutcome && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
+            let allowExpectedCharge = !hasOutcome && !blocked && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
 
             let attendees = hasOutcome && outcome == .attended ? actualIDs : plannedIDs
             let rosterNames = Dictionary(uniqueKeysWithValues: (shared?.settled?.roster ?? roster).members.map { ($0.id, $0.name) })
@@ -286,14 +289,15 @@ extension PracticeStore {
         }
         if visitID.map(seen.contains) != true {
             for day in Set(days) {
-                let available = schedule.visits(on: day, during: absences).map { ($0, false) }
-                let blocked = schedule.visitsNeedingNewTime(on: day, during: absences).map { ($0, true) }
-                for (visit, blocked) in available + blocked {
-                    guard let time = visit.time, time.end > cutoff else { continue }
+                for slot in validation.slots {
+                    guard let visit = slot.visit(on: day), let time = visit.time, time.end > cutoff,
+                          visit.slot.isActive(on: visit.civilDate), validation.states[visit.id] == nil,
+                          !absences.contains(where: { $0.includes(visit) }) else { continue }
+                    let preview = try standingBookingPreview(visit, using: validation, in: db)
                     let group = visit.slot.group
                     try addRows(id: visit.id, source: .proposal(visit), roster: group?.roster ?? .solo(visit.slot.client),
                                 groupName: group?.roster.name, time: time, repeating: true,
-                                soloHostID: group == nil ? visit.slot.client.id : nil, blocked: blocked)
+                                soloHostID: group == nil ? visit.slot.client.id : nil, blocked: preview.issue != nil)
                 }
             }
         }

@@ -340,7 +340,10 @@ the same Sunday-first weeks as Calendar.
   **Hours to work** counts eligible dated visits and available standing repeats
   ahead, including the remaining minutes of a session in progress. Skips,
   blackouts, and bookings needing a new time or a resolution contribute zero
-  forecast hours. Show elapsed minutes in an in-progress session separately.
+  forecast hours. When two proposed repeats overlap, both need a new time.
+  A dated booking keeps its slot when a repeat overlaps it. Day and Session
+  Log flag each unplaced repeat, and it contributes zero hours and expected
+  revenue. Show elapsed minutes in an in-progress session separately.
   **Total hours** adds worked and remaining minutes.
 - **Earned** sums settled session charges before sales tax. Divide the
   discounted, pre-tax receipt value across its sessions and round each use to

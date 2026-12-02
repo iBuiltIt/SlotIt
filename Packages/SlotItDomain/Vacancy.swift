@@ -234,14 +234,32 @@ public struct StandingSchedule: Sendable {
 
     public func overlappingVisit(at time: AppointmentTime, excluding id: UUID,
                                  during absences: [ClientAbsence]) -> StandingVisit? {
+        Self.overlappingVisit(at: time, excluding: id) { visits(on: $0, during: absences) }
+    }
+
+    /// Reuse each day's occurrences while validating several destinations against one schedule snapshot.
+    package func overlapLookup(during absences: [ClientAbsence]) -> (AppointmentTime, UUID) -> StandingVisit? {
+        var visitsByDay: [Date: [StandingVisit]] = [:]
+        return { time, id in
+            Self.overlappingVisit(at: time, excluding: id) { day in
+                if let cached = visitsByDay[day] { return cached }
+                let candidates = visits(on: day, during: absences)
+                visitsByDay[day] = candidates
+                return candidates
+            }
+        }
+    }
+
+    private static func overlappingVisit(at time: AppointmentTime, excluding id: UUID,
+                                         visitsOn: (Date) -> [StandingVisit]) -> StandingVisit? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = time.zone
         // Include earlier starts that can still occupy part of this interval.
         let startDay = calendar.startOfDay(for: time.start)
         guard var day = calendar.date(byAdding: .day, value: -1, to: startDay) else { return nil }
         while let bounds = calendar.dateInterval(of: .day, for: day), bounds.start < time.end {
-            if let visit = visits(on: day, during: absences).first(where: {
-                $0.id != id && $0.time?.overlaps(time) == true
+            if let visit = visitsOn(day).first(where: {
+                $0.time?.overlaps(time) == true && $0.id != id
             }) {
                 return visit
             }

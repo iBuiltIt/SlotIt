@@ -80,6 +80,11 @@ struct CalendarView: View {
         var id: UUID { session.id }
     }
 
+    private struct DayQuery: Equatable {
+        let day: Date
+        let planningRevision: Int
+    }
+
     let practice: CalendarPractice
     @Binding var day: Date
     @Binding var mode: CalendarDisplayMode
@@ -88,6 +93,8 @@ struct CalendarView: View {
     let createClient: () -> Void
     let openClients: () -> Void
     let openPlanning: (PlannedAttendeesSheet) -> Void
+    @State private var dayPreviewFailed = false
+    @State private var dayPreviews: (query: DayQuery, visits: [StandingBookingPreview])?
     @State private var draft: BookingDraft?
     @State private var error: String?
     @State private var referenceError: String?
@@ -217,21 +224,39 @@ struct CalendarView: View {
 
     @ViewBuilder
     private func calendarContent(_ dayAppointments: [Appointment]) -> some View {
-        let standingVisits = practice.standingVisits(on: day)
         let blackouts = practice.blackouts(on: day)
-        if dayAppointments.isEmpty && standingVisits.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
-            ContentUnavailableView {
-                Label("No appointments", systemImage: "calendar")
-            } actions: {
-                Button("Create your first client", action: createClient)
-            }
-            .contextMenu { backgroundActions }
-        } else if let interval = practice.calendar.dateInterval(of: .day, for: day) {
-            timeline(interval, appointments: dayAppointments, proposals: standingVisits, blackouts: blackouts)
-                .task(id: [practice.visitPlanningRevision, practice.sessionNotesRevision]) {
-                    await loadSessionNotes(for: dayAppointments, proposals: standingVisits)
+        let query = DayQuery(day: day, planningRevision: practice.visitPlanningRevision)
+        Group {
+            if dayAppointments.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
+                ContentUnavailableView {
+                    Label("No appointments", systemImage: "calendar")
+                } actions: {
+                    Button("Create your first client", action: createClient)
                 }
-                .id(interval.start)
+                .contextMenu { backgroundActions }
+            } else if let interval = practice.calendar.dateInterval(of: .day, for: day),
+                      let previews = dayPreviews, previews.query.day == day {
+                timeline(interval, appointments: dayAppointments, proposals: previews.visits, blackouts: blackouts)
+                    .task(id: [previews.query.planningRevision, practice.sessionNotesRevision]) {
+                        await loadSessionNotes(for: dayAppointments, proposals: previews.visits.map(\.visit))
+                    }
+                    .id(interval.start)
+            }
+        }
+        .onChange(of: query, initial: true) { loadDayPreviews(query) }
+        .alert("Couldn’t load repeating visits", isPresented: $dayPreviewFailed) {
+            Button("Try again") { loadDayPreviews(query) }
+            Button("Close", role: .cancel) {}
+        }
+    }
+
+    private func loadDayPreviews(_ query: DayQuery) {
+        do {
+            let previews = try practice.store.previewStandingBookings(firstDate: query.day, lastDate: query.day)
+            dayPreviews = (query, previews.filter { $0.visit.slot.isActive(on: $0.visit.civilDate) })
+        } catch {
+            dayPreviews = (query, [])
+            dayPreviewFailed = true
         }
     }
 
@@ -243,7 +268,7 @@ struct CalendarView: View {
         }
     }
 
-    private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingVisit],
+    private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingBookingPreview],
                           blackouts: [TrainerBlock.Occurrence]) -> DayTimeline {
         let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
             draft = .new(day: day, startMinute: startMinute)
@@ -270,9 +295,9 @@ struct CalendarView: View {
                            deleteBooking: requestDeletion, deleteProposal: { requestDeletion($0) },
                            newAppointment: addAppointment, openClients: openClients, blackouts: blackouts,
                            blackoutBookings: Set(appointments.filter { practice.isBumpedByBlackout($0) }.map(\.id)),
-                           blackoutProposals: Set(proposals.filter { visit in
-                               visit.time.map { time in practice.trainerBlocks.contains { $0.overlaps(time) } } ?? false
-                           }.map(\.id)),
+                           blackoutProposals: Set(proposals.filter { preview in
+                               preview.visit.time.map { time in practice.trainerBlocks.contains { $0.overlaps(time) } } ?? false
+                           }.map(\.visit.id)),
                            blockTime: { startBlackout(at: $0) },
                            openBlackout: { blackout = .init(day: day, occurrence: $0) },
                            moveBlackoutVisit: moveBlackoutVisit, cancelBlackoutVisit: cancelBlackoutVisit)
@@ -600,7 +625,7 @@ private struct DayTimeline: View {
     let awayNames: (UUID, GroupRoster?) -> String?
     let openPlannedAttendees: (PlannedAttendeesTarget, StandingSlot?) -> Void
     let bookedStandingStarts: [UUID: StandingBookingStart]
-    let proposals: [StandingVisit]
+    let proposals: [StandingBookingPreview]
     let clientReferences: [UUID: [ClientReference]]
     let sessionNotes: CalendarSessionNotes?
     let openNote: (SessionNoteRequest) -> Void
@@ -660,7 +685,7 @@ private struct DayTimeline: View {
         let time: AppointmentTime
         var appointment: Appointment?
         var proposal: StandingVisit?
-        var blockingClient: String?
+        var proposalIssue: ScheduleError?
         var isBumped = false
         var name: String { appointment?.displayName ?? proposal?.slot.displayName ?? client.name }
         var group: GroupRoster? { appointment?.group ?? proposal?.slot.group?.roster }
@@ -756,7 +781,7 @@ private struct DayTimeline: View {
                     }
                 }
                 .frame(height: position(of: bounds.end, from: bounds.start) + 12)
-                let unplaced = proposals.filter { $0.time == nil }
+                let unplaced = proposals.map(\.visit).filter { $0.time == nil }
                 if !unplaced.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Needs a new time").font(.headline)
@@ -831,7 +856,7 @@ private struct DayTimeline: View {
         let windows = hours.windows(on: calendar.component(.weekday, from: day.start))
         let start = boundary(windows.first?.lowerBound ?? 480)
         let end = boundary(windows.last?.upperBound ?? 1320)
-        let times = appointments.map(\.time) + proposals.compactMap(\.time)
+        let times = appointments.map(\.time) + proposals.compactMap(\.visit.time)
         let timed = blackouts.filter { !$0.block.isAllDay }
         let earliest = (times.map(\.start) + timed.map(\.interval.lowerBound)).min() ?? start
         let latest = (times.map(\.end) + timed.map(\.interval.upperBound)).max() ?? end
@@ -897,11 +922,11 @@ private struct DayTimeline: View {
             Card(id: $0.id, client: $0.client, time: $0.time, appointment: $0,
                  isBumped: blackoutBookings.contains($0.id))
         }
-        cards += proposals.compactMap { visit in
+        cards += proposals.compactMap { preview in
+            let visit = preview.visit
             guard let time = visit.time else { return nil }
-            let blocking = appointments.first { $0.time.overlaps(time) }
             return Card(id: visit.id, client: visit.slot.client, time: time, proposal: visit,
-                        blockingClient: blocking?.displayName, isBumped: blackoutProposals.contains(visit.id))
+                        proposalIssue: preview.issue, isBumped: blackoutProposals.contains(visit.id))
         }
         cards.sort { $0.time.start != $1.time.start ? $0.time.start < $1.time.start : $0.id.uuidString < $1.id.uuidString }
         var laneEnds: [CGFloat] = []
@@ -1026,7 +1051,7 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func noteAction(for card: Card) -> some View {
-        if sessionNotes != nil && (card.proposal == nil || (card.blockingClient == nil && !card.isBumped)) {
+        if sessionNotes != nil && (card.proposal == nil || (card.proposalIssue == nil && !card.isBumped)) {
             let request = noteRequest(for: card)
             Button(request.title) { openNote(request) }
         }
@@ -1058,14 +1083,14 @@ private struct DayTimeline: View {
     @ViewBuilder
     private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
         if let visit = card.proposal {
-            if card.blockingClient == nil {
+            if card.proposalIssue == nil {
                 visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
                                        corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
                                        openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance,
                                        prefersEditor: true)
             }
             Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
-            if card.blockingClient == nil {
+            if card.proposalIssue == nil {
                 Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
             }
         } else {
@@ -1125,7 +1150,7 @@ private struct DayTimeline: View {
     }
 
     private func bookingStatusLabels(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> [String] {
-        let scheduling: String? = card.isBumped || card.blockingClient != nil ? "Needs a new time" : (confirmed ? "Time locked" : nil)
+        let scheduling: String? = card.isBumped || card.proposalIssue != nil ? "Needs a new time" : (confirmed ? "Time locked" : nil)
         let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
         return [scheduling, attendance].compactMap { $0 }
     }
@@ -1164,7 +1189,11 @@ private struct DayTimeline: View {
         let status = bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome)
         var label = ([card.name] + status + [timeRange(card.time)]).joined(separator: ", ")
         if card.isBumped { label += ", Overlaps a blackout" }
-        if let blocker = card.blockingClient { label += ", Overlaps \(blocker)’s booking" }
+        switch card.proposalIssue {
+        case .overlap(let name): label += ", Overlaps \(name)’s booking"
+        case .standingOverlap(let name): label += ", Overlaps \(name)’s repeating visit"
+        default: break
+        }
         if outcome == nil, let away = awayNames(card.id, card.roster) { label += ", Away: \(away)" }
         guard let remaining = remaining(for: card) else { return label }
         let quantity = sessionCountText(remaining)

@@ -94,6 +94,61 @@ import Testing
     #expect(try fixture.counts() == counts)
 }
 
+@Test(arguments: [false, true])
+func overviewCountsOnlyPlacedRepeats(monthlyIsBooked: Bool) throws {
+    let fixture = OverviewPractice()
+    let store = try fixture.open("2026-12-01", minute: 720)
+    let plan = SessionPricing.Plan(name: "Standard", prices: [.init(duration: 60, people: 1, cents: 8_000)])
+    try store.saveSessionPricing(SessionPricing(durations: [60], plans: [plan]), expectedRevisionID: nil)
+    let monthlyClient = try store.addClient(name: "Monthly Example")
+    let weeklyClient = try store.addClient(name: "Weekly Example")
+    let monthly = try store.bookRepeatingAppointment(clientID: monthlyClient.id,
+        startingAt: fixture.time("2027-01-01", minute: 600), recurrence: .monthlyDate)
+    let collision = try fixture.time("2027-02-01", minute: 600)
+    if monthlyIsBooked {
+        _ = try store.bookStandingVisit(slotID: monthly.slot.id, on: collision.start)
+    }
+    let weekly = try store.bookRepeatingAppointment(clientID: weeklyClient.id,
+        startingAt: fixture.time("2027-01-04", minute: 600), recurrence: .weekly)
+    let counts = try fixture.counts()
+
+    let previews = try store.previewStandingBookings(firstDate: collision.start, lastDate: collision.start)
+    #expect(previews.count == (monthlyIsBooked ? 1 : 2))
+    for preview in previews {
+        let blocker = preview.visit.slot.id == weekly.slot.id ? monthlyClient : weeklyClient
+        let issue = monthlyIsBooked ? ScheduleError.overlap(client: blocker.name) : .standingOverlap(client: blocker.name)
+        #expect(preview.issue == issue)
+        #expect(throws: issue) { try store.bookStandingVisit(slotID: preview.visit.slot.id, on: collision.start) }
+        let log = try store.sessionVisits(for: preview.visit.slot.client.id, projecting: [collision.start])
+        let row = try #require(log.first { $0.id == preview.visit.id })
+        #expect(row.issues == [.needsNewTime])
+        #expect(row.expectedCharges.isEmpty)
+    }
+    let day = try store.practiceOverview(in: fixture.period(.day, collision.civilDate))
+    #expect(day.totals.remaining == (monthlyIsBooked ? 60 : 0))
+    let rate = [BillingCurrency.canadianDollar: 8_000]
+    #expect(day.totals.expected == (monthlyIsBooked ? rate : [:]))
+    if monthlyIsBooked {
+        let occurrence = try #require(monthly.slot.visit(on: collision.start))
+        #expect(day.visits.map(\.id) == [occurrence.id])
+        #expect(day.visits.first?.status == .scheduled)
+        let log = try store.sessionVisits(for: monthlyClient.id, projecting: [collision.start])
+        #expect(log.first { $0.id == occurrence.id }?.issues == [])
+    }
+
+    let control = try fixture.time("2027-02-08", minute: 600)
+    let next = try store.previewStandingBookings(firstDate: control.start, lastDate: control.start)
+    #expect(next.count == 1 && next.first?.issue == nil)
+    let following = try store.practiceOverview(in: fixture.period(.day, control.civilDate))
+    #expect(following.visits.map(\.id) == next.map { $0.visit.id })
+    #expect(following.totals.remaining == 60)
+    #expect(following.totals.expected == rate)
+    let log = try store.sessionVisits(for: weeklyClient.id, projecting: [control.start])
+    let row = try #require(log.first { $0.id == next.first?.visit.id })
+    #expect(row.issues.isEmpty && row.expectedCharges.count == 1)
+    #expect(try fixture.counts() == counts)
+}
+
 @Test func overviewUsesDiscountedTransferredValueAndKeepsCurrenciesSeparateAfterAPlanChange() throws {
     let fixture = OverviewPractice()
     let store = try fixture.open("2026-12-01", minute: 720)
