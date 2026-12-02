@@ -74,7 +74,8 @@ sessions with their status and amounts. Click a session in any Overview
 period to select its card in the Day calendar. **Back** restores the report
 and puts the session back in view.
 The report shows worked and upcoming hours, pre-tax **Earned**, and the
-**Expected total** at current rates.
+**Expected total** at current rates. Transferring unused sessions preserves
+their exact pre-tax value until Overview rounds the charge for each visit.
 [Overview contract](Phase-B-design.md#mac-practice-overview)
 
 A booked group visit uses the current owner’s rate for its group charge.

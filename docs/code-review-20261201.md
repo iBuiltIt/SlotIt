@@ -16,6 +16,7 @@
 - [x] **M9 · Relink a missing client file.** Relinking kept the existing reference and opened the replacement from the booked Day card after relaunch. [Mac walkthrough](status.md#relinking-a-client-file)
 - [x] **M10 · Recurring attendee plans in Session Log.** Ending a guest plan from a recorded repeat updated the next visit and preserved the recorded attendance and charge. [Mac walkthrough](status.md#mac-client-card-and-session-log)
 - [x] **M11 · Practice time while travelling.** Calendar and time editors identify the practice zone. The isolated Mac walkthrough checked a date boundary, a refused spring-gap time, a valid move and the matching-zone case. [Calendar checks](status.md#day-view-appointment-start)
+- [x] **M12 · Earned value of transferred sessions.** Overview carries the exact fractional value through transfers and rounds each use once. The reported three-credit transfer earns $10.02 per visit, including after a subsequent transfer.
 
 ## Original review of `9a4e95a`
 

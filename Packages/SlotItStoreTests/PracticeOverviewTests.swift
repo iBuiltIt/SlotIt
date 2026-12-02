@@ -231,6 +231,64 @@ func overviewCountsOnlyPlacedRepeats(monthlyIsBooked: Bool) throws {
     #expect(report.issueCounts == [.payment: 1])
 }
 
+@Test func overviewRoundsTransferredHalfCentOncePerUseAcrossSuccessiveTransfers() throws {
+    let fixture = OverviewPractice()
+    let store = try fixture.open("2026-12-01", minute: 720)
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 1_002)])
+    try store.saveSessionPricing(SessionPricing(durations: [60], plans: [plan]), expectedRevisionID: nil)
+    let avery = try store.addClient(name: "Avery Example")
+    let robin = try store.addClient(name: "Robin Example")
+    let drew = try store.addClient(name: "Drew Example")
+    let account = PackagePurchaseAccount.personal(avery.id)
+    let package = GroupPackage(duration: 60, people: 1)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let discounted = try #require(offer.quote(package, sessions: 2, date: "2026-11-29",
+        overrides: .init(discount: .amount(minorUnits: 3))))
+    let regular = try #require(offer.quote(package, sessions: 2, date: "2026-11-30"))
+    #expect(discounted.beforeTax == 2_001 && regular.beforeTax == 2_004)
+    try store.recordPackagePurchase(discounted, for: account)
+    try store.recordPackagePurchase(regular, for: account)
+    let initialUse = try store.book(clientID: avery.id, at: fixture.time("2026-12-01", minute: 480))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: initialUse.id)
+
+    // One remaining credit at 1,000.5 cents and two at 1,002 average exactly 1,001.5.
+    try store.movePackageCredit(from: account, to: robin.id, package: package, sessions: 3, expectedBalance: 3)
+    let firstUse = try store.book(clientID: robin.id, at: fixture.time("2026-12-01", minute: 540))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: firstUse.id)
+    try store.movePackageCredit(from: .personal(robin.id), to: drew.id, package: package,
+                                sessions: 2, expectedBalance: 2)
+    let nextUse = try store.book(clientID: drew.id, at: fixture.time("2026-12-01", minute: 600))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: nextUse.id)
+
+    let report = try store.practiceOverview(in: fixture.period(.day, "2026-12-01"))
+    let cad = BillingCurrency.canadianDollar
+    #expect(report.visits.first { $0.id == initialUse.id }?.totals.earned[cad] == 1_001)
+    #expect(report.visits.first { $0.id == firstUse.id }?.totals.earned[cad] == 1_002)
+    #expect(report.visits.first { $0.id == nextUse.id }?.totals.earned[cad] == 1_002)
+}
+
+@Test func transferredThirdsAndLongTransferChainsKeepTheirExactValue() {
+    // Two different receipts each contribute one of three credits to a new two-credit lot.
+    var combined = PackageCreditValue(minorUnits: 3_004).share(1, of: 3)
+    combined += PackageCreditValue(minorUnits: 3_005).share(1, of: 3)
+    let halfCent = combined.share(1, of: 2)
+    #expect(halfCent.roundedMinorUnits == 1_002)
+
+    // Successive transfers bring the values arbitrarily close to the half-cent on either side.
+    var below = PackageCreditValue(minorUnits: 1_001)
+    var above = PackageCreditValue(minorUnits: 1_002)
+    for _ in 0..<100 {
+        below += combined
+        below = below.share(1, of: 3)
+        above += combined
+        above = above.share(1, of: 3)
+    }
+    #expect(below.roundedMinorUnits == 1_001)
+    #expect(above.roundedMinorUnits == 1_002)
+    below += above
+    #expect(below.share(1, of: 2).roundedMinorUnits == 1_002)
+}
+
 @Test func overviewSplitsOvernightHoursAcrossPeriodsAndAttributesValueOnce() throws {
     let fixture = OverviewPractice()
     let store = try fixture.open("2026-12-01", minute: 15)

@@ -145,34 +145,33 @@ extension PracticeStore {
 
 private struct OverviewPackageValues {
     let ledger: LedgerSnapshot
-    private var values: [UUID: [BillingCurrency: Decimal]] = [:]
+    private var totals: [UUID: [BillingCurrency: PackageCreditValue]] = [:]
 
     init(ledger: LedgerSnapshot) { self.ledger = ledger }
 
     mutating func charge(_ id: UUID) -> [BillingCurrency: Int] {
-        value(id).mapValues {
-            var amount = $0
-            var rounded = Decimal.zero
-            NSDecimalRound(&rounded, &amount, 0, .plain)
-            return NSDecimalNumber(decimal: rounded).intValue
+        guard let record = ledger.credits.records[id] else { return [:] }
+        return total(record).mapValues {
+            $0.share(1, of: record.purchase.sessions).roundedMinorUnits
         }
     }
 
-    private mutating func value(_ id: UUID) -> [BillingCurrency: Decimal] {
-        if let cached = values[id] { return cached }
-        guard let record = ledger.credits.records[id] else { return [:] }
+    private mutating func total(_ record: GroupPurchaseRecord) -> [BillingCurrency: PackageCreditValue] {
+        if let cached = totals[record.id] { return cached }
         let purchase = record.purchase
-        var result: [BillingCurrency: Decimal] = [:]
-        if record.isMovedCredit, case .packageCreditMove(let move) = ledger.byID[id]?.fact {
-            // Transferred credit carries the value of the settled source purchases.
+        var result: [BillingCurrency: PackageCreditValue] = [:]
+        if record.isMovedCredit, case .packageCreditMove(let move) = ledger.byID[record.id]?.fact {
+            // Carry the allocated pre-tax totals through transfers. A use takes one share of the result.
             for (sourceID, count) in move.allocations {
-                let share = Decimal(count) / Decimal(purchase.sessions)
-                for (currency, amount) in value(sourceID) { result[currency, default: 0] += amount * share }
+                guard let source = ledger.credits.records[sourceID] else { continue }
+                for (currency, amount) in total(source) {
+                    result[currency, default: .init()] += amount.share(count, of: source.purchase.sessions)
+                }
             }
         } else {
-            result[purchase.currency] = Decimal(purchase.beforeTax) / Decimal(purchase.sessions)
+            result[purchase.currency] = PackageCreditValue(minorUnits: purchase.beforeTax)
         }
-        values[id] = result
+        totals[record.id] = result
         return result
     }
 }
