@@ -167,6 +167,15 @@ private struct CalendarOverviewDay: Identifiable {
 
     var id: Date { date }
 
+    var weekEntries: [CalendarWeekEntry] {
+        let timed = blackouts.filter { !$0.block.isAllDay }
+        return (appointments.map(CalendarWeekEntry.appointment) + timed.map(CalendarWeekEntry.blackout)).sorted {
+            if $0.start != $1.start { return $0.start < $1.start }
+            // Keep the existing appointment order when times match.
+            return $0.id.uuid.uuidString < $1.id.uuid.uuidString
+        }
+    }
+
     @MainActor
     init(date: Date, practice: CalendarPractice, filter: CalendarOverviewFilter) {
         self.date = date
@@ -179,6 +188,50 @@ private struct CalendarOverviewDay: Identifiable {
         }
         blackouts = practice.blackouts(on: date)
     }
+}
+
+private enum CalendarWeekEntry: Identifiable {
+    enum ID: Hashable {
+        case appointment(UUID)
+        case blackout(UUID)
+
+        var uuid: UUID {
+            switch self {
+            case .appointment(let id), .blackout(let id): id
+            }
+        }
+    }
+
+    case appointment(CalendarOverviewAppointment)
+    case blackout(TrainerBlock.Occurrence)
+
+    var id: ID {
+        switch self {
+        case .appointment(let appointment): .appointment(appointment.id)
+        case .blackout(let occurrence): .blackout(occurrence.id)
+        }
+    }
+
+    var start: Date {
+        switch self {
+        case .appointment(let appointment): appointment.time?.start ?? .distantFuture
+        case .blackout(let occurrence): occurrence.interval.lowerBound
+        }
+    }
+
+    var height: CGFloat {
+        switch self {
+        case .appointment: CalendarOverviewAppointmentRow.Style.week.height
+        case .blackout: CalendarWeekBlackoutRow.height
+        }
+    }
+}
+
+private func calendarOverviewClock(_ calendar: Calendar) -> Date.VerbatimFormatStyle {
+    Date.VerbatimFormatStyle(
+        format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+        locale: .current, timeZone: calendar.timeZone, calendar: calendar
+    )
 }
 
 private struct CalendarOverviewAppointmentRow: View {
@@ -199,11 +252,7 @@ private struct CalendarOverviewAppointmentRow: View {
     let style: Style
 
     var body: some View {
-        let clock = Date.VerbatimFormatStyle(
-            format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
-            locale: .current, timeZone: calendar.timeZone, calendar: calendar
-        )
-        let time = appointment.time?.start.formatted(clock)
+        let time = appointment.time?.start.formatted(calendarOverviewClock(calendar))
         let label = time.map { "\($0), \(appointment.name)" } ?? "\(appointment.name), Needs a new time"
         Group {
             if style == .monthStacked {
@@ -248,6 +297,44 @@ private struct CalendarOverviewAppointmentRow: View {
     }
 }
 
+enum CalendarBlackoutStyle {
+    private static let tint = Color(red: 0.36, green: 0.43, blue: 0.53)
+    static let band = tint.opacity(0.22)
+    static let label = tint.opacity(0.24)
+}
+
+private struct CalendarWeekBlackoutRow: View {
+    nonisolated static let height: CGFloat = 38
+
+    let occurrence: TrainerBlock.Occurrence
+    let calendar: Calendar
+
+    var body: some View {
+        let clock = calendarOverviewClock(calendar)
+        let start = occurrence.interval.lowerBound.formatted(clock)
+        let end = occurrence.interval.upperBound.formatted(clock)
+        let description = "\(occurrence.block.displayName), \(start) to \(end)"
+        VStack(alignment: .leading, spacing: 1) {
+            Text("\(start)–\(end)")
+                .monospacedDigit()
+                .minimumScaleFactor(0.8)
+            Label(occurrence.block.title ?? "Blocked", systemImage: "lock.fill")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 3)
+                .padding(.vertical, 1)
+                .background(CalendarBlackoutStyle.label, in: .rect(cornerRadius: 3))
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.height)
+        .background(CalendarBlackoutStyle.band, in: .rect(cornerRadius: 5))
+        .help(description)
+        .accessibilityRepresentation { Text(description) }
+    }
+}
+
 private struct CalendarBlackoutIndicator: View {
     let blackouts: [TrainerBlock.Occurrence]
 
@@ -281,17 +368,18 @@ struct WeekCalendarView: View {
     var body: some View {
         let filter = CalendarOverviewFilter(query: query, clients: practice.clients)
         let days = week.dates.map { CalendarOverviewDay(date: $0, practice: practice, filter: filter) }
+        let entriesByDay = Dictionary(uniqueKeysWithValues: days.map { ($0.id, $0.weekEntries) })
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geometry in
-                let rowCount = days.map(\.appointments.count).max() ?? 0
-                let rowsHeight = CGFloat(rowCount) * CalendarOverviewAppointmentRow.Style.week.height
-                    + CGFloat(max(0, rowCount - 1)) * rowSpacing
+                let rowsHeight = entriesByDay.values.map { entries in
+                    entries.reduce(0) { $0 + $1.height } + CGFloat(max(0, entries.count - 1)) * rowSpacing
+                }.max() ?? 0
                 let columnHeight = max(geometry.size.height - headingHeight - 1, rowsHeight + 2 * rowInset)
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                         Section {
                             columns(for: days) { day in
-                                appointments(for: day, height: columnHeight)
+                                entries(entriesByDay[day.id, default: []], for: day, height: columnHeight)
                             }
                         } header: {
                             VStack(spacing: 0) {
@@ -304,7 +392,7 @@ struct WeekCalendarView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.visible, axes: .vertical)
-                .accessibilityLabel("Week appointments")
+                .accessibilityLabel("Week schedule")
                 .id(week.dates.first)
                 .background(.background)
                 .clipShape(.rect(cornerRadius: 10))
@@ -371,18 +459,23 @@ struct WeekCalendarView: View {
         .accessibilityAction(named: Text("Open in Day view")) { openDay(day.date) }
     }
 
-    private func appointments(for day: CalendarOverviewDay, height: CGFloat) -> some View {
+    private func entries(_ entries: [CalendarWeekEntry], for day: CalendarOverviewDay, height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: rowSpacing) {
-            ForEach(day.appointments) { appointment in
-                CalendarOverviewAppointmentRow(appointment: appointment, calendar: week.calendar, style: .week)
+            ForEach(entries) { entry in
+                switch entry {
+                case .appointment(let appointment):
+                    CalendarOverviewAppointmentRow(appointment: appointment, calendar: week.calendar, style: .week)
+                case .blackout(let occurrence):
+                    CalendarWeekBlackoutRow(occurrence: occurrence, calendar: week.calendar)
+                }
             }
         }
         .padding(rowInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Appointments for \(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day()))")
-        .accessibilityHidden(day.appointments.isEmpty)
+        .accessibilityLabel("Schedule for \(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day()))")
+        .accessibilityHidden(entries.isEmpty)
     }
 }
 

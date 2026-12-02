@@ -397,7 +397,9 @@ the same Sunday-first weeks as Calendar.
   when possible and selects February 28 when February 29 is unavailable.
   Click a date to select it, then double-click it or press Return on it to
   open Month at that date.
-- Week lists all dated and standing appointments in start-time order. The
+- Week lists dated appointments, standing visits, and timed blackouts in
+  start-time order. Timed blackouts show their start and end times with the
+  same slate colors as Day and stay visible under a client filter. The
   seven columns scroll together when a day extends below the window, with
   the dates and blackout indicators at the top. Month shows appointment
   times and names when the date cell can fit every matching row. Busier
@@ -1151,7 +1153,10 @@ and a repeat pattern. **Never** covers a single date or a consecutive range
 of all-day dates. A repeat can run weekly, every two weeks, monthly by
 date, or monthly by weekday. Set an optional inclusive last date. Show
 timed blocks as slate bands and all-day blocks above the timeline. Label
-each **Blocked** and show its title when supplied.
+each **Blocked** and show its title when supplied. Reserve horizontal room
+for a timed block label alongside appointments that overlap it. A visit
+outside the block uses the full timeline width when no other visit shares
+that time.
 
 Blackouts belong to the practice's schedule. Any overlap blocks the whole
 visit. New bookings, moves, and vacancy suggestions must fit outside all

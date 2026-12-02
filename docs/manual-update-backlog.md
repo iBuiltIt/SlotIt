@@ -14,3 +14,7 @@ and pictures have been checked in bundled Help. Follow the
   `overview-live.png` with **Expected total** below **Hours to work** and the
   note beginning **Excluding sales tax**. Recapture `overview-month.png`
   with the new tax wording and the expanded group subtotal visible.
+- **Find a visit or change the schedule** (`manual/day-calendar.md`). Explain
+  that Week lists timed blackouts with their hours. Recapture
+  `calendar-week.png` with the client filter active and a timed blackout row
+  visible. Recapture `calendar-move.png` with Sam’s moved visit at full width.

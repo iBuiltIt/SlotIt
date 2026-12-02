@@ -772,14 +772,15 @@ private struct DayTimeline: View {
     private struct Placement: Identifiable {
         let card: Card
         let lane: Int
+        let laneCount: Int
+        let groupOverlapsTimedBlock: Bool
+        let overlapsTimedBlock: Bool
         var id: UUID { card.id }
     }
 
     private var timeFormat: Date.FormatStyle {
         Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).hour().minute()
     }
-
-    private let blackoutTint = Color(red: 0.36, green: 0.43, blue: 0.53)
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -789,17 +790,15 @@ private struct DayTimeline: View {
 
     private func timelineContent(proxy: ScrollViewProxy) -> some View {
         let bounds = timelineBounds
-        let cards = placements(in: bounds)
         let preview = dragGestureActive ? drag : nil
         let timed = blackouts.filter { !$0.block.isAllDay }
         let allDay = blackouts.filter { $0.block.isAllDay }
+        let cards = placements(in: bounds, timed: timed)
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 GeometryReader { geometry in
                     let width = max(0, geometry.size.width - labelWidth)
                     let blackoutLabelWidth = timed.isEmpty ? 0 : min(190, width * 0.30)
-                    let lanes = (cards.map(\.lane).max() ?? 0) + 1
-                    let laneWidth = (width - blackoutLabelWidth) / CGFloat(lanes)
                     ZStack(alignment: .topLeading) {
                         TimelineBackground(startMinute: { startMinute(at: $0, in: bounds) },
                                            newAppointment: newAppointment, openClients: openClients, blockTime: blockTime)
@@ -815,7 +814,7 @@ private struct DayTimeline: View {
                             let top = position(of: occurrence.interval.lowerBound, from: bounds.start)
                             let height = position(of: occurrence.interval.upperBound, from: occurrence.interval.lowerBound)
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(blackoutTint.opacity(0.22))
+                                .fill(CalendarBlackoutStyle.band)
                                 .frame(width: width, height: max(1, height))
                                 .offset(x: labelWidth, y: top)
                                 .allowsHitTesting(false)
@@ -827,8 +826,13 @@ private struct DayTimeline: View {
                         ForEach(cards) { placement in
                             let card = placement.card
                             let height = cardHeight(card.time, in: bounds)
+                            let gutter = placement.groupOverlapsTimedBlock ? blackoutLabelWidth : 0
+                            let laneWidth = (width - gutter) / CGFloat(placement.laneCount)
+                            // Keep simultaneous lanes aligned. A clear card on the right can use the label space.
+                            let canUseGutter = placement.lane == placement.laneCount - 1 && !placement.overlapsTimedBlock
+                            let cardWidth = laneWidth + (canUseGutter ? gutter : 0)
                             timelineCard(card, compact: height < 49, height: height, bounds: bounds)
-                                .frame(width: max(0, laneWidth - 5), height: height)
+                                .frame(width: max(0, cardWidth - 5), height: height)
                                 .overlay {
                                     if selectedID == card.id {
                                         RoundedRectangle(cornerRadius: 7)
@@ -948,7 +952,7 @@ private struct DayTimeline: View {
                 .lineLimit(1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .background(blackoutTint.opacity(0.24), in: RoundedRectangle(cornerRadius: 5))
+                .background(CalendarBlackoutStyle.label, in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(allDay ? "\(occurrence.block.displayName), all day" :
@@ -994,7 +998,7 @@ private struct DayTimeline: View {
         max(minimumCardHeight, position(of: min(bounds.end, time.end), from: max(bounds.start, time.start)) - 4)
     }
 
-    private func placements(in bounds: DateInterval) -> [Placement] {
+    private func placements(in bounds: DateInterval, timed: [TrainerBlock.Occurrence]) -> [Placement] {
         var cards = appointments.map {
             Card(id: $0.id, client: $0.client, time: $0.time, appointment: $0,
                  isBumped: blackoutBookings.contains($0.id))
@@ -1006,15 +1010,34 @@ private struct DayTimeline: View {
                         proposalIssue: preview.issue, isBumped: blackoutProposals.contains(visit.id))
         }
         cards.sort { $0.time.start != $1.time.start ? $0.time.start < $1.time.start : $0.id.uuidString < $1.id.uuidString }
+        var placements: [Placement] = []
         var laneEnds: [CGFloat] = []
-        return cards.map { card in
+        var group: [(card: Card, lane: Int, overlapsTimedBlock: Bool)] = []
+
+        func finishGroup() {
+            guard !group.isEmpty else { return }
+            let laneCount = laneEnds.count
+            let groupOverlapsTimedBlock = group.contains { $0.overlapsTimedBlock }
+            placements += group.map {
+                Placement(card: $0.card, lane: $0.lane, laneCount: laneCount,
+                          groupOverlapsTimedBlock: groupOverlapsTimedBlock, overlapsTimedBlock: $0.overlapsTimedBlock)
+            }
+            group.removeAll(keepingCapacity: true)
+            laneEnds.removeAll(keepingCapacity: true)
+        }
+
+        for card in cards {
             let start = position(of: max(card.time.start, bounds.start), from: bounds.start)
+            if laneEnds.allSatisfy({ $0 <= start }) { finishGroup() }
             let lane = laneEnds.firstIndex(where: { $0 <= start }) ?? laneEnds.count
             let end = start + cardHeight(card.time, in: bounds) + 4
             if lane == laneEnds.count { laneEnds.append(end) }
             else { laneEnds[lane] = end }
-            return Placement(card: card, lane: lane)
+            let overlapsTimedBlock = timed.contains { $0.interval.overlaps(card.time.start..<card.time.end) }
+            group.append((card, lane, overlapsTimedBlock))
         }
+        finishGroup()
+        return placements
     }
 
     private func hourLine(_ date: Date) -> some View {

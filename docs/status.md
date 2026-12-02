@@ -206,9 +206,12 @@ preserved. Double-clicking December 3 opened that date in Day. Booking,
 outbox, and ledger counts matched before and after browsing.
 
 Week scrolls its columns together and keeps dates and blackout indicators
-at the top. Its shorter-window walkthrough reached the ninth visit, and
-the scrollbar disappeared when the results fit. The exact minimum width
-for Week still needs a native layout check.
+at the top. Timed blackouts appear among visits in start-time order with
+their time range and title. The minimum-width Mac walkthrough checked
+a timed block on a day with visits, a block-only day, and a client filter
+with no matching visits. The all-day block still appeared in the heading.
+The shorter-window walkthrough reached the ninth visit, and the scrollbar
+disappeared when the results fit.
 [Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
 ### One-time and repeating blackouts
@@ -220,6 +223,10 @@ Bumped bookings stay held, with a red dot on each affected client and a
 row in **Needs Attention**, even after the original time passes. Resolve
 them with **Move Visit…** or **Cancel Without Charge…**. Open a blackout
 to edit future repeats or skip a date.
+
+Day reserves label space only for visits that overlap a timed blackout.
+The isolated Mac walkthrough checked full-width visits on both boundaries
+of a noon block and a narrowed visit during it.
 
 The Mac walkthrough used fake clients to verify a right-click start, the
 affected-visit review, the red dot and Session Log reason, moving a locked
