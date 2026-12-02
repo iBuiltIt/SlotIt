@@ -1061,3 +1061,85 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
         }
     }
 }
+
+@Test func unequalSoloCorrectionBranchesKeepTheLastCommonOutcome() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Jamie Example")
+    try store.recordPurchase(.init(date: practice.date, sessions: 1, amount: 8_000), clientID: client.id)
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    let initial = UUID(), charged = UUID(), missed = UUID(), cleared = UUID()
+    try store.recordAttendance(.init(.noShow), appointmentID: visit.id, id: initial)
+    let peer = try practice.peer()
+    let other = try peer.open()
+    try store.correctAttendance(appointmentID: visit.id, expectedHeads: [initial], replacement: .init(.attended),
+                                note: "Recorded attendance", id: charged)
+    try store.correctAttendance(appointmentID: visit.id, expectedHeads: [charged], replacement: .init(.noShow),
+                                note: "Confirmed the missed visit", id: missed)
+    try other.correctAttendance(appointmentID: visit.id, expectedHeads: [initial], replacement: nil,
+                                note: "Clear the visit", id: cleared)
+    let branch = try store.ledgerHistory()
+    try store.replayLedgerEntries(other.ledgerHistory())
+    try other.replayLedgerEntries(branch.reversed())
+    for replica in [store, other] {
+        let review = try replica.attendanceReview(appointmentID: visit.id)
+        #expect(review.hasLedgerConflict && review.headIDs == [missed, cleared])
+        #expect(review.decision?.kind == .noShow)
+        #expect(try replica.sessionBalance(for: client.id).remainingQuarterUnits == 4)
+    }
+    try store.resolveAttendance(appointmentID: visit.id, expectedHeads: [missed, cleared], choosing: cleared)
+    try store.recordAttendance(.init(.attended), appointmentID: visit.id)
+    try other.replayLedgerEntries(store.ledgerHistory().reversed())
+    for replica in [store, other] {
+        #expect(try !replica.attendanceReview(appointmentID: visit.id).hasLedgerConflict)
+        #expect(try replica.sessionBalance(for: client.id).remainingQuarterUnits == 0)
+    }
+}
+
+@Test func unequalGroupCorrectionBranchesKeepTheLastCommonRosterAndCharge() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let first = try store.addClient(name: "Avery Example")
+    let second = try store.addClient(name: "Robin Example")
+    let package = GroupPackage(duration: 60, people: 2)
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 2, cents: 8_000)])
+    try store.saveSessionPricing(.init(durations: [60], maximumPeople: 2, plans: [plan]), expectedRevisionID: nil)
+    let group = try store.createClientGroup(memberIDs: [first.id, second.id],
+                                            defaults: .init(duration: 60, name: "Example Partners"))
+    let owner = try #require(group.ownerID)
+    let account = PackagePurchaseAccount.personal(owner)
+    let quote = try #require(store.packagePurchaseOffer(for: account).quote(package, sessions: 1, date: practice.date))
+    try store.recordPackagePurchase(quote, for: account)
+    let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                               at: practice.time(540, duration: 60))
+
+    func save(_ attendees: Set<UUID>?, in replica: PracticeStore, id: UUID = UUID()) throws {
+        let session = try replica.groupAttendanceSession(for: visit)
+        let preview = try replica.previewGroupAttendance(attendees, in: session)
+        _ = try replica.saveGroupAttendance(preview, in: session, id: id)
+    }
+    try save([], in: store)
+    let peer = try practice.peer()
+    let other = try peer.open()
+    let both: Set<UUID> = [first.id, second.id]
+    let missed = UUID(), cleared = UUID()
+    try save(both, in: store)
+    try save([], in: store, id: missed)
+    try save(nil, in: other, id: cleared)
+    let branch = try store.ledgerHistory()
+    try store.replayLedgerEntries(other.ledgerHistory())
+    try other.replayLedgerEntries(branch.reversed())
+    for replica in [store, other] {
+        let review = try #require(replica.groupAttendanceReviews()[visit.id])
+        #expect(review.hasAttendanceConflict && review.headIDs == [missed, cleared])
+        #expect(review.decision?.attendeeIDs == [])
+        #expect(try replica.soloPackageBalances()[owner]?[package] == 1)
+    }
+    try save(both, in: store)
+    try other.replayLedgerEntries(store.ledgerHistory().reversed())
+    for replica in [store, other] {
+        let review = try #require(replica.groupAttendanceReviews()[visit.id])
+        #expect(!review.needsReview && review.decision?.attendeeIDs == both)
+        #expect(try replica.soloPackageBalances()[owner]?[package] == 0)
+    }
+}

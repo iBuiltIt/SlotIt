@@ -284,6 +284,7 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
 
 public struct OutcomeState: Equatable, Sendable {
     public let decision: AttendanceDecision?
+    let settledID: UUID?
     public let headIDs: Set<UUID>
     public let needsResolution: Bool
     public let hasPendingOperations: Bool

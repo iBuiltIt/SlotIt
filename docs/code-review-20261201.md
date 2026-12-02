@@ -18,6 +18,7 @@
 - [x] **M11 · Practice time while travelling.** Calendar and time editors identify the practice zone. The isolated Mac walkthrough checked a date boundary, a refused spring-gap time, a valid move and the matching-zone case. [Calendar checks](status.md#day-view-appointment-start)
 - [x] **M12 · Earned value of transferred sessions.** Overview carries the exact fractional value through transfers and rounds each use once. The reported three-credit transfer earns $10.02 per visit, including after a subsequent transfer.
 - [x] **S1 · Competing solo attendance payments.** Replaying a prepaid and an unpaid decision preserves both for resolution. Matching prepaid decisions debit once. Store checks reverse delivery and operation ID order and cover different receipts and waivers.
+- [x] **S2 · Disputed attendance corrections.** Solo and group attendance retain the last decision shared by every branch. Unequal-length branches keep the settled balance until resolution.
 
 ## Original review of `9a4e95a`
 

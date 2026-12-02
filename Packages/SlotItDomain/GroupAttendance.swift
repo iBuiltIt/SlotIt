@@ -318,7 +318,7 @@ public struct GroupAttendanceProjection: Sendable {
                     return GroupAttendanceReview(settled: first, headIDs: heads, hasPendingOperations: pending,
                                                  hasAttendanceConflict: false, settledID: ordered.first)
                 }
-                let prior = project(ids.subtracting(heads))
+                let prior = project(graph.commonAncestors(of: heads))
                 return GroupAttendanceReview(settled: prior.settled, headIDs: heads, hasPendingOperations: pending,
                                              hasAttendanceConflict: true, settledID: prior.settledID)
             }

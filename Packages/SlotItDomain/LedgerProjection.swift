@@ -12,7 +12,7 @@ public enum LedgerProjection {
             if heads == [original.id] {
                 return GroupPurchaseVersion(purchase: original.purchase, headIDs: heads, needsReview: pending)
             }
-            let common = heads.reduce(ids) { $0.intersection(graph.ancestors(of: $1)) }
+            let common = graph.commonAncestors(of: heads)
             let prior = project(common).purchase
             let choices = heads.compactMap { revisions[$0] }
             guard let first = choices.first, choices.allSatisfy({ $0.purchase == first.purchase }),
@@ -41,18 +41,19 @@ public enum LedgerProjection {
                 let heads = graph.heads(in: ids)
                 let ordered = heads.sorted { $0.uuidString < $1.uuidString }
                 guard let firstID = ordered.first, let first = operations[firstID] else {
-                    return OutcomeState(decision: nil, headIDs: [], needsResolution: false, hasPendingOperations: pending)
+                    return OutcomeState(decision: nil, settledID: nil, headIDs: [], needsResolution: false, hasPendingOperations: pending)
                 }
                 let people = headcounts.people(for: firstID, decision: first.decision)
                 if ordered.allSatisfy({ id in
                     let decision = operations[id]?.decision
                     return sameOutcome(decision, first.decision) && headcounts.people(for: id, decision: decision) == people
                 }) {
-                    return OutcomeState(decision: first.decision, headIDs: heads, needsResolution: false, hasPendingOperations: pending)
+                    return OutcomeState(decision: first.decision, settledID: firstID, headIDs: heads,
+                                        needsResolution: false, hasPendingOperations: pending)
                 }
-                let prior = ordered.allSatisfy { operations[$0]?.predecessors.isEmpty == false }
-                    ? project(ids.subtracting(heads)).decision : nil
-                return OutcomeState(decision: prior, headIDs: heads, needsResolution: true, hasPendingOperations: pending)
+                let prior = project(graph.commonAncestors(of: heads))
+                return OutcomeState(decision: prior.decision, settledID: prior.settledID, headIDs: heads,
+                                    needsResolution: true, hasPendingOperations: pending)
             }
             return project(graph.ready)
         }
@@ -173,9 +174,7 @@ package struct SoloPackageHeadcounts {
     }
 
     package func people(for outcome: OutcomeState) -> Int? {
-        if let count = outcome.decision?.requiredPeople { return count }
-        let counts = outcome.headIDs.reduce(into: Set<Int>()) { $0.formUnion(byOperation[$1] ?? [1, 2]) }
-        return counts.count == 1 ? counts.first : nil
+        outcome.settledID.flatMap { people(for: $0, decision: outcome.decision) }
     }
 
     private static func atRecording(_ date: Date, revisions: [LedgerEntry]) -> Set<Int> {
@@ -229,5 +228,10 @@ struct LedgerAncestry {
 
     func heads(in ids: Set<UUID>, transitive: Bool = false) -> Set<UUID> {
         ids.subtracting(ids.flatMap { transitive ? ancestors(of: $0) : predecessors[$0, default: []] })
+    }
+
+    func commonAncestors(of heads: Set<UUID>) -> Set<UUID> {
+        guard let first = heads.first else { return [] }
+        return heads.dropFirst().reduce(ancestors(of: first)) { $0.intersection(ancestors(of: $1)) }
     }
 }
