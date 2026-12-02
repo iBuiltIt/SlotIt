@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-01.
+Updated 2026-12-02.
 
 ## Current Mac work
 
@@ -40,6 +40,16 @@ matched the source. Store checks cover WAL-only changes, damaged copies,
 interrupted publication, concurrent retries and independent recovery from
 each of the three retained states.
 [Migration backup contract](ADR-001-shared-engine-persistence-and-sync.md#backup-restore-export-and-import)
+
+### Relinking a client file
+
+In **Edit Profile → Files**, choose **Relink…** beside the named file,
+select its replacement on this Mac, then choose **Save Profile**.
+The isolated Mac walkthrough checked picker cancellation, discarding the
+draft, and opening the replacement from a booked Day card after relaunch.
+The older profile kept its original address, single reference ID, label,
+profile revision and pending edit count. Store checks cover Undo and Redo
+with and without a previous local bookmark.
 
 ### Opening a practice from another build
 

@@ -13,6 +13,7 @@
 - [x] **M6 · Localized pricing values** (`ccbcc04`). Renaming a plan in Arabic (Egypt), Persian (Iran), and Canadian English preserved its ID, price, tax, and discount. [Pricing checks](status.md#client-owned-pricing-plans)
 - [x] **M7 · Quit with unsaved notes or pricing** (`25f3d2d`). Review returned to the draft after failed saves. Leaving without saving preserved the previously saved note and price after relaunch. [Quit walkthrough](status.md#quit-with-unsaved-edits)
 - [x] **M8 · Previous note after a no-show.** Recording No Show on the earlier Day card removed its note preview from the later card. Clearing attendance brought the preview back while both cards stayed on screen. [Day walkthrough](status.md#session-notes)
+- [x] **M9 · Relink a missing client file.** Relinking kept the existing reference and opened the replacement from the booked Day card after relaunch. [Mac walkthrough](status.md#relinking-a-client-file)
 
 ## Original review of `9a4e95a`
 

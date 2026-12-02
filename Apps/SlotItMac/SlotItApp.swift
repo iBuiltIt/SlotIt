@@ -1032,7 +1032,7 @@ final class CalendarPractice {
         case .desktopFile:
             do {
                 guard let location = try store.clientFileLocator(clientID: clientID, referenceID: reference.id) else {
-                    return "This file hasn’t been linked on this Mac."
+                    return "To link this file on this Mac, choose Relink in Edit Profile."
                 }
                 let url: URL
                 if let bookmark = location.bookmark {
@@ -1045,11 +1045,11 @@ final class CalendarPractice {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 guard FileManager.default.isReadableFile(atPath: url.path), NSWorkspace.shared.open(url) else {
-                    return "SlotIt couldn’t find or open this file. Add it again from Edit Profile."
+                    return "SlotIt couldn’t find or open this file. Choose Relink in Edit Profile."
                 }
                 return nil
             } catch {
-                return "SlotIt couldn’t open this file. Add it again from Edit Profile."
+                return "SlotIt couldn’t open this file. Choose Relink in Edit Profile."
             }
         }
     }

@@ -39,6 +39,8 @@ restore, files and links, keyboard navigation, saved edits, and unsaved
 drafts. Show finding people with matching names, adding members in the group
 editor, transferring ownership, and disbanding while keeping personal
 balances and past visits.
+Show **Edit Profile → Files → Relink…** for a missing file or a restored
+practice. Choose the file on this Mac and save the existing named link.
 Show **Review Changes** returning to an unsaved session note or pricing edit
 on Quit, and **Leave Without Saving** discarding the pending edits.
 [Client and group contract](Phase-B-design.md#group-ownership-and-client-cards)

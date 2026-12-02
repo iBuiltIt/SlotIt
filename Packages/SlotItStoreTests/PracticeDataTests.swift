@@ -111,17 +111,24 @@ import Testing
     #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM practice_data_outbox") } == 4)
 }
 
-@Test func reversingALocalRelinkChecksTheBookmarkAndKeepsItOutOfTheOutbox() throws {
+@Test(arguments: [false, true])
+func reversingALocalRelinkChecksTheBookmarkAndKeepsItOutOfTheOutbox(hasLocalBookmark: Bool) throws {
     let practice = VacancyPractice()
     let store = try practice.open()
     let file = ClientReference(label: "Training notes", target: .desktopFile)
     let details = ClientDetails(references: [file])
-    let original = try store.addClientProfile(name: "Jamie Example", details: details)
+    let oldLocation = ClientFileLocation(url: URL(fileURLWithPath: "/Example/Original.txt"), bookmark: Data([4, 5]))
+    let original = try store.addClientProfile(name: "Jamie Example", details: details,
+                                              fileLocations: hasLocalBookmark ? [file.id: oldLocation] : [:])
     let id = original.client.id
     let location = ClientFileLocation(url: URL(fileURLWithPath: "/Example/Training.txt"), bookmark: Data([1, 2]))
     let edit = try store.editClientProfile(clientID: id, expectedRevisionID: original.revisionID,
                                            name: original.client.name, details: details, fileLocations: [file.id: location])
-    #expect(edit.before.profile == edit.after.profile)
+    #expect(edit.before.profile == original && edit.after.profile == original)
+    #expect(edit.before.fileLocations[file.id] == (hasLocalBookmark ? oldLocation : nil))
+    let reopened = try practice.open()
+    #expect(try reopened.clientProfile(id: id) == original)
+    #expect(try reopened.clientFileLocator(clientID: id, referenceID: file.id) == location)
     let undone = try store.restoreClientProfileEdit(edit.before, ifCurrent: edit.after)
     #expect(undone == edit.before)
     let redone = try store.restoreClientProfileEdit(edit.after, ifCurrent: undone)

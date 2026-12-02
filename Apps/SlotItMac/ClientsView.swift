@@ -65,7 +65,7 @@ struct ClientProfileDraft {
         address = details.postalAddress ?? ClientAddress(line1: details.address ?? "")
         references = details.references.map { ClientReferenceDraft($0, fileName: fileNames[$0.id]) }
         // Use the same formatting for the baseline and the saved draft, including older profiles.
-        originalSavedDetails = try? savedDetails()
+        originalSavedDetails = try? formattedDetails()
     }
 
     var name: String {
@@ -77,7 +77,7 @@ struct ClientProfileDraft {
     var canSave: Bool { !firstName.profileTrimmed.isEmpty }
 
     var hasChanges: Bool {
-        name != (originalName ?? "") || (try? savedDetails()) != originalSavedDetails || !fileLocations.isEmpty
+        name != (originalName ?? "") || (try? formattedDetails()) != originalSavedDetails || !fileLocations.isEmpty
     }
 
     var fileLocations: [UUID: ClientFileLocation] {
@@ -87,6 +87,13 @@ struct ClientProfileDraft {
     }
 
     func savedDetails() throws -> ClientDetails {
+        let saved = try formattedDetails()
+        // A local relink alone must preserve the stored representation of older profiles.
+        if !fileLocations.isEmpty, name == originalName, saved == originalSavedDetails { return details }
+        return saved
+    }
+
+    private func formattedDetails() throws -> ClientDetails {
         var saved = details
         saved.firstName = firstName.profileTrimmed
         saved.lastName = lastName.profileTrimmed
@@ -104,15 +111,16 @@ struct ClientReferenceDraft: Identifiable {
     let id: UUID
     var label: String
     let isFile: Bool
-    let fileName: String?
-    let location: ClientFileLocation?
+    private let originalFileName: String?
+    var location: ClientFileLocation?
+    var fileName: String? { location?.url.lastPathComponent ?? originalFileName }
     var webAddress: String
 
     init(_ reference: ClientReference, fileName: String?) {
         id = reference.id
         label = reference.label
         isFile = reference.target == .desktopFile
-        self.fileName = fileName
+        originalFileName = fileName
         location = nil
         if case .web(let url) = reference.target {
             webAddress = url.absoluteString
@@ -125,7 +133,7 @@ struct ClientReferenceDraft: Identifiable {
         id = UUID()
         label = location?.url.lastPathComponent ?? ""
         isFile = location != nil
-        fileName = location?.url.lastPathComponent
+        originalFileName = nil
         self.location = location
         webAddress = ""
     }
@@ -910,7 +918,7 @@ private struct ClientProfileFields: View {
     private enum Field: Hashable {
         case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, notes
         case pricingPlan, sessionLength, noCharge
-        case addFile, addURL, referenceName(UUID), webAddress(UUID), removeReference(UUID)
+        case addFile, addURL, referenceName(UUID), webAddress(UUID), relinkFile(UUID), removeReference(UUID)
     }
 
     @Binding var fields: ClientProfileDraft
@@ -918,6 +926,7 @@ private struct ClientProfileFields: View {
     let showsSoloDefaults: Bool
     let pricing: SessionPricing?
     @State private var pickingFiles = false
+    @State private var relinkingID: UUID?
     @State private var importError: String?
     @State private var pickingBirthday = false
     @State private var birthdaySelection = Date.now
@@ -952,7 +961,10 @@ private struct ClientProfileFields: View {
                     notesEditor
                 }
             }
-            referenceEditor("Files", isFile: true) { pickingFiles = true }
+            referenceEditor("Files", isFile: true) {
+                relinkingID = nil
+                pickingFiles = true
+            }
             referenceEditor("URLs", isFile: false) { fields.references.append(ClientReferenceDraft()) }
         }
         .task {
@@ -965,9 +977,9 @@ private struct ClientProfileFields: View {
         .onChange(of: fields.firstName) { old, new in
             if fields.nickname.isEmpty || fields.nickname == old { fields.nickname = new }
         }
-        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true,
-                      onCompletion: addFiles)
-        .alert("Couldn’t add files", isPresented: Binding(
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.data], allowsMultipleSelection: relinkingID == nil,
+                      onCompletion: chooseFiles)
+        .alert("Couldn’t link the file", isPresented: Binding(
             get: { importError != nil }, set: { if !$0 { importError = nil } }
         )) {
             Button("OK", role: .cancel) {}
@@ -1129,6 +1141,13 @@ private struct ClientProfileFields: View {
                                 }
                             }
                         }
+                        if isFile {
+                            focus(.relinkFile(reference.id), Button("Relink…") {
+                                relinkingID = reference.id
+                                pickingFiles = true
+                            }, scrollPadding: 4)
+                            .accessibilityLabel("Relink \(reference.label)")
+                        }
                         focus(.removeReference(reference.id), Button(role: .destructive) {
                             let id = reference.id
                             fields.references.removeAll { $0.id == id }
@@ -1141,18 +1160,26 @@ private struct ClientProfileFields: View {
         }
     }
 
-    private func addFiles(_ result: Result<[URL], Error>) {
+    private func chooseFiles(_ result: Result<[URL], Error>) {
         do {
-            let references = try result.get().map { url in
+            let locations = try result.get().map { url in
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let bookmark = try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
                                                     includingResourceValuesForKeys: nil, relativeTo: nil)
-                return ClientReferenceDraft(location: ClientFileLocation(url: url, bookmark: bookmark))
+                return ClientFileLocation(url: url, bookmark: bookmark)
             }
-            fields.references.append(contentsOf: references)
+            if let relinkingID {
+                guard let location = locations.first,
+                      let index = fields.references.firstIndex(where: { $0.id == relinkingID }) else { return }
+                fields.references[index].location = location
+            } else {
+                fields.references.append(contentsOf: locations.map { ClientReferenceDraft(location: $0) })
+            }
+        } catch CocoaError.userCancelled {
+            return
         } catch {
-            importError = "Choose the files again."
+            importError = "Choose the file again."
         }
     }
 
