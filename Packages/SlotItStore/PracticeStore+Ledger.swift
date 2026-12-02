@@ -408,12 +408,14 @@ extension PracticeStore {
             let snapshot = try ledgerSnapshot(db)
             let (clientID, _) = try purchaseEntry(purchaseID, snapshot: snapshot)
             let refunds = snapshot.refunds(for: clientID)
-            let resolution = RefundResolution(purchaseID: purchaseID, predecessors: expectedHeads, keeping: refundIDs)
             if refunds.headIDs.count == 1, let id = refunds.headIDs.first,
-               snapshot.byID[id]?.fact == .resolveRefunds(resolution) { return }
+               case .resolveRefunds(let saved) = snapshot.byID[id]?.fact,
+               saved.purchaseID == purchaseID, saved.predecessors == expectedHeads, saved.keeping == refundIDs { return }
             guard expectedHeads == refunds.headIDs else { throw AttendanceError.outcomeChanged }
             guard refunds.needsResolution, Set(refunds.applied.keys).isSubset(of: refundIDs)
             else { throw AttendanceError.invalidEntry }
+            let resolution = RefundResolution(purchaseID: purchaseID, predecessors: expectedHeads, keeping: refundIDs,
+                                              funding: snapshot.resolutionFunding(for: clientID))
             let entry = LedgerEntry(clientID: clientID, recordedAt: now(), fact: .resolveRefunds(resolution))
             try validateDependencies(entry, with: snapshot.byID)
             try LedgerRecords.append(entry, in: db)
@@ -604,7 +606,8 @@ extension PracticeStore {
                                               replacement: replacement, snapshot: snapshot)
             if let expectedImpact, impact != expectedImpact { throw AttendanceError.outcomeChanged }
             let op = OutcomeOperation(appointmentID: appointmentID, decision: impact.proposed,
-                                      predecessors: expectedHeads, note: note)
+                                      predecessors: expectedHeads, note: note,
+                                      refundContext: snapshot.debitContext(for: impact.proposed, clientID: booking.clientID))
             try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(op)), in: db)
         }
     }
@@ -622,7 +625,8 @@ extension PracticeStore {
                   let selected = snapshot.byID[selectedID], case .outcome(let operation) = selected.fact
             else { throw AttendanceError.invalidEntry }
             let resolution = OutcomeOperation(appointmentID: appointmentID, decision: operation.decision,
-                                              predecessors: expectedHeads, chosenOperationID: selectedID)
+                                              predecessors: expectedHeads, chosenOperationID: selectedID,
+                                              refundContext: snapshot.debitContext(for: operation.decision, clientID: selected.clientID))
             try LedgerRecords.append(LedgerEntry(clientID: selected.clientID, recordedAt: now(), fact: .outcome(resolution)), in: db)
         }
     }
@@ -648,7 +652,8 @@ extension PracticeStore {
             guard planned.dropIns.isEmpty, planned.away.isEmpty else { throw AttendanceError.attendeesNeedReview }
         }
         if let expectedDecision, expectedDecision != decision { throw AttendanceError.outcomeChanged }
-        let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [])
+        let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [],
+                                         refundContext: snapshot.debitContext(for: decision, clientID: booking.clientID))
         try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)), in: db)
         return decision
     }

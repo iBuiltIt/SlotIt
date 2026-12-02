@@ -388,10 +388,20 @@ extension PracticeStore {
                     required.formUnion(funding.purchases)
                     required.formUnion(funding.charges)
                 }
-            case .resolveRefunds(let resolution): required.insert(resolution.purchaseID)
+            case .resolveRefunds(let resolution):
+                required.insert(resolution.purchaseID)
+                if let funding = resolution.funding {
+                    required.formUnion(funding.credit.purchases)
+                    required.formUnion(funding.credit.charges)
+                    required.formUnion(funding.outcomes)
+                }
             case .reviseGroupPurchase(let revision): required.insert(revision.purchaseID)
             case .packageCreditMove(let move): required.formUnion(move.allocations.keys)
             case .outcome(let outcome):
+                if let context = outcome.refundContext {
+                    required.formUnion(context.purchases)
+                    required.formUnion(context.appliedRefunds)
+                }
                 guard visitIDs.contains(outcome.appointmentID) else { throw PracticeBackupError.damaged }
                 if let id = outcome.decision?.packagePayment?.purchaseID { required.insert(id) }
                 if let id = outcome.decision?.policyRevision { required.insert(id) }

@@ -72,20 +72,21 @@ struct LedgerSnapshot {
         }
         billingRevisions = billing
         let receipts = Dictionary(grouping: purchases, by: { $0.entry.clientID })
-        let used = attendance.outcomes.reduce(into: [UUID: Int]()) { totals, item in
-            if let owner = clients[item.key] { totals[owner, default: 0] += item.value.decision?.legacyQuarterUnits ?? 0 }
+        var settledCharges: [UUID: [UUID: Int]] = [:]
+        for (visit, outcome) in attendance.outcomes {
+            if let owner = clients[visit], let id = outcome.settledID, let units = outcome.decision?.legacyQuarterUnits, units > 0 {
+                settledCharges[owner, default: [:]][id] = units
+            }
         }
         var states: [UUID: LedgerProjection.RefundState] = [:]
-        let outcomeHistory = refunds.isEmpty ? [:] : Dictionary(grouping: entries.filter {
-            if case .outcome = $0.fact { return true }
-            return false
-        }, by: \.clientID)
+        let outcomeHistory = refunds.isEmpty ? [:] : Dictionary(grouping: attendance.knownOutcomes, by: \.clientID)
         for (owner, entries) in refunds {
             let originals = Dictionary(uniqueKeysWithValues: receipts[owner, default: []].map { ($0.entry.id, $0.purchase) })
             let purchased = originals.values.reduce(0) { $0 + $1.sessions }
-            let eligible = max(0, purchased * 4 - used[owner, default: 0]) / 4
+            let charges = settledCharges[owner, default: [:]]
+            let eligible = max(0, purchased * 4 - charges.values.reduce(0, +)) / 4
             states[owner] = LedgerProjection.accountRefunds(purchases: originals, eligibleSessions: eligible,
-                                                          entries: entries + outcomeHistory[owner, default: []])
+                                                          entries: entries + outcomeHistory[owner, default: []], settledChargeIDs: Set(charges.keys))
         }
         accountRefunds = states
     }
@@ -268,6 +269,17 @@ struct LedgerSnapshot {
             return state.settledID
         }
         return .init(purchases: Set(receipts), charges: Set(charges))
+    }
+
+    func debitContext(for decision: AttendanceDecision?, clientID: UUID?) -> OutcomeOperation.RefundContext? {
+        guard let clientID, (decision?.legacyQuarterUnits ?? 0) > 0 else { return nil }
+        return .init(purchases: Set(purchases.compactMap { $0.entry.clientID == clientID ? $0.entry.id : nil }),
+                     appliedRefunds: Set(refunds(for: clientID).applied.keys))
+    }
+
+    func resolutionFunding(for clientID: UUID) -> RefundResolution.Funding {
+        let heads = outcomes.filter { outcomeClients[$0.key] == clientID }.values.flatMap(\.headIDs)
+        return .init(credit: refundFunding(for: clientID), outcomes: Set(heads))
     }
 
     func refunds(for clientID: UUID) -> LedgerProjection.RefundState {

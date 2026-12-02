@@ -177,15 +177,28 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     public let predecessors: Set<UUID>
     public let note: String?
     public let chosenOperationID: UUID?
+    /// The account credit and settled refunds visible when this legacy debit was recorded.
+    public let refundContext: RefundContext?
+
+    public struct RefundContext: Equatable, Codable, Sendable {
+        public let purchases: Set<UUID>
+        public let appliedRefunds: Set<UUID>
+
+        public init(purchases: Set<UUID>, appliedRefunds: Set<UUID>) {
+            self.purchases = purchases
+            self.appliedRefunds = appliedRefunds
+        }
+    }
 
     public var debitKey: String? { decision.map { "appt:\(appointmentID.uuidString):reason:\($0.kind.rawValue)" } }
 
     public init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID> = [],
-                note: String? = nil, chosenOperationID: UUID? = nil) {
+                note: String? = nil, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil) {
         self.appointmentID = appointmentID
         self.decision = decision
         self.predecessors = predecessors
         self.note = note
+        self.refundContext = refundContext
         self.chosenOperationID = chosenOperationID
     }
 }
@@ -243,8 +256,21 @@ public struct RefundResolution: Equatable, Codable, Sendable {
     public let purchaseID: UUID
     public let predecessors: Set<UUID>
     public let keeping: Set<UUID>
+    /// Includes zero-debit attendance corrections that freed credit for the owner's choice.
+    public let funding: Funding?
 
-    public init(purchaseID: UUID, predecessors: Set<UUID>, keeping: Set<UUID>) {
+    public struct Funding: Equatable, Codable, Sendable {
+        public let credit: SessionRefund.Funding
+        public let outcomes: Set<UUID>
+
+        public init(credit: SessionRefund.Funding, outcomes: Set<UUID>) {
+            self.credit = credit
+            self.outcomes = outcomes
+        }
+    }
+
+    public init(purchaseID: UUID, predecessors: Set<UUID>, keeping: Set<UUID>, funding: Funding? = nil) {
+        self.funding = funding
         self.purchaseID = purchaseID
         self.predecessors = predecessors
         self.keeping = keeping

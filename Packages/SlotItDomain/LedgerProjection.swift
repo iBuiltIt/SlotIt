@@ -74,16 +74,29 @@ public enum LedgerProjection {
         public var amount: Int { applied.values.reduce(0) { $0 + $1.amount } }
     }
 
+    private struct RefundCharge {
+        let visit: UUID
+        let units: Int
+        let context: OutcomeOperation.RefundContext?
+    }
+
     /// Projects one client's refund history, including the attendance operations named by funding snapshots.
     /// Eligible sessions are purchased sessions less settled attendance, before applying any refunds.
     public static func accountRefunds(purchases: [UUID: SessionPurchase], eligibleSessions: Int,
-                                      entries: [LedgerEntry]) -> RefundState {
-        let charges = Dictionary(uniqueKeysWithValues: entries.compactMap { entry -> (UUID, (visit: UUID, units: Int))? in
+                                      entries: [LedgerEntry], settledChargeIDs: Set<UUID>? = nil) -> RefundState {
+        let charges = Dictionary(uniqueKeysWithValues: entries.compactMap { entry -> (UUID, RefundCharge)? in
             guard case .outcome(let op) = entry.fact, let units = op.decision?.legacyQuarterUnits, units > 0 else { return nil }
-            return (entry.id, (op.appointmentID, units))
+            return (entry.id, RefundCharge(visit: op.appointmentID, units: units, context: op.refundContext))
         })
+        // A delivered correction can still be waiting for its attendance predecessor.
+        let outcomeParents = entries.compactMap { entry -> (UUID, Set<UUID>)? in
+            guard case .outcome(let op) = entry.fact else { return nil }
+            return (entry.id, op.predecessors)
+        }
+        let outcomeIDs = LedgerAncestry(Dictionary(uniqueKeysWithValues: outcomeParents)).ready
         let purchaseIDs = Set(purchases.keys)
-        let chargeIDs = Set(charges.keys)
+        let chargeIDs = Set(charges.keys).intersection(outcomeIDs)
+        let currentCharges = settledChargeIDs.map { ids in charges.filter { ids.contains($0.key) } }
         var refunds: [UUID: SessionRefund] = [:]
         var resolutions: [UUID: RefundResolution] = [:]
         var parents: [UUID: Set<UUID>] = [:]
@@ -95,6 +108,9 @@ public enum LedgerProjection {
                 refunds[entry.id] = refund
                 parents[entry.id] = refund.predecessors
             case .resolveRefunds(let resolution) where purchases[resolution.purchaseID] != nil:
+                if let funding = resolution.funding,
+                   !funding.credit.purchases.isSubset(of: purchaseIDs) || !funding.credit.charges.isSubset(of: chargeIDs) ||
+                   !funding.outcomes.isSubset(of: outcomeIDs) { continue }
                 resolutions[entry.id] = resolution
                 parents[entry.id] = resolution.predecessors
             default:
@@ -121,8 +137,18 @@ public enum LedgerProjection {
                 }
             }
             let common = heads.count > 1 ? graph.commonAncestors(of: heads) : []
-            let competing = heads.count > 1 ? disputedCreditClaims(applied, heads: heads, common: common, graph: graph,
-                purchases: purchases, charges: charges, eligibleSessions: eligibleSessions) : []
+            let choices = resolutions.filter { activeResolutions.contains($0.key) }
+            var competing = heads.count > 1 ? disputedCreditClaims(applied, common: common, graph: graph,
+                resolutions: choices, purchases: purchases, charges: charges, currentCharges: currentCharges,
+                eligibleSessions: eligibleSessions) : []
+            // A choice can compete with an independent visit even when no other refund
+            // branch is open. Keep its raw head so the owner can supersede the choice.
+            for (id, choice) in choices {
+                let retained = applied.filter { choice.keeping.contains($0.key) }
+                competing.formUnion(disputedCreditClaims(retained, common: [], graph: graph, resolutions: [id: choice],
+                    purchases: purchases, charges: charges, currentCharges: currentCharges, eligibleSessions: eligibleSessions,
+                    checkingChoice: true))
+            }
             guard !competing.isEmpty || !disputedReceipts.isEmpty else { return state }
 
             let prior = project(heads.count > 1 ? common : graph.commonAncestors(of: heads))
@@ -135,44 +161,141 @@ public enum LedgerProjection {
         return project(graph.ready)
     }
 
-    /// A new receipt cannot fund a dispute between claims that predate it. Check each observed
-    /// pool as well as their union, in case a third branch has already seen additional receipts.
-    private static func disputedCreditClaims(_ applied: [UUID: SessionRefund], heads: Set<UUID>, common: Set<UUID>,
-                                             graph: LedgerAncestry, purchases: [UUID: SessionPurchase],
-                                             charges: [UUID: (visit: UUID, units: Int)], eligibleSessions: Int) -> Set<UUID> {
-        var competing: Set<UUID> = []
+    /// Independently authored refunds can compete for a shared receipt even when neither
+    /// writer saw the other's complete funding pool. Evaluate unions of overlapping pools.
+    private static func disputedCreditClaims(_ applied: [UUID: SessionRefund], common: Set<UUID>,
+                                             graph: LedgerAncestry, resolutions: [UUID: RefundResolution],
+                                             purchases: [UUID: SessionPurchase],
+                                             charges: [UUID: RefundCharge], currentCharges: [UUID: RefundCharge]?,
+                                             eligibleSessions: Int, checkingChoice: Bool = false) -> Set<UUID> {
         let claims = applied.filter { $0.value.sessions > 0 }
-        let pools = claims.mapValues { $0.funding?.purchases ?? [$0.purchaseID] }
-        let allReceipts = pools.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
-        let legacyReceipts = Set(claims.values.compactMap { $0.funding == nil ? $0.purchaseID : nil })
-        let scopes = Set(pools.values).union([allReceipts, legacyReceipts])
-        for scope in scopes {
-            let scoped = claims.filter { pools[$0.key]!.isSubset(of: scope) }
-            let newClaims = Set(scoped.keys).subtracting(common)
-            let latestClaims = graph.heads(in: newClaims, transitive: true)
-            guard latestClaims.count > 1 else { continue }
-            let claimingHeads = heads.filter { newClaims.contains($0) || !graph.ancestors(of: $0).isDisjoint(with: newClaims) }
-            guard claimingHeads.count > 1 else { continue }
+        // A resolution certifies the retained claims together against its reviewed credit.
+        var writers: [UUID: Set<UUID>] = [:]
+        var funding: [UUID: SessionRefund.Funding] = [:]
+        for (id, resolution) in resolutions {
+            for kept in resolution.keeping where claims[kept] != nil {
+                writers[kept, default: []].insert(id)
+                // Older resolutions can only be checked against the credit currently present.
+                let credit = resolution.funding?.credit ?? .init(purchases: Set(purchases.keys), charges: [])
+                funding[kept] = .init(purchases: (funding[kept]?.purchases ?? []).union(credit.purchases),
+                                      charges: (funding[kept]?.charges ?? []).union(credit.charges))
+            }
+        }
+        let pools = Dictionary(uniqueKeysWithValues: claims.map { id, refund in
+            (id, (funding[id] ?? refund.funding)?.purchases ?? [refund.purchaseID])
+        })
+        func authors(of ids: Set<UUID>) -> Set<UUID> {
+            graph.heads(in: Set(ids.flatMap { writers[$0] ?? [$0] }), transitive: true)
+        }
 
-            var used: [UUID: Int] = [:]
-            // A common predecessor can predate a settled attendance correction. The writers
-            // of the competing claims saw the newer balance when they made their decisions.
-            for claim in latestClaims {
-                for id in scoped[claim]?.funding?.charges ?? [] {
-                    if let charge = charges[id] {
-                        used[charge.visit] = max(used[charge.visit, default: 0], charge.units)
-                    }
+        let branches = Set(claims.keys).subtracting(common)
+        guard !branches.isEmpty, checkingChoice || authors(of: branches).count > 1 else { return [] }
+
+        let totalPurchased = purchases.values.reduce(0) { $0 + $1.sessions }
+        let debits = max(charges.values.reduce(0) { $0 + $1.units }, (totalPurchased - eligibleSessions) * 4)
+        guard debits > 0 else { return [] }
+
+        // Keep disjoint receipts and visits separate. The resources for a pool include
+        // its observed visits, since two writers can see the same debit on different receipts.
+        let legacyReceipts = Set(claims.values.compactMap { $0.funding == nil ? $0.purchaseID : nil })
+        var resources: [Set<UUID>: Set<UUID>] = [:]
+        for id in branches {
+            let pool = pools[id]!
+            resources[pool, default: pool].formUnion((funding[id] ?? claims[id]?.funding)?.charges ?? legacyReceipts)
+        }
+        for (id, charge) in currentCharges ?? [:] {
+            if let pool = charge.context?.purchases, !pool.isEmpty {
+                resources[pool, default: pool].insert(id)
+            } else {
+                for pool in Array(resources.keys) { resources[pool]?.insert(id) }
+            }
+        }
+        if currentCharges == nil {
+            let receipts = resources.keys.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+            resources[receipts] = receipts
+        }
+        var components: [(resources: Set<UUID>, pools: Set<Set<UUID>>)] = []
+        for (pool, links) in resources {
+            var connected = links
+            var members: Set<Set<UUID>> = [pool]
+            for index in components.indices.reversed() where !components[index].resources.isDisjoint(with: links) {
+                let other = components.remove(at: index)
+                connected.formUnion(other.resources)
+                members.formUnion(other.pools)
+            }
+            components.append((connected, members))
+        }
+        var spare = purchases.mapValues { $0.sessions * 4 }
+        for claim in claims.values { spare[claim.purchaseID, default: 0] -= claim.sessions * 4 }
+        let overdraft = spare.values.reduce(0) { $0 + min(0, $1) }
+        func couldBeShort(_ scope: Set<UUID>) -> Bool {
+            scope.reduce(overdraft) { $0 + max(0, spare[$1, default: 0]) } < debits
+        }
+
+        var unresolved: Set<UUID> = []
+        for component in components {
+            let uncertain = component.pools.filter(couldBeShort)
+            let possible = uncertain.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+            let candidates = Set(branches.filter { pools[$0]!.isSubset(of: possible) })
+            let tips = authors(of: candidates)
+            guard !tips.isEmpty, checkingChoice || tips.count > 1 else { continue }
+            // Normal histories have a few concurrent pools. Keep an unusually broad
+            // ambiguous component in review without enumerating exponentially many unions.
+            var scopes = uncertain
+            var pending = Array(scopes)
+            while let scope = pending.popLast(), scopes.count <= 256 {
+                for pool in uncertain where !pool.isSubset(of: scope) {
+                    let combined = scope.union(pool)
+                    if couldBeShort(combined), scopes.insert(combined).inserted { pending.append(combined) }
                 }
             }
-            let purchased = scope.reduce(0) { $0 + (purchases[$1]?.sessions ?? 0) }
-            let authoredLimit = max(0, purchased * 4 - used.values.reduce(0, +)) / 4
-            // An independent attendance debit may have been unknown to every refund writer.
-            // Later, unobserved receipts cannot retrospectively cover that shortfall.
-            let unobserved = purchases.filter { !scope.contains($0.key) }.values.reduce(0) { $0 + $1.sessions }
-            let eligible = min(authoredLimit, max(0, eligibleSessions - unobserved))
-            if scoped.values.reduce(0, { $0 + $1.sessions }) > eligible { competing.formUnion(newClaims) }
+            if scopes.count > 256 {
+                unresolved.formUnion(checkingChoice ? candidates : candidates.subtracting(graph.commonAncestors(of: tips)))
+                continue
+            }
+            var conflicts: [Set<UUID>] = []
+            for scope in scopes {
+                let scoped = claims.filter { pools[$0.key]!.isSubset(of: scope) }
+                let latest = authors(of: Set(scoped.keys))
+                guard !latest.isEmpty, checkingChoice || latest.count > 1 else { continue }
+                let competing = checkingChoice ? Set(scoped.keys) : Set(scoped.keys).subtracting(graph.commonAncestors(of: latest))
+                var observed: [UUID: Int] = [:]
+                for author in latest {
+                    let reviewedCharges = resolutions[author]?.funding?.credit.charges ?? scoped[author]?.funding?.charges ?? []
+                    for id in reviewedCharges {
+                        if let charge = charges[id] {
+                            observed[charge.visit] = max(observed[charge.visit, default: 0], charge.units)
+                        }
+                    }
+                }
+                let purchased = scope.reduce(0) { $0 + (purchases[$1]?.sessions ?? 0) }
+                let claimedUnits = scoped.values.reduce(0) { $0 + $1.sessions * 4 }
+                let usedAtWriting = observed.values.reduce(0, +)
+                let availableNow: Int
+                if let currentCharges {
+                    // A later visit can spend fresh credit or overdraw. It cannot withdraw
+                    // refunds the writer had already accepted before recording attendance.
+                    let independentUnits = currentCharges.values.reduce(0) { units, charge in
+                        if let context = charge.context {
+                            if competing.isSubset(of: context.appliedRefunds) { return units }
+                            if !context.purchases.isSubset(of: scope) { return units }
+                        }
+                        return units + charge.units
+                    }
+                    availableNow = purchased * 4 - independentUnits
+                } else {
+                    // Callers with only an account balance have no causal evidence about a debit.
+                    let outside = purchases.filter { !scope.contains($0.key) }.values.reduce(0) { $0 + $1.sessions }
+                    availableNow = (eligibleSessions - outside) * 4
+                }
+                if claimedUnits > min(purchased * 4 - usedAtWriting, availableNow) { conflicts.append(competing) }
+            }
+            // A larger shortfall can contain a known dispute and an independent claim.
+            for group in conflicts where !conflicts.contains(where: { $0.isStrictSubset(of: group) }) {
+                unresolved.formUnion(group)
+            }
         }
-        return competing
+        return unresolved
     }
 
     public static func billingHeads(_ revisions: [LedgerEntry]) -> [LedgerEntry] {

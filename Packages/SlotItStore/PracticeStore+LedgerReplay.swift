@@ -161,13 +161,28 @@ extension PracticeStore {
             guard entry.clientID != nil, (0...1_000_000).contains(refund.sessions), refund.sessions > 0 || refund.amount > 0
             else { throw AttendanceError.invalidEntry }
         case .resolveRefunds(let resolution):
-            guard entry.clientID != nil, resolution.predecessors.count > 1 else { throw AttendanceError.invalidEntry }
+            guard entry.clientID != nil, !resolution.predecessors.isEmpty else { throw AttendanceError.invalidEntry }
         }
     }
 
     func validateDependencies(_ entry: LedgerEntry, with entries: [UUID: LedgerEntry]) throws {
         // Package uses retain the original purchase ID. Validate stable links here and
         // check the effective dimensions and credit when projecting the ledger.
+        func validateFunding(_ funding: SessionRefund.Funding, for purchaseID: UUID) throws {
+            guard funding.purchases.contains(purchaseID), funding.purchases.isDisjoint(with: funding.charges)
+            else { throw AttendanceError.invalidEntry }
+            for id in funding.purchases {
+                if let receipt = entries[id] {
+                    guard receipt.clientID == entry.clientID, case .purchase = receipt.fact else { throw AttendanceError.invalidEntry }
+                }
+            }
+            for id in funding.charges {
+                if let charge = entries[id] {
+                    guard charge.clientID == entry.clientID, case .outcome(let op) = charge.fact,
+                          (op.decision?.legacyQuarterUnits ?? 0) > 0 else { throw AttendanceError.invalidEntry }
+                }
+            }
+        }
         let predecessors = previousEntries(for: entry)
         for id in predecessors {
             guard id != entry.id else { throw AttendanceError.invalidEntry }
@@ -188,6 +203,20 @@ extension PracticeStore {
                       revision.purchase?.hasSameAccountAndTax(as: original) != false else { throw AttendanceError.invalidEntry }
             }
         case .outcome(let operation):
+            if let context = operation.refundContext {
+                guard (operation.decision?.legacyQuarterUnits ?? 0) > 0,
+                      context.purchases.isDisjoint(with: context.appliedRefunds) else { throw AttendanceError.invalidEntry }
+                for id in context.purchases {
+                    if let receipt = entries[id] {
+                        guard receipt.clientID == entry.clientID, case .purchase = receipt.fact else { throw AttendanceError.invalidEntry }
+                    }
+                }
+                for id in context.appliedRefunds {
+                    if let refund = entries[id] {
+                        guard refund.clientID == entry.clientID, case .refund = refund.fact else { throw AttendanceError.invalidEntry }
+                    }
+                }
+            }
             if let decision = operation.decision, let id = decision.packagePayment?.purchaseID, let purchaseEntry = entries[id] {
                 guard purchaseEntry.clientID == entry.clientID,
                       let purchase = purchaseEntry.packageRecord,
@@ -288,19 +317,7 @@ extension PracticeStore {
             }
         case .refund(let refund):
             if let funding = refund.funding {
-                guard funding.purchases.contains(refund.purchaseID), funding.purchases.isDisjoint(with: funding.charges)
-                else { throw AttendanceError.invalidEntry }
-                for id in funding.purchases {
-                    if let receipt = entries[id] {
-                        guard receipt.clientID == entry.clientID, case .purchase = receipt.fact else { throw AttendanceError.invalidEntry }
-                    }
-                }
-                for id in funding.charges {
-                    if let charge = entries[id] {
-                        guard charge.clientID == entry.clientID, case .outcome(let op) = charge.fact,
-                              (op.decision?.legacyQuarterUnits ?? 0) > 0 else { throw AttendanceError.invalidEntry }
-                    }
-                }
+                try validateFunding(funding, for: refund.purchaseID)
             }
             if let purchase = entries[refund.purchaseID] {
                 guard purchase.clientID == entry.clientID, case .purchase(let original) = purchase.fact,
@@ -308,11 +325,26 @@ extension PracticeStore {
                 else { throw AttendanceError.invalidEntry }
             }
         case .resolveRefunds(let resolution):
+            if let funding = resolution.funding {
+                try validateFunding(funding.credit, for: resolution.purchaseID)
+                guard funding.credit.purchases.isDisjoint(with: funding.outcomes) else { throw AttendanceError.invalidEntry }
+                for id in funding.outcomes {
+                    if let outcome = entries[id] {
+                        guard outcome.clientID == entry.clientID, case .outcome = outcome.fact else { throw AttendanceError.invalidEntry }
+                    }
+                }
+            }
             if let purchase = entries[resolution.purchaseID] {
                 guard purchase.clientID == entry.clientID, case .purchase = purchase.fact
                 else { throw AttendanceError.invalidEntry }
             }
             if ancestors.allSatisfy({ entries[$0] != nil }) {
+                // A later independent debit can reopen a prior choice, including after
+                // another refund has been written on top of that choice.
+                guard resolution.predecessors.count > 1 || ancestors.contains(where: {
+                    if case .resolveRefunds = entries[$0]?.fact { return true }
+                    return false
+                }) else { throw AttendanceError.invalidEntry }
                 guard resolution.keeping.isSubset(of: ancestors), resolution.keeping.allSatisfy({
                     if case .refund = entries[$0]?.fact { return true }
                     return false
