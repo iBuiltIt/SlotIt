@@ -151,8 +151,12 @@ struct PracticeOverviewView: View {
                 HStack(alignment: .top, spacing: 16) {
                     metric("Earned") { MoneyValues(amounts: report.totals.earned, currencies: displayCurrencies) }
                     metric("Expected total") { MoneyValues(amounts: report.totals.expected, currencies: displayCurrencies) }
+                    Color.clear
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                        .frame(height: 0)
+                        .accessibilityHidden(true)
                 }
-                Text("Before sales tax. Expected total adds upcoming sessions at current rates.")
+                Text("Excluding sales tax. Expected total adds upcoming sessions at current rates.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 issueSummary(report)
@@ -173,7 +177,7 @@ struct PracticeOverviewView: View {
             Text(label).font(.callout).foregroundStyle(.secondary)
             value().font(.title2.weight(.semibold)).monospacedDigit()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 

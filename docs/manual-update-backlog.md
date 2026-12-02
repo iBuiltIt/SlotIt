@@ -9,4 +9,8 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
-No outstanding items.
+- **See how your practice is doing** (`manual/overview.md`). Say that
+  **Earned** excludes sales tax. Recapture
+  `overview-live.png` with **Expected total** below **Hours to work** and the
+  note beginning **Excluding sales tax**. Recapture `overview-month.png`
+  with the new tax wording and the expanded group subtotal visible.
