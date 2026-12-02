@@ -466,7 +466,9 @@ struct InlineGroupEditor: View {
                     .toggleStyle(.checkbox)
                 if draft.useWeeklySchedule {
                     ForEach(handover.slots) { slot in
-                        Text("\(slot.firstTime.start.formatted(format.weekday(.wide).hour().minute())) · \(slot.firstTime.duration) min")
+                        let pattern = slot.recurrence.label(for: slot.firstTime.start, calendar: practice.calendar)
+                        let time = slot.firstTime.start.formatted(format.hour().minute())
+                        Text("\(pattern) · \(time) · \(slot.firstTime.duration) min")
                     }
                     Text("Starting \(handover.effectiveDay.formatted(format.month(.abbreviated).day())), unbooked visits use the group roster. Booked visits stay personal.")
                         .font(.callout)

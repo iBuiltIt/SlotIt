@@ -186,8 +186,11 @@ extension PracticeStore {
             throw ScheduleError.invalidTime
         }
         let earliest = switch source.recurrence {
+        case .daily, .weekdays, .weekends, .customWeekly: selectedDay
         case .weekly, .everyOtherWeek: weekStart
-        case .monthlyDate, .monthlyWeekday: calendar.dateInterval(of: .month, for: selectedDay)?.start ?? selectedDay
+        case .monthlyDate, .monthlyWeekday, .everyThreeMonths, .everySixMonths:
+            calendar.dateInterval(of: .month, for: selectedDay)?.start ?? selectedDay
+        case .yearly: calendar.dateInterval(of: .year, for: selectedDay)?.start ?? selectedDay
         }
         let previous = slots.lazy.filter { $0.seriesID == source.seriesID }.compactMap { slot in
             slot.previousOccurrence(before: selectedDay).flatMap { slot.visit(on: $0) }
@@ -203,6 +206,7 @@ extension PracticeStore {
         }
         let series = source.seriesForRevision(from: selectedDay)
         let recurrence = recurrence ?? source.recurrence
+        guard recurrence.acceptsFirstDate(time.start, calendar: calendar) else { throw ScheduleError.invalidTime }
         let unbounded = StandingSlot(id: source.id, client: source.client, firstTime: time, group: owner.group,
                                      groupStartsOn: owner.groupStartsOn, series: series, recurrence: recurrence)
         let endsBefore = try owner.endsBefore.flatMap { end in

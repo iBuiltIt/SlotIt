@@ -113,6 +113,155 @@ func editingAChangedMonthlySeriesKeepsEarlierWeeklyRepeats(recurrence: StandingR
     #expect(try store.standingSlots() == [slot])
 }
 
+@Test func changingToWeekdaysReviewsEachBookedMoveAndKeepsRepeatsDistinct() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Casey Example")
+    let anchor = try fixture.time("2026-12-07")
+    let saturday = try fixture.time("2026-12-12")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: anchor)
+    let selected = try #require(slot.visit(on: anchor.start))
+    let first = try store.bookStandingVisit(slotID: slot.id, on: fixture.time("2026-12-14").start)
+    let second = try store.bookStandingVisit(slotID: slot.id, on: fixture.time("2026-12-21").start)
+    try store.confirm(appointmentID: second.id)
+
+    #expect(throws: ScheduleError.invalidTime) {
+        try store.previewStandingRevision(from: selected, startingAt: saturday,
+                                          recurrence: .weekdays, movingBookedVisits: true)
+    }
+    #expect(throws: ScheduleError.invalidTime) {
+        try store.bookRepeatingAppointment(clientID: client.id, startingAt: saturday, recurrence: .weekdays)
+    }
+    #expect(throws: ScheduleError.invalidTime) {
+        try TrainerBlock(civilDate: anchor.civilDate, localMinutes: 0..<1440, zone: .gmt, recurrence: .weekends)
+    }
+    let review = try store.previewStandingRevision(from: selected, startingAt: anchor,
+                                                   recurrence: .weekdays, movingBookedVisits: true)
+    let tuesday = try fixture.time("2026-12-08")
+    let wednesday = try fixture.time("2026-12-09")
+    #expect(review.bookedChanges.map(\.id) == [first.id, second.id])
+    #expect(review.bookedChanges.map(\.originalTime) == [first.time, second.time])
+    #expect(review.bookedChanges.map(\.appointment.time) == [tuesday, wednesday])
+    #expect(review.bookedChanges.map(\.wasLocked) == [false, true])
+    #expect(try store.appointments() == [first, second])
+
+    _ = try store.saveStandingRevision(review, id: UUID())
+    let reopened = try fixture.open()
+    let revised = try #require(reopened.standingSlots().first(where: { $0.recurrence == .weekdays }))
+    let appointments = try reopened.appointments()
+    #expect(appointments.map(\.id) == [first.id, second.id])
+    #expect(appointments.map(\.time) == [tuesday, wednesday])
+    let moved = try #require(appointments.first)
+    #expect(try reopened.editableStandingOccurrence(for: moved)?.id == first.id)
+    let plan = try reopened.previewScheduledDropIn(slotID: revised.id, person: .guest,
+                                                   startDate: anchor.civilDate, ending: .visits(4), id: UUID())
+    #expect(plan.visits.map(\.time.civilDate) == ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"])
+    #expect(plan.visits.dropFirst().prefix(2).map(\.occurrenceDate) == [first.time.civilDate, second.time.civilDate])
+    #expect(plan.visits.dropFirst().prefix(2).map(\.id) == [first.id, second.id])
+
+    let thursday = try fixture.time("2026-12-10")
+    try reopened.cancelStandingVisit(slotID: revised.id, on: thursday.start, reason: "Skipped for testing")
+    #expect(try reopened.projectedStandingVisits(on: thursday.start).isEmpty)
+    let friday = try fixture.time("2026-12-11")
+    #expect(try reopened.projectedStandingVisits(on: friday.start).first?.time == friday)
+    #expect(try reopened.projectedStandingVisits(on: saturday.start).isEmpty)
+}
+
+@Test func customWeeklyRepeatsKeepTheirCadenceAndSingleDateSkipsAfterRestore() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Casey Example")
+    let rule = try #require(CustomWeeklyRepeat(weeks: 3, weekdays: [2, 4]))
+    let recurrence = StandingRecurrence.customWeekly(rule)
+    let monday = try fixture.time("2026-12-07")
+    let wednesday = try fixture.time("2026-12-09")
+    let inactiveWeek = try fixture.time("2026-12-16")
+    let nextMonday = try fixture.time("2026-12-28")
+    let nextWednesday = try fixture.time("2026-12-30")
+    let january = try fixture.time("2027-01-18")
+    let tuesday = try fixture.time("2026-12-08")
+    #expect(throws: ScheduleError.invalidTime) {
+        try store.bookRepeatingAppointment(clientID: client.id, startingAt: tuesday, recurrence: recurrence)
+    }
+    let saved = try store.bookRepeatingAppointment(clientID: client.id, startingAt: wednesday, recurrence: recurrence)
+    #expect(saved.slot.visit(on: monday.start) == nil)
+    #expect(saved.slot.visit(on: inactiveWeek.start) == nil)
+    let mondayRepeat = try #require(saved.slot.visit(on: nextMonday.start))
+    let wednesdayRepeat = try #require(saved.slot.visit(on: nextWednesday.start))
+    #expect(mondayRepeat.id != wednesdayRepeat.id)
+    #expect(try store.appointments() == [saved.firstVisit])
+    try store.cancelStandingVisit(slotID: saved.slot.id, on: nextWednesday.start, reason: "Skipped for testing")
+
+    let block = try TrainerBlock(civilDate: monday.civilDate, localMinutes: 660..<720, zone: .gmt,
+                                 lastDate: nextWednesday.civilDate, recurrence: recurrence)
+    let savedBlock = try store.saveBlackout(store.previewBlackout(block))
+    let skippedBlock = try #require(savedBlock.occurrence(on: wednesday.start))
+    try store.removeBlackout(skippedBlock)
+
+    let reopened = try fixture.open()
+    let backup = fixture.directory.appending(path: "backup.json")
+    let exported = try reopened.exportBackup(to: backup)
+    let restored = try PracticeStore(url: fixture.directory.appending(path: "Restored.sqlite"))
+    let preview = try restored.previewRestore(from: backup)
+    #expect(preview.summary.pending == exported.pending)
+    try restored.restoreBackup(preview)
+
+    let restoredSlot = try #require(restored.standingSlots().first)
+    #expect(restoredSlot.recurrence == recurrence)
+    #expect(restoredSlot.visit(on: nextWednesday.start)?.id == wednesdayRepeat.id)
+    #expect(try restored.projectedStandingVisits(on: nextWednesday.start).isEmpty)
+    #expect(try restored.projectedStandingVisits(on: nextMonday.start).map(\.id) == [mondayRepeat.id])
+    #expect(try restored.projectedStandingVisits(on: january.start).first?.time == january)
+    #expect(try restored.appointments() == [saved.firstVisit])
+
+    let restoredBlock = try #require(restored.trainerBlocks().first)
+    #expect(restoredBlock.recurrence == recurrence)
+    #expect(restoredBlock.occurrence(on: monday.start) != nil)
+    #expect(restoredBlock.occurrence(on: wednesday.start) == nil)
+    #expect(restoredBlock.occurrence(on: inactiveWeek.start) == nil)
+    #expect(restoredBlock.occurrence(on: nextMonday.start) != nil)
+    #expect(restoredBlock.occurrence(on: nextWednesday.start) != nil)
+    #expect(restoredBlock.occurrence(on: january.start) == nil)
+}
+
+@Test func editingCustomWeeklyFromWednesdayKeepsMondayAndReviewsBookedMoves() throws {
+    let fixture = try SeriesChangeFixture()
+    let store = try fixture.open()
+    let client = try store.addClient(name: "Morgan Example")
+    let recurrence = StandingRecurrence.customWeekly(try #require(CustomWeeklyRepeat(weeks: 3, weekdays: [2, 4])))
+    let monday = try fixture.time("2026-12-07")
+    let wednesday = try fixture.time("2026-12-09")
+    let nextMonday = try fixture.time("2026-12-28")
+    let nextWednesday = try fixture.time("2026-12-30")
+    let saved = try store.bookRepeatingAppointment(clientID: client.id, startingAt: monday, recurrence: recurrence)
+    let selected = try #require(saved.slot.visit(on: wednesday.start))
+    let laterVisit = try #require(saved.slot.visit(on: nextWednesday.start))
+    let locked = try store.lockStandingVisit(laterVisit)
+
+    let newTime = try fixture.time(wednesday.civilDate, minute: 660)
+    let movedMonday = try fixture.time(nextMonday.civilDate, minute: 660)
+    let movedWednesday = try fixture.time(nextWednesday.civilDate, minute: 660)
+    let review = try store.previewStandingRevision(from: selected, startingAt: newTime, movingBookedVisits: true)
+    #expect(review.previousTime == monday)
+    #expect(review.bookedChanges.map(\.id) == [locked.id])
+    #expect(review.bookedChanges.map(\.originalTime) == [nextWednesday])
+    #expect(review.bookedChanges.map(\.appointment.time) == [movedWednesday])
+    #expect(review.bookedChanges.map(\.wasLocked) == [true])
+    #expect(try store.appointments() == [saved.firstVisit, locked])
+
+    var receipt: StandingEditReceipt?
+    _ = try store.saveStandingRevision(review, id: UUID(), capture: { receipt = $0 })
+    let reopened = try fixture.open()
+    #expect(try reopened.appointments().map(\.time) == [monday, movedWednesday])
+    #expect(try reopened.appointments().map(\.id) == [saved.firstVisit.id, locked.id])
+    #expect(try reopened.projectedStandingVisits(on: nextMonday.start).first?.time == movedMonday)
+    let newVisit = try #require(reopened.projectedStandingVisits(on: wednesday.start).first)
+    #expect(newVisit.id == selected.id)
+    #expect(newVisit.slot.recurrence == recurrence)
+    _ = try store.restoreStandingEdit(#require(receipt), undo: true)
+    #expect(try reopened.appointments() == [saved.firstVisit, locked])
+}
+
 @Test func reschedulingRepeatsMovesBookedOccurrencesAtomicallyAcrossWeeks() throws {
     let fixture = try SeriesChangeFixture()
     let store = try fixture.open()

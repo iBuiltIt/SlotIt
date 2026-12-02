@@ -1726,13 +1726,13 @@ func saveMessage(_ error: Error) -> String {
         case .selectMembers: "Choose at least one other client for the group."
         case .keepGroupMember: "Keep at least one existing member in the group."
         case .memberUnavailable: "Choose clients who are active on that date."
-        case .memberAlreadyGrouped: "Choose the group for a weekly appointment, or choose Once for the individual."
+        case .memberAlreadyGrouped: "Choose the group for a repeating appointment, or set Repeats to Never for the individual."
         case .memberHasStandingAppointments: "Choose clients who don’t have solo standing appointments."
         case .capacityExceeded: "The group is larger than the maximum people per session in Settings."
         case .selectPlan: "Choose a pricing plan from Settings."
         case .selectDuration: "Choose a session duration from Settings."
         case .groupChanged: "The group has changed. Reopen the form to review the current group."
-        case .scheduleHandoverChanged: "The weekly schedule or start date changed. Reopen Create Group to review it."
+        case .scheduleHandoverChanged: "The repeating schedule or start date changed. Reopen Create Group to review it."
         case .groupDisbandNeedsReview: "Assign remaining group sessions and resolve visits that need review."
         case .chooseGroupOwner: "Choose an active group owner on the group card before recording a group charge."
         case .transferGroupOwnershipFirst: "Transfer the groups this client owns before removing or archiving them."
@@ -1757,7 +1757,7 @@ func saveMessage(_ error: Error) -> String {
         case .sameDayVisitNeedsReview:
             return "This client has a standing visit that day. Choose a different date."
         case .standingRevisionDate:
-            return "Choose a first date in the selected week or later, before the weekly schedule ends."
+            return "Choose a first date for this repeat or later, before the schedule ends."
         case .standingRevisionUnchanged:
             return "Choose a different first date or start time."
         case .standingRevisionMissingDate:

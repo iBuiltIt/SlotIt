@@ -438,10 +438,10 @@ the same Sunday-first weeks as Calendar.
   attendance and past visits remain available. Earlier upcoming repeats keep
   their schedule.
 - **Edit Date & Time…** offers **This Visit** and **This and Future Repeats**
-  for a repeating visit. Under **This and Future Repeats**, **Repeats** offers
-  weekly, every two weeks, monthly by date, and monthly by weekday. A change
-  to the repeat pattern can be saved on its own. **Review Changes** shows the
-  current and new patterns, the new first date, each booked visit's old and
+  for a repeating visit. **This and Future Repeats** offers the repeating
+  presets from **New Appointment…**. A change to the repeat pattern can
+  be saved on its own. **Review Changes** shows the current and new
+  patterns, the new first date, each booked visit's old and
   new time, and any time locks that saving will clear. **Save Changes** applies
   the new rule and the reviewed booking moves together. An elapsed visit can
   anchor a revised schedule and retains its historical booking. Preserve booking
@@ -452,11 +452,25 @@ the same Sunday-first weeks as Calendar.
   Appointment…** in the Session Log opens the shared booking editor.
   **View** on a named planned attendee opens their profile. The group name
   opens its member list. Back restores the same planned-attendee draft.
-- **New Appointment…** supports **Once**, **Every Week**, **Every 2 Weeks**,
-  and monthly repeats by date or weekday occurrence. The first visit sets the
-  anchor in the practice time zone. A month without that date or ordinal weekday
-  has no occurrence. Preserve existing weekly occurrence IDs, and count recurring
+- **New Appointment…** offers **Never**, **Daily**, **Weekdays**, **Weekends**,
+  **Weekly**, **Biweekly**, **Monthly**, **Every 3 Months**, **Every 6 Months**,
+  **Yearly**, and **Custom…**. Under **Monthly**, choose the date or the
+  ordinal weekday of the first visit. That visit anchors the series in the
+  practice time zone.
+  The first date for **Weekdays** must fall Monday through Friday. The first
+  date for **Weekends** must fall Saturday or Sunday. Repeats every three
+  or six months use the same day of the month. **Yearly** uses the same
+  month and day. Skip periods that have no matching date or ordinal weekday,
+  including non-leap years for February 29. Preserve existing weekly
+  occurrence IDs and give each matching day its own identity. Count recurring
   drop-ins against the series' actual cadence.
+- **Custom…** repeats on one or more selected days every chosen number of
+  weeks. The first date must fall on a selected day and anchors the rule to
+  the Sunday-first week shown in Calendar. The rule starts on that first
+  date, and all selected days in later active weeks use the same start time
+  and duration. A skip affects one date. Changing future repeats from the
+  middle of an active week preserves earlier visits in that week. Hourly
+  repeats are outside the practice scheduling scope.
 - Use a bounded app-session history for checked Undo and Redo of saved edits.
   Text undo retains its normal behavior. Reversals append operations and check
   current revisions and dependent bookings or session uses before writing.
@@ -972,9 +986,9 @@ pending sync operation.
 Open **Planned Attendees…** from a repeating visit in Calendar or the
 Session Log. Choose **Add Recurring Attendee**, pick
 a client or **Guest**, and set a visit count or inclusive end date. The
-selected visit sets the start. For a moved booking, use its original weekly
+selected visit sets the start. For a moved booking, use its original repeat
 date and show the moved date in the preview. Review the dates before saving.
-The schedule follows the weekly series. Skips and cancelled bookings
+The schedule follows the series. Skips and cancelled bookings
 do not count. A moved booking keeps its drop-in, even when its current
 calendar date falls outside the original range. A changed set of dates
 requires a fresh review before saving.
@@ -990,7 +1004,7 @@ not create bookings, record attendance, or change package balances.
 including those that start after the selected visit. **End Plan…** removes
 planned visits from today onward. Earlier dates and recorded attendance
 retain their history. In an editable visit, ending is part of the same
-draft as other changes. After attendance is recorded on a weekly visit,
+draft as other changes. After attendance is recorded on a repeating visit,
 **Planned Attendees…** opens the recurring plans directly. Ending a plan
 still rechecks the schedule and commits with its local outbox entry.
 
@@ -1006,7 +1020,7 @@ The roster and **Other attendees** each show up to four rows and scroll
 independently. The searchable picker stays open under **Other attendees**,
 with **Guest** at the top. Selecting someone adds them at the bottom of
 the list, scrolls them into view, and readies search for the next add.
-For a weekly visit, **Add Recurring Attendee** uses the same picker and
+For a repeating visit, **Add Recurring Attendee** uses the same picker and
 opens the schedule editor after selection. Choose a number of visits or
 an end date.
 
@@ -1166,8 +1180,8 @@ drop-in count, cash and session balances, and a retry after interruption.
 Choose **Block Time…** from the toolbar or right-click an empty time to
 fill in its start. Set an optional title, a timed interval or **All Day**,
 and a repeat pattern. **Never** covers a single date or a consecutive range
-of all-day dates. A repeat can run weekly, every two weeks, monthly by
-date, or monthly by weekday. Set an optional inclusive last date. Show
+of all-day dates. Blackouts use the same presets, weekly Custom repeats,
+and start-date rules as appointments. Set an optional inclusive last date. Show
 timed blocks as slate bands and all-day blocks above the timeline. Label
 each **Blocked** and show its title when supplied. Reserve horizontal room
 for a timed block label alongside appointments that overlap it. A visit

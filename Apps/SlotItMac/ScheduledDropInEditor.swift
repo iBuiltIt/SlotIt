@@ -465,7 +465,7 @@ private struct PlannedAttendeesEditor: View {
             error = "The visit or its attendees changed. Reopen Planned Attendees to see the latest list."
         } catch ScheduledDropInError.scheduleChanged {
             draft.needsReload = true
-            error = "The weekly schedule changed. Reopen Planned Attendees to review the dates."
+            error = "The repeating schedule changed. Reopen Planned Attendees to review the dates."
         } catch BookingError.visitHasRecordedOutcome {
             draft.needsReload = true
             error = "Attendance has already been recorded for this visit."
@@ -533,8 +533,9 @@ private struct ScheduledDropInEditor: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(original != nil ? "Edit Attendee Schedule" : "Plan Recurring Attendee")
                     .font(.headline).accessibilityAddTraits(.isHeader)
-                let weekly = slot.firstTime.start.formatted(dateFormat.weekday(.wide).hour().minute())
-                Text("\(slot.displayName) · \(weekly)").foregroundStyle(.secondary)
+                let pattern = slot.recurrence.label(for: slot.firstTime.start, calendar: practice.calendar)
+                let time = slot.firstTime.start.formatted(dateFormat.hour().minute())
+                Text("\(slot.displayName) · \(pattern) · \(time)").foregroundStyle(.secondary)
             }
             Text(practice.dropInName(person)).font(.subheadline.weight(.semibold))
             GroupBox {

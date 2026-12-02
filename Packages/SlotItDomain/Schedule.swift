@@ -234,6 +234,9 @@ public struct TrainerBlock: Identifiable, Equatable, Sendable {
         } else {
             interval = try AppointmentTime.sameDayInterval(civilDate: civilDate, localMinutes: localMinutes, zone: zone)
         }
+        guard details.recurrence?.acceptsFirstDate(interval.lowerBound, calendar: calendar) != false else {
+            throw ScheduleError.invalidTime
+        }
         if let last = details.lastDate {
             guard last >= civilDate, details.recurrence != nil || isAllDay || last == civilDate else {
                 throw ScheduleError.invalidTime
@@ -295,19 +298,102 @@ public struct TrainerBlock: Identifiable, Equatable, Sendable {
     }
 }
 
-public enum StandingRecurrence: String, CaseIterable, Codable, Sendable {
+public struct CustomWeeklyRepeat: Hashable, Sendable {
+    // The store uses four-digit civil dates.
+    public static let maximumWeeks = 522_000
+
+    public let weeks: Int
+    /// Calendar weekday numbers, ordered from Sunday (1) to Saturday (7).
+    public let weekdays: [Int]
+
+    public init?(weeks: Int, weekdays: Set<Int>) {
+        guard (1...Self.maximumWeeks).contains(weeks), !weekdays.isEmpty,
+              weekdays.allSatisfy({ (1...7).contains($0) }) else { return nil }
+        self.weeks = weeks
+        self.weekdays = weekdays.sorted()
+    }
+}
+
+public enum StandingRecurrence: RawRepresentable, Hashable, Codable, Sendable {
+    case daily
+    case weekdays
+    case weekends
     case weekly
     case everyOtherWeek
     case monthlyDate
     case monthlyWeekday
+    case everyThreeMonths
+    case everySixMonths
+    case yearly
+    case customWeekly(CustomWeeklyRepeat)
+
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "daily": self = .daily
+        case "weekdays": self = .weekdays
+        case "weekends": self = .weekends
+        case "weekly": self = .weekly
+        case "everyOtherWeek": self = .everyOtherWeek
+        case "monthlyDate": self = .monthlyDate
+        case "monthlyWeekday": self = .monthlyWeekday
+        case "everyThreeMonths": self = .everyThreeMonths
+        case "everySixMonths": self = .everySixMonths
+        case "yearly": self = .yearly
+        default:
+            let parts = rawValue.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 3, parts[0] == "customWeekly", let weeks = Int(parts[1]) else { return nil }
+            let weekdays = parts[2].compactMap { $0.wholeNumberValue }
+            guard let rule = CustomWeeklyRepeat(weeks: weeks, weekdays: Set(weekdays)),
+                  Self.customWeekly(rule).rawValue == rawValue else { return nil }
+            self = .customWeekly(rule)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .daily: return "daily"
+        case .weekdays: return "weekdays"
+        case .weekends: return "weekends"
+        case .weekly: return "weekly"
+        case .everyOtherWeek: return "everyOtherWeek"
+        case .monthlyDate: return "monthlyDate"
+        case .monthlyWeekday: return "monthlyWeekday"
+        case .everyThreeMonths: return "everyThreeMonths"
+        case .everySixMonths: return "everySixMonths"
+        case .yearly: return "yearly"
+        case .customWeekly(let rule):
+            return "customWeekly:\(rule.weeks):\(rule.weekdays.map(String.init).joined())"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        let rawValue = try value.decode(String.self)
+        guard let recurrence = Self(rawValue: rawValue) else {
+            throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid repeat rule")
+        }
+        self = recurrence
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encode(rawValue)
+    }
+
+    public func acceptsFirstDate(_ day: Date, calendar: Calendar) -> Bool {
+        includes(weekday: calendar.component(.weekday, from: day))
+    }
 
     public func label(for firstDate: Date, calendar: Calendar) -> String {
         let weekday = firstDate.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
         let day = calendar.component(.day, from: firstDate)
         switch self {
+        case .daily: return "Every day"
+        case .weekdays: return "Monday through Friday"
+        case .weekends: return "Saturday and Sunday"
         case .weekly: return "Every \(weekday)"
         case .everyOtherWeek: return "Every 2 weeks on \(weekday)"
-        case .monthlyDate:
+        case .monthlyDate, .everyThreeMonths, .everySixMonths:
             let suffix: String
             switch day {
             case 1, 21, 31: suffix = "st"
@@ -315,50 +401,151 @@ public enum StandingRecurrence: String, CaseIterable, Codable, Sendable {
             case 3, 23: suffix = "rd"
             default: suffix = "th"
             }
-            return "Monthly on the \(day)\(suffix)"
+            let frequency = self == .monthlyDate ? "Monthly" : "Every \(monthInterval) months"
+            return "\(frequency) on the \(day)\(suffix)"
         case .monthlyWeekday:
             let ordinal = ["first", "second", "third", "fourth", "fifth"][(day - 1) / 7]
             return "Monthly on the \(ordinal) \(weekday)"
+        case .yearly:
+            let date = firstDate.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.wide).day())
+            return "Every year on \(date)"
+        case .customWeekly(let rule):
+            let locale = calendar.locale ?? .current
+            var displayCalendar = calendar
+            displayCalendar.locale = locale
+            let weekdayNames = displayCalendar.weekdaySymbols
+            let names = rule.weekdays.map { weekdayNames[$0 - 1] }
+            let frequency = rule.weeks == 1 ? "Every week" : "Every \(rule.weeks) weeks"
+            return "\(frequency) on \(names.formatted(.list(type: .and).locale(locale)))"
         }
+    }
+
+    fileprivate var usesExactReviewDate: Bool {
+        switch self {
+        case .daily, .weekdays, .weekends, .customWeekly: return true
+        default: return false
+        }
+    }
+
+    fileprivate var maximumOffset: Int {
+        switch self {
+        case .daily, .weekdays, .weekends: return 3_660_000
+        case .weekly, .everyOtherWeek: return 522_000
+        case .customWeekly(let rule): return (CustomWeeklyRepeat.maximumWeeks / rule.weeks + 1) * rule.weekdays.count
+        default: return 120_000 / monthInterval
+        }
+    }
+
+    private var monthInterval: Int {
+        switch self {
+        case .everyThreeMonths: return 3
+        case .everySixMonths: return 6
+        case .yearly: return 12
+        default: return 1
+        }
+    }
+
+    private func includes(weekday: Int) -> Bool {
+        switch self {
+        case .weekdays: return (2...6).contains(weekday)
+        case .weekends: return weekday == 1 || weekday == 7
+        case .customWeekly(let rule): return rule.weekdays.contains(weekday)
+        default: return true
+        }
+    }
+
+    // Sunday matches the first column of SlotIt's Week view.
+    private func weeklyPattern(from first: Date, calendar: Calendar)
+        -> (periodDays: Int, selectedDays: [Int], firstDay: Int, firstIndex: Int) {
+        let firstDay = calendar.component(.weekday, from: first) - 1
+        let selectedDays = (0..<7).filter { includes(weekday: $0 + 1) }
+        let periodDays: Int
+        if case .customWeekly(let rule) = self { periodDays = rule.weeks * 7 }
+        else { periodDays = 7 }
+        return (periodDays, selectedDays, firstDay, selectedDays.count { $0 < firstDay })
+    }
+
+    // Measure civil days on a calendar with no clock changes.
+    private static let civilCalendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    private func civilDay(_ date: Date, in calendar: Calendar) -> Date {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return Self.civilCalendar.date(from: parts) ?? date
+    }
+
+    private func floorDivide(_ value: Int, by divisor: Int) -> Int {
+        value >= 0 ? value / divisor : (value - divisor + 1) / divisor
     }
 
     fileprivate func offset(from first: Date, to day: Date, calendar: Calendar) -> Int {
         switch self {
+        case .daily, .weekdays, .weekends, .customWeekly:
+            let days = Self.civilCalendar.dateComponents([.day], from: civilDay(first, in: calendar),
+                                                         to: civilDay(day, in: calendar)).day ?? 0
+            let pattern = weeklyPattern(from: first, calendar: calendar)
+            let fromSunday = days + pattern.firstDay
+            let period = floorDivide(fromSunday, by: pattern.periodDays)
+            let dayInPeriod = fromSunday - period * pattern.periodDays
+            let elapsed = pattern.selectedDays.count { $0 <= dayInPeriod }
+            // Count matching days, with the first occurrence at zero even in a partial week.
+            return period * pattern.selectedDays.count + elapsed - 1 - pattern.firstIndex
         case .weekly, .everyOtherWeek:
             let anchor = calendar.startOfDay(for: StandingSlot.date(for: 2, inWeekOf: first, calendar: calendar))
             let current = calendar.startOfDay(for: StandingSlot.date(for: 2, inWeekOf: day, calendar: calendar))
             let days = calendar.dateComponents([.day], from: anchor, to: current).day ?? 0
             let period = self == .weekly ? 7 : 14
-            return days >= 0 ? days / period : (days - period + 1) / period
-        case .monthlyDate, .monthlyWeekday:
+            return floorDivide(days, by: period)
+        case .monthlyDate, .monthlyWeekday, .everyThreeMonths, .everySixMonths, .yearly:
             let anchor = calendar.dateComponents([.year, .month], from: first)
             let current = calendar.dateComponents([.year, .month], from: day)
-            return ((current.year ?? 0) - (anchor.year ?? 0)) * 12 +
+            let months = ((current.year ?? 0) - (anchor.year ?? 0)) * 12 +
                 (current.month ?? 0) - (anchor.month ?? 0)
+            return floorDivide(months, by: monthInterval)
         }
     }
 
     fileprivate func date(at offset: Int, from first: Date, calendar: Calendar) -> Date? {
         let anchor = calendar.startOfDay(for: first)
         switch self {
+        case .daily, .weekdays, .weekends, .customWeekly:
+            let pattern = weeklyPattern(from: first, calendar: calendar)
+            let count = pattern.selectedDays.count
+            let index = offset + pattern.firstIndex
+            let period = floorDivide(index, by: count)
+            let day = period * pattern.periodDays + pattern.selectedDays[index - period * count] - pattern.firstDay
+            guard let date = Self.civilCalendar.date(byAdding: .day, value: day, to: civilDay(first, in: calendar))
+            else { return nil }
+            let parts = Self.civilCalendar.dateComponents([.year, .month, .day], from: date)
+            guard let local = calendar.date(from: parts),
+                  calendar.dateComponents([.year, .month, .day], from: local) == parts
+            else { return nil }
+            return calendar.startOfDay(for: local)
         case .weekly, .everyOtherWeek:
             let days = self == .weekly ? 7 : 14
             return calendar.date(byAdding: .day, value: offset * days, to: anchor)
-        case .monthlyDate, .monthlyWeekday:
+        case .monthlyDate, .monthlyWeekday, .everyThreeMonths, .everySixMonths, .yearly:
             guard let anchorMonth = calendar.dateInterval(of: .month, for: anchor)?.start,
-                  let month = calendar.date(byAdding: .month, value: offset, to: anchorMonth),
+                  let month = calendar.date(byAdding: .month, value: offset * monthInterval, to: anchorMonth),
                   let monthDays = calendar.range(of: .day, in: .month, for: month) else { return nil }
             let anchorDay = calendar.component(.day, from: anchor)
             let day: Int
-            if self == .monthlyDate {
-                day = anchorDay
-            } else {
+            if self == .monthlyWeekday {
                 let weekday = calendar.component(.weekday, from: anchor)
                 let firstWeekday = calendar.component(.weekday, from: month)
                 day = 1 + (weekday - firstWeekday + 7) % 7 + (anchorDay - 1) / 7 * 7
+            } else {
+                day = anchorDay
             }
             guard monthDays.contains(day) else { return nil }
-            return calendar.date(byAdding: .day, value: day - 1, to: month)
+            var parts = calendar.dateComponents([.year, .month], from: month)
+            parts.day = day
+            guard let date = calendar.date(from: parts),
+                  calendar.dateComponents([.year, .month, .day], from: date) == parts else { return nil }
+            return calendar.startOfDay(for: date)
         }
     }
 }
@@ -418,6 +605,9 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
 
     public func occurrenceDay(inWeekOf day: Date) -> Date {
         let calendar = Self.weekCalendar(in: firstTime.zone)
+        if recurrence.usesExactReviewDate {
+            return calendar.startOfDay(for: day)
+        }
         let weekday = calendar.component(.weekday, from: firstTime.start)
         if recurrence == .weekly {
             return Self.date(for: weekday, inWeekOf: calendar.startOfDay(for: day), calendar: calendar)
@@ -439,8 +629,7 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
         let calendar = Self.weekCalendar(in: firstTime.zone)
         let offset = index - firstCycleIndex(in: calendar)
         // Bound date arithmetic to the four-digit civil dates that the store accepts.
-        let maximum = recurrence == .weekly || recurrence == .everyOtherWeek ? 522_000 : 120_000
-        guard (0...maximum).contains(offset),
+        guard (0...recurrence.maximumOffset).contains(offset),
               let date = recurrence.date(at: offset, from: firstTime.start, calendar: calendar),
               (1...9999).contains(calendar.component(.year, from: date)) else { return nil }
         return date

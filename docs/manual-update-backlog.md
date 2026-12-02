@@ -9,6 +9,19 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- **Repeat presets and Custom.** In **Add a client and book a visit**
+  (`manual/add-client-book-visit.md`), use **Weekly** and **Never** in the
+  booking steps. Recapture `sam-weekly-booking.png` with **Weekly** selected
+  and **Every Wednesday** below the form. Add an example of **Repeats →
+  Custom…** with Monday and Wednesday selected and **Every 3 weeks**.
+  Explain that the first date must match a selected day. Starting on
+  Wednesday gives one visit in the first week and both visits in later
+  active weeks.
+  In **Find a visit or change the schedule** (`manual/day-calendar.md`),
+  use **Biweekly** in the series edit example, show the **Repeat by**
+  choices under **Monthly**, and explain the first-date rules for
+  **Weekdays** and **Weekends**. Cover the same Custom controls in series
+  edits and **Block Time…**, including how to skip one date.
 - **Mac navigation shortcuts.** In **Quick reference** (`manual/quick-reference.md`),
   update **Get to the right place** and document **⌘1–⌘4** under Calendar and
   Overview. In **Find a visit or change the schedule** (`manual/day-calendar.md`),

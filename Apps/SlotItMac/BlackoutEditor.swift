@@ -129,25 +129,20 @@ struct BlackoutEditor: View {
                     TextField("Start time", text: $startTime, prompt: Text("e.g. 1 pm")).monospacedDigit()
                     TextField("End time", text: $endTime, prompt: Text("e.g. 2 pm")).monospacedDigit()
                 }
-                Picker("Repeats", selection: $recurrence) {
-                    Text("Never").tag(StandingRecurrence?.none)
-                    Text("Every Week").tag(Optional(StandingRecurrence.weekly))
-                    Text("Every 2 Weeks").tag(Optional(StandingRecurrence.everyOtherWeek))
-                    Text("Monthly on This Date").tag(Optional(StandingRecurrence.monthlyDate))
-                    Text("Monthly on This Weekday").tag(Optional(StandingRecurrence.monthlyWeekday))
-                }
+                RepeatPresetPicker(recurrence: $recurrence, day: day, calendar: practice.calendar, allowsNever: true)
                 if recurrence != nil || allDay {
                     Toggle(recurrence == nil ? "Multiple days" : "End on a date", isOn: $hasEnd)
                     if hasEnd { DatePicker("Last date", selection: $endDate, in: firstDay..., displayedComponents: .date) }
                 }
             }
             if let recurrence {
-                Text(recurrence.label(for: day, calendar: practice.calendar)).foregroundStyle(.secondary)
+                RepeatPatternSummary(recurrence: recurrence, day: day, calendar: practice.calendar)
             }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Review Blackout") { perform(prepareReview) }.keyboardShortcut(.defaultAction)
+                    .disabled(recurrence?.acceptsFirstDate(day, calendar: practice.calendar) == false)
             }
         }
         .onChange(of: day) { if endDate < firstDay { endDate = firstDay } }

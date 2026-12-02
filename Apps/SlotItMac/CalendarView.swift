@@ -1571,6 +1571,142 @@ private struct TimelineScrollProbe: NSViewRepresentable {
     }
 }
 
+struct RepeatPresetPicker: View {
+    private enum Choice: Hashable {
+        case preset(StandingRecurrence?)
+        case custom
+    }
+
+    @Binding var recurrence: StandingRecurrence?
+    let day: Date
+    let calendar: Calendar
+    let allowsNever: Bool
+
+    private var choice: Binding<Choice> {
+        Binding(
+            get: {
+                if case .customWeekly? = recurrence { return .custom }
+                return .preset(recurrence == .monthlyWeekday ? .monthlyDate : recurrence)
+            },
+            set: { choice in
+                switch choice {
+                case .preset(let preset):
+                    if preset == .monthlyDate && recurrence == .monthlyWeekday { return }
+                    recurrence = preset
+                case .custom:
+                    if case .customWeekly? = recurrence { return }
+                    setCustomRepeat(weeks: 1, weekdays: [calendar.component(.weekday, from: day)])
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        Picker("Repeats", selection: choice) {
+            if allowsNever { Text("Never").tag(Choice.preset(nil)) }
+            Text("Daily").tag(Choice.preset(.daily))
+            Text("Weekdays").tag(Choice.preset(.weekdays))
+            Text("Weekends").tag(Choice.preset(.weekends))
+            Text("Weekly").tag(Choice.preset(.weekly))
+            Text("Biweekly").tag(Choice.preset(.everyOtherWeek))
+            Text("Monthly").tag(Choice.preset(.monthlyDate))
+            Text("Every 3 Months").tag(Choice.preset(.everyThreeMonths))
+            Text("Every 6 Months").tag(Choice.preset(.everySixMonths))
+            Text("Yearly").tag(Choice.preset(.yearly))
+            Divider()
+            Text("Custom…").tag(Choice.custom)
+        }
+        if recurrence == .monthlyDate || recurrence == .monthlyWeekday {
+            Picker("Repeat by", selection: $recurrence) {
+                Text("Date of the Month").tag(Optional(StandingRecurrence.monthlyDate))
+                Text("Weekday of the Month").tag(Optional(StandingRecurrence.monthlyWeekday))
+            }
+        } else if case .customWeekly(let rule)? = recurrence {
+            customFields(rule)
+        }
+    }
+
+    private func customFields(_ rule: CustomWeeklyRepeat) -> some View {
+        let selected = Set(rule.weekdays)
+        var displayCalendar = calendar
+        displayCalendar.locale = calendar.locale ?? .current
+        let shortNames = displayCalendar.shortWeekdaySymbols
+        let names = displayCalendar.weekdaySymbols
+        return Group {
+            Stepper(value: Binding(get: { rule.weeks }, set: { setCustomRepeat(weeks: $0, weekdays: selected) }),
+                    in: 1...CustomWeeklyRepeat.maximumWeeks) {
+                Text(rule.weeks == 1 ? "Every week" : "Every \(rule.weeks) weeks")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Repeat on")
+                HStack(spacing: 4) {
+                    ForEach(1...7, id: \.self) { weekday in
+                        Toggle(shortNames[weekday - 1], isOn: Binding(
+                            get: { selected.contains(weekday) },
+                            set: { isSelected in
+                                var weekdays = selected
+                                if isSelected { weekdays.insert(weekday) }
+                                else { weekdays.remove(weekday) }
+                                setCustomRepeat(weeks: rule.weeks, weekdays: weekdays)
+                            }
+                        ))
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .accessibilityLabel(names[weekday - 1])
+                        .disabled(selected.count == 1 && selected.contains(weekday))
+                    }
+                }
+            }
+        }
+    }
+
+    private func setCustomRepeat(weeks: Int, weekdays: Set<Int>) {
+        if let rule = CustomWeeklyRepeat(weeks: weeks, weekdays: weekdays) {
+            recurrence = .customWeekly(rule)
+        }
+    }
+}
+
+struct RepeatPatternSummary: View {
+    let recurrence: StandingRecurrence
+    let day: Date
+    let calendar: Calendar
+
+    var body: some View {
+        if !recurrence.acceptsFirstDate(day, calendar: calendar) {
+            Text(firstDateMessage).foregroundStyle(.red)
+        } else {
+            Text(recurrence.label(for: day, calendar: calendar)).foregroundStyle(.secondary)
+            if let skippedDateNote {
+                Text(skippedDateNote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var firstDateMessage: String {
+        switch recurrence {
+        case .weekdays: return "Choose a first date from Monday through Friday."
+        case .weekends: return "Choose a Saturday or Sunday for the first date."
+        default: return "Choose a first date on one of the selected days."
+        }
+    }
+
+    private var skippedDateNote: String? {
+        let parts = calendar.dateComponents([.month, .day], from: day)
+        guard let day = parts.day, day >= 29 else { return nil }
+        switch recurrence {
+        case .monthlyDate, .everyThreeMonths, .everySixMonths:
+            return "Skips months without this date."
+        case .monthlyWeekday:
+            return "Skips months without a fifth occurrence of this weekday."
+        case .yearly where parts.month == 2:
+            return "Repeats in leap years."
+        default:
+            return nil
+        }
+    }
+}
+
 struct BookingEditor: View {
     private enum EditScope: Hashable {
         case thisVisit, repeats
@@ -1619,6 +1755,11 @@ struct BookingEditor: View {
     private var selectedRecurrence: StandingRecurrence? {
         if let revisionTarget { return revisedRecurrence ?? revisionTarget.slot.recurrence }
         return draft.isNew && draft.isStanding ? draft.recurrence : nil
+    }
+
+    private var editorWidth: CGFloat {
+        if case .customWeekly? = selectedRecurrence { return 470 }
+        return draft.isNew ? 470 : 410
     }
 
     private var recurrenceSelection: Binding<StandingRecurrence?> {
@@ -1678,13 +1819,8 @@ struct BookingEditor: View {
                         .foregroundStyle(.secondary)
                 }
                 if draft.isNew || revisionTarget != nil {
-                    Picker("Repeats", selection: recurrenceSelection) {
-                        if draft.isNew { Text("Once").tag(StandingRecurrence?.none) }
-                        Text("Every Week").tag(Optional(StandingRecurrence.weekly))
-                        Text("Every 2 Weeks").tag(Optional(StandingRecurrence.everyOtherWeek))
-                        Text("Monthly on This Date").tag(Optional(StandingRecurrence.monthlyDate))
-                        Text("Monthly on This Weekday").tag(Optional(StandingRecurrence.monthlyWeekday))
-                    }
+                    RepeatPresetPicker(recurrence: recurrenceSelection, day: draft.day,
+                                       calendar: practice.calendar, allowsNever: draft.isNew)
                 }
                 if let remaining = sessionsRemaining {
                     LabeledContent(practice.balanceRefreshFailed ? "Sessions remaining (last read)" : "Sessions remaining",
@@ -1721,14 +1857,7 @@ struct BookingEditor: View {
                 }
             }
             if let selectedRecurrence {
-                Text(selectedRecurrence.label(for: draft.day, calendar: practice.calendar))
-                    .foregroundStyle(.secondary)
-                let monthDay = practice.calendar.component(.day, from: draft.day)
-                if selectedRecurrence == .monthlyDate && monthDay >= 29 {
-                    Text("Skips months without this date.").foregroundStyle(.secondary)
-                } else if selectedRecurrence == .monthlyWeekday && monthDay >= 29 {
-                    Text("Skips months without a fifth occurrence of this weekday.").foregroundStyle(.secondary)
-                }
+                RepeatPatternSummary(recurrence: selectedRecurrence, day: draft.day, calendar: practice.calendar)
             }
             HStack {
                 Spacer()
@@ -1751,11 +1880,12 @@ struct BookingEditor: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled((draft.isNew && isChoosingParticipant) ||
-                          (draft.isLocked && scope == .thisVisit && !draft.resolvingBlackout))
+                          (draft.isLocked && scope == .thisVisit && !draft.resolvingBlackout) ||
+                          selectedRecurrence?.acceptsFirstDate(draft.day, calendar: practice.calendar) == false)
             }
         }
         .padding(22)
-        .frame(width: draft.isNew ? 470 : 410)
+        .frame(width: editorWidth)
         .onChange(of: draft.isStanding) {
             guard draft.isNew else { return }
             suggestDuration()
@@ -2149,7 +2279,7 @@ func bookedVisitMoveMessage(_ error: Error) -> String {
     case .confirmedVisitLocked: return "Unlock this visit’s time in Calendar before moving it."
     case .visitHasRecordedOutcome: return "Clear this visit’s attendance or resolve its attendance review before moving it."
     case .unresolvedConflict: return "Resolve this visit’s booking conflict before moving it."
-    case .sameDayVisitNeedsReview: return "A participant already has another weekly visit that day. Choose a different date."
+    case .sameDayVisitNeedsReview: return "A participant already has another standing visit that day. Choose a different date."
     default: return weeklyScheduleSaveMessage(error)
     }
 }

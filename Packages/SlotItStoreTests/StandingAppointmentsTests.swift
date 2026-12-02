@@ -139,6 +139,87 @@ import Testing
     #expect(try reopened.scheduledDropInPlans(for: slot.seriesID).first?.visits == dropIn.visits)
 }
 
+@Test(arguments: [
+    RepeatPresetExample(.daily, first: "2027-03-13", next: "2027-03-14", absent: "2027-03-12"),
+    RepeatPresetExample(.weekdays, first: "2027-03-12", next: "2027-03-15", absent: "2027-03-14"),
+    RepeatPresetExample(.weekends, first: "2027-03-14", next: "2027-03-20", absent: "2027-03-15"),
+    RepeatPresetExample(.everyThreeMonths, first: "2027-01-31", next: "2027-07-31", absent: "2027-04-30"),
+    RepeatPresetExample(.everySixMonths, first: "2027-03-31", next: "2028-03-31", absent: "2027-09-30"),
+    RepeatPresetExample(.yearly, first: "2096-02-29", next: "2104-02-29", absent: "2100-02-28"),
+])
+private func repeatPresetsProjectAppointmentsAndTimedBlackouts(example: RepeatPresetExample) throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "Practice.sqlite")
+    let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    func time(_ day: String, minute: Int = 540) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: day, minuteOfDay: minute, zone: zone, duration: 60)
+    }
+    let now = try time("2027-01-01").start
+    let store = try PracticeStore(url: database, initialTimeZone: zone, now: { now })
+    let client = try store.addClient(name: "Casey Example")
+    let first = try time(example.first)
+    let next = try time(example.next)
+    let absent = try time(example.absent)
+    let saved = try store.bookRepeatingAppointment(clientID: client.id, startingAt: first,
+                                                   recurrence: example.recurrence)
+    let block = try TrainerBlock(civilDate: first.civilDate, localMinutes: 660..<720, zone: zone,
+                                 lastDate: next.civilDate, recurrence: example.recurrence)
+    _ = try store.saveBlackout(store.previewBlackout(block))
+
+    let reopened = try PracticeStore(url: database, now: { now })
+    let slot = try #require(reopened.standingSlots().first)
+    let storedBlock = try #require(reopened.trainerBlocks().first)
+    #expect(slot.recurrence == example.recurrence)
+    #expect(storedBlock.recurrence == example.recurrence)
+    let followingDay = try #require(calendar.date(byAdding: .day, value: 1, to: first.start))
+    #expect(slot.nextOccurrence(onOrAfter: followingDay) == calendar.startOfDay(for: next.start))
+    #expect(slot.previousOccurrence(before: next.start) == calendar.startOfDay(for: first.start))
+    #expect(try reopened.projectedStandingVisits(on: next.start).first?.time == next)
+    #expect(try reopened.projectedStandingVisits(on: absent.start).isEmpty)
+    #expect(storedBlock.occurrence(on: next.start)?.interval.lowerBound == (try time(next.civilDate, minute: 660)).start)
+    #expect(storedBlock.occurrence(on: absent.start) == nil)
+    let dayAfterEnd = try #require(calendar.date(byAdding: .day, value: 1, to: next.start))
+    let afterEnd = try #require(slot.nextOccurrence(onOrAfter: dayAfterEnd))
+    #expect(storedBlock.occurrence(on: afterEnd) == nil)
+    #expect(try reopened.appointments() == [saved.firstVisit])
+}
+
+@Test func customWeeklyRepeatsUseSundayFirstWeeksAcrossDaylightSaving() throws {
+    let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+    func time(_ date: String) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: date, minuteOfDay: 540, zone: zone, duration: 60)
+    }
+    let client = Client(id: UUID(), name: "Casey Example")
+    let rule = try #require(CustomWeeklyRepeat(weeks: 2, weekdays: [1, 7]))
+    let slot = StandingSlot(id: UUID(), client: client, firstTime: try time("2027-03-13"),
+                            recurrence: .customWeekly(rule))
+    let inactiveSunday = try time("2027-03-14")
+    let activeSunday = try time("2027-03-21")
+    let activeSaturday = try time("2027-03-27")
+    #expect(slot.visit(on: inactiveSunday.start) == nil)
+    #expect(slot.visit(on: activeSunday.start)?.time == activeSunday)
+    #expect(slot.visit(on: activeSaturday.start)?.time == activeSaturday)
+    #expect(slot.cycleIndex(on: activeSunday.start) == 1)
+    #expect(slot.cycleIndex(on: activeSaturday.start) == 2)
+}
+
+private struct RepeatPresetExample: Sendable {
+    let recurrence: StandingRecurrence
+    let first: String
+    let next: String
+    let absent: String
+
+    init(_ recurrence: StandingRecurrence, first: String, next: String, absent: String) {
+        self.recurrence = recurrence
+        self.first = first
+        self.next = next
+        self.absent = absent
+    }
+}
+
 @Test func personalRecurrenceAndItsOutboxEntrySaveTogether() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

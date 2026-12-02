@@ -189,7 +189,9 @@ public final class PracticeStore {
         migrator.registerMigration(standingRecurrenceMigration) { db in
             try db.execute(sql: """
                 ALTER TABLE standing_slot ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'weekly'
-                    CHECK (recurrence IN ('weekly', 'everyOtherWeek', 'monthlyDate', 'monthlyWeekday'));
+                    CHECK (recurrence IN ('daily', 'weekdays', 'weekends', 'weekly', 'everyOtherWeek',
+                                          'monthlyDate', 'monthlyWeekday', 'everyThreeMonths', 'everySixMonths', 'yearly')
+                           OR recurrence GLOB 'customWeekly:*');
                 ALTER TABLE standing_slot_revision ADD COLUMN first_cycle_index INTEGER
                     CHECK (first_cycle_index IS NULL OR first_cycle_index >= 0);
                 CREATE TABLE personal_standing_slot_outbox (
@@ -462,6 +464,8 @@ public final class PracticeStore {
 
     func insertStandingSlot(_ slot: StandingSlot, in db: Database) throws {
         let time = slot.firstTime
+        guard slot.recurrence.acceptsFirstDate(time.start, calendar: StandingSlot.weekCalendar(in: timeZone))
+        else { throw ScheduleError.invalidTime }
         try db.execute(sql: """
             INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence)
             VALUES (?, ?, ?, ?, ?, ?, ?)

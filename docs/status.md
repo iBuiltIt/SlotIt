@@ -264,17 +264,31 @@ overlapping blocks, stale review, rollback, and daylight-saving boundaries.
 
 ### Changing the repeat pattern
 
-Owner-approved and ready to try in the isolated Mac build. In **Edit Date &
-Time…**, choose **This and Future Repeats**, then change **Repeats**. The review
-shows the current and new patterns, the new start, every booked move, and
-any time locks that saving will clear.
+The owner approved the repeat presets and weekly **Custom…** for Mac
+appointments and blackouts. Owner trial is open in the isolated Mac build.
+Choose **Custom…** to select days and the number of weeks between active
+weeks. The first date must be on a selected day. The
+[Help backlog](manual-update-backlog.md) tracks the repeat instructions
+and booking picture.
 
-The Mac walkthrough changed **Cadence Demo** from weekly to every two weeks
-at 4:30 p.m. Cancelling kept the locked December 7 booking. Saving moved it
-to December 14 and cleared its lock. Undo restored the weekly series. The
-recurrence labels and booked move were visible in the accessibility tree.
-Store tests covered both monthly patterns, preserved visit identities, retry,
-Undo and Redo, and a monthly pattern with no date for an existing booking.
+In **Edit Date & Time…**, choose **This and Future Repeats**, then change
+**Repeats**. The review shows the current and new patterns, the new start,
+every booked move, and any time locks that saving will clear.
+
+The Mac walkthrough saved a Monday and Wednesday series every three weeks
+starting Wednesday, December 2. The blackout review showed that booking
+and the next pair of repeats on December 21 and 23. Skipping December 2
+removed that blackout and kept December 21. After relaunch, the series
+editor showed the saved interval and days. Cancelling a reviewed time
+change kept the original booking. The Mac build and full Swift suite
+passed. Store tests cover a midweek edit with a locked booking, the
+Sunday week boundary across daylight saving, and recovery of Custom
+rules and skips from a backup.
+
+Older development databases have a constraint that rejects Custom
+appointments. Export the practice before resetting and restore into the
+empty practice with the new schema. The verification practice was restored
+with all saved records and pending edits matching the original.
 [Series editing](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
 ### Moving a visit to a day with another standing visit
