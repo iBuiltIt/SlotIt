@@ -9,6 +9,20 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- **Mac navigation shortcuts.** In **Quick reference** (`manual/quick-reference.md`),
+  update **Get to the right place** and document **⌘1–⌘4** under Calendar and
+  Overview. In **Find a visit or change the schedule** (`manual/day-calendar.md`),
+  explain that **⌘1–⌘4** can open Calendar directly in Day, Week, Month, or
+  Year from Clients and other practice screens. In **Look up a client’s
+  history and details** (`manual/client-history.md`), change the shortcut to
+  **⌥2** and explain that pressing it again selects the current search for
+  replacement. In **See how your practice is doing** (`manual/overview.md`), change
+  the opening shortcut to **⌥3** and explain how **⌘1–⌘4** change the report
+  period in place. Add `navigate-shortcuts.png` to **Quick reference**
+  with the open **Navigate** menu showing Calendar, Clients, and Overview
+  with **⌥1–⌥3**, followed by Day, Week, Month, and Year with **⌘1–⌘4**.
+  The current pictures show the toolbar and period pickers without shortcut
+  labels, so this change requires no replacements.
 - **See how your practice is doing** (`manual/overview.md`). Say that
   **Earned** excludes sales tax. Recapture
   `overview-live.png` with **Expected total** below **Hours to work** and the

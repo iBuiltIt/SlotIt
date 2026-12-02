@@ -52,8 +52,48 @@ struct WorkspaceNavigation {
     let calendar: () -> Void
     let clients: () -> Void
     let overview: () -> Void
+    let selectPeriod: (CalendarDisplayMode) -> Void
     let back: (() -> Void)?
     let forward: (() -> Void)?
+}
+
+private struct WorkspaceShortcutMonitor: NSViewRepresentable {
+    let navigation: WorkspaceNavigation
+
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.navigation = navigation
+    }
+
+    final class MonitorView: NSView {
+        var navigation: WorkspaceNavigation?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, window.isKeyWindow,
+                      event.window === window, window.attachedSheet == nil, NSApp.modalWindow == nil,
+                      let navigation = self.navigation,
+                      event.modifierFlags.intersection([.option, .command, .shift, .control]) == .option else {
+                    return event
+                }
+
+                // A field editor can insert the Option character before the menu sees the shortcut.
+                switch event.charactersIgnoringModifiers {
+                case "1": navigation.calendar()
+                case "2": navigation.clients()
+                case "3": navigation.overview()
+                default: return event
+                }
+                return nil
+            }
+        }
+    }
 }
 
 struct CalendarActions {
@@ -134,13 +174,26 @@ private struct WorkspaceCommands: Commands {
         }
         CommandMenu("Navigate") {
             Button("Calendar") { navigation?.calendar() }
-                .keyboardShortcut("1")
+                .keyboardShortcut("1", modifiers: .option)
                 .disabled(navigation == nil)
             Button("Clients") { navigation?.clients() }
-                .keyboardShortcut("2")
+                .keyboardShortcut("2", modifiers: .option)
                 .disabled(navigation == nil)
             Button("Overview") { navigation?.overview() }
+                .keyboardShortcut("3", modifiers: .option)
+                .disabled(navigation == nil)
+            Divider()
+            Button("Day") { navigation?.selectPeriod(.day) }
+                .keyboardShortcut("1")
+                .disabled(navigation == nil)
+            Button("Week") { navigation?.selectPeriod(.week) }
+                .keyboardShortcut("2")
+                .disabled(navigation == nil)
+            Button("Month") { navigation?.selectPeriod(.month) }
                 .keyboardShortcut("3")
+                .disabled(navigation == nil)
+            Button("Year") { navigation?.selectPeriod(.year) }
+                .keyboardShortcut("4")
                 .disabled(navigation == nil)
             Divider()
             if let searchHelp {
@@ -386,6 +439,7 @@ struct WorkspaceView: View {
         }
         .focusedSceneValue(\.profileUndoContext, ProfileUndoContext(practice: practice, editingProfile: isEditingProfile))
         .focusedSceneValue(\.workspaceNavigation, workspaceNavigation)
+        .background(WorkspaceShortcutMonitor(navigation: workspaceNavigation))
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
         .environment(\.travelPracticeZone, deviceTimeZone.identifier == practice.store.timeZone.identifier
@@ -479,7 +533,8 @@ struct WorkspaceView: View {
         let backAction: (() -> Void)? = back.isEmpty ? nil : { goBack() }
         let forwardAction: (() -> Void)? = forward.isEmpty ? nil : { goForward() }
         return WorkspaceNavigation(calendar: openCalendar, clients: { openClients() },
-                                   overview: { open(.overview) }, back: backAction, forward: forwardAction)
+                                   overview: { open(.overview) }, selectPeriod: selectPeriod,
+                                   back: backAction, forward: forwardAction)
     }
 
     private var navigationBar: some View {
@@ -494,7 +549,7 @@ struct WorkspaceView: View {
                 .disabled(forward.isEmpty)
             Divider().frame(height: 16)
             Button("Calendar", systemImage: "calendar", action: openCalendar)
-                .help("Calendar (⌘1)")
+                .help("Calendar (⌥1)")
                 .disabled(route.isCalendar)
             Button(action: openClients) {
                 HStack(spacing: 5) {
@@ -503,10 +558,10 @@ struct WorkspaceView: View {
                 }
             }
             .accessibilityValue(practice.attentionClientIDs.isEmpty ? "" : "Needs Attention")
-            .help("Clients (⌘2)")
+            .help("Clients (⌥2)")
             .disabled(isClients)
             Button("Overview", systemImage: "chart.bar") { open(.overview) }
-                .help("Overview (⌘3)")
+                .help("Overview (⌥3)")
                 .disabled(route == .overview)
             Spacer()
             if (activePlanning?.source ?? route).isCalendar {
@@ -594,6 +649,15 @@ struct WorkspaceView: View {
 
     private func openCalendar() {
         if !route.isCalendar { open(.calendar) }
+    }
+
+    private func selectPeriod(_ mode: CalendarDisplayMode) {
+        if route == .overview {
+            overviewMode = mode
+        } else {
+            calendarMode = mode
+            openCalendar()
+        }
     }
 
     private func showOverviewVisit(_ visit: PracticeOverview.Visit) {

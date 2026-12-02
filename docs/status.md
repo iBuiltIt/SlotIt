@@ -12,6 +12,19 @@ The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Continue Mac trials with fake clients. Owner acceptance of
 the Mac and signed-device verification remain open.
 
+### Mac navigation shortcuts
+
+**⌥1–⌥3** open Calendar, Clients, and Overview. **⌘1–⌘4** select Day,
+Week, Month, or Year. They change the period in place in Overview and
+open the chosen Calendar view from Clients or other screens. The isolated
+Mac walkthrough checked all seven shortcuts, Back and Forward, and Calendar
+and Overview keeping their own selected dates. With **Search clients**
+focused, **⌥1** and **⌥3** navigated, **⌥2** selected the existing search
+without inserting a character, and **⌘2** opened Calendar in Week. An open
+appointment sheet kept its own text input. The owner tested the shortcuts.
+The [Help backlog](manual-update-backlog.md) tracks the text changes and a
+Navigate menu picture.
+
 ### Mac manual
 
 The owner accepted the revised [Mac manual](../manual/index.md). Its eleven
@@ -84,7 +97,7 @@ revisions and their pending rows matched the export source.
 ### Practice Overview
 
 Owner-approved and ready to try in the isolated Mac build. Open **Overview**
-or press **⌘3**. **Day** lists sessions and **Week**, **Month**, and **Year**
+or press **⌥3**. **Day** lists sessions and **Week**, **Month**, and **Year**
 total the charges by client and group. Click a subtotal row to see dated
 sessions with their status and amounts. Click a session in any Overview
 period to select its card in the Day calendar. **Back** restores the report

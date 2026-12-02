@@ -337,7 +337,7 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 
 ### Mac practice Overview
 
-Open **Overview** or press **⌘3**. Start in **Week** with today selected.
+Open **Overview** or press **⌥3**. Start in **Week** with today selected.
 **Day**, **Week**, **Month**, and **Year** share the selected date in Overview.
 The picker, **Today**, arrows, and **⌥←** / **⌥→** use the practice clock and
 the same Sunday-first weeks as Calendar.
@@ -462,8 +462,18 @@ checks with the owner.
 
 ### Mac keyboard driving and Undo / Redo
 
-1. **Keyboard driving in Calendar and Clients.** Use **⌘1** for Calendar,
-   **⌘2** for Clients and its search field, and **⌘F** to return to search.
+1. **Keyboard driving in Calendar, Clients, and Overview.** Use **⌥1** for
+   Calendar, **⌥2** for Clients and its search field, and **⌥3** for Overview.
+   Use **⌘F** to return to client search. In **Navigate**, **⌘1**, **⌘2**,
+   **⌘3**, and **⌘4** select **Day**, **Week**, **Month**, and **Year**.
+   In Overview they change the report period in place. From other screens
+   they open Calendar in the chosen view. Calendar and Overview each keep
+   their own selected date when switching periods. In the main workspace,
+   **⌥1–⌥3** run before text entry. With **Search clients** focused, **⌥2**
+   selects the current query for replacement. Verify all seven bindings in
+   the isolated Mac app, including **⌥1–⌥3** and **⌘2** from focused client
+   search and Back returning to Clients. An appointment sheet keeps its own
+   text input.
    In Calendar, use **⌥←** for **Previous Day** and **⌥→** for **Next Day**.
    Both commands appear in **Navigate**. Preserve word movement in text fields.
    Typed searches filter the sidebar by client name or nickname. Keep macOS
