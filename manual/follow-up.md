@@ -1,0 +1,45 @@
+# Follow up on a visit
+
+A red dot on **Clients** in Calendar means someone has a visit to check. Open **Clients**, choose a name with a dot, then choose **History → Needs Attention**. Each row tells you why it’s there. Open **Actions** beside the visit you want.
+
+## Find out what needs attention
+
+If a booked visit ended earlier today, it may just need [attendance](attendance.md#mark-sam-as-attended). A group visit can appear for several people. Recording who came from one person’s log updates the same visit for everyone.
+
+**Needs a new time** means the visit no longer fits. For example, it might overlap a blackout or another standing visit, or the client’s availability may have changed. Choose **Show in Calendar** to see the day. For a blackout, choose **Move Visit…**, **Cancel Without Charge…**, or **Skip This Visit…**, depending on whether the visit is booked. For overlapping standing visits, choose **Edit Date & Time…** to [move one of them](day-calendar.md#move-an-appointment).
+
+When a visit needs payment, look on the card of the person whose balance should cover it. For a group, this can be the owner at the time of attendance, even if someone else now owns the group. A self-paying attendee may have a separate amount to settle.
+
+## Apply a session to an unpaid visit
+
+Choose **Actions → Review Payment…** in the payer’s **Needs Attention**. You can also right-click the finished visit in Day and choose **Review Payment…**. Check the payer’s name, visit length, number of people covered, and any session already used.
+
+Start with the name on the payment. If you see **Choose Payer…**, select the group member who’s paying and choose **Change Payer**. If there’s already a name and someone else is paying, use **Change Payer…** when offered.
+
+If you see **Apply Prepaid Session**, choose it to use one of that person’s sessions for the visit. If you see **Record Purchase…**, [record the purchase](purchases.md#sell-five-sessions-to-sam), then choose **Apply Prepaid Session** when you return to the review.
+
+When a guest joins a pair, you may see **Buy & Apply 3-Person Session…**. That lets you buy the package and pay for this visit in one save. If the pair already has a two-person session, you have other ways to [cover the extra person](#cover-an-extra-person).
+
+## Cover an extra person
+
+Suppose a guest joined a regular pair. The visit now needs a session for three if one person is paying for everyone. **Needs Payment** means that payer hasn’t used a session yet. **Overage** means a smaller session was used and the extra places still need a decision.
+
+In **Review Payment…**, choose what you agreed with the payer. The choices depend on who came, the credit available, and the practice’s rates.
+
+![Quinn’s payment review lists three people and an available two-person session, with choices to upgrade, buy a session, or cover the drop-in at no charge.](images/review-payment.png "The group usually comes as a pair. With a third person here, choose how you agreed to cover their visit.")
+
+**Apply Prepaid Session** uses a session big enough for everyone billed together. If a smaller session was used, it goes back to the payer’s balance.
+
+**Upgrade to 3 People…** uses or keeps the smaller session. Check the difference between the current two-person and three-person rates and the total with tax, then choose **Record Upgrade**. The payer’s purchase history shows the upgrade.
+
+**Buy & Apply 3-Person Session…** opens the purchase for all three. Check the quantity and price, then choose **Buy & Apply**. The visit uses one session. If the payer bought more, the rest stay on their card.
+
+**No Charge for Drop-in…** lets the regular pair use their smaller session and the guest join for free this time. Select the named drop-ins or number of guests to include, then choose **Save No Charge**.
+
+**Waive Overage…**, when offered, keeps the session already used and closes the extra charge. Choose **Waive Overage** to confirm.
+
+## Come back to a visit later
+
+If you’re waiting to hear from someone, choose **Actions → Sleep Until…** in **Needs Attention**. When there’s more than one issue, choose the one you want to put aside. Pick tomorrow or a later **Wake date** and choose **Sleep**. If it still needs attention, it returns on that date in the practice time zone.
+
+To find it sooner, choose **All Sessions**. You’ll see the wake date beside the visit. Choose **Actions → Wake Now** to put it back in **Needs Attention**. A shared attendance reminder sleeps for everyone on the visit. A payment reminder sleeps for the payer. A different issue can still show a red dot.

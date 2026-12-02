@@ -46,8 +46,10 @@ account to sync and each works from a local copy.
   Use version history for implementation chronology. Remove superseded or
   duplicated material from the docs when it has no current use.
 - Record Help work made necessary by user-visible changes in the
-  [manual update backlog](docs/manual-update-backlog.md). Keep that backlog
-  focused on work still needed in bundled Help.
+  [manual update backlog](docs/manual-update-backlog.md). When a screen
+  changes, check the manual pictures that show it. If a picture has become
+  misleading, record the chapter, image filename, and what needs to be
+  captured again, even if the written steps still work.
 
 ## Data and behavior to protect
 
@@ -81,6 +83,10 @@ account to sync and each works from a local copy.
   source. Edit the manual and refresh pictures in an owner-authorized manual
   pass, or when explicitly included in the agreed slice. Verify the result
   in bundled Help before closing its backlog entry.
+- When writing a Help task, inspect its current UI actions and relevant
+  source and tests. Cover practical ways to do it, including gestures,
+  menus, and keyboard actions where available. Lead with the simplest
+  route and check the instructions in the running app.
 
 ## Where information belongs
 

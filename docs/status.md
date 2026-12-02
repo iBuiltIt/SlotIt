@@ -12,6 +12,21 @@ The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Continue Mac trials with fake clients. Owner acceptance of
 the Mac and signed-device verification remain open.
 
+### Mac manual
+
+The owner accepted the revised [Mac manual](../manual/index.md). Its eleven
+chapters include enlargeable pictures, and the [quick reference](../manual/quick-reference.md)
+lists shortcuts by screen. In bundled Help, the revised chapters opened from search,
+Option–Left and Option–Right stepped through matches, and Results returned to
+the last match selected.
+
+The isolated Mac walkthrough covered moving one repeating visit, booking from
+a client’s History or an empty time in Day, and choosing another time after a
+conflict. It also checked both ways to pay for a recorded visit, correcting a
+used two-person receipt, both sides of a credit transfer, and the new owner’s
+rate on a booked pair. A backup restored Sam’s moved visit, note and credit
+into an empty calendar. The original verification practice is back in place.
+
 ### Mac practice backup and restore
 
 The owner approved the first R1 trial. In the isolated Mac app, **File >

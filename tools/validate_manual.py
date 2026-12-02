@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 manual = Path(__file__).resolve().parents[1] / "manual"
 link = re.compile(r"(!?)\[[^\]\n]*\]\(([^\s)]+)\)")
 heading = re.compile(r"^(#{1,6}) +(.+?) *$")
+picture = re.compile(r'^!\[([^\]]+)\]\(([^\s)]+) "([^"]+)"\)$')
 
 
 def blocks(text):
@@ -18,7 +19,13 @@ def blocks(text):
         match = heading.fullmatch(line)
         if match or not line.strip():
             if paragraph:
-                yield {"text": "\n".join(paragraph)}
+                content = "\n".join(paragraph)
+                image = picture.fullmatch(content)
+                if image:
+                    alt, path, caption = image.groups()
+                    yield {"text": alt, "imagePath": path, "caption": caption}
+                else:
+                    yield {"text": content}
                 paragraph.clear()
             if match:
                 marks, title = match.groups()
@@ -41,7 +48,13 @@ def check(topics):
     listed = set()
     for name, content in topics.items():
         for block in content:
-            for image, target in link.findall(block["text"]):
+            if "imagePath" in block:
+                targets = [("!", block["imagePath"])]
+            else:
+                if "![" in block["text"]:
+                    yield f'{name}: put each picture in its own paragraph with alt text and a quoted caption.'
+                targets = link.findall(block["text"])
+            for image, target in targets:
                 url = urlsplit(target)
                 path = unquote(url.path) or name
                 destination = (manual / path).resolve()

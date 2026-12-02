@@ -1,9 +1,25 @@
 # SlotIt Help
 
-[Add a client](day-calendar.md#add-a-client)
+[1. Your first week with SlotIt](first-week.md)
 
-[Book an appointment](day-calendar.md#book-an-appointment)
+[2. Set up your practice](practice-setup.md)
 
-[Move an appointment](day-calendar.md#move-an-appointment)
+[3. Add a client and book a visit](add-client-book-visit.md)
 
-[Find a booking again](day-calendar.md#find-a-booking-again)
+[4. Record a purchase and check sessions left](purchases.md)
+
+[5. Find a visit or change the schedule](day-calendar.md)
+
+[6. Record attendance and add a note](attendance.md)
+
+[7. Book a group or include a guest](groups.md)
+
+[8. Follow up on a visit](follow-up.md)
+
+[9. Look up a client’s history and details](client-history.md)
+
+[10. See how your practice is doing](overview.md)
+
+[11. Back up and restore your practice](backup.md)
+
+[Quick reference](quick-reference.md)

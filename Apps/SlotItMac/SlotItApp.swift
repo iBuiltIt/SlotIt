@@ -87,6 +87,7 @@ extension FocusedValues {
     @Entry var clientListActions: ClientListActions?
     @Entry var clientProfileActions: ClientProfileActions?
     @Entry var settingsSaveAction: SettingsSaveAction?
+    @Entry var helpSearchAction: HelpSearchAction?
 }
 
 extension EnvironmentValues {
@@ -104,6 +105,7 @@ private struct WorkspaceCommands: Commands {
     @FocusedValue(\.clientListActions) private var clients
     @FocusedValue(\.clientProfileActions) private var profile
     @FocusedValue(\.settingsSaveAction) private var settings
+    @FocusedValue(\.helpSearchAction) private var searchHelp
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -141,12 +143,21 @@ private struct WorkspaceCommands: Commands {
                 .keyboardShortcut("3")
                 .disabled(navigation == nil)
             Divider()
-            Button("Previous \((period?.mode ?? .day).rawValue)") { period?.page?(-1) }
-                .keyboardShortcut(.leftArrow, modifiers: .option)
-                .disabled(period?.page == nil)
-            Button("Next \((period?.mode ?? .day).rawValue)") { period?.page?(1) }
-                .keyboardShortcut(.rightArrow, modifiers: .option)
-                .disabled(period?.page == nil)
+            if let searchHelp {
+                Button("Previous Help Result") { searchHelp.previous?() }
+                    .keyboardShortcut(.leftArrow, modifiers: .option)
+                    .disabled(searchHelp.previous == nil)
+                Button("Next Help Result") { searchHelp.next?() }
+                    .keyboardShortcut(.rightArrow, modifiers: .option)
+                    .disabled(searchHelp.next == nil)
+            } else {
+                Button("Previous \((period?.mode ?? .day).rawValue)") { period?.page?(-1) }
+                    .keyboardShortcut(.leftArrow, modifiers: .option)
+                    .disabled(period?.page == nil)
+                Button("Next \((period?.mode ?? .day).rawValue)") { period?.page?(1) }
+                    .keyboardShortcut(.rightArrow, modifiers: .option)
+                    .disabled(period?.page == nil)
+            }
             Divider()
             Button("Back") { navigation?.back?() }
                 .keyboardShortcut("[")
@@ -156,9 +167,11 @@ private struct WorkspaceCommands: Commands {
                 .disabled(navigation?.forward == nil)
         }
         CommandMenu("Clients") {
-            Button("Search Clients") { clients?.search() }
-                .keyboardShortcut("f")
-                .disabled(clients == nil)
+            if searchHelp == nil {
+                Button("Search Clients") { clients?.search() }
+                    .keyboardShortcut("f")
+                    .disabled(clients == nil)
+            }
             Button(clients?.groupActionTitle ?? "Add to Group") { clients?.addToGroup?() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(clients?.addToGroup == nil)
@@ -176,10 +189,14 @@ private struct WorkspaceCommands: Commands {
 
 private struct HelpCommand: View {
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.helpSearchAction) private var searchHelp
 
     var body: some View {
         Button("SlotIt Help") { openWindow(id: "help") }
             .keyboardShortcut("?", modifiers: .command)
+        if let searchHelp {
+            Button("Search Help", action: searchHelp.focus).keyboardShortcut("f")
+        }
     }
 }
 
