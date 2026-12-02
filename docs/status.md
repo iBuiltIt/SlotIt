@@ -41,6 +41,17 @@ interrupted publication, concurrent retries and independent recovery from
 each of the three retained states.
 [Migration backup contract](ADR-001-shared-engine-persistence-and-sync.md#backup-restore-export-and-import)
 
+### Opening a practice from another build
+
+The Mac app asks for an update when it finds an unfamiliar migration.
+The isolated app refused a newer practice on launch, retry and relaunch.
+Its database bytes, journal mode and backup files matched the originals.
+A known upgrade and a current practice both accepted profile edits. A phone
+change and cleared email survived export and restore into an empty practice,
+along with unfamiliar top-level and nested fields. The 38 recovered profile
+revisions and their pending rows matched the export source.
+[Local store contract](ADR-001-shared-engine-persistence-and-sync.md#local-store)
+
 ### Practice Overview
 
 Owner-approved and ready to try in the isolated Mac build. Open **Overview**
@@ -344,7 +355,7 @@ drop-in ready to try in the isolated Mac build.
 
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
-  passed 182 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+  passed 186 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and

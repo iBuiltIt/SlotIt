@@ -12,7 +12,8 @@ choose storage for a readable practice file. Show **File > Restore Practice…**
 in an empty practice, reviewing the date, bookings, credit, payments, pending
 edits and linked files, then reopening the recovered calendar. Explain how to
 back up linked documents separately and how to recognize an occupied
-destination or a file that SlotIt cannot verify.
+destination or a file that SlotIt cannot verify. Cover the update message
+when the installed app is too old to open the local practice.
 [Backup and restore](Phase-B-design.md#first-local-mac-recovery-trial)
 
 ## Practice Overview

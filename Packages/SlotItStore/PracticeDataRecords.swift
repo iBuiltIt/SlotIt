@@ -73,12 +73,13 @@ enum PracticeDataRecords {
                inactiveFrom: row["inactive_from"], archivePeriods: details.archivePeriods ?? [], nickname: details.nickname)
     }
 
-    static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, in db: Database) throws {
+    static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, copying source: UUID? = nil, in db: Database) throws {
+        let details = try ProfileDetailsJSON.encode(profile.details, copying: source ?? predecessor, in: db)
         try db.execute(sql: """
             INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """, arguments: [profile.revisionID, profile.client.id, predecessor, profile.client.name, profile.details.activeFrom,
-                              profile.details.inactiveFrom, try JSONEncoder().encode(profile.details)])
+                              profile.details.inactiveFrom, details])
         try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [profile.revisionID])
     }
 

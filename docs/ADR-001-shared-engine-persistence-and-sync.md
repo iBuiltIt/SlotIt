@@ -152,6 +152,8 @@ One SQLite file per device:
 - macOS and iOS path: the app's Application Support directory, not Documents, not an iCloud Drive ubiquity container.
 - WAL mode. The `-wal` and `-shm` sidecars must stay beside the file. That is one reason the live file is not copied through Drive while the app is open.
 - GRDB `DatabaseMigrator` runs registered migrations in order. Shipped migration identifiers are never edited. A new migration is appended.
+- Before opening a practice for writing, check its applied migration identifiers, including committed WAL changes. An unrecognized identifier requires a newer app. Stop before changing the journal mode, managing migration backups, or running startup maintenance.
+- A new client profile revision carries forward unfamiliar optional JSON fields from its source revision. Known fields can still be cleared. Retained references and archive periods keep their own fields when their position changes. Undo uses the revision being restored.
 - The migration table is local. It is not a CloudKit record.
 
 Local storage responsibilities for product sync:

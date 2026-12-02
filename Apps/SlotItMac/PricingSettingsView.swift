@@ -336,6 +336,8 @@ struct PricingSettingsView: View {
             newDuration = ""
             needsReload = false
             message = nil
+        } catch PracticeOpenError.newerPractice {
+            message = newerPracticeMessage
         } catch {
             message = "SlotIt couldn’t read the saved pricing settings. Try again."
         }

@@ -178,7 +178,7 @@ struct CalendarWindow: View {
     @Binding var checkedStartupSettings: Bool
     @Binding var practice: CalendarPractice?
     @Environment(\.openSettings) private var openSettings
-    @State private var couldNotOpen = false
+    @State private var openFailure: String?
 
     var body: some View {
         Group {
@@ -186,9 +186,9 @@ struct CalendarWindow: View {
                 WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard)
                     .id(ObjectIdentifier(practice))
                     .task { showStartupSettingsIfNeeded(for: practice) }
-            } else if couldNotOpen {
+            } else if let openFailure {
                 ContentUnavailableView {
-                    Label("SlotIt couldn’t open your calendar", systemImage: "calendar.badge.exclamationmark")
+                    Label(openFailure, systemImage: "calendar.badge.exclamationmark")
                 } actions: {
                     Button("Try again", action: open)
                 }
@@ -210,12 +210,16 @@ struct CalendarWindow: View {
     private func open() {
         do {
             practice = try CalendarPractice(store: openMacPracticeStore())
-            couldNotOpen = false
+            openFailure = nil
+        } catch PracticeOpenError.newerPractice {
+            openFailure = newerPracticeMessage
         } catch {
-            couldNotOpen = true
+            openFailure = "SlotIt couldn’t open your calendar"
         }
     }
 }
+
+let newerPracticeMessage = "Update SlotIt to open this practice."
 
 func openMacPracticeStore() throws -> PracticeStore {
     let directory = URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory)

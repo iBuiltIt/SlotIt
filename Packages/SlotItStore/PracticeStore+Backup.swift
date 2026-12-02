@@ -287,7 +287,7 @@ extension PracticeStore {
 
     private func stage(_ file: PracticeBackupFile) throws -> PracticeRestorePreview {
         guard let zone = TimeZone(identifier: file.content.timeZone) else { throw PracticeBackupError.damaged }
-        let staging = try PracticeStore(queue: DatabaseQueue(), initialTimeZone: zone, now: now)
+        let staging = try PracticeStore(inMemoryWith: zone, now: now)
         do {
             let summary = try staging.db.write { db in
                 try file.content.install(in: db)

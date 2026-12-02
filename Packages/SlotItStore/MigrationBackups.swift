@@ -24,14 +24,17 @@ struct MigrationBackups {
 
     // Hold across inspection, publication, pruning, and migration. The kernel
     // releases the directory lock if a process dies, including during staging.
-    static func withDirectoryLock(for database: URL, _ work: () throws -> Void) throws {
+    static func lockDirectory(for database: URL) throws -> () -> Void {
         let fd = open(database.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw posixError() }
-        defer { close(fd) }
         while flock(fd, LOCK_EX) != 0 {
-            if errno != EINTR { throw posixError() }
+            if errno != EINTR {
+                let error = posixError()
+                close(fd)
+                throw error
+            }
         }
-        try work()
+        return { close(fd) }
     }
 
     private static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

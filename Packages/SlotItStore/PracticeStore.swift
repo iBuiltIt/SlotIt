@@ -17,6 +17,10 @@ public struct ClientProfileSnapshot: Equatable, Sendable {
     public let fileLocations: [UUID: ClientFileLocation]
 }
 
+public enum PracticeOpenError: Error {
+    case newerPractice
+}
+
 public final class PracticeStore {
     let db: DatabaseQueue
     let now: () -> Date
@@ -24,14 +28,65 @@ public final class PracticeStore {
 
     public convenience init(url: URL, initialTimeZone: TimeZone = .current, now: @escaping () -> Date = Date.init) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let unlock = try MigrationBackups.lockDirectory(for: url)
+        defer { unlock() }
+        if FileManager.default.fileExists(atPath: url.path) {
+            var config = Configuration()
+            config.readonly = true
+            // A standalone SQLite backup can have a WAL-mode header without
+            // sidecars. Under the open lock a closed practice can be inspected
+            // as immutable. A live practice must read its committed journal.
+            let standalone = ["-wal", "-journal"].allSatisfy {
+                !FileManager.default.fileExists(atPath: url.path + $0)
+            }
+            let path = standalone ? URL(fileURLWithPath: url.path).absoluteString + "?immutable=1" : url.path
+            let reader = try DatabaseQueue(path: path, configuration: config)
+            if try reader.read(Self.migrator.hasBeenSuperseded) { throw PracticeOpenError.newerPractice }
+        }
         try self.init(queue: DatabaseQueue(path: url.path), url: url, initialTimeZone: initialTimeZone, now: now)
     }
 
-    init(queue: DatabaseQueue, url: URL? = nil, initialTimeZone: TimeZone, now: @escaping () -> Date) throws {
+    convenience init(inMemoryWith zone: TimeZone, now: @escaping () -> Date) throws {
+        try self.init(queue: DatabaseQueue(), url: nil, initialTimeZone: zone, now: now)
+    }
+
+    private init(queue: DatabaseQueue, url: URL?, initialTimeZone: TimeZone, now: @escaping () -> Date) throws {
         self.now = now
         db = queue
-        try db.inDatabase { try $0.execute(sql: "PRAGMA journal_mode = WAL") }
+        try db.inDatabase { db in
+            if try Self.migrator.hasBeenSuperseded(db) { throw PracticeOpenError.newerPractice }
+            try db.execute(sql: "PRAGMA journal_mode = WAL")
+        }
 
+        if let url {
+            let pending = try queue.read { db -> String? in
+                guard try db.tableExists("practice") else { return nil }
+                let applied = try Self.migrator.appliedIdentifiers(db)
+                return Self.migrator.migrations.first { !applied.contains($0) }
+            }
+            let backups = MigrationBackups(database: url, migrations: Self.migrator.migrations)
+            try backups.prepare(queue, before: pending)
+        }
+        try Self.migrator.migrate(queue)
+        let zoneID = try db.write { db in
+            try db.execute(
+                sql: "INSERT INTO practice VALUES (1, ?) ON CONFLICT(id) DO NOTHING",
+                arguments: [initialTimeZone.identifier]
+            )
+            return try String.fetchOne(db, sql: "SELECT time_zone FROM practice WHERE id = 1")
+        }
+        guard let zoneID, let zone = TimeZone(identifier: zoneID) else { throw ScheduleError.invalidTime }
+        timeZone = zone
+        try db.write { db in
+            do {
+                try PracticeDataRecords.assignUnassignedPricePlans(to: sessionPricing(in: db).settings.defaultPlanID, in: db)
+            } catch AttendanceError.billingTermsNeedReview {
+                // Leave profiles available while the pricing conflict is waiting for review.
+            }
+        }
+    }
+
+    private static let migrator: DatabaseMigrator = {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("first-calendar") { db in
             try db.execute(sql: """
@@ -140,37 +195,8 @@ public final class PracticeStore {
                 """)
             try db.execute(sql: "INSERT INTO backup_state VALUES (1, ?, NULL)", arguments: [UUID()])
         }
-        if let url {
-            try MigrationBackups.withDirectoryLock(for: url) {
-                let pending = try queue.read { db -> String? in
-                    guard try db.tableExists("practice") else { return nil }
-                    let applied = try migrator.appliedIdentifiers(db)
-                    return migrator.migrations.first { !applied.contains($0) }
-                }
-                let backups = MigrationBackups(database: url, migrations: migrator.migrations)
-                try backups.prepare(queue, before: pending)
-                try migrator.migrate(queue)
-            }
-        } else {
-            try migrator.migrate(db)
-        }
-        let zoneID = try db.write { db in
-            try db.execute(
-                sql: "INSERT INTO practice VALUES (1, ?) ON CONFLICT(id) DO NOTHING",
-                arguments: [initialTimeZone.identifier]
-            )
-            return try String.fetchOne(db, sql: "SELECT time_zone FROM practice WHERE id = 1")
-        }
-        guard let zoneID, let zone = TimeZone(identifier: zoneID) else { throw ScheduleError.invalidTime }
-        timeZone = zone
-        try db.write { db in
-            do {
-                try PracticeDataRecords.assignUnassignedPricePlans(to: sessionPricing(in: db).settings.defaultPlanID, in: db)
-            } catch AttendanceError.billingTermsNeedReview {
-                // Leave profiles available while the pricing conflict is waiting for review.
-            }
-        }
-    }
+        return migrator
+    }()
 
     @discardableResult
     public func addClient(name: String) throws -> Client {
@@ -243,7 +269,7 @@ public final class PracticeStore {
             let current = try PracticeDataRecords.profile(for: clientID, in: db)
             guard try clientProfileSnapshot(current, in: db) == expected else { throw ScheduleError.clientProfileChanged }
             let saved = try updateClientProfile(profile, current: current, expectedRevisionID: current.revisionID,
-                                                fileLocations: target.fileLocations, in: db)
+                                                fileLocations: target.fileLocations, copying: target.profile.revisionID, in: db)
             let retainedFiles = Set(saved.details.references.filter { $0.target == .desktopFile }.map(\.id))
             for id in expected.fileLocations.keys where retainedFiles.contains(id) && target.fileLocations[id] == nil {
                 try deleteFileLocation(clientID: clientID, referenceID: id, in: db)
@@ -253,7 +279,8 @@ public final class PracticeStore {
     }
 
     private func updateClientProfile(_ profile: ClientProfile, current: ClientProfile, expectedRevisionID: UUID,
-                                     fileLocations: [UUID: ClientFileLocation], in db: Database) throws -> ClientProfile {
+                                     fileLocations: [UUID: ClientFileLocation], copying source: UUID? = nil,
+                                     in db: Database) throws -> ClientProfile {
         let clientID = profile.client.id
         if current.client == profile.client, current.details == profile.details {
             if current.revisionID == expectedRevisionID {
@@ -272,7 +299,7 @@ public final class PracticeStore {
            try GroupRecords.groups(in: db).contains(where: { $0.ownerID == clientID }) {
             throw ClientGroupError.transferGroupOwnershipFirst
         }
-        try PracticeDataRecords.append(profile, replacing: current.revisionID, in: db)
+        try PracticeDataRecords.append(profile, replacing: current.revisionID, copying: source, in: db)
         try saveFileLocations(fileLocations, clientID: clientID, in: db)
         let retainedFiles = Set(profile.details.references.filter { $0.target == .desktopFile }.map(\.id))
         for reference in current.details.references where reference.target == .desktopFile && !retainedFiles.contains(reference.id) {
