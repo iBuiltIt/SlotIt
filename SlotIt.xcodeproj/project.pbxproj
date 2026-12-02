@@ -29,6 +29,7 @@
 		DD0000000000000000000027 /* CalendarOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000017 /* CalendarOverview.swift */; };
 		DD0000000000000000000028 /* YearCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000018 /* YearCalendarView.swift */; };
 		DD0000000000000000000029 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000019 /* AppIcon.icon */; };
+		DD0000000000000000000032 /* GRDB-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000022 /* GRDB-LICENSE.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +55,7 @@
 		AA0000000000000000000017 /* CalendarOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarOverview.swift; sourceTree = "<group>"; };
 		AA0000000000000000000018 /* YearCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearCalendarView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000019 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		AA0000000000000000000022 /* GRDB-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "GRDB-LICENSE.txt"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +74,7 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000019 /* AppIcon.icon */,
+				AA0000000000000000000022 /* GRDB-LICENSE.txt */,
 				AA0000000000000000000001 /* SlotItApp.swift */,
 				AA0000000000000000000003 /* CalendarView.swift */,
 				AA00000000000000000000B1 /* PracticeBackupCommands.swift */,
@@ -178,6 +181,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DD0000000000000000000015 /* manual in Resources */,
+				DD0000000000000000000032 /* GRDB-LICENSE.txt in Resources */,
 				DD0000000000000000000029 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
