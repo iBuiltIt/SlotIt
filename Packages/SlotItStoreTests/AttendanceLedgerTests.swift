@@ -1008,3 +1008,56 @@ func replayedLegacySoloDowngradeRetainsCoverageOrRequiresReview(ambiguous: Bool)
     #expect(equivalent.headIDs == [legacy.id, pair.id])
     #expect(LedgerProjection.outcomes([solo, guest, legacy])[visitID]?.needsResolution == true)
 }
+
+@Test(arguments: [true, false], [true, false])
+func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: Bool) throws {
+    let f = try SoloReceiptFixture()
+    if bothPaid { try f.buy() }
+    let peer = try f.practice.peer()
+    let other = try peer.open()
+    if !bothPaid { try f.buy() }
+    let ids = [UUID(), UUID()].sorted { $0.uuidString < $1.uuidString }
+    let paid = ids[paidSortsFirst ? 0 : 1]
+    let sibling = ids[paidSortsFirst ? 1 : 0]
+    try f.store.recordAttendance(.init(.attended), appointmentID: f.booking.id, id: paid)
+    try other.recordAttendance(.init(.attended), appointmentID: f.booking.id, id: sibling)
+    let client = f.booking.client.id
+    #expect(try f.store.attendanceReview(appointmentID: f.booking.id).decision?.packagePayment == .prepaid(f.receiptID))
+    #expect(try other.attendanceReview(appointmentID: f.booking.id).decision?.packagePayment ==
+            (bothPaid ? .prepaid(f.receiptID) : .needsPayment))
+    let paidHistory = try f.store.ledgerHistory()
+    let otherHistory = try other.ledgerHistory()
+    try f.store.replayLedgerEntries(otherHistory)
+    try other.replayLedgerEntries(paidHistory.reversed())
+    let review = try f.store.attendanceReview(appointmentID: f.booking.id)
+    #expect(review == (try other.attendanceReview(appointmentID: f.booking.id)))
+    #expect(review.headIDs == Set(ids))
+    #expect(review.hasLedgerConflict == !bothPaid)
+    #expect(review.decision?.packagePayment == (bothPaid ? .prepaid(f.receiptID) : nil))
+    #expect(try f.store.soloPackageBalances()[client]?[f.pair] == (bothPaid ? 1 : 2))
+    if !bothPaid {
+        try f.store.resolveAttendance(appointmentID: f.booking.id, expectedHeads: review.headIDs, choosing: paid)
+    }
+    try other.replayLedgerEntries(f.store.ledgerHistory().reversed())
+    #expect(try other.soloPackageBalances()[client]?[f.pair] == 1)
+}
+
+@Test func concurrentSoloWaiversAndDifferentReceiptsNeedResolution() throws {
+    let visitID = UUID()
+    let client = UUID()
+    let scheduled = try LedgerPractice().time(540)
+    func head(_ payment: SoloPackagePayment? = nil, noCharge: Bool = false) -> LedgerEntry {
+        let decision = AttendanceDecision(input: .init(.attended), scheduled: scheduled, regularValue: 0,
+            guestValue: 0, guestUsage: .none, policyRevision: nil, packagePayment: payment,
+            requiredPeople: payment == nil ? nil : 1, noCharge: noCharge)
+        return LedgerEntry(clientID: client, recordedAt: scheduled.end,
+                           fact: .outcome(.init(appointmentID: visitID, decision: decision)))
+    }
+    for pair in [[head(), head(noCharge: true)], [head(.prepaid(UUID())), head(.prepaid(UUID()))]] {
+        for order in [pair, pair.reversed()] {
+            let state = try #require(LedgerProjection.outcomes(order)[visitID])
+            #expect(state.needsResolution && state.decision == nil)
+            #expect(state.headIDs == Set(pair.map(\.id)))
+        }
+    }
+}

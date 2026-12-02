@@ -63,7 +63,8 @@ public enum LedgerProjection {
         return left.kind == right.kind && left.scheduled == right.scheduled && left.actual == right.actual &&
             left.reportedCancellation == right.reportedCancellation && left.regularValue == right.regularValue &&
             left.guestValue == right.guestValue && left.guestUsage == right.guestUsage &&
-            left.chargedMissedVisit == right.chargedMissedVisit
+            left.chargedMissedVisit == right.chargedMissedVisit &&
+            left.packagePayment == right.packagePayment && (left.noCharge == true) == (right.noCharge == true)
     }
 
     public struct RefundState: Equatable, Sendable {
