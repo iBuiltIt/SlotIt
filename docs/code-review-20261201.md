@@ -25,6 +25,7 @@
 - [x] **S6 · The last legacy credit in a batch.** With one credit and two eligible visits, batch and sequential recording both consumed one credit and marked one visit Needs Payment. An interrupted batch rolled back, and retry preserved the result.
 - [x] **Developer reset.** `./run.sh --clean` targets the verification app and clears its disposable practice after a successful build and copy. A launcher check used separate practice markers and preserved the regular one through both success and injected build failure. [Launcher](building.md#slotit-for-mac)
 - [x] **Dependency notice.** The universal Mac Release verification bundle includes the copyright and permission notice from the pinned GRDB revision. Its bytes matched the dependency's license. The verification bundle is ad hoc signed and retains the debugger entitlement. Inspect the actual export and test a clean Mac installation once the owner chooses a distribution channel.
+- [x] **Offline Help.** Contents links open the current booking and moving steps at their headings. The isolated Release walkthrough followed both links and checked the named controls. The build supplies the same section IDs to link validation and the Help viewer.
 
 **Device protection.** On December 2, `fdesetup status` reported FileVault on
 for the Mac used for development. Verify the owner's eventual practice Mac

@@ -1,9 +1,25 @@
 import SwiftUI
 
 struct HelpView: View {
+    private struct Block: Decodable {
+        let text: String
+        let level: Int?
+        let anchor: String?
+    }
+
+    private enum Target: Hashable {
+        case top
+        case section(String)
+    }
+
+    private static let topics: [String: [Block]] = {
+        guard let url = Bundle.main.url(forResource: "HelpTopics", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: [Block]].self, from: data)) ?? [:]
+    }()
+
     @State private var page = "index.md"
-    @State private var section: String?
-    private let directory = Bundle.main.resourceURL?.appending(path: "manual", directoryHint: .isDirectory)
+    @State private var target = Target.top
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -13,20 +29,20 @@ struct HelpView: View {
                     .padding(.vertical, 12)
                 Divider()
             }
-            if let source {
+            if let blocks = Self.topics[page] {
                 ScrollViewReader { scroll in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            ForEach(Array(source.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, block in
-                                paragraph(block.trimmingCharacters(in: .whitespacesAndNewlines))
+                            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                                paragraph(block)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(28)
-                        .id("top")
+                        .id(Target.top)
                     }
-                    .onChange(of: page) { scroll.scrollTo(section ?? "top", anchor: .top) }
-                    .onChange(of: section) { scroll.scrollTo(section ?? "top", anchor: .top) }
+                    .onChange(of: page) { scroll.scrollTo(target, anchor: .top) }
+                    .onChange(of: target) { scroll.scrollTo(target, anchor: .top) }
                 }
             } else {
                 ContentUnavailableView("SlotIt couldn’t open this Help page", systemImage: "book.closed")
@@ -35,42 +51,28 @@ struct HelpView: View {
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == nil, url.host == nil else { return .discarded }
             let path = url.path.isEmpty ? page : url.path
-            guard path.hasSuffix(".md"), !path.contains("/"),
-                  directory?.appending(path: path).checkResourceIsReachableOrFalse == true
-            else { return .discarded }
+            guard Self.topics[path] != nil else { return .discarded }
             navigate(to: path, section: url.fragment)
             return .handled
         })
     }
 
-    private var source: String? {
-        guard let url = directory?.appending(path: page) else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
-    }
-
     @ViewBuilder
-    private func paragraph(_ block: String) -> some View {
-        if block.hasPrefix("# ") {
-            Text(block.dropFirst(2)).font(.largeTitle.weight(.semibold))
+    private func paragraph(_ block: Block) -> some View {
+        if let level = block.level, let anchor = block.anchor {
+            Text(block.text)
+                .font(level == 1 ? .largeTitle.weight(.semibold) : .title3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-        } else if block.hasPrefix("## ") {
-            let title = String(block.dropFirst(3))
-            Text(title).font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 8)
-                .id(title.lowercased().replacingOccurrences(of: " ", with: "-"))
+                .padding(.top, level == 1 ? 0 : 8)
+                .id(Target.section(anchor))
         } else {
-            Text((try? AttributedString(markdown: block)) ?? AttributedString(block))
+            Text((try? AttributedString(markdown: block.text)) ?? AttributedString(block.text))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func navigate(to page: String, section: String? = nil) {
-        self.section = section
+        target = section.map(Target.section) ?? .top
         self.page = page
     }
-}
-
-private extension URL {
-    var checkResourceIsReachableOrFalse: Bool { (try? checkResourceIsReachable()) == true }
 }

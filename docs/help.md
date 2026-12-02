@@ -21,8 +21,9 @@ the iPhone app adds Help.
    targets stable. Current topics use headings, short paragraphs, and links.
 2. Run `python3 tools/validate_manual.py` from the workspace root. It checks
    contents coverage, topic links, section targets, and referenced files.
-   The Mac Xcode target runs the same check and copies the manual into
-   its app bundle.
+   The Mac Xcode target runs the same check, bundles the Markdown source,
+   and writes the validated paragraphs, headings, and section targets to
+   `HelpTopics.json` for the Help window.
 3. In an authorized manual pass, update the entries agreed for that pass.
    Capture affected screenshots from a current build with fake clients.
    Stage pictures before replacing the source files and check captions and alt

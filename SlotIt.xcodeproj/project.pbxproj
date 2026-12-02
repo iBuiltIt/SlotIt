@@ -196,9 +196,10 @@
 			files = ();
 			inputPaths = ("$(SRCROOT)/tools/validate_manual.py", "$(SRCROOT)/manual");
 			name = "Validate Help";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HelpTopics.json");
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/usr/bin/python3 \"$SRCROOT/tools/validate_manual.py\"";
+			shellScript = "/usr/bin/python3 \"$SRCROOT/tools/validate_manual.py\" --output \"$SCRIPT_OUTPUT_FILE_0\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 
