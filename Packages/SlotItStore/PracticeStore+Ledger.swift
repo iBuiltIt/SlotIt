@@ -412,6 +412,7 @@ extension PracticeStore {
                case .resolveRefunds(let saved) = snapshot.byID[id]?.fact,
                saved.purchaseID == purchaseID, saved.predecessors == expectedHeads, saved.keeping == refundIDs { return }
             guard expectedHeads == refunds.headIDs else { throw AttendanceError.outcomeChanged }
+            guard !refunds.hasPendingOperations else { throw AttendanceError.outcomeNeedsReview }
             guard refunds.needsResolution, Set(refunds.applied.keys).isSubset(of: refundIDs)
             else { throw AttendanceError.invalidEntry }
             let resolution = RefundResolution(purchaseID: purchaseID, predecessors: expectedHeads, keeping: refundIDs,
@@ -834,7 +835,7 @@ extension PracticeStore {
                                 sessions: Int, amount: Int, note: String?, snapshot: LedgerSnapshot,
                                 in db: Database) throws -> SessionRefund {
         let refunds = snapshot.refundState(purchaseID: purchaseID)
-        guard !refunds.needsResolution else { throw AttendanceError.outcomeNeedsReview }
+        guard !refunds.needsResolution, !refunds.hasPendingOperations else { throw AttendanceError.outcomeNeedsReview }
         let refund = SessionRefund(purchaseID: purchaseID, date: date, sessions: sessions, amount: amount,
                                    predecessors: refunds.headIDs, note: note,
                                    funding: sessions > 0 ? snapshot.refundFunding(for: clientID) : nil)

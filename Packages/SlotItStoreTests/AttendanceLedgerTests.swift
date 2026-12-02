@@ -1482,6 +1482,38 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
     }
 }
 
+@Test func aRefundWaitingForItsFundingFencesNewRefundsForThatClient() throws {
+    let practice = LedgerPractice(), source = try practice.open()
+    let client = try source.addClient(name: "Taylor Example")
+    let another = try source.addClient(name: "Morgan Example")
+    let receipt = SessionPurchase(date: practice.date, sessions: 1, amount: 6_000)
+    let a = try source.recordPurchase(receipt, clientID: client.id)
+    let independent = try source.recordPurchase(receipt, clientID: another.id)
+    let peer = try practice.peer(), receiving = try peer.open()
+    let extra = try source.recordPurchase(receipt, clientID: client.id)
+    let refund = try source.refundPurchase(a, on: practice.date, sessions: 1, amount: 5_500)
+    let history = try source.ledgerHistory()
+    let entry = try #require(history.first { $0.id == refund })
+    try receiving.replayLedgerEntries([entry, entry])
+    let waiting = try receiving.refundState(purchaseID: a)
+    #expect(waiting.hasPendingOperations && waiting.headIDs == [refund] && waiting.applied.isEmpty)
+    #expect(throws: AttendanceError.outcomeNeedsReview) {
+        try receiving.previewRefund(purchaseID: a, on: practice.date, sessions: 1, amount: 6_000)
+    }
+    let counts = try peer.ledgerCounts()
+    #expect(throws: AttendanceError.outcomeNeedsReview) {
+        try receiving.refundPurchase(a, on: practice.date, sessions: 1, amount: 6_000)
+    }
+    // A duplicate of the pending refund is a successful retry.
+    #expect(try receiving.refundPurchase(a, on: practice.date, sessions: 1, amount: 5_500, id: refund) == refund)
+    #expect(try peer.ledgerCounts() == counts)
+    try receiving.refundPurchase(independent, on: practice.date, sessions: 1, amount: 6_000)
+    try receiving.replayLedgerEntries(history.filter { $0.id == extra })
+    #expect(try receiving.refundState(purchaseID: a) == source.refundState(purchaseID: a))
+    try receiving.refundPurchase(a, on: practice.date, sessions: 0, amount: 500)
+    #expect(try receiving.refundState(purchaseID: a).amount == 6_000)
+}
+
 @Test(arguments: [false, true], [false, true])
 func refundResolutionWaitsForTheCreditThatAuthorizedIt(reverseCharge: Bool, legacy: Bool) throws {
     let practice = LedgerPractice(), store = try practice.open()
@@ -1509,10 +1541,25 @@ func refundResolutionWaitsForTheCreditThatAuthorizedIt(reverseCharge: Bool, lega
     let received = legacy ? LedgerEntry(id: choice.id, clientID: client.id, recordedAt: choice.recordedAt,
         fact: .resolveRefunds(.init(purchaseID: a, predecessors: [x, y], keeping: [x, y]))) : choice
     try other.replayLedgerEntries([received, received])
-    #expect(try other.refundState(purchaseID: a).needsResolution)
+    let waiting = try other.refundState(purchaseID: a)
+    #expect(waiting.needsResolution && waiting.headIDs == [choice.id])
     #expect(try other.sessionBalance(for: client.id).refunded == 0)
+    if !legacy {
+        #expect(waiting.hasPendingOperations)
+        let counts = try peer.ledgerCounts()
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try other.resolveRefunds(purchaseID: a, expectedHeads: [x, y], keeping: [x])
+        }
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try other.resolveRefunds(purchaseID: a, expectedHeads: [choice.id], keeping: [x])
+        }
+        // Retrying the exact observed decision makes no new ledger or outbox entry.
+        try other.resolveRefunds(purchaseID: a, expectedHeads: [x, y], keeping: [x, y])
+        #expect(try peer.ledgerCounts() == counts)
+    }
     try other.replayLedgerEntries(history.filter { $0.id == funding })
-    #expect(try !other.refundState(purchaseID: a).needsResolution)
+    let funded = try other.refundState(purchaseID: a)
+    #expect(!funded.hasPendingOperations && !funded.needsResolution && funded.headIDs == [choice.id])
     #expect(try other.sessionBalance(for: client.id).remainingQuarterUnits == 0)
     try other.recordPurchase(receipt, clientID: client.id)
     try other.resolveRefunds(purchaseID: a, expectedHeads: [x, y], keeping: [x, y])
