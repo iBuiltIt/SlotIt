@@ -529,6 +529,11 @@ and **Leave Without Saving**. Escape dismisses either warning in place
 and keeps every draft. Review clears the search if needed and opens
 the first changed draft. An open editor with no changes needs no warning.
 
+Quit also checks the open session note and Pricing Settings, including a
+duration typed before choosing **Add Duration**. **Review Changes** brings
+the editor forward with its draft intact, including after a failed save.
+**Leave Without Saving** quits and keeps the last saved values.
+
 **Create Client** opens a blank card in the right pane. The client list and
 search remain available. Return in search opens a client while the new card
 remains under **New Client Drafts**. Only **Save Client** creates the client

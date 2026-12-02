@@ -112,6 +112,17 @@ Store checks cover note edits after a move, shared group notes, a no-show
 and a skipped repeat, the time a preview becomes available, stale saves,
 and rollback and retry of the booking and pending sync writes.
 
+### Quit with unsaved edits
+
+The isolated Mac app warns on Quit for an edited session note or pricing
+settings. The walkthrough checked Day and Session Log, a failed note save
+followed by a successful retry, and Review with Settings behind the workspace.
+A pricing edit still triggered the warning after a stale save disabled
+**Save Pricing**. An unadded duration and a simultaneous profile draft were
+also covered. After **Leave Without Saving**, relaunch showed the previously
+saved note and price. An unchanged note sheet allowed immediate Quit.
+[Draft safeguards](Phase-B-design.md#mac-profile-draft-safeguards)
+
 ### Mac app icons
 
 The owner-approved light and dark app icons ship in the Mac build. Xcode

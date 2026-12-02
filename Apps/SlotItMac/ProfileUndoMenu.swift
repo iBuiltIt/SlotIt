@@ -37,7 +37,7 @@ final class ProfileUndoMenu: NSObject, NSApplicationDelegate {
     private var responderChange = 0
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        profileDraftGuard.canLeaveWorkspace() ? .terminateNow : .terminateCancel
+        profileDraftGuard.canTerminate() ? .terminateNow : .terminateCancel
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -30,6 +30,8 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
     // AppKit accesses window delegates on the main thread, including these Objective-C forwarding hooks.
     nonisolated(unsafe) private weak var previousDelegate: (any NSWindowDelegate)?
     private var showingWarning = false
+    private var approvedSheetQuit = false
+    fileprivate let editorViews = NSHashTable<QuitDraftObserver.EditorView>.weakObjects()
     var changedDrafts: () -> [ChangedWorkspaceDraft] = { [] }
     var review: (ChangedWorkspaceDraft) -> Void = { _ in }
     var discard: () -> Void = {}
@@ -66,11 +68,36 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
         return canLeaveWorkspace()
     }
 
-    func canLeaveWorkspace() -> Bool {
+    func requestQuit() {
+        // AppKit handles modal sheets before asking the termination delegate.
+        // Keep the editor attached until the owner has decided to leave.
+        let sheets = editorViews.allObjects.compactMap(\.window).filter(\.isSheet)
+        guard !sheets.isEmpty else { NSApp.terminate(nil); return }
+        guard canTerminate() else { return }
+        let blockingSheets = sheets.filter(\.preventsApplicationTerminationWhenModal)
+        approvedSheetQuit = true
+        for sheet in blockingSheets { sheet.preventsApplicationTerminationWhenModal = false }
+        defer {
+            approvedSheetQuit = false
+            for sheet in blockingSheets { sheet.preventsApplicationTerminationWhenModal = true }
+        }
+        NSApp.terminate(nil)
+    }
+
+    func canTerminate() -> Bool { approvedSheetQuit || canLeaveWorkspace(quitting: true) }
+
+    func canLeaveWorkspace(quitting: Bool = false) -> Bool {
         guard !showingWarning else { return false }
+        // Closing the workspace and restoring a practice use the workspace guard.
+        // Quit also covers drafts held by a sheet or a separate Settings window.
+        let editors = quitting ? editorViews.allObjects.compactMap { view -> (name: String, window: NSWindow)? in
+            guard let window = view.window, window.isVisible || window.isMiniaturized,
+                  let name = view.changedDraftName?() else { return nil }
+            return (name, window)
+        } : []
         let drafts = changedDrafts()
-        guard let first = drafts.first else {
-            discard()
+        guard let firstName = editors.first?.name ?? drafts.first?.name else {
+            if !quitting { discard() }
             return true
         }
         let alert = NSAlert()
@@ -78,15 +105,14 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
         let profiles = drafts.filter(\.isProfile).count
         let newClients = drafts.filter(\.isNewClient).count
         let groups = drafts.count - profiles - newClients
-        alert.messageText = profiles == drafts.count ? "You have unsaved profile changes." : "You have unsaved changes."
+        alert.messageText = editors.isEmpty && profiles == drafts.count ? "You have unsaved profile changes." : "You have unsaved changes."
         let affected = [
             profiles == 0 ? nil : (profiles == 1 ? "1 client profile" : "\(profiles) client profiles"),
             groups == 0 ? nil : (groups == 1 ? "1 group" : "\(groups) groups"),
             newClients == 0 ? nil : (newClients == 1 ? "1 new client" : "\(newClients) new clients"),
-        ].compactMap { $0 }.formatted(.list(type: .and))
-        alert.informativeText = drafts.count == 1
-            ? "Changes to \(first.name) will be discarded if you leave."
-            : "Changes to \(affected) will be discarded if you leave."
+        ].compactMap { $0 } + editors.map(\.name)
+        let description = drafts.count + editors.count == 1 ? firstName : affected.formatted(.list(type: .and))
+        alert.informativeText = "Changes to \(description) will be discarded if you leave."
         alert.addButton(withTitle: "Review Changes")
         let leave = alert.addButton(withTitle: "Leave Without Saving")
         leave.hasDestructiveAction = true
@@ -108,15 +134,39 @@ final class ProfileDraftGuard: NSObject, NSWindowDelegate {
         }
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            review(first)
-            workspaceWindow?.makeKeyAndOrderFront(nil)
+            if let window = editors.first?.window {
+                (window.sheetParent ?? window).makeKeyAndOrderFront(nil)
+            } else if let first = drafts.first {
+                review(first)
+                workspaceWindow?.makeKeyAndOrderFront(nil)
+            }
             return false
         case .alertSecondButtonReturn:
-            discard()
+            if !quitting { discard() }
             return true
         default:
             return false
         }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var quitDraftGuard: ProfileDraftGuard?
+}
+
+struct QuitDraftObserver: NSViewRepresentable {
+    @Environment(\.quitDraftGuard) private var draftGuard
+    let changedDraftName: () -> String?
+
+    final class EditorView: NSView {
+        var changedDraftName: (() -> String?)?
+    }
+
+    func makeNSView(context: Context) -> EditorView { EditorView() }
+
+    func updateNSView(_ view: EditorView, context: Context) {
+        view.changedDraftName = changedDraftName
+        draftGuard?.editorViews.add(view)
     }
 }
 

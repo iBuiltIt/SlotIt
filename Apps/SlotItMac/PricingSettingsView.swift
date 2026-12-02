@@ -16,6 +16,7 @@ struct PricingSettingsView: View {
     @State private var needsReload = false
 
     private var canSave: Bool { saved != nil && draft != saved && !needsReload }
+    private var hasChanges: Bool { saved != nil && (draft != saved || !newDuration.isEmpty) }
 
     var body: some View {
         Group {
@@ -34,6 +35,7 @@ struct PricingSettingsView: View {
             }
         }
         .frame(width: 690, height: 625)
+        .background { QuitDraftObserver { hasChanges ? "pricing settings" : nil } }
         .focusedSceneValue(\.settingsSaveAction, saveAction)
         .focusedSceneValue(\.profileUndoContext, practice.map { ProfileUndoContext(practice: $0, editingProfile: canSave) })
         .task { if saved == nil { load() } }
@@ -42,7 +44,7 @@ struct PricingSettingsView: View {
         }
         .onChange(of: pricingSettingsRevision) {
             guard let store, let current = try? store.sessionPricing(), current.revisionID != revisionID else { return }
-            if canSave || needsReload {
+            if hasChanges || needsReload {
                 needsReload = true
                 message = "Pricing changed while you were editing. Reload the saved settings to continue."
             } else {
@@ -78,7 +80,7 @@ struct PricingSettingsView: View {
                 }
                 Spacer()
                 Button(needsReload ? "Reload Saved Settings" : "Revert Changes", action: load)
-                    .disabled(!needsReload && draft == saved && newDuration.isEmpty)
+                    .disabled(!needsReload && !hasChanges)
                 Button("Save Pricing", action: save)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSave)

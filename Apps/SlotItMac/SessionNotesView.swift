@@ -39,6 +39,8 @@ struct SessionNoteEditor: View {
         _text = State(initialValue: request.note?.text ?? "")
     }
 
+    private var hasChanges: Bool { SessionNote.content(text) != request.note?.text }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Session Note").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -65,11 +67,12 @@ struct SessionNoteEditor: View {
                 Button(request.booksVisit ? "Book Visit & Save Note" : "Save", action: save)
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
-                    .disabled(request.booksVisit ? SessionNote.content(text) == nil : SessionNote.content(text) == request.note?.text)
+                    .disabled(!hasChanges)
             }
         }
         .padding(22)
         .frame(width: 450)
+        .background { QuitDraftObserver { hasChanges ? "the session note for \(request.name)" : nil } }
         .onAppear { editorFocused = true }
     }
 

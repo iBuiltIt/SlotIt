@@ -13,12 +13,17 @@ struct SlotItApp: App {
         Window("SlotIt", id: "calendar") {
             CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
                            checkedStartupSettings: $checkedStartupSettings, practice: $practice)
+                .environment(\.quitDraftGuard, profileUndoMenu.profileDraftGuard)
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
                 .frame(minWidth: 640, minHeight: 420)
         }
         .defaultSize(width: 760, height: 540)
         .commands {
             WorkspaceCommands()
+            CommandGroup(replacing: .appTermination) {
+                Button("Quit SlotIt") { profileUndoMenu.profileDraftGuard.requestQuit() }
+                    .keyboardShortcut("q")
+            }
             PracticeBackupCommands(practice: $practice, draftGuard: profileUndoMenu.profileDraftGuard)
             ProfileUndoCommands(menu: profileUndoMenu)
             CommandGroup(replacing: .help) { HelpCommand() }
@@ -33,6 +38,7 @@ struct SlotItApp: App {
         Settings {
             PricingSettingsView(practice: practice)
                 .id(practice.map(ObjectIdentifier.init))
+                .environment(\.quitDraftGuard, profileUndoMenu.profileDraftGuard)
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
         }
     }
