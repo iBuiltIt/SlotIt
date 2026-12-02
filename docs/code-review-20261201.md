@@ -27,6 +27,7 @@
 - [x] **Dependency notice.** The universal Mac Release verification bundle includes the copyright and permission notice from the pinned GRDB revision. Its bytes matched the dependency's license. The verification bundle is ad hoc signed and retains the debugger entitlement. Inspect the actual export and test a clean Mac installation once the owner chooses a distribution channel.
 - [x] **Offline Help.** Contents links open the current booking and moving steps at their headings. The isolated Release walkthrough followed both links and checked the named controls. The build supplies the same section IDs to link validation and the Help viewer.
 - [x] **Prototype account isolation in local tests.** Switching between two simulated owners closed the first practice and isolated its pending operations, exports, and engine state. A matching, previously verified device identity allowed an offline reopen with sending paused. A real signed account switch remains a release check.
+- [x] **Cloud payload privacy in the prototype codec.** Inspection of both operation record types found an ordinary format marker and an encrypted payload. Tests covered older plaintext records, preservation of unfamiliar fields, and refusal of an invalid or missing encrypted envelope. Inspection of the deployed schema remains a release gate.
 
 **Device protection.** On December 2, `fdesetup status` reported FileVault on
 for the Mac used for development. Verify the owner's eventual practice Mac

@@ -218,14 +218,14 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: copied.path))
         let op = create(id: uid(1), opId: uid(2))
         try store.commit(op)
-        let original = try XCTUnwrap(store.debugPayload(opId: op.opId))
+        let original = try XCTUnwrap(store.operationPayload(opId: op.opId))
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(original.utf8)) as? [String: Any])
         var edited = object
         edited["futureField"] = "keep-me"
         let rewritten = try JSONSerialization.data(withJSONObject: edited, options: [.sortedKeys])
         try store.debugSetPayload(opId: op.opId, json: String(decoding: rewritten, as: UTF8.self))
         try store.resavePayloadPreservingUnknown(opId: op.opId)
-        let saved = try XCTUnwrap(store.debugPayload(opId: op.opId))
+        let saved = try XCTUnwrap(store.operationPayload(opId: op.opId))
         XCTAssertTrue(saved.contains("keep-me"))
         XCTAssertNil(try store.note(opId: op.opId))
         XCTAssertEqual(try store.appointmentOps().count, 1)

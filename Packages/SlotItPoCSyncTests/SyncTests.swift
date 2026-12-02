@@ -309,6 +309,10 @@ final class SyncTests: XCTestCase {
         op.note = "bring the file"
         op.predecessorOpIds = [uid(9)]
         let encoded = RecordCodec.appointmentRecord(op, zoneID: zoneID, systemFields: nil)
+        XCTAssertEqual(Set(encoded.allKeys()).subtracting(encoded.encryptedValues.allKeys()), ["payloadFormatVersion"])
+        XCTAssertEqual(Set(encoded.encryptedValues.allKeys()), ["encryptedOperation"])
+        XCTAssertNil(encoded["note"])
+        XCTAssertNil(encoded["payloadJSON"])
         let decoded = try XCTUnwrap(RecordCodec.decode(encoded))
         guard case .appointment(let back) = decoded.record else { return XCTFail("appointment") }
         XCTAssertEqual(back.opId, op.opId)
@@ -319,18 +323,63 @@ final class SyncTests: XCTestCase {
         let fields = RecordCodec.systemFieldData(encoded)
         let restored = RecordCodec.appointmentRecord(op, zoneID: zoneID, systemFields: fields)
         XCTAssertEqual(restored.recordID.recordName, op.opId.uuidString)
+        XCTAssertEqual(Set(restored.allKeys()).subtracting(restored.encryptedValues.allKeys()), ["payloadFormatVersion"])
+        XCTAssertEqual(Set(restored.encryptedValues.allKeys()), ["encryptedOperation"])
 
         let ledger = LedgerOp.attendance(appointmentId: uid(1), reason: .noShow, units: 1, opId: uid(4))
         let ledgerRecord = RecordCodec.ledgerRecord(ledger, zoneID: zoneID, systemFields: nil)
         guard case .ledger(let ledgerBack) = RecordCodec.decode(ledgerRecord)?.record else { return XCTFail("ledger") }
         XCTAssertEqual(ledgerBack, ledger)
+        XCTAssertEqual(Set(ledgerRecord.allKeys()).subtracting(ledgerRecord.encryptedValues.allKeys()), ["payloadFormatVersion"])
+        XCTAssertEqual(Set(ledgerRecord.encryptedValues.allKeys()), ["encryptedOperation"])
+        let ledgerFields = RecordCodec.systemFieldData(ledgerRecord)
+        let resavedLedger = RecordCodec.ledgerRecord(ledger, zoneID: zoneID, systemFields: ledgerFields)
+        XCTAssertEqual(Set(resavedLedger.allKeys()).subtracting(resavedLedger.encryptedValues.allKeys()), ["payloadFormatVersion"])
+        XCTAssertEqual(Set(resavedLedger.encryptedValues.allKeys()), ["encryptedOperation"])
 
         var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((decoded.rawPayload ?? "").utf8)) as? [String: Any])
         payload["futureField"] = "keep-me"
         let raw = String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
         let store = try LocalStore()
         try store.importRemote([.appointment(back)], rawPayloads: [back.opId: raw])
-        XCTAssertTrue(try XCTUnwrap(store.debugPayload(opId: back.opId)).contains("keep-me"))
+        let stored = try XCTUnwrap(store.operationPayload(opId: back.opId))
+        let resaved = RecordCodec.appointmentRecord(back, zoneID: zoneID, systemFields: fields, rawPayload: stored)
+        XCTAssertEqual(RecordCodec.decode(resaved)?.rawPayload, raw)
+        var ledgerJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ledger)) as? [String: Any])
+        ledgerJSON["unknown"] = ["nested": "kept"]
+        let rawLedger = String(decoding: try JSONSerialization.data(withJSONObject: ledgerJSON), as: UTF8.self)
+        try store.importRemote([.ledger(ledger)], rawPayloads: [ledger.opId: rawLedger])
+        let reencoded = RecordCodec.ledgerRecord(ledger, zoneID: zoneID, systemFields: ledgerFields,
+                                                 rawPayload: try store.operationPayload(opId: ledger.opId))
+        XCTAssertEqual(RecordCodec.decode(reencoded)?.rawPayload, rawLedger)
+        XCTAssertNil(reencoded["payloadJSON"])
+
+        let legacy = CKRecord(recordType: "AppointmentOp", recordID: encoded.recordID)
+        legacy["payloadJSON"] = raw as CKRecordValue
+        XCTAssertEqual(RecordCodec.decode(legacy)?.record, .appointment(op))
+        let upgraded = RecordCodec.appointmentRecord(op, zoneID: zoneID, systemFields: RecordCodec.systemFieldData(legacy),
+                                                      rawPayload: raw)
+        XCTAssertEqual(Set(upgraded.allKeys()).subtracting(upgraded.encryptedValues.allKeys()), ["payloadFormatVersion"])
+        XCTAssertTrue(upgraded.changedKeys().contains("payloadJSON"))
+        XCTAssertEqual(RecordCodec.decode(upgraded)?.rawPayload, raw)
+        payload.removeValue(forKey: "note")
+        legacy["payloadJSON"] = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self) as CKRecordValue
+        legacy["note"] = op.note as CKRecordValue?
+        let migrated = try XCTUnwrap(RecordCodec.decode(legacy))
+        let migratedJSON = try XCTUnwrap(migrated.rawPayload)
+        XCTAssertTrue(migratedJSON.contains("keep-me"))
+        XCTAssertEqual(try JSONDecoder().decode(AppointmentOp.self, from: Data(migratedJSON.utf8)), op)
+        // A protected record with a missing or corrupt encrypted field never reads a plaintext substitute.
+        upgraded["payloadJSON"] = raw as CKRecordValue
+        upgraded.encryptedValues["encryptedOperation"] = nil
+        XCTAssertNil(RecordCodec.decode(upgraded))
+        upgraded.encryptedValues["encryptedOperation"] = "not JSON" as CKRecordValue
+        XCTAssertNil(RecordCodec.decode(upgraded))
+        let downgraded = CKRecord(recordType: "AppointmentOp", recordID: encoded.recordID)
+        downgraded["payloadFormatVersion"] = 2 as CKRecordValue
+        downgraded["encryptedOperation"] = raw as CKRecordValue
+        XCTAssertFalse(downgraded.encryptedValues.allKeys().contains("encryptedOperation"))
+        XCTAssertNil(RecordCodec.decode(downgraded))
 
         let userInfo: [String: Any] = [CKErrorUserDidResetEncryptedDataKey: NSNumber(value: true)]
         XCTAssertTrue(RecordCodec.cloudKitKeychainReset(userInfo))

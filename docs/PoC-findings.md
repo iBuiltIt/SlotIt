@@ -30,6 +30,12 @@ identity token matches the token observed with the verified account. Network
 sending requires fresh verification. Older, unbound prototype stores remain
 in their original location.
 
+New prototype operation records store their business fields together in
+an encrypted CloudKit value. Local codec checks inspected appointments
+and ledger operations, including re-encoding a legacy record with saved
+system fields. Signed devices and the deployed development schema still
+need a fresh transport check.
+
 A fresh-zone reinstall and a fixed-zone restore retest with an unsent
 create passed. In the retest the phone relaunched, adopted the snapshot,
 and quarantined the unsent create. The first attempt had replayed that

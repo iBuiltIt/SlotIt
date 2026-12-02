@@ -8,48 +8,44 @@ public struct DecodedRecord: Equatable, Sendable {
 }
 
 public enum RecordCodec {
+    private static let protectedPayload = "encryptedOperation"
+    private static let versionKey = "payloadFormatVersion"
+
     public static func appointmentRecord(
         _ op: AppointmentOp,
         zoneID: CKRecordZone.ID,
-        systemFields: Data?
+        systemFields: Data?,
+        rawPayload: String? = nil
     ) -> CKRecord {
-        let record = record(systemFieldData: systemFields, type: "AppointmentOp", name: op.opId.uuidString, zoneID: zoneID)
-        set(record, "appointmentId", op.appointmentId.uuidString)
-        set(record, "kind", op.kind.rawValue)
-        set(record, "idempotencyKey", op.idempotencyKey)
-        set(record, "predecessorOpIds", join(op.predecessorOpIds))
-        set(record, "civilDate", op.civilDate?.iso)
-        set(record, "minutesFromMidnight", op.minutesFromMidnight)
-        set(record, "timeZoneIdentifier", op.timeZoneIdentifier)
-        set(record, "durationMinutes", op.durationMinutes)
-        set(record, "clientLabel", op.clientLabel)
-        set(record, "resolvesOpIds", join(op.resolvesOpIds))
-        set(record, "note", op.note)
-        set(record, "patternId", op.patternId?.uuidString)
-        set(record, "clientId", op.clientId?.uuidString)
-        set(record, "authoredGeneration", op.authoredGeneration)
-        if let data = try? JSONEncoder().encode(op) {
-            set(record, "payloadJSON", String(decoding: data, as: UTF8.self))
-        }
-        return record
+        protectedRecord(op, id: op.opId, type: "AppointmentOp", zoneID: zoneID, systemFields: systemFields,
+                        rawPayload: rawPayload, legacyKeys: ["appointmentId", "kind", "idempotencyKey", "predecessorOpIds",
+                            "civilDate", "minutesFromMidnight", "timeZoneIdentifier", "durationMinutes", "clientLabel",
+                            "resolvesOpIds", "note", "patternId", "clientId", "authoredGeneration", "payloadJSON"])
     }
 
     public static func ledgerRecord(
         _ op: LedgerOp,
         zoneID: CKRecordZone.ID,
-        systemFields: Data?
+        systemFields: Data?,
+        rawPayload: String? = nil
     ) -> CKRecord {
-        let record = record(systemFieldData: systemFields, type: "LedgerOp", name: op.opId.uuidString, zoneID: zoneID)
-        set(record, "idempotencyKey", op.idempotencyKey)
-        set(record, "appointmentId", op.appointmentId.uuidString)
-        set(record, "reason", op.reason.rawValue)
-        set(record, "units", op.units)
-        set(record, "correctsOpId", op.correctsOpId?.uuidString)
-        set(record, "resolvesOpIds", join(op.resolvesOpIds))
-        set(record, "chosenOpId", op.chosenOpId?.uuidString)
-        set(record, "authoredGeneration", op.authoredGeneration)
-        if let data = try? JSONEncoder().encode(op) {
-            set(record, "payloadJSON", String(decoding: data, as: UTF8.self))
+        protectedRecord(op, id: op.opId, type: "LedgerOp", zoneID: zoneID, systemFields: systemFields,
+                        rawPayload: rawPayload, legacyKeys: ["idempotencyKey", "appointmentId", "reason", "units",
+                            "correctsOpId", "resolvesOpIds", "chosenOpId", "authoredGeneration", "payloadJSON"])
+    }
+
+    private static func protectedRecord<Op: Codable & Equatable>(
+        _ op: Op, id: UUID, type: String, zoneID: CKRecordZone.ID, systemFields: Data?,
+        rawPayload: String?, legacyKeys: [String]
+    ) -> CKRecord {
+        let record = record(systemFieldData: systemFields, type: type, name: id.uuidString, zoneID: zoneID)
+        // A changed-key save of a previously plaintext record must explicitly clear its old columns.
+        if systemFields != nil { for key in legacyKeys { record[key] = nil } }
+        record[versionKey] = NSNumber(value: 2)
+        if let rawPayload, (try? JSONDecoder().decode(Op.self, from: Data(rawPayload.utf8))) == op {
+            record.encryptedValues[protectedPayload] = rawPayload as CKRecordValue
+        } else if let data = try? JSONEncoder().encode(op) {
+            record.encryptedValues[protectedPayload] = String(decoding: data, as: UTF8.self) as CKRecordValue
         }
         return record
     }
@@ -73,12 +69,37 @@ public enum RecordCodec {
     }
 
     public static func decode(_ record: CKRecord) -> DecodedRecord? {
+        if record[versionKey] != nil || record.allKeys().contains(protectedPayload) {
+            guard intValue(record, versionKey) == 2, record.encryptedValues.allKeys().contains(protectedPayload),
+                  let raw = record.encryptedValues[protectedPayload] as? String,
+                  let id = UUID(uuidString: record.recordID.recordName) else { return nil }
+            let data = Data(raw.utf8)
+            switch record.recordType {
+            case "AppointmentOp":
+                guard let op = try? JSONDecoder().decode(AppointmentOp.self, from: data), op.opId == id else { return nil }
+                return DecodedRecord(record: .appointment(op), rawPayload: raw)
+            case "LedgerOp":
+                guard let op = try? JSONDecoder().decode(LedgerOp.self, from: data), op.opId == id else { return nil }
+                return DecodedRecord(record: .ledger(op), rawPayload: raw)
+            default: return nil
+            }
+        }
         switch record.recordType {
         case "AppointmentOp":
-            guard let op = appointmentOp(from: record) else { return nil }
-            return DecodedRecord(record: .appointment(op), rawPayload: record["payloadJSON"] as? String)
+            guard let op = appointmentOp(from: record), op.opId == UUID(uuidString: record.recordID.recordName) else { return nil }
+            var raw = record["payloadJSON"] as? String
+            // Older fake records could keep the note only in its own column. Carry it
+            // forward with the original payload's unknown fields before dropping that column.
+            if let text = raw, let note = op.note,
+               var object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+               object["note"] as? String != note {
+                object["note"] = note
+                guard let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+                raw = String(decoding: data, as: UTF8.self)
+            }
+            return DecodedRecord(record: .appointment(op), rawPayload: raw)
         case "LedgerOp":
-            guard let op = ledgerOp(from: record) else { return nil }
+            guard let op = ledgerOp(from: record), op.opId == UUID(uuidString: record.recordID.recordName) else { return nil }
             return DecodedRecord(record: .ledger(op), rawPayload: record["payloadJSON"] as? String)
         case "PracticeGeneration":
             guard let generation = intValue(record, "generation"),
@@ -165,10 +186,9 @@ public enum RecordCodec {
     private static func record(systemFieldData data: Data?, type: String, name: String, zoneID: CKRecordZone.ID) -> CKRecord {
         if let data, let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) {
             unarchiver.requiresSecureCoding = true
-            if let restored = CKRecord(coder: unarchiver) {
-                unarchiver.finishDecoding()
-                return restored
-            }
+            defer { unarchiver.finishDecoding() }
+            if let restored = CKRecord(coder: unarchiver), restored.recordType == type,
+               restored.recordID == CKRecord.ID(recordName: name, zoneID: zoneID) { return restored }
         }
         return CKRecord(recordType: type, recordID: CKRecord.ID(recordName: name, zoneID: zoneID))
     }
@@ -179,10 +199,6 @@ public enum RecordCodec {
 
     private static func set(_ record: CKRecord, _ key: String, _ value: Int?) {
         if let value { record[key] = NSNumber(value: value) }
-    }
-
-    private static func join(_ ids: [UUID]) -> String {
-        ids.map(\.uuidString).joined(separator: ",")
     }
 
     private static func ids(_ record: CKRecord, _ key: String) -> [UUID] {

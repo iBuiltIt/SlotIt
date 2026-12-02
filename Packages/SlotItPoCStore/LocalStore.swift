@@ -403,9 +403,12 @@ public final class LocalStore {
         }
     }
 
-    public func debugPayload(opId: UUID) throws -> String? {
+    public func operationPayload(opId: UUID) throws -> String? {
         try read { db in
-            try String.fetchOne(db, sql: "SELECT payload_json FROM appointment_op WHERE op_id = ?", arguments: [opId.uuidString])
+            try String.fetchOne(db, sql: """
+                SELECT payload_json FROM appointment_op WHERE op_id = ?
+                UNION ALL SELECT payload_json FROM ledger_op WHERE op_id = ?
+                """, arguments: [opId.uuidString, opId.uuidString])
         }
     }
 

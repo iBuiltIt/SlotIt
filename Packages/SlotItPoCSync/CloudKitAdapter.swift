@@ -467,10 +467,12 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         guard let opId = UUID(uuidString: recordID.recordName) else { return nil }
         if (try? session.store.quarantineReason(opId: opId)) != nil { return nil }
         if let op = try? session.store.appointmentOps().first(where: { $0.opId == opId }) {
-            return RecordCodec.appointmentRecord(op, zoneID: zoneID, systemFields: system)
+            guard let payload = try? session.store.operationPayload(opId: opId) else { return nil }
+            return RecordCodec.appointmentRecord(op, zoneID: zoneID, systemFields: system, rawPayload: payload)
         }
         if let op = try? session.store.ledgerOps().first(where: { $0.opId == opId }) {
-            return RecordCodec.ledgerRecord(op, zoneID: zoneID, systemFields: system)
+            guard let payload = try? session.store.operationPayload(opId: opId) else { return nil }
+            return RecordCodec.ledgerRecord(op, zoneID: zoneID, systemFields: system, rawPayload: payload)
         }
         return nil
     }
@@ -493,7 +495,7 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         if error.code == .serverRecordChanged {
             let name = failure.record.recordID.recordName
             let opId = UUID(uuidString: name) ?? UUID()
-            let payload = (try? session.store.debugPayload(opId: opId)) ?? ""
+            let payload = (try? session.store.operationPayload(opId: opId)) ?? ""
             let recordType = failure.record.recordType
             try? session.noteServerRecordChanged(opId: opId, recordType: recordType, payload: payload)
             syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(failure.record.recordID)])
