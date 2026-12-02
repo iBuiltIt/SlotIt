@@ -56,9 +56,15 @@ or damaged replacement kept the previous local practice available for
 inspection. A user purge or encryption-key reset requires confirmation
 from the affected account, including after relaunch. A previously bound
 practice with a missing head stays available for local export and pauses
-cloud writes. After either the initiator or a replacement Mac observes
-staging, its saved restore journal also requires the control record to exist
-on retry. A first setup interrupted before its claim reached the cloud can retry. [Restore protocol](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24)
+cloud writes. Previewing a restore pauses edits when the verified head shows
+staging, cutover or a new active generation. If a confirmed initial claim
+then disappears, preview and retry both preserve the local work and journal.
+A first setup interrupted before its claim reached the cloud can retry.
+
+Discard removes edits still waiting to be submitted. Operations that may
+already be in iCloud stay on the device through a lost acknowledgement and
+relaunch. A 252-operation test verified that a submitted correction and its
+prerequisites reached a fresh peer after the remaining edits were discarded. [Restore protocol](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24)
 
 The product needs signed verification with a running peer and a
 relaunched peer, including unsent moves and attendance, lost-initiator

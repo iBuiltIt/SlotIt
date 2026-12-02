@@ -481,9 +481,15 @@ drop-in ready to try in the isolated Mac build.
   Local replay checks cover competing attendance payments, unequal
   correction branches, and refunds on different receipts drawing on the
   same session balance. Corrections to equivalent attendance records retain
-  the settled charge. A later purchase leaves disputed refunds open until
-  an explicit resolution. Older refunds can require review if their records
-  do not identify the spare credit that was available when they were written. Signed multi-device verification remains open.
+  the settled charge. Adding a purchase or an independent refund leaves an
+  existing dispute open. A refund decision applies once its funding arrives.
+  If another device used the same credit independently, the owner can revise
+  the choice. Old records with incomplete funding evidence and unusually large
+  sets of overlapping claims can require review.
+  In local prototype checks, a restore preview paused edits on the previous
+  generation. A missing confirmed control record preserved local work. Discard
+  kept submitted operations through a lost acknowledgement and relaunch.
+  Signed multi-device verification remains open.
 - At eight attended visits a day for 50 weeks, measured prepaid practices
   used 2.59 MiB for a five-day week and 3.34 MiB for a seven-day week before
   visit notes. Day notes, correction choices, Session Log, Overview, attention,
@@ -494,8 +500,8 @@ drop-in ready to try in the isolated Mac build.
   card despite a failed balance read.
   Day and balance views identify failed refreshes and offer retry while keeping
   the last information read successfully.
-- The universal Mac Release verification build and all 215 product and
-  65 prototype tests passed on December 2, including the opt-in
+- The universal Mac Release verification build and all 222 product and
+  71 prototype tests passed on December 2, including the opt-in
   representative practice check. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
