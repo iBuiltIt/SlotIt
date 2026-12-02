@@ -126,16 +126,17 @@ extension PracticeStore {
         }
     }
 
-    private var sessionCalendar: Calendar {
+    var sessionCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         return calendar
     }
 
-    private func sessionVisits(for clientID: UUID? = nil, projecting days: [Date], asOf cutoff: Date,
-                               matching visitID: UUID? = nil, in db: Database) throws -> [UUID: [SessionVisit]] {
+    func sessionVisits(for clientID: UUID? = nil, projecting days: [Date], asOf cutoff: Date,
+                       matching visitID: UUID? = nil, during period: DateInterval? = nil,
+                       snapshot: LedgerSnapshot? = nil, in db: Database) throws -> [UUID: [SessionVisit]] {
         let bookings = try bookingStates(in: db)
-        let ledger = try ledgerSnapshot(db)
+        let ledger = try snapshot ?? ledgerSnapshot(db)
         let clients = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.client)
         let people = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
         if let clientID, people[clientID] == nil { throw ScheduleError.clientUnavailable }
@@ -157,6 +158,16 @@ extension PracticeStore {
         func addRows(id: UUID, source: SessionVisit.Source, roster: GroupRoster, groupName: String?, time: AppointmentTime,
                      repeating: Bool, soloHostID: UUID?, booking: BookingState? = nil, blocked: Bool = false) throws {
             guard (visitID == nil || visitID == id), seen.insert(id).inserted else { return }
+            let solo = booking.map { attendanceReview(for: $0, snapshot: ledger) }
+            let shared = ledger.groupAttendance.reviews[id]
+            let decision = shared?.decision
+            let sharedOutcome = decision == nil ? nil : shared?.settled
+            let reportedTime = solo?.decision?.actual ?? sharedOutcome?.scheduled ?? solo?.decision?.scheduled ?? time
+            if let period, reportedTime.start >= period.end || reportedTime.end <= period.start {
+                // Conflicted bookings can have more than one held slot.
+                guard booking?.occupiedTimes.contains(where: { $0.start < period.end && $0.end > period.start }) == true
+                else { return }
+            }
             let saved = try PlannedAttendeeRecords.current(for: id, in: db)
             let dropIns = PlannedDropIn.attendees(oneTime: saved.dropIns,
                 recurring: recurring[id, default: []].filter { !saved.removedRecurring.contains($0.id) }, roster: roster)
@@ -167,9 +178,6 @@ extension PracticeStore {
             }
             let attached = regularIDs.union(plannedClients)
 
-            let solo = booking.map { attendanceReview(for: $0, snapshot: ledger) }
-            let shared = ledger.groupAttendance.reviews[id]
-            let decision = shared?.decision
             let recordedPayer = decision?.payerID ?? shared?.settled?.soloHostID ??
                 decision?.purchaseID.flatMap { ledger.byID[$0]?.clientID }
             let actualIDs = decision?.attendeeIDs ?? (solo?.decision?.kind == .attended ? regularIDs : [])
@@ -209,7 +217,6 @@ extension PracticeStore {
             let attendees = hasOutcome && outcome == .attended ? actualIDs : plannedIDs
             let rosterNames = Dictionary(uniqueKeysWithValues: (shared?.settled?.roster ?? roster).members.map { ($0.id, $0.name) })
             let names = attendees.compactMap { rosterNames[$0] ?? people[$0]?.name }.sorted()
-            let sharedOutcome = decision == nil ? nil : shared?.settled
             let bookingContext = booking.map { Self.attentionContext($0.headIDs) } ??
                 "\(time.civilDate):\(time.minuteOfDay):\(time.duration)"
             let outcomeContext = Self.attentionContext((solo?.headIDs ?? []).union(shared?.headIDs ?? []))
@@ -254,11 +261,11 @@ extension PracticeStore {
                         charges.append(.init(package: package))
                     }
                 }
-                let expected = allowExpectedCharge ? expectedSessionCharges(for: person, payer: soloHostID ?? owners[roster.id],
+                let expectedPayer = soloHostID ?? owners[roster.id] ?? (period == nil ? nil : booking?.clientID)
+                let expected = allowExpectedCharge ? expectedSessionCharges(for: person, payer: expectedPayer,
                     duration: time.duration, planned: plannedIDs, guests: plannedGuests,
                     dropIns: dropIns, noCharge: ledger.noChargeClientIDs) : []
-                let row = SessionVisit(id: id, source: source, time: solo?.decision?.actual ?? sharedOutcome?.scheduled ??
-                    solo?.decision?.scheduled ?? time,
+                let row = SessionVisit(id: id, source: source, time: reportedTime,
                     groupName: sharedOutcome.flatMap { $0.soloHostID == nil ? $0.roster.name : nil } ?? groupName,
                     attendedDropIns: sharedOutcome.map { decision?.attendedDropInCount(in: $0.roster) ?? 0 } ?? 0,
                     isRepeating: repeating, isParticipant: isParticipant,

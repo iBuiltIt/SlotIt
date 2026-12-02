@@ -303,6 +303,42 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 
 ## 9. Roadmap workflows
 
+### Mac practice Overview
+
+Open **Overview** or press **⌘3**. Start in **Week** with today selected.
+**Day**, **Week**, **Month**, and **Year** share the selected date in Overview.
+The picker, **Today**, arrows, and **⌥←** / **⌥→** use the practice clock and
+the same Sunday-first weeks as Calendar.
+
+- **Hours worked** uses recorded attendance and its actual time if supplied.
+  **Hours to work** counts eligible dated visits and available standing repeats
+  ahead, including the remaining minutes of a session in progress. Skips,
+  blackouts, and bookings needing a new time or a resolution contribute zero
+  forecast hours. Show elapsed minutes in an in-progress session separately.
+  **Total hours** adds worked and remaining minutes.
+- **Earned** sums settled session charges before sales tax. Divide the
+  discounted, pre-tax receipt value across its sessions and round each use to
+  the currency's minor unit. Transferred credits carry the weighted value of
+  their source purchases. Include settled upgrades and recorded missed-visit
+  charges. Attribute a group visit's charges to the group, including charges
+  to self-paying attendees. Count the group's work time once.
+- **Expected total** adds the estimated amount for upcoming and in-progress
+  visits at the billed participants' current price-plan rates before sales
+  tax. An in-progress visit contributes its full estimate. Keep currencies
+  distinct. Clip hours to the period and assign the entire visit value to the
+  date it started, using actual attendance time when supplied.
+- **Day** lists individual visits. In longer periods, click a client or
+  group row to show that period’s sessions in time order beneath its
+  subtotal. Each session shows its date, time, status, **Earned**, and
+  **Expected total**. A row stays open while changing periods if its client
+  or group appears in the selected period. Flag visits awaiting attendance,
+  payment, a configured rate, or a resolution. Browsing and clock updates
+  are read-only.
+- Click a session in **Day** or in an expanded row to open its scheduled day
+  and select its card in the Day calendar. If the card is unavailable, open
+  the day. **Back** returns to the same Overview period and puts the session
+  back in view when it is still in the report. Expanded rows stay open.
+
 ### Mac Calendar, Sessions, and purchase follow-up
 
 - The Day view header groups the previous-day arrow, compact macOS date

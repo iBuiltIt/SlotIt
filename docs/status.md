@@ -8,6 +8,32 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+### Practice Overview
+
+Owner-approved and ready to try in the isolated Mac build. Open **Overview**
+or press **⌘3**. **Day** lists sessions and **Week**, **Month**, and **Year**
+total the charges by client and group. Click a subtotal row to see dated
+sessions with their status and amounts. Click a session in any Overview
+period to select its card in the Day calendar. **Back** restores the report
+and puts the session back in view.
+The report shows worked and upcoming hours, pre-tax **Earned**, and the
+**Expected total** at current rates.
+[Overview contract](Phase-B-design.md#mac-practice-overview)
+
+The Mac walkthrough used fake clients to check all four periods, the picker,
+**Today**, arrow and keyboard paging, and a Year forecast beyond the Session
+Log’s projection range. The expanded sessions matched the group’s $560 Week
+and $680 Month subtotals and the client’s $300 Year forecast. The jump
+scrolled to and selected the 4:30 booked visit on November 30 and a
+December 2027 standing repeat. Back restored focus and scroll position
+in the expanded Year list and on the last of nine sessions in Day Overview.
+Booking, ledger, and outbox counts
+matched before and after browsing. Store checks covered the calendar date
+when actual attendance fell on another day, subtotal reconciliation, the
+live hour split, discounted group credit, skipped and blocked repeats,
+transfers, missing rates and payments, separate currencies, and visits
+spanning a month boundary.
+
 ### Session notes
 
 Owner-approved and ready to try in the isolated Mac build. Use **Add
@@ -284,7 +310,7 @@ drop-in ready to try in the isolated Mac build.
 ## Verification and release
 
 - The isolated Mac build and Swift test suite passed on December 1.
-  Swift reported 170 product tests and 42 prototype tests. The opt-in
+  Swift reported 173 product tests and 42 prototype tests. The opt-in
   performance check was skipped. Store tests covered drop-in
   payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the

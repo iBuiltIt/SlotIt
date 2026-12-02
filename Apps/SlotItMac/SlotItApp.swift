@@ -39,6 +39,7 @@ struct SlotItApp: App {
 struct WorkspaceNavigation {
     let calendar: () -> Void
     let clients: () -> Void
+    let overview: () -> Void
     let back: (() -> Void)?
     let forward: (() -> Void)?
 }
@@ -46,6 +47,9 @@ struct WorkspaceNavigation {
 struct CalendarActions {
     let newAppointment: (() -> Void)?
     let addClient: () -> Void
+}
+
+struct PeriodNavigation {
     let mode: CalendarDisplayMode
     let page: ((Int) -> Void)?
 }
@@ -67,6 +71,7 @@ struct ClientProfileActions {
 extension FocusedValues {
     @Entry var workspaceNavigation: WorkspaceNavigation?
     @Entry var calendarActions: CalendarActions?
+    @Entry var periodNavigation: PeriodNavigation?
     @Entry var clientListActions: ClientListActions?
     @Entry var clientProfileActions: ClientProfileActions?
     @Entry var settingsSaveAction: SettingsSaveAction?
@@ -83,6 +88,7 @@ struct SettingsSaveAction {
 private struct WorkspaceCommands: Commands {
     @FocusedValue(\.workspaceNavigation) private var navigation
     @FocusedValue(\.calendarActions) private var calendar
+    @FocusedValue(\.periodNavigation) private var period
     @FocusedValue(\.clientListActions) private var clients
     @FocusedValue(\.clientProfileActions) private var profile
     @FocusedValue(\.settingsSaveAction) private var settings
@@ -119,13 +125,16 @@ private struct WorkspaceCommands: Commands {
             Button("Clients") { navigation?.clients() }
                 .keyboardShortcut("2")
                 .disabled(navigation == nil)
+            Button("Overview") { navigation?.overview() }
+                .keyboardShortcut("3")
+                .disabled(navigation == nil)
             Divider()
-            Button("Previous \((calendar?.mode ?? .day).rawValue)") { calendar?.page?(-1) }
+            Button("Previous \((period?.mode ?? .day).rawValue)") { period?.page?(-1) }
                 .keyboardShortcut(.leftArrow, modifiers: .option)
-                .disabled(calendar?.page == nil)
-            Button("Next \((calendar?.mode ?? .day).rawValue)") { calendar?.page?(1) }
+                .disabled(period?.page == nil)
+            Button("Next \((period?.mode ?? .day).rawValue)") { period?.page?(1) }
                 .keyboardShortcut(.rightArrow, modifiers: .option)
-                .disabled(calendar?.page == nil)
+                .disabled(period?.page == nil)
             Divider()
             Button("Back") { navigation?.back?() }
                 .keyboardShortcut("[")
@@ -212,6 +221,8 @@ func openMacPracticeStore() throws -> PracticeStore {
 
 private enum WorkspaceRoute: Equatable {
     case calendar
+    case calendarVisit(UUID, Date)
+    case overview
     case clients(UUID?)
     case newClient(UUID)
     case personalPurchaseHistory(UUID)
@@ -220,6 +231,13 @@ private enum WorkspaceRoute: Equatable {
     case pastGroup(UUID)
     case sessions(UUID)
     case plannedAttendees(UUID)
+
+    var isCalendar: Bool {
+        switch self {
+        case .calendar, .calendarVisit: true
+        default: false
+        }
+    }
 }
 
 private struct WorkspacePlanning: Identifiable {
@@ -236,6 +254,11 @@ struct WorkspaceView: View {
     @State private var day = Date.now
     @State private var calendarMode = CalendarDisplayMode.day
     @State private var calendarClientFilter = ""
+    @State private var calendarVisitToReveal: UUID?
+    @State private var overviewDate = Date.now
+    @State private var overviewMode = CalendarDisplayMode.week
+    @State private var expandedOverviewSubjects = Set<PracticeOverview.Subject>()
+    @State private var overviewVisitToReveal: UUID?
     @State private var route = WorkspaceRoute.calendar
     @State private var back: [WorkspaceRoute] = []
     @State private var forward: [WorkspaceRoute] = []
@@ -259,10 +282,15 @@ struct WorkspaceView: View {
             navigationBar
             Divider()
             switch activePlanning?.source ?? route {
-            case .calendar:
+            case .calendar, .calendarVisit:
                 CalendarView(practice: practice, day: $day, mode: $calendarMode,
-                             clientFilter: $calendarClientFilter, createClient: createClient,
+                             clientFilter: $calendarClientFilter, visitToReveal: $calendarVisitToReveal,
+                             createClient: createClient,
                              openClients: openClients, openPlanning: openPlannedAttendees)
+            case .overview:
+                PracticeOverviewView(practice: practice, day: $overviewDate, mode: overviewMode,
+                                     expandedSubjects: $expandedOverviewSubjects, visitToReveal: $overviewVisitToReveal,
+                                     showInCalendar: showOverviewVisit)
             case .clients, .newClient:
                 clientsWorkspace
             case .personalPurchaseHistory(let clientID):
@@ -390,8 +418,8 @@ struct WorkspaceView: View {
     private var workspaceNavigation: WorkspaceNavigation {
         let backAction: (() -> Void)? = back.isEmpty ? nil : { goBack() }
         let forwardAction: (() -> Void)? = forward.isEmpty ? nil : { goForward() }
-        return WorkspaceNavigation(calendar: { open(.calendar) }, clients: { openClients() },
-                                   back: backAction, forward: forwardAction)
+        return WorkspaceNavigation(calendar: openCalendar, clients: { openClients() },
+                                   overview: { open(.overview) }, back: backAction, forward: forwardAction)
     }
 
     private var navigationBar: some View {
@@ -405,9 +433,9 @@ struct WorkspaceView: View {
                 .help("Forward (⌘])")
                 .disabled(forward.isEmpty)
             Divider().frame(height: 16)
-            Button("Calendar", systemImage: "calendar") { open(.calendar) }
+            Button("Calendar", systemImage: "calendar", action: openCalendar)
                 .help("Calendar (⌘1)")
-                .disabled(route == .calendar)
+                .disabled(route.isCalendar)
             Button(action: openClients) {
                 HStack(spacing: 5) {
                     Label("Clients", systemImage: "person.2")
@@ -417,21 +445,30 @@ struct WorkspaceView: View {
             .accessibilityValue(practice.attentionClientIDs.isEmpty ? "" : "Needs Attention")
             .help("Clients (⌘2)")
             .disabled(isClients)
+            Button("Overview", systemImage: "chart.bar") { open(.overview) }
+                .help("Overview (⌘3)")
+                .disabled(route == .overview)
             Spacer()
-            if case .calendar = activePlanning?.source ?? route {
-                Picker("Calendar view", selection: $calendarMode) {
-                    ForEach(CalendarDisplayMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 280)
+            if (activePlanning?.source ?? route).isCalendar {
+                periodPicker("Calendar view", selection: $calendarMode)
+            } else if route == .overview {
+                periodPicker("Overview period", selection: $overviewMode)
             }
         }
         .controlSize(.small)
         .padding(.horizontal, 22)
         .padding(.vertical, 8)
+    }
+
+    private func periodPicker(_ title: String, selection: Binding<CalendarDisplayMode>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(CalendarDisplayMode.allCases, id: \.self) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(minWidth: 180, idealWidth: 280, maxWidth: 280)
     }
 
     private var isClients: Bool {
@@ -495,6 +532,14 @@ struct WorkspaceView: View {
         }
     }
 
+    private func openCalendar() {
+        if !route.isCalendar { open(.calendar) }
+    }
+
+    private func showOverviewVisit(_ visit: PracticeOverview.Visit) {
+        open(.calendarVisit(visit.id, visit.calendarDate))
+    }
+
     private func open(_ destination: WorkspaceRoute) {
         guard destination != route else { return }
         back.append(route)
@@ -507,6 +552,9 @@ struct WorkspaceView: View {
 
     private func goBack() {
         guard let previous = back.popLast() else { return }
+        if case .overview = previous, case .calendarVisit(let id, _) = route {
+            overviewVisitToReveal = id
+        }
         forward.append(route)
         show(previous)
     }
@@ -518,14 +566,19 @@ struct WorkspaceView: View {
     }
 
     private func show(_ destination: WorkspaceRoute) {
+        calendarVisitToReveal = nil
         switch destination {
+        case .calendarVisit(let id, let date):
+            day = practice.appointments.first { $0.id == id }?.time.start ?? date
+            calendarMode = .day
+            calendarVisitToReveal = id
         case .clients(let id):
             lastClientID = id
             if let client = practice.clients.first(where: { $0.id == id }) {
                 clientList = practice.isArchived(client) ? .archived : .active
             }
         case .personalPurchaseHistory(let id), .sessions(let id): lastClientID = id
-        case .calendar, .newClient, .groupPurchaseHistory, .group, .pastGroup, .plannedAttendees: break
+        case .calendar, .overview, .newClient, .groupPurchaseHistory, .group, .pastGroup, .plannedAttendees: break
         }
         route = destination
     }

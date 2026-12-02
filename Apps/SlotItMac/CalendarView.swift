@@ -84,6 +84,7 @@ struct CalendarView: View {
     @Binding var day: Date
     @Binding var mode: CalendarDisplayMode
     @Binding var clientFilter: String
+    @Binding var visitToReveal: UUID?
     let createClient: () -> Void
     let openClients: () -> Void
     let openPlanning: (PlannedAttendeesSheet) -> Void
@@ -116,9 +117,7 @@ struct CalendarView: View {
     private var calendarActions: CalendarActions {
         CalendarActions(
             newAppointment: practice.activeClients.isEmpty ? nil : { newAppointment() },
-            addClient: createClient,
-            mode: mode,
-            page: sheetParent == nil && !clientFilterFocused ? { page(by: $0) } : nil
+            addClient: createClient
         )
     }
 
@@ -159,6 +158,8 @@ struct CalendarView: View {
             }
         }
         .focusedSceneValue(\.calendarActions, calendarActions)
+        .focusedSceneValue(\.periodNavigation, PeriodNavigation(mode: mode,
+            page: sheetParent == nil && !clientFilterFocused ? { page(by: $0) } : nil))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { notification in
             if let window = notification.object as? NSWindow, window === NSApp.mainWindow {
                 sheetParent = window
@@ -247,7 +248,7 @@ struct CalendarView: View {
         let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
             draft = .new(day: day, startMinute: startMinute)
         }
-        return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours,
+        return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours, visitToReveal: $visitToReveal,
                            appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
@@ -587,6 +588,7 @@ private struct DayTimeline: View {
     let day: DateInterval
     let calendar: Calendar
     let hours: PracticeHours
+    @Binding var visitToReveal: UUID?
     let appointments: [Appointment]
     let confirmedIDs: Set<UUID>
     let attendance: [UUID: VisitAttendance]
@@ -638,6 +640,7 @@ private struct DayTimeline: View {
     private let minimumCardHeight: CGFloat = 27
 
     private enum CoordinateSpace { case viewport }
+    private enum ScrollAnchor: Hashable { case visit(UUID) }
 
     private struct AppointmentDrag {
         let appointment: Appointment
@@ -677,12 +680,18 @@ private struct DayTimeline: View {
     private let blackoutTint = Color(red: 0.36, green: 0.43, blue: 0.53)
 
     var body: some View {
+        ScrollViewReader { proxy in
+            timelineContent(proxy: proxy)
+        }
+    }
+
+    private func timelineContent(proxy: ScrollViewProxy) -> some View {
         let bounds = timelineBounds
         let cards = placements(in: bounds)
         let preview = dragGestureActive ? drag : nil
         let timed = blackouts.filter { !$0.block.isAllDay }
         let allDay = blackouts.filter { $0.block.isAllDay }
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 GeometryReader { geometry in
                     let width = max(0, geometry.size.width - labelWidth)
@@ -725,9 +734,11 @@ private struct DayTimeline: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
-                                .offset(x: labelWidth + CGFloat(placement.lane) * laneWidth,
-                                        y: position(of: max(card.time.start, bounds.start), from: bounds.start) + 2)
                                 .opacity(preview?.target != nil && preview?.appointment.id == card.id ? 0.3 : 1)
+                                .id(ScrollAnchor.visit(card.id))
+                                .padding(.leading, labelWidth + CGFloat(placement.lane) * laneWidth)
+                                .padding(.top, position(of: max(card.time.start, bounds.start), from: bounds.start) + 2)
+                                .padding(.bottom, 36)
                         }
                         if let preview, let target = preview.target {
                             let height = cardHeight(target, in: bounds)
@@ -792,6 +803,15 @@ private struct DayTimeline: View {
         .task(id: drag?.appointment.id) {
             guard let appointmentID = drag?.appointment.id else { return }
             await scrollWhileDragging(appointmentID, in: bounds)
+        }
+        .task(id: visitToReveal) {
+            guard let id = visitToReveal else { return }
+            if cards.contains(where: { $0.id == id }) {
+                selectedID = id
+                // The layout includes the space above the card. Its bottom edge is the reveal point.
+                proxy.scrollTo(ScrollAnchor.visit(id), anchor: .bottom)
+            }
+            visitToReveal = nil
         }
         .onChange(of: dragGestureActive) { _, active in
             if !active {

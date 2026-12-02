@@ -5,6 +5,18 @@ user-visible change needs instructions or new pictures. Combine related
 items and remove work verified in the app. Follow the
 [manual build and check process](help.md#build-and-check).
 
+## Practice Overview
+
+Show opening **Overview** with **⌘3**, switching periods, and using the
+date picker, **Today**, arrows, and keyboard shortcuts. Show a day with a
+session in progress and a month with a group row expanded to show session
+dates, statuses, and amounts beneath its subtotal. Show clicking a session
+from Day Overview or an expanded row to select it in Calendar, then using
+**Back** to return to the session.
+Explain hours worked and remaining, pre-tax **Earned** and **Expected total**,
+prepaid package discounts, and visits awaiting attendance, payment, or a price.
+[Overview contract](Phase-B-design.md#mac-practice-overview)
+
 ## Clients, groups, and Session Log
 
 Cover creating and editing a client, assigning a **Price plan**, archive and

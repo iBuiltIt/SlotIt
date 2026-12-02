@@ -1,0 +1,205 @@
+import Foundation
+import GRDB
+import SlotItDomain
+import SlotItStore
+import Testing
+
+@Test func overviewReportsAttendanceAndCurrentScheduleAcrossFourPeriodsWithoutWriting() throws {
+    let fixture = OverviewPractice()
+    let store = try fixture.open("2026-12-01", minute: 750)
+    let plan = SessionPricing.Plan(name: "Regular Example", prices: [
+        .init(duration: 60, people: 1, cents: 8_800),
+        .init(duration: 60, people: 2, cents: 11_000),
+    ])
+    try store.saveSessionPricing(SessionPricing(durations: [45, 60], maximumPeople: 2, plans: [plan],
+        discounts: [.init(maximumSessions: nil, basisPoints: 1_000)], taxBasisPoints: 1_000), expectedRevisionID: nil)
+    let avery = try store.addClient(name: "Avery Example")
+    let robin = try store.addClient(name: "Robin Example")
+    let group = try store.createClientGroup(memberIDs: [avery.id, robin.id],
+                                            defaults: .init(duration: 60, name: "Morning Partners"))
+
+    let account = PackagePurchaseAccount.personal(avery.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let receipt = try #require(offer.quote(GroupPackage(duration: 60, people: 2), sessions: 2, date: "2026-11-30"))
+    #expect(receipt.beforeTax == 18_000)
+    try store.recordPackagePurchase(receipt, for: account)
+    let visited = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                                 at: fixture.time("2026-12-01", minute: 540))
+    let session = try store.groupAttendanceSession(for: visited)
+    let preview = try store.previewGroupAttendance([avery.id, robin.id], in: session)
+    _ = try store.saveGroupAttendance(preview, in: session)
+
+    let unrecorded = try store.book(clientID: robin.id, at: fixture.time("2026-12-01", minute: 630))
+    let running = try store.book(clientID: avery.id, at: fixture.time("2026-12-01", minute: 720))
+    let unpriced = try store.book(clientID: robin.id, at: fixture.time("2026-12-01", minute: 840, duration: 45))
+    let first = try fixture.time("2026-12-01", minute: 900)
+    let standing = try store.addStandingSlot(clientID: avery.id, startingAt: first)
+    let skipped = try fixture.time("2026-12-08", minute: 900)
+    let booked = try fixture.time("2026-12-22", minute: 900)
+    try store.cancelStandingVisit(slotID: standing.id, on: skipped.start, reason: "Out of town")
+    _ = try store.saveTrainerBlock(civilDate: "2026-12-15", localMinutes: 900..<960)
+    _ = try store.bookStandingVisit(slotID: standing.id, on: booked.start)
+
+    let counts = try fixture.counts()
+    let balances = try store.soloPackageBalances()
+    let keyDate = "2026-12-01"
+    let day = try store.practiceOverview(in: fixture.period(.day, keyDate))
+    let week = try store.practiceOverview(in: fixture.period(.weekOfYear, keyDate))
+    let month = try store.practiceOverview(in: fixture.period(.month, keyDate))
+    let year = try store.practiceOverview(in: fixture.period(.year, keyDate))
+    let nextYear = try store.practiceOverview(in: fixture.period(.year, "2027-01-01"))
+    let cad = BillingCurrency.canadianDollar
+    #expect(day.visits.count == 5)
+    #expect(day.visits.first { $0.id == visited.id }?.totals.earned[cad] == 9_000)
+    #expect(day.visits.first { $0.id == unrecorded.id }?.status == .awaitingAttendance)
+    #expect(day.visits.first { $0.id == running.id }?.totals.expected[cad] == 8_000)
+    #expect(day.visits.first { $0.id == unpriced.id }?.issues == [.price])
+    #expect(day.totals.worked == 60)
+    #expect(day.totals.remaining == 135)
+    #expect(day.totals.elapsedInProgress == 30)
+    #expect(day.totals.hoursTotal == 195)
+    #expect(day.totals.earned[cad] == 9_000)
+    #expect(day.totals.expected[cad] == 25_000)
+    #expect(day.issueCounts == [.attendance: 1, .price: 1])
+    #expect(day.refreshAt == fixture.cutoff.addingTimeInterval(60))
+    #expect(week.totals == day.totals)
+    #expect(month.totals.worked == 60)
+    #expect(month.totals.remaining == 255)
+    #expect(month.totals.expected[cad] == 41_000)
+    #expect(month.breakdown.first { $0.id == .group(group.id) }?.totals.earned[cad] == 9_000)
+    #expect(month.breakdown.first { $0.id == .client(avery.id) }?.totals.expected[cad] == 32_000)
+    #expect(year.totals == month.totals)
+    #expect(nextYear.visits.count == 52)
+    #expect(nextYear.totals.expected[cad] == 416_000)
+    for report in [week, month, year, nextYear] {
+        #expect(Set(report.breakdown.flatMap(\.visits).map(\.id)) == Set(report.visits.map(\.id)))
+        for subject in report.breakdown {
+            #expect(subject.visits.allSatisfy { $0.subject == subject.id })
+            #expect(subject.visits.map(\.id) == report.visits.filter { $0.subject == subject.id }.map(\.id))
+            #expect(subject.totals.earned[cad, default: 0] ==
+                    subject.visits.reduce(0) { $0 + $1.totals.earned[cad, default: 0] })
+            #expect(subject.totals.expected[cad, default: 0] ==
+                    subject.visits.reduce(0) { $0 + $1.totals.expected[cad, default: 0] })
+        }
+    }
+    #expect(try fixture.counts() == counts)
+    #expect(try store.soloPackageBalances() == balances)
+
+    _ = try fixture.open("2026-12-01", minute: 780)
+    let elapsed = try store.practiceOverview(in: fixture.period(.day, keyDate))
+    #expect(elapsed.visits.first { $0.id == running.id }?.status == .awaitingAttendance)
+    #expect(elapsed.totals.remaining == 105)
+    #expect(elapsed.totals.earned[cad] == 9_000)
+    #expect(elapsed.totals.expected[cad] == 17_000)
+    #expect(try fixture.counts() == counts)
+}
+
+@Test func overviewUsesDiscountedTransferredValueAndKeepsCurrenciesSeparateAfterAPlanChange() throws {
+    let fixture = OverviewPractice()
+    let store = try fixture.open("2026-12-01", minute: 720)
+    let cad = BillingCurrency.canadianDollar
+    let usd = try #require(BillingCurrency(code: "USD"))
+    let originalPlan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 10_000)])
+    let revision = try store.saveSessionPricing(SessionPricing(durations: [60], plans: [originalPlan],
+        taxBasisPoints: 1_000, taxIncludedInPrice: false), expectedRevisionID: nil)
+    let avery = try store.addClient(name: "Avery Example")
+    let robin = try store.addClient(name: "Robin Example")
+    let package = GroupPackage(duration: 60, people: 1)
+    let account = PackagePurchaseAccount.personal(avery.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    let receipt = try #require(offer.quote(package, sessions: 2, date: "2026-11-30",
+        overrides: .init(discount: .amount(minorUnits: 2_000))))
+    try store.recordPackagePurchase(receipt, for: account)
+    try store.movePackageCredit(from: account, to: robin.id, package: package, sessions: 1, expectedBalance: 2)
+
+    let visited = try store.book(clientID: robin.id, at: fixture.time("2026-11-30", minute: 540))
+    let actual = try fixture.time("2026-12-01", minute: 540, duration: 50)
+    try store.recordAttendance(AttendanceInput(.attended, actual: actual), appointmentID: visited.id)
+    let unpaid = try store.book(clientID: robin.id, at: fixture.time("2026-12-01", minute: 615))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: unpaid.id)
+    let changedPlan = SessionPricing.Plan(id: originalPlan.id, name: originalPlan.name,
+                                          prices: [.init(duration: 60, people: 1, cents: 13_000)])
+    try store.saveSessionPricing(SessionPricing(durations: [60], plans: [changedPlan], currency: usd),
+                                 expectedRevisionID: revision)
+    _ = try store.book(clientID: robin.id, at: fixture.time("2026-12-01", minute: 780))
+
+    let report = try store.practiceOverview(in: fixture.period(.day, "2026-12-01"))
+    let reportedVisit = try #require(report.visits.first { $0.id == visited.id })
+    #expect(reportedVisit.time.start == actual.start)
+    #expect(reportedVisit.calendarDate == visited.time.start)
+    #expect(report.totals.worked == 110)
+    #expect(report.totals.remaining == 60)
+    #expect(report.totals.earned == [cad: 9_000])
+    #expect(report.totals.expected == [cad: 9_000, usd: 13_000])
+    #expect(report.issueCounts == [.payment: 1])
+}
+
+@Test func overviewSplitsOvernightHoursAcrossPeriodsAndAttributesValueOnce() throws {
+    let fixture = OverviewPractice()
+    let store = try fixture.open("2026-12-01", minute: 15)
+    let client = try store.addClient(name: "Evening Example")
+    try store.setPracticeBilling(PracticeBilling(visitRate: 10_000, allowsNoShowCharge: true))
+    try store.setPracticeHours(weekday: 2, windows: [0..<1440])
+    try store.setPracticeHours(weekday: 3, windows: [0..<1440])
+    let time = try fixture.time("2026-11-30", minute: 23 * 60 + 45)
+    let appointment = try store.book(clientID: client.id, at: time)
+    let november = try fixture.period(.month, "2026-11-30")
+    let december = try fixture.period(.month, "2026-12-01")
+    let cad = BillingCurrency.canadianDollar
+
+    let current = try store.practiceOverview(in: november)
+    #expect(current.totals.elapsedInProgress == 15)
+    #expect(current.totals.remaining == 0)
+    #expect(current.totals.expected[cad] == 10_000)
+    let following = try store.practiceOverview(in: december)
+    #expect(following.totals.elapsedInProgress == 15)
+    #expect(following.totals.remaining == 30)
+    #expect(following.totals.expected.isEmpty)
+
+    _ = try fixture.open("2026-12-01", minute: 60)
+    try store.recordAttendance(AttendanceInput(.noShow, chargeMissedVisit: true), appointmentID: appointment.id)
+    let missed = try store.practiceOverview(in: november)
+    #expect(missed.totals.hoursTotal == 0)
+    #expect(missed.totals.earned[cad] == 10_000)
+    #expect(try store.practiceOverview(in: december).totals.earned.isEmpty)
+
+    let startsMonday = try fixture.time("2026-12-07", minute: 23 * 60 + 45)
+    _ = try store.addStandingSlot(clientID: client.id, startingAt: startsMonday)
+    _ = try fixture.open("2026-12-08", minute: 15)
+    let monday = try store.practiceOverview(in: fixture.period(.day, "2026-12-07"))
+    #expect(monday.totals.elapsedInProgress == 15)
+    #expect(monday.totals.expected[cad] == 10_000)
+}
+
+private final class OverviewPractice {
+    private let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private var database: URL { directory.appending(path: "Practice.sqlite") }
+    private let zone = TimeZone(identifier: "America/Vancouver") ?? .gmt
+    private(set) var cutoff = Date.distantPast
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    func open(_ date: String, minute: Int) throws -> PracticeStore {
+        cutoff = try time(date, minute: minute).start
+        return try PracticeStore(url: database, initialTimeZone: zone, now: { self.cutoff })
+    }
+
+    func time(_ date: String, minute: Int, duration: Int = 60) throws -> AppointmentTime {
+        try AppointmentTime(civilDate: date, minuteOfDay: minute, zone: zone, duration: duration)
+    }
+
+    func period(_ unit: Calendar.Component, _ date: String) throws -> DateInterval {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        calendar.firstWeekday = 1
+        return try #require(calendar.dateInterval(of: unit, for: time(date, minute: 720).start))
+    }
+
+    func counts() throws -> [Int] {
+        try DatabaseQueue(path: database.path).read { db in
+            try ["appointment_op", "appointment_outbox", "ledger_op", "ledger_outbox", "practice_data_outbox"].map {
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? 0
+            }
+        }
+    }
+}
