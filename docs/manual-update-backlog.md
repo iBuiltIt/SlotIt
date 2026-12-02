@@ -61,6 +61,8 @@ Save Note** on an unbooked repeat.
 ## Calendar, repeats, and attendees
 
 Refresh booking, moving, locking, skipping, restoring, and ending a series.
+Explain how each participant’s availability applies on both days of an
+overnight visit, including a visit that ends exactly at midnight.
 Refresh the Day view header image and show how to use the date picker,
 adjacent day arrows, and **Today**.
 Include **Navigate > Previous Day (⌥←)** and **Next Day (⌥→)**.

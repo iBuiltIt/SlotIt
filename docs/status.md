@@ -200,6 +200,19 @@ Store tests covered both monthly patterns, preserved visit identities, retry,
 Undo and Redo, and a monthly pattern with no date for an existing booking.
 [Series editing](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
+### Overnight bookings
+
+The owner-approved availability fix is ready to try in **New Appointment…**.
+The isolated Mac app refused a Monday 23:30–Tuesday 00:30 visit for a fake
+client whose Tuesday window began at 10:00. Shortening the same draft to
+end at midnight saved it. A second client with windows of 23:30–midnight
+and midnight–00:30 could book the full hour. The walkthrough produced two
+bookings and two pending booking edits. A store test also refused a group
+visit when only the second member had the Tuesday restriction, leaving zero
+booking operations and pending booking edits. The original fake workspace
+is back in the verification app.
+[Scheduling contract](Phase-B-design.md#2-scheduling-and-commitment)
+
 ### Appointment start time entry
 
 The owner tried and accepted shorthand in the Mac **Start time** field.
@@ -377,7 +390,7 @@ drop-in ready to try in the isolated Mac build.
   visit notes. Full-history queries already delay the Mac UI at this scale.
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
-  passed 188 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+  passed 190 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and

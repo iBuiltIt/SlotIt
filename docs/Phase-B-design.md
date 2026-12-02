@@ -84,6 +84,12 @@ conflicts again before committing a change.
 
 In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from automatic suggestions. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
 
+When booking or moving a visit across practice-local midnight, check each
+participant’s saved availability window for the part of the visit on each
+weekday. A weekday without a saved window imposes no restriction. A visit
+ending exactly at midnight needs availability only through the end of the
+preceding day.
+
 The vacancy engine checks the full destination against the vacated
 interval, saved availability, working hours, and existing claims. Client
 availability accepts one hard window per weekday and an optional preferred

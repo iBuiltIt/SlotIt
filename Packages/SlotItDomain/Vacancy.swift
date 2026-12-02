@@ -268,17 +268,37 @@ public struct StandingSchedule: Sendable {
         return nil
     }
 
+    package static func fits(_ time: AppointmentTime, availabilityByWeekday: [Int: WeeklyAvailability]) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = time.zone
+        var start = time.start
+        while start < time.end {
+            guard let day = calendar.dateInterval(of: .day, for: start) else { return false }
+            let end = min(time.end, day.end)
+            let weekday = calendar.component(.weekday, from: start)
+            if let availability = availabilityByWeekday[weekday],
+               !fits(start..<end, within: availability.window, on: day, zone: time.zone) { return false }
+            start = end
+        }
+        return true
+    }
+
     public static func fits(_ time: AppointmentTime, within window: Range<Int>) -> Bool {
-        guard !window.isEmpty, window.lowerBound >= 0, window.upperBound <= 1440 else { return false }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = time.zone
         guard let day = calendar.dateInterval(of: .day, for: time.start) else { return false }
+        return fits(time.start..<time.end, within: window, on: day, zone: time.zone)
+    }
+
+    private static func fits(_ interval: Range<Date>, within window: Range<Int>, on day: DateInterval,
+                             zone: TimeZone) -> Bool {
+        guard !window.isEmpty, window.lowerBound >= 0, window.upperBound <= 1440 else { return false }
         func boundary(_ minute: Int) -> Date? {
             if minute == 0 { return day.start }
             if minute == 1440 { return day.end }
-            return try? AppointmentTime(day: time.start, minuteOfDay: minute, zone: time.zone, duration: 1).start
+            return try? AppointmentTime(day: day.start, minuteOfDay: minute, zone: zone, duration: 1).start
         }
         guard let start = boundary(window.lowerBound), let end = boundary(window.upperBound) else { return false }
-        return start <= time.start && time.end <= end
+        return start <= interval.lowerBound && interval.upperBound <= end
     }
 }

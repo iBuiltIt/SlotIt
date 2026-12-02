@@ -313,6 +313,48 @@ import Testing
     #expect(try store.bookingHistory(appointmentID: booking.id).filter { $0.kind == .confirm }.count == 1)
 }
 
+@Test func overnightBookingChecksOnlyThePortionOnEachWeekday() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    try store.setPracticeHours(weekday: 2, windows: [0..<1440])
+    try store.setPracticeHours(weekday: 3, windows: [0..<1440])
+    let client = try store.addClient(name: "Jamie Example")
+    let restrictedVisit = try practice.time("2026-11-30", at: 1410, duration: 60)
+    try store.setWeeklyAvailability(WeeklyAvailability(weekday: 3, window: 600..<720), for: client.id)
+    #expect(throws: ScheduleError.outsideClientAvailability) {
+        try store.book(clientID: client.id, at: restrictedVisit)
+    }
+    #expect(try practice.operationCounts() == [0, 0])
+
+    try store.setWeeklyAvailability(WeeklyAvailability(weekday: 2, window: 1410..<1440), for: client.id)
+    let toMidnight = try practice.time("2026-12-07", at: 1410, duration: 30)
+    let shortBooking = try store.book(clientID: client.id, at: toMidnight)
+    #expect(shortBooking.time == toMidnight)
+
+    try store.setWeeklyAvailability(WeeklyAvailability(weekday: 3, window: 0..<30), for: client.id)
+    let overnight = try practice.time("2026-12-14", at: 1410, duration: 60)
+    let fullBooking = try store.book(clientID: client.id, at: overnight)
+    #expect(fullBooking.time == overnight)
+    #expect(try practice.operationCounts() == [2, 2])
+}
+
+@Test func overnightGroupBookingChecksTheSecondMembersWindow() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    try store.setPracticeHours(weekday: 2, windows: [0..<1440])
+    try store.setPracticeHours(weekday: 3, windows: [0..<1440])
+    let first = try store.addClient(name: "Avery Example")
+    let second = try store.addClient(name: "Blair Example")
+    try store.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 2), expectedRevisionID: nil)
+    let group = try store.createClientGroup(memberIDs: [first.id, second.id], defaults: .init(duration: 60))
+    try store.setWeeklyAvailability(WeeklyAvailability(weekday: 3, window: 600..<720), for: second.id)
+    let overnight = try practice.time("2026-11-30", at: 1410, duration: 60)
+    #expect(throws: ScheduleError.outsideClientAvailability) {
+        try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: overnight)
+    }
+    #expect(try practice.operationCounts() == [0, 0])
+}
+
 @Test func onlyAnExplicitOverrideCanBookOutsideTheClientWindow() throws {
     let practice = VacancyPractice()
     let store = try practice.open()

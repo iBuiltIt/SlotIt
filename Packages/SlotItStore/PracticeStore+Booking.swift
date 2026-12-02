@@ -1030,11 +1030,10 @@ extension PracticeStore {
         }) else {
             throw ScheduleError.outsideClientAvailability
         }
-        let weekday = practiceCalendar.component(.weekday, from: time.start)
         if !overridingAvailability {
             for id in appointment.participantIDs {
-                if let availability = validation.availability[id]?[weekday],
-                   !StandingSchedule.fits(time, within: availability.window) {
+                if let availability = validation.availability[id],
+                   !StandingSchedule.fits(time, availabilityByWeekday: availability) {
                     throw ScheduleError.outsideClientAvailability
                 }
             }
