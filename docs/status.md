@@ -335,6 +335,13 @@ assignment. **Edit Profile** can change that assignment. **Buy Sessions**
 quotes the current rates for the buyer’s plan and offers a one-off override.
 Group payment quotes use the current owner’s plan.
 
+Pricing Settings accepts the decimal digits it displays for prices, tax,
+and discounts. The isolated Mac walkthrough renamed and reopened a plan
+in Arabic (Egypt), Persian (Iran), and Canadian English. Each save kept
+the plan ID, CAD 75.00 price, 5.25% tax, and 7.50% discount. To repeat the
+Arabic and Persian checks, declare the test languages in the disposable
+bundle’s `CFBundleLocalizations` so macOS displays the localized digits.
+
 The isolated Mac walkthrough checked that an existing fallback client kept
 its assigned plan after a default change, a manually reassigned client kept
 its chosen plan, and a new client received the new default. Raising the
