@@ -7,7 +7,7 @@ import Testing
 
 private actor RotationCloud: PracticeRotationTransport {
     enum Stop: Equatable {
-        case headRead, partialStage, beforeManifest, beforeRetire, afterRetire
+        case headRead, beforeClaim, partialStage, beforeManifest, beforeRetire, afterRetire
         case afterPublish(PracticeHead.Phase)
         case purgeAfterClaim, purgeReadingZone
     }
@@ -47,6 +47,7 @@ private actor RotationCloud: PracticeRotationTransport {
                 await withCheckedContinuation { firstClaim = $0 }
             }
         }
+        if head.phase == .staging { try check(.beforeClaim) }
         guard previous == revision else { throw RotationFailure.changed }
         revision = PracticeHeadRevision(head: head, tag: Data(UUID().uuidString.utf8))
         if head.phase == .staging, fault == .purgeAfterClaim { fault = nil; throw CKError(.userDeletedZone) }
@@ -324,4 +325,40 @@ func rotationPositiveDamagePausesAnAcceptedPracticeAcrossRelaunch(damageHead: Bo
     }
     #expect(try await cloud.head() == head)
     #expect(await cloud.retired.isEmpty)
+}
+
+@Test(arguments: [false, true])
+func aStagedRestoreCannotRecreateAMissingHead(replacementMac: Bool) async throws {
+    let cloud = RotationCloud()
+    let initiator = try RotationDevice(cloud)
+    _ = try initiator.book(540)
+    let snapshot = try initiator.store.exportSnapshot()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await initiator.sync.begin(snapshot) })
+
+    let device = try replacementMac ? RotationDevice(cloud) : initiator
+    if replacementMac {
+        await cloud.stop(.beforeManifest)
+        #expect(await fails { try await device.sync.resume(source: snapshot) })
+    }
+    await cloud.removeHead()
+    let reopened = try RotationDevice(cloud, home: device.home)
+    #expect(await fails { try await reopened.sync.resume() })
+    #expect(try await cloud.head() == nil)
+    #expect(try reopened.store.rotationState().paused)
+    #expect(try reopened.store.rotationState().journal != nil)
+}
+
+@Test func initialClaimCanRetryIfItNeverReachedTheCloud() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    let booked = try device.book(540)
+    await cloud.stop(.beforeClaim)
+    #expect(await fails { try await device.sync.begin(device.store.exportSnapshot()) })
+    #expect(try await cloud.head() == nil)
+    let reopened = try RotationDevice(cloud, home: device.home)
+    try await reopened.sync.resume()
+    #expect(try await cloud.head()?.head.phase == .active)
+    #expect(try reopened.store.appointmentOps().map(\.opId) == [booked.opId])
+    #expect(try reopened.store.rotationState().journal == nil)
 }

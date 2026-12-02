@@ -76,6 +76,8 @@ private struct LocalBinding: Codable, Equatable {
 private struct RotationJournal: Codable {
     let claim: PracticeHead
     let expectedTag: Data?
+    // Older journals did not record whether their absent-head claim had already succeeded.
+    let mayCreateAbsentHead: Bool?
     let source: SnapshotEnvelope
 }
 
@@ -126,6 +128,13 @@ final class PracticeRotation: @unchecked Sendable {
 
     private func journal() throws -> RotationJournal? {
         try store.rotationState().journal.map { try JSONDecoder().decode(RotationJournal.self, from: $0) }
+    }
+
+    private func saveJournal(for claim: PracticeHead, tag: Data?, source: SnapshotEnvelope,
+                             mayCreateAbsentHead: Bool = false) throws {
+        let journal = RotationJournal(claim: claim, expectedTag: tag, mayCreateAbsentHead: mayCreateAbsentHead,
+                                      source: source)
+        try store.setRotationJournal(JSONEncoder().encode(journal), paused: true)
     }
 
     private func revision() async throws -> PracticeHeadRevision? {
@@ -215,9 +224,9 @@ final class PracticeRotation: @unchecked Sendable {
                                  highest: target.generation, target: target,
                                  prior: recovering ? prior?.prior : prior?.target,
                                  attempt: attempt, disposition: nil, recoveringCutover: recovering)
-        let journal = RotationJournal(claim: claim, expectedTag: old?.tag, source: source)
-        try store.setRotationJournal(JSONEncoder().encode(journal), paused: true)
-        _ = try await transition(claim, replacing: old)
+        try saveJournal(for: claim, tag: old?.tag, source: source, mayCreateAbsentHead: old == nil)
+        let staged = try await transition(claim, replacing: old)
+        try saveJournal(for: claim, tag: staged.tag, source: source)
         try await resume()
     }
 
@@ -225,7 +234,8 @@ final class PracticeRotation: @unchecked Sendable {
     func resume(source supplied: SnapshotEnvelope? = nil) async throws {
         let local = try journal()
         var remote = try await revision()
-        if let local, local.expectedTag == remote?.tag, remote?.head != local.claim {
+        if let local, local.expectedTag == remote?.tag, remote?.head != local.claim,
+           remote != nil || local.mayCreateAbsentHead == true {
             remote = try await transition(local.claim, replacing: remote)
         }
         guard var revision = remote else { throw RotationFailure.missingHead }
@@ -241,9 +251,8 @@ final class PracticeRotation: @unchecked Sendable {
             if let source {
                 try source.verified()
                 guard source.contentHash == target.digest, source.opCount == target.count else { throw RotationFailure.damagedTarget }
-                if supplied != nil {
-                    let journal = RotationJournal(claim: claim, expectedTag: nil, source: source)
-                    try store.setRotationJournal(JSONEncoder().encode(journal), paused: true)
+                if supplied != nil || local?.expectedTag != revision.tag {
+                    try saveJournal(for: claim, tag: revision.tag, source: source)
                 }
                 try await cloud.createZone(target)
                 try await cloud.stage(source, in: target)
