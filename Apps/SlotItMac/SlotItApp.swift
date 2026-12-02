@@ -399,8 +399,11 @@ struct WorkspaceView: View {
                              clientFilter: $calendarClientFilter, dayJump: $dayJump,
                              createClient: createClient,
                              openClients: openClients, openPlanning: openPlannedAttendees,
+                             openDate: { mode, date in
+                                 open(.calendarPosition(mode, date), returningTo: calendarPosition)
+                             },
                              openVisit: { id, date in
-                                 open(.calendarVisit(id, date), returningTo: .calendarPosition(calendarMode, day))
+                                 open(.calendarVisit(id, date), returningTo: calendarPosition)
                              })
             case .overview:
                 PracticeOverviewView(practice: practice, day: $overviewDate, mode: overviewMode,
@@ -667,8 +670,10 @@ struct WorkspaceView: View {
         open(.calendarVisit(visit.id, visit.calendarDate))
     }
 
+    private var calendarPosition: WorkspaceRoute { .calendarPosition(calendarMode, day) }
+
     private var historyRoute: WorkspaceRoute {
-        if case .calendarPosition = route { return .calendarPosition(calendarMode, day) }
+        if case .calendarPosition = route { return calendarPosition }
         return route
     }
 
@@ -702,6 +707,11 @@ struct WorkspaceView: View {
         dayJump = nil
         switch destination {
         case .calendarPosition(let mode, let date):
+            let calendar = practice.calendar
+            if mode == .day && calendar.isDateInToday(date)
+                && (calendarMode != .day || !calendar.isDate(day, inSameDayAs: date)) {
+                dayJump = .now
+            }
             calendarMode = mode
             day = date
         case .calendarVisit(let id, let date):

@@ -399,8 +399,9 @@ the same Sunday-first weeks as Calendar.
   The arrows and **⌥←** / **⌥→** page one visible period at a time.
   In Week or Month, double-click a date or focus it and press Return to open
   it in Day. The same gestures on an appointment open Day with that visit
-  selected and in view. After an appointment jump, **⌘[** returns to the
-  source Week or Month and its selected date. **⌘]** reveals the visit again.
+  selected and in view. After a date or appointment jump, **⌘[** restores the
+  source view and its selected date. **⌘]** opens the destination again and
+  reveals the visit when opening an appointment.
   Session Log's **Show in Calendar** and Overview's visit links select and
   reveal the same card. If a card is unavailable, open its date.
 - Year shows January through December as compact Sunday-first calendars in a
@@ -408,7 +409,7 @@ the same Sunday-first weeks as Calendar.
   highlights today and the selected date. Paging keeps the month and day
   when possible and selects February 28 when February 29 is unavailable.
   Click a date to select it, then double-click it or press Return on it to
-  open Month at that date.
+  open Month at that date. Use **⌘[** and **⌘]** to retrace Year → Month → Day.
 - Week lists dated appointments, standing visits, and timed blackouts in
   start-time order. Timed blackouts show their start and end times with the
   same slate colors as Day and stay visible under a client filter. The

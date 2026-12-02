@@ -15,13 +15,13 @@ the Mac and signed-device verification remain open.
 ### Calendar position and current time
 
 Owner-approved and ready to try in the isolated Mac build. Open a visit from
-Week, Month, Session Log or Overview to select and reveal it in Day. After
-a Week or Month appointment jump, **⌘[** returns to the source view and
-selected date, and **⌘]** reveals the visit again. On
-today's date, the Day tab, **⌥1**, **⌘1**, and **Today** place the current time
-about a third of the way down the timeline. Day shows the full practice
-date. Day and Week show a red dot and dotted rule that refresh each minute.
-Week, Month and Year circle today's date in red.
+Week, Month, Session Log or Overview to select and reveal it in Day.
+**⌘[** and **⌘]** retrace appointment jumps and date jumps from Year to
+Month and from Week or Month to Day. On today's date, the Day tab, **⌥1**,
+**⌘1**, and **Today** place the current time about a third of the way down
+the timeline. Day shows the full practice date. Day and Week show a red dot
+and dotted rule that refresh each minute. Week, Month and Year circle
+today's date in red.
 
 The fake-client walkthrough revealed a late Week repeat, a Month row for
 today, a projected repeat from Session Log, and a late Overview visit.
@@ -29,8 +29,11 @@ today, a projected repeat from Session Log, and a late Overview visit.
 date. The Day tab and both shortcuts positioned today's timeline. A minute
 change updated the clock while keeping the manual scroll position. The
 walkthrough checked repeated Back and Forward from Month and from a
-filtered Week, and Back to the expanded Overview visit. The Mac build,
-`swift test`, and Help link validation passed.
+filtered Week, and Back to the expanded Overview visit. The date walkthrough
+retraced Year → Month → Day and Week → Day in both directions after
+double-click and Return. It also checked Return on a Month date with a visit,
+the current-time position on returning to today's Day, and a Month
+appointment round trip. The Mac build and Help link validation passed.
 [Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) · [Help backlog](manual-update-backlog.md)
 
 ### Mac navigation shortcuts

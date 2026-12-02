@@ -138,6 +138,7 @@ struct CalendarView: View {
     let createClient: () -> Void
     let openClients: () -> Void
     let openPlanning: (PlannedAttendeesSheet) -> Void
+    let openDate: (CalendarDisplayMode, Date) -> Void
     let openVisit: (UUID, Date) -> Void
     @State private var dayPreviewFailed = false
     @State private var previewAttempt = 0
@@ -196,8 +197,7 @@ struct CalendarView: View {
                                   openDay: openDay, openVisit: openVisit)
             } else if let year {
                 YearCalendarView(year: year, selection: $day) { date in
-                    day = date
-                    mode = .month
+                    openDate(.month, date)
                 }
             } else {
                 if practice.attendeePlansFailed {
@@ -622,9 +622,7 @@ struct CalendarView: View {
     }
 
     private func openDay(_ date: Date) {
-        day = date
-        dayJump = practice.calendar.isDateInToday(date) ? .now : nil
-        mode = .day
+        openDate(.day, date)
     }
 
     private func newAppointment() { draft = .new(day: day) }

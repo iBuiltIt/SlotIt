@@ -51,7 +51,8 @@ and pictures have been checked in bundled Help. Follow the
   Month. Update Month’s instructions to show visible rows alongside the total
   and describe which visits appear when today overflows. Explain how to open
   an appointment directly, use **⌘[** and **⌘]** after opening it from Week
-  or Month, and use **Today** to position the Day timeline.
+  or Month, and use **Today** to position the Day timeline. Cover Back and
+  Forward after opening a date from Year, Month, or Week.
   Describe the red current-time marker in Day and Week and the red date in
   Week, Month, and Year. Recapture `calendar-week.png` with the client filter,
   a timed blackout, both appointment colors, and today's date and time markers.

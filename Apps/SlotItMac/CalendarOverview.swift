@@ -688,7 +688,7 @@ struct MonthCalendarView: View {
             appointment.time.map { $0.end > now } ?? false
         } : day.appointments
         return VStack(alignment: .leading, spacing: rowSpacing) {
-            heading(for: day, isToday: isToday, appointmentCount: overflows ? count : 0)
+            heading(for: day, isToday: isToday, isSelected: isSelected, appointmentCount: overflows ? count : 0)
             ForEach(candidates.prefix(capacity)) { appointment in
                 CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style,
                                                selectDay: { selection = day.date },
@@ -702,19 +702,10 @@ struct MonthCalendarView: View {
         .contentShape(Rectangle())
         .gesture(TapGesture(count: 2).onEnded { openDay(day.date) }
             .exclusively(before: TapGesture().onEnded { selection = day.date }))
-        .focusable()
-        .onKeyPress(.return) {
-            openDay(day.date)
-            return .handled
-        }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day().year()))
-        .accessibilityValue(isToday ? "Today" : "")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityAction(named: Text("Open in Day view")) { openDay(day.date) }
     }
 
-    private func heading(for day: CalendarOverviewDay, isToday: Bool, appointmentCount: Int) -> some View {
+    private func heading(for day: CalendarOverviewDay, isToday: Bool, isSelected: Bool, appointmentCount: Int) -> some View {
         HStack(spacing: 4) {
             CalendarDateNumber(number: day.date.formatted(dateFormat.day()), isToday: isToday, diameter: dateHeight)
                 .font(.callout.weight(.semibold).monospacedDigit())
@@ -726,6 +717,17 @@ struct MonthCalendarView: View {
             CalendarBlackoutIndicator(blackouts: day.blackouts)
         }
         .frame(height: dateHeight)
+        .contentShape(Rectangle())
+        .focusable()
+        .onKeyPress(.return) {
+            openDay(day.date)
+            return .handled
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day().year()))
+        .accessibilityValue(isToday ? "Today" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction(named: Text("Open in Day view")) { openDay(day.date) }
     }
 
     private func appointmentIndicator(count: Int) -> some View {
