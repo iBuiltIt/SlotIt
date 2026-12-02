@@ -15,6 +15,7 @@
 - [x] **M8 · Previous note after a no-show.** Recording No Show on the earlier Day card removed its note preview from the later card. Clearing attendance brought the preview back while both cards stayed on screen. [Day walkthrough](status.md#session-notes)
 - [x] **M9 · Relink a missing client file.** Relinking kept the existing reference and opened the replacement from the booked Day card after relaunch. [Mac walkthrough](status.md#relinking-a-client-file)
 - [x] **M10 · Recurring attendee plans in Session Log.** Ending a guest plan from a recorded repeat updated the next visit and preserved the recorded attendance and charge. [Mac walkthrough](status.md#mac-client-card-and-session-log)
+- [x] **M11 · Practice time while travelling.** Calendar and time editors identify the practice zone. The isolated Mac walkthrough checked a date boundary, a refused spring-gap time, a valid move and the matching-zone case. [Calendar checks](status.md#day-view-appointment-start)
 
 ## Original review of `9a4e95a`
 

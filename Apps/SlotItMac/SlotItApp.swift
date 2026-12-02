@@ -263,6 +263,7 @@ private struct WorkspacePlanning: Identifiable {
 struct WorkspaceView: View {
     let practice: CalendarPractice
     let profileDraftGuard: ProfileDraftGuard
+    @Environment(\.timeZone) private var deviceTimeZone
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Date.now
     @State private var calendarMode = CalendarDisplayMode.day
@@ -343,6 +344,8 @@ struct WorkspaceView: View {
         .focusedSceneValue(\.workspaceNavigation, workspaceNavigation)
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
+        .environment(\.travelPracticeZone, deviceTimeZone.identifier == practice.store.timeZone.identifier
+                     ? nil : practice.store.timeZone)
         .task(id: AttentionRefresh(visits: practice.visitPlanningRevision,
                                    balances: practice.packageBalanceRevision, phase: scenePhase)) {
             await practice.refreshSessionAttention()

@@ -3,6 +3,22 @@ import SwiftUI
 import SlotItDomain
 import SlotItStore
 
+extension EnvironmentValues {
+    @Entry var travelPracticeZone: TimeZone?
+}
+
+struct PracticeTimeZoneLabel: View {
+    @Environment(\.travelPracticeZone) private var zone
+
+    var body: some View {
+        if let zone {
+            Text("Practice time (\(zone.identifier))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 enum BookingParticipant: Identifiable, Equatable {
     enum ID: Hashable {
         case client(UUID)
@@ -352,12 +368,15 @@ struct CalendarView: View {
                     .accessibilityLabel("Next \(unit)")
                     .help("Next \(unit) (⌥→)")
             }
-            Text(title)
-                .font(.title2.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .layoutPriority(1)
-                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityAddTraits(.isHeader)
+                PracticeTimeZoneLabel()
+            }
+            .layoutPriority(1)
             Button("Today") { day = .now }
             if mode == .week || mode == .month {
                 CalendarClientFilter(query: $clientFilter, focus: $clientFilterFocused)
@@ -1531,7 +1550,10 @@ struct BookingEditor: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                PracticeTimeZoneLabel()
+            }
             if draft.isNew { participantPicker }
             Form {
                 if !draft.isNew {

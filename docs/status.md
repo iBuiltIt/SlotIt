@@ -8,6 +8,9 @@ The local Mac app supports client cards, dated and repeating bookings,
 attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
+The owner authorized the remaining [December 1 review work](code-review-20261201.md),
+starting with M11. The review tracks each completed item and its verification.
+
 ### Mac practice backup and restore
 
 The owner approved the first R1 trial. In the isolated Mac app, **File >
@@ -392,6 +395,13 @@ the card and in the reopened form. The demo booking is visible on
 November 30 at 09:00.
 
 ### Day view appointment start
+
+When the Mac is in another time zone, the calendar header, appointment
+editor, and blackout editor identify the practice time zone. Dates and
+start times continue to use the practice clock. With a New York practice
+on a Vancouver Mac, Day showed 00:30 and 03:30 on March 14. The move
+editor refused 02:30 in the spring gap and saved 01:15 on March 14.
+The extra label disappeared after returning to a matching practice zone.
 
 The owner confirmed the Day view change works as expected. Right-click
 empty time and choose **New Appointment…** to prefill the editable start
