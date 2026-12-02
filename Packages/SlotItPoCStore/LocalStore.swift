@@ -184,6 +184,14 @@ public final class LocalStore {
                 ALTER TABLE practice_rotation ADD COLUMN highest_observed INTEGER;
                 """)
         }
+        migrator.registerMigration("fixed-zone-pending-submissions") { db in
+            // The account-bound fixed-zone sender had no per-row submission marker.
+            // Its unacknowledged rows can survive an earlier upgrade with a NULL zone binding.
+            try db.execute(sql: """
+                UPDATE outbox SET upload_started = 1
+                WHERE rotation_binding IS NULL AND EXISTS (SELECT 1 FROM account_binding)
+                """)
+        }
         return migrator
     }
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import GRDB
 import XCTest
 @testable import SlotItPoCDomain
@@ -230,6 +231,41 @@ final class StoreTests: XCTestCase {
         XCTAssertNil(try store.note(opId: op.opId))
         XCTAssertEqual(try store.appointmentOps().count, 1)
         XCTAssertFalse(try store.hasFetchedZone())
+    }
+
+    func testDiscardAfterUpgradingAFixedZoneAccountKeepsItsPossiblySubmittedEdit() throws {
+        let account = "fake-fixed-zone-account"
+        let digest = SHA256.hash(data: Data(account.utf8)).map { String(format: "%02x", $0) }.joined()
+        for from in ["account-binding", "outbox-submission"] {
+            let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: home) }
+            let directory = home.appending(path: "Accounts").appending(path: digest)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let old = LedgerOp.attendance(appointmentId: uid(1), reason: .attended, opId: uid(2))
+            do {
+                let queue = try DatabaseQueue(path: directory.appending(path: "practice.sqlite").path)
+                try LocalStore.migrator.migrate(queue, upTo: "account-binding")
+                try queue.write { db in
+                    try db.execute(sql: "INSERT INTO account_binding VALUES (?)", arguments: [account])
+                    try db.execute(sql: """
+                        INSERT INTO ledger_op (op_id, idempotency_key, appointment_id, reason, units, resolves_op_ids, payload_json)
+                        VALUES (?, ?, ?, ?, ?, '', ?)
+                        """, arguments: [old.opId.uuidString, old.idempotencyKey, old.appointmentId.uuidString,
+                                         old.reason.rawValue, old.units, try SnapshotEnvelope.payload(old)])
+                    // The fixed-zone sender left this row pending until the server acknowledged it.
+                    try db.execute(sql: "INSERT INTO outbox VALUES (?, 'LedgerOp')", arguments: [old.opId.uuidString])
+                }
+                try LocalStore.migrator.migrate(queue, upTo: from)
+            }
+            let store = try LocalStore(verifiedAccount: account, directory: home)
+            try store.commit(create(id: uid(3), opId: uid(4)))
+            let result = try store.discardUnsent()
+            XCTAssertEqual(result.discarded, 1, from)
+            XCTAssertEqual(result.uploading, 1, from)
+            let reopened = try LocalStore(verifiedAccount: account, directory: home)
+            XCTAssertEqual(try reopened.outboxIds(), [old.opId], from)
+            XCTAssertEqual(try reopened.exportSnapshot().ledgerOps, [old], from)
+        }
     }
 
     func testAdoptRestoreWithoutADeletionEvent() throws {
