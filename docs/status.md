@@ -27,6 +27,20 @@ balances and both transfers matched, and a new note edit saved. Cancel kept the
 destination empty. A populated practice refused restore. The original fake
 workspace is back in the verification app.
 
+### Automatic migration backups
+
+The owner approved keeping three distinct, verified pre-migration backups
+per practice. Failed upgrades reuse the matching copy. The isolated Mac
+walkthrough retried a failed upgrade three times and found one recovery
+file with no sidecars. The original review fixture’s three identical UUID
+backups and three sidecars reduced to one byte-identical copy. After
+clearing the test failure in the larger practice, **Try again** opened
+the calendar. All 26 bookings, 53 ledger operations and 149 pending edits
+matched the source. Store checks cover WAL-only changes, damaged copies,
+interrupted publication, concurrent retries and independent recovery from
+each of the three retained states.
+[Migration backup contract](ADR-001-shared-engine-persistence-and-sync.md#backup-restore-export-and-import)
+
 ### Practice Overview
 
 Owner-approved and ready to try in the isolated Mac build. Open **Overview**
@@ -330,7 +344,7 @@ drop-in ready to try in the isolated Mac build.
 
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
-  passed 178 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+  passed 182 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and

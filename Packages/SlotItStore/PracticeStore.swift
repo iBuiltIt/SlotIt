@@ -140,38 +140,20 @@ public final class PracticeStore {
                 """)
             try db.execute(sql: "INSERT INTO backup_state VALUES (1, ?, NULL)", arguments: [UUID()])
         }
-        let backupLabel = try db.read { db -> String? in
-            guard try db.tableExists("practice") else { return nil }
-            let applied = try migrator.appliedIdentifiers(db)
-            if !applied.contains(PracticeDataRecords.migration) { return "client-profiles-and-hours" }
-            if !applied.contains(BookingRecords.migration) { return BookingRecords.migration }
-            if !applied.contains(LedgerRecords.migration) { return LedgerRecords.migration }
-            if !applied.contains(bookmarkMigration) { return bookmarkMigration }
-            if !applied.contains(GroupRecords.migration) { return GroupRecords.migration }
-            if !applied.contains(GroupRecords.membershipMigration) { return GroupRecords.membershipMigration }
-            if !applied.contains(GroupRecords.rosterMigration) { return GroupRecords.rosterMigration }
-            if !applied.contains(GroupRecords.handoverMigration) { return GroupRecords.handoverMigration }
-            if !applied.contains(standingEndMigration) { return standingEndMigration }
-            if !applied.contains(StandingRevisions.migration) { return StandingRevisions.migration }
-            if !applied.contains(StandingDeletions.migration) { return StandingDeletions.migration }
-            if !applied.contains(ScheduledDropIns.migration) { return ScheduledDropIns.migration }
-            if !applied.contains(ScheduledDropIns.skipMigration) { return ScheduledDropIns.skipMigration }
-            if !applied.contains(PlannedAttendeeRecords.migration) { return PlannedAttendeeRecords.migration }
-            if !applied.contains(PlannedAttendeeRecords.dropInMigration) { return PlannedAttendeeRecords.dropInMigration }
-            if !applied.contains(ScheduledDropIns.editMigration) { return ScheduledDropIns.editMigration }
-            if !applied.contains(PlannedAttendeeRecords.removalMigration) { return PlannedAttendeeRecords.removalMigration }
-            if !applied.contains(ScheduledDropIns.billingMigration) { return ScheduledDropIns.billingMigration }
-            if !applied.contains(ScheduledDropIns.soloMigration) { return ScheduledDropIns.soloMigration }
-            if !applied.contains(standingRecurrenceMigration) { return standingRecurrenceMigration }
-            if !applied.contains(ScheduledDropIns.historyMigration) { return ScheduledDropIns.historyMigration }
-            if !applied.contains(StandingEditOperations.migration) { return StandingEditOperations.migration }
-            if !applied.contains(GroupRecords.ownershipMigration) { return GroupRecords.ownershipMigration }
-            if !applied.contains(SessionAttentionRecords.migration) { return SessionAttentionRecords.migration }
-            if !applied.contains(SessionNoteRecords.migration) { return SessionNoteRecords.migration }
-            return applied.contains("practice-backup-identity") ? nil : "practice-backup-identity"
+        if let url {
+            try MigrationBackups.withDirectoryLock(for: url) {
+                let pending = try queue.read { db -> String? in
+                    guard try db.tableExists("practice") else { return nil }
+                    let applied = try migrator.appliedIdentifiers(db)
+                    return migrator.migrations.first { !applied.contains($0) }
+                }
+                let backups = MigrationBackups(database: url, migrations: migrator.migrations)
+                try backups.prepare(queue, before: pending)
+                try migrator.migrate(queue)
+            }
+        } else {
+            try migrator.migrate(db)
         }
-        if let backupLabel, let url { try Self.backUpBeforeMigration(db, at: url, label: backupLabel) }
-        try migrator.migrate(db)
         let zoneID = try db.write { db in
             try db.execute(
                 sql: "INSERT INTO practice VALUES (1, ?) ON CONFLICT(id) DO NOTHING",
@@ -789,28 +771,5 @@ public final class PracticeStore {
             let client = try byID[state.clientID] ?? Self.client(withID: state.clientID, in: db)
             return Appointment(id: state.id, client: client, time: time, group: state.group)
         }.sorted { ($0.time.start, $0.id.uuidString) < ($1.time.start, $1.id.uuidString) }
-    }
-
-    private static func backUpBeforeMigration(_ source: DatabaseQueue, at url: URL, label: String) throws {
-        let backup = url.deletingLastPathComponent().appendingPathComponent(
-            "\(url.lastPathComponent).before-\(label).\(UUID().uuidString).sqlite"
-        )
-        let files = FileManager.default
-        guard files.createFile(atPath: backup.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        do {
-            let destination = try DatabaseQueue(path: backup.path)
-            try source.backup(to: destination)
-            // Finish with a self-contained backup that can be opened read-only.
-            try destination.inDatabase { db in
-                guard try String.fetchOne(db, sql: "PRAGMA journal_mode = DELETE") == "delete",
-                      try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok"
-                else { throw CocoaError(.fileWriteUnknown) }
-            }
-        } catch {
-            try? files.removeItem(at: backup)
-            throw error
-        }
     }
 }

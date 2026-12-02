@@ -283,7 +283,7 @@ Snapshot contents:
 - the log tables as records
 - `contentHash` over the canonical encoding of the log records, not including the generation record itself
 
-JSON is the interchange form so a future non-Apple tool can read it without SQLite. A SQLite snapshot of the same bytes is acceptable as an additional local safety copy under Application Support (keep the last few pre-migration copies). Linked desktop files are not inside the snapshot. The export report lists their paths and says they were not copied.
+JSON is the interchange form so a future non-Apple tool can read it without SQLite. Linked desktop files are not inside the snapshot. The export report lists their paths and says they were not copied.
 
 #### Approved production restore (2026-11-24)
 
@@ -305,7 +305,17 @@ advancing the signed sync milestone. [Acceptance cases](Phase-B-design.md#8-mile
 
 In production, an import onto an empty practice uses initialization in the approved restore protocol. Import onto a non-empty practice requires explicit Replace. The export and import formats provide point-in-time recovery without merging cloud history into a restored snapshot.
 
-Automatic local copies: before each GRDB migration, `LocalStore` copies the SQLite file to Application Support `PreMigration/<schemaVersion>/`. Those copies are not synced. They are a recovery tool if a migration throws. They are not a substitute for the versioned export.
+**Automatic migration backups.** Before upgrading an existing Mac practice,
+keep a verified, self-contained SQLite copy beside the practice database in
+Application Support. Use the committed database state, including its
+write-ahead log. Reuse the existing copy on a retry when its integrity and
+content digest match that state. A changed state gets a fresh copy.
+
+Keep the three most recent distinct, verified pre-migration states for each
+practice database. Verify a staged replacement before publishing it or
+pruning older copies and their SQLite sidecars. Include verified UUID-named
+copies from older builds in the same limit. The owner’s JSON exports have
+their own storage and retention.
 
 ### Encryption and privacy
 
