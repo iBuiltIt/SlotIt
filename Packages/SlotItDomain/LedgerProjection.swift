@@ -34,28 +34,19 @@ public enum LedgerProjection {
             return (entry.id, operation)
         }
         return Dictionary(grouping: outcomeEntries, by: { $0.operation.appointmentID }).mapValues { group in
-            let graph = LedgerAncestry(Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0.operation.predecessors) }))
+            let history = LedgerAncestry(Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0.operation.predecessors) }))
             let operations = Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0.operation) })
-            let pending = graph.ready.count != group.count
-            func project(_ ids: Set<UUID>) -> OutcomeState {
-                let heads = graph.heads(in: ids)
-                let ordered = heads.sorted { $0.uuidString < $1.uuidString }
-                guard let firstID = ordered.first, let first = operations[firstID] else {
-                    return OutcomeState(decision: nil, settledID: nil, headIDs: [], needsResolution: false, hasPendingOperations: pending)
-                }
-                let people = headcounts.people(for: firstID, decision: first.decision)
-                if ordered.allSatisfy({ id in
-                    let decision = operations[id]?.decision
-                    return sameOutcome(decision, first.decision) && headcounts.people(for: id, decision: decision) == people
-                }) {
-                    return OutcomeState(decision: first.decision, settledID: firstID, headIDs: heads,
-                                        needsResolution: false, hasPendingOperations: pending)
-                }
-                let prior = project(graph.commonAncestors(of: heads))
-                return OutcomeState(decision: prior.decision, settledID: prior.settledID, headIDs: heads,
-                                    needsResolution: true, hasPendingOperations: pending)
+            func equivalent(_ left: UUID, _ right: UUID) -> Bool {
+                let first = operations[left]?.decision, second = operations[right]?.decision
+                return sameOutcome(first, second) &&
+                    headcounts.people(for: left, decision: first) == headcounts.people(for: right, decision: second)
             }
-            return project(graph.ready)
+            let ordered: (UUID, UUID) -> Bool = { $0.uuidString < $1.uuidString }
+            let graph = history.coalescingAttendance(orderedBy: ordered, equivalent: equivalent)
+            let effect = graph.settledAttendance(in: graph.ready, orderedBy: ordered, equivalent: equivalent)
+            return OutcomeState(decision: effect.id.flatMap { operations[$0]?.decision }, settledID: effect.id,
+                                headIDs: history.heads(in: history.ready), needsResolution: effect.conflict,
+                                hasPendingOperations: history.ready.count != group.count)
         }
     }
 
@@ -251,6 +242,42 @@ struct LedgerAncestry {
             for id in next.keys { pending.removeValue(forKey: id) }
         }
         ready = available
+    }
+
+    /// Concurrent copies can have different IDs at every step. Match both the effect
+    /// and its causal parents so an unrelated repeat of a decision stays a separate event.
+    func coalescingAttendance(orderedBy: (UUID, UUID) -> Bool, equivalent: (UUID, UUID) -> Bool) -> Self {
+        guard ready.count > 1 else { return self }
+        var representative: [UUID: UUID] = [:]
+        var siblings: [Set<UUID>: [UUID]] = [:]
+        var parents: [UUID: Set<UUID>] = [:]
+        var remaining = ready
+        while !remaining.isEmpty {
+            let next = remaining.filter { id in
+                predecessors[id, default: []].allSatisfy { representative[$0] != nil }
+            }
+            for id in next.sorted(by: orderedBy) {
+                let previous = Set(predecessors[id, default: []].compactMap { representative[$0] })
+                if let duplicate = siblings[previous]?.first(where: { equivalent(id, $0) }) {
+                    representative[id] = duplicate
+                } else {
+                    representative[id] = id
+                    siblings[previous, default: []].append(id)
+                    parents[id] = previous
+                }
+            }
+            remaining.subtract(next)
+        }
+        return LedgerAncestry(parents)
+    }
+
+    func settledAttendance(in ids: Set<UUID>, orderedBy: (UUID, UUID) -> Bool,
+                           equivalent: (UUID, UUID) -> Bool) -> (id: UUID?, conflict: Bool) {
+        let current = heads(in: ids)
+        guard let first = current.min(by: orderedBy) else { return (nil, false) }
+        if current.allSatisfy({ equivalent(first, $0) }) { return (first, false) }
+        let previous = settledAttendance(in: commonAncestors(of: current), orderedBy: orderedBy, equivalent: equivalent)
+        return (previous.id, true)
     }
 
     func ancestors(of id: UUID) -> Set<UUID> {

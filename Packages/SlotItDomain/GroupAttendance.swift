@@ -299,38 +299,32 @@ public struct GroupAttendanceProjection: Sendable {
                     bookingRevisions[id].map(operation.matchesBooking) == true
                 } && unmatchedPurchases(operation, includeHistory: predecessorIDs.contains(item.id)).isEmpty
             }
-            let graph = LedgerAncestry(Dictionary(uniqueKeysWithValues: ready.map { ($0.id, $0.operation.predecessors) }))
+            let history = LedgerAncestry(Dictionary(uniqueKeysWithValues: ready.map { ($0.id, $0.operation.predecessors) }))
             let byID = Dictionary(uniqueKeysWithValues: ready.map { ($0.id, $0.operation) })
-            let pending = graph.ready.count != stream.count
-
-            func project(_ ids: Set<UUID>) -> GroupAttendanceReview {
-                let heads = graph.heads(in: ids)
-                let ordered = heads.sorted {
-                    (byID[$0]?.overageResolution == nil ? 1 : 0, $0.uuidString) <
-                        (byID[$1]?.overageResolution == nil ? 1 : 0, $1.uuidString)
-                }
-                let effects = ordered.compactMap { byID[$0] }
-                guard let first = effects.first else {
-                    return GroupAttendanceReview(settled: nil, headIDs: [], hasPendingOperations: pending,
-                                                 hasAttendanceConflict: false, settledID: nil)
-                }
-                if effects.allSatisfy({ $0.decision == first.decision && $0.scheduled == first.scheduled && $0.roster == first.roster }) {
-                    return GroupAttendanceReview(settled: first, headIDs: heads, hasPendingOperations: pending,
-                                                 hasAttendanceConflict: false, settledID: ordered.first)
-                }
-                let prior = project(graph.commonAncestors(of: heads))
-                return GroupAttendanceReview(settled: prior.settled, headIDs: heads, hasPendingOperations: pending,
-                                             hasAttendanceConflict: true, settledID: prior.settledID)
+            func ordered(_ left: UUID, _ right: UUID) -> Bool {
+                (byID[left]?.overageResolution == nil ? 1 : 0, left.uuidString) <
+                    (byID[right]?.overageResolution == nil ? 1 : 0, right.uuidString)
             }
-            let review = project(graph.ready)
+            func equivalent(_ left: UUID, _ right: UUID) -> Bool {
+                guard let a = byID[left], let b = byID[right] else { return false }
+                return a.decision == b.decision && a.scheduled == b.scheduled && a.roster == b.roster && a.soloHostID == b.soloHostID
+            }
+            let graph = history.coalescingAttendance(orderedBy: ordered, equivalent: equivalent)
+            func project(_ ids: Set<UUID>) -> (id: UUID?, conflict: Bool) {
+                graph.settledAttendance(in: ids, orderedBy: ordered, equivalent: equivalent)
+            }
+            let effect = project(graph.ready)
+            let review = GroupAttendanceReview(settled: effect.id.flatMap { byID[$0] }, headIDs: history.heads(in: history.ready),
+                                               hasPendingOperations: history.ready.count != stream.count,
+                                               hasAttendanceConflict: effect.conflict, settledID: effect.id)
             if stream.contains(where: { $0.operation.overageResolution != nil || $0.operation.dropInPaymentResolution == .upgrade }) {
-                var settled = review
-                while let id = settled.settledID, let operation = settled.settled {
+                var settledID = effect.id
+                while let id = settledID, let operation = byID[id] {
                     if operation.overageResolution != nil {
                         resolutions[operation.appointmentID, default: []].append(id)
                     }
                     if operation.dropInPaymentResolution == .upgrade { upgrades.append(id) }
-                    settled = project(graph.ancestors(of: id))
+                    settledID = project(graph.ancestors(of: id)).id
                 }
             }
             return review

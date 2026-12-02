@@ -1132,7 +1132,7 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
     }
 }
 
-@Test func unequalGroupCorrectionBranchesKeepTheLastCommonRosterAndCharge() throws {
+@Test(arguments: [false, true]) func unequalGroupCorrectionBranchesKeepTheLastCommonRosterAndCharge(duplicateRoots: Bool) throws {
     let practice = LedgerPractice()
     let store = try practice.open()
     let first = try store.addClient(name: "Avery Example")
@@ -1154,12 +1154,13 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
         let preview = try replica.previewGroupAttendance(attendees, in: session)
         _ = try replica.saveGroupAttendance(preview, in: session, id: id)
     }
-    try save([], in: store)
+    let both: Set<UUID> = [first.id, second.id]
+    if !duplicateRoots { try save([], in: store) }
     let peer = try practice.peer()
     let other = try peer.open()
-    let both: Set<UUID> = [first.id, second.id]
     let missed = UUID(), cleared = UUID()
     try save(both, in: store)
+    if duplicateRoots { try save(both, in: other) }
     try save([], in: store, id: missed)
     try save(nil, in: other, id: cleared)
     let branch = try store.ledgerHistory()
@@ -1168,8 +1169,8 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
     for replica in [store, other] {
         let review = try #require(replica.groupAttendanceReviews()[visit.id])
         #expect(review.hasAttendanceConflict && review.headIDs == [missed, cleared])
-        #expect(review.decision?.attendeeIDs == [])
-        #expect(try replica.soloPackageBalances()[owner]?[package] == 1)
+        #expect(review.decision?.attendeeIDs == (duplicateRoots ? both : []))
+        #expect(try replica.soloPackageBalances()[owner]?[package] == (duplicateRoots ? 0 : 1))
     }
     try save(both, in: store)
     try other.replayLedgerEntries(store.ledgerHistory().reversed())
@@ -1177,6 +1178,69 @@ func concurrentSoloPaymentsRetainBothDecisions(paidSortsFirst: Bool, bothPaid: B
         let review = try #require(replica.groupAttendanceReviews()[visit.id])
         #expect(!review.needsReview && review.decision?.attendeeIDs == both)
         #expect(try replica.soloPackageBalances()[owner]?[package] == 0)
+    }
+}
+
+@Test func independentDuplicateAttendanceRetainsItsChargeDuringCorrections() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Riley Example")
+    try store.recordPurchase(.init(date: practice.date, sessions: 1, amount: 8_000), clientID: client.id)
+    let visit = try store.book(clientID: client.id, at: practice.time(540))
+    let peer = try practice.peer()
+    let other = try peer.open()
+    let left = UUID(), right = UUID(), missed = UUID(), cleared = UUID()
+    try store.recordAttendance(.init(.attended), appointmentID: visit.id, id: left)
+    try other.recordAttendance(.init(.attended), appointmentID: visit.id, id: right)
+    try store.correctAttendance(appointmentID: visit.id, expectedHeads: [left], replacement: .init(.noShow), note: "Missed", id: missed)
+    try other.correctAttendance(appointmentID: visit.id, expectedHeads: [right], replacement: nil, note: "Clear", id: cleared)
+    let branch = try store.ledgerHistory()
+    try store.replayLedgerEntries(other.ledgerHistory())
+    try other.replayLedgerEntries(branch.reversed())
+    for replica in [store, other] {
+        let review = try replica.attendanceReview(appointmentID: visit.id)
+        #expect(review.hasLedgerConflict && review.headIDs == [missed, cleared])
+        #expect(review.decision?.kind == .attended)
+        #expect(try replica.sessionBalance(for: client.id).remainingQuarterUnits == 0)
+    }
+    try store.resolveAttendance(appointmentID: visit.id, expectedHeads: [missed, cleared], choosing: missed)
+    try other.replayLedgerEntries(store.ledgerHistory().reversed())
+    for replica in [store, other] {
+        #expect(try !replica.attendanceReview(appointmentID: visit.id).hasLedgerConflict)
+        #expect(try replica.sessionBalance(for: client.id).remainingQuarterUnits == 4)
+    }
+}
+
+@Test func equalIntermediateAttendanceOnlySettlesWhenItsParentsAlsoMatch() throws {
+    let visit = UUID(), client = UUID()
+    let time = try LedgerPractice().time(540)
+    func record(_ kind: AttendanceKind?, parents: Set<UUID> = [], payment: SoloPackagePayment? = nil,
+                waived: Bool = false) -> LedgerEntry {
+        let decision = kind.map { AttendanceDecision(input: .init($0), scheduled: time, regularValue: 8_000,
+                guestValue: 0, guestUsage: .none, policyRevision: nil, packagePayment: payment, noCharge: waived) }
+        return LedgerEntry(clientID: client, recordedAt: time.end, fact: .outcome(.init(appointmentID: visit, decision: decision,
+                                                                                       predecessors: parents)))
+    }
+    let roots = [record(.noShow), record(.noShow)]
+    // Both paths reach Attended. On the longer path a different decision came first.
+    let detour = record(.professionalCancellation, parents: [roots[1].id])
+    for sameAncestry in [false, true] {
+        let a = record(.attended, parents: [roots[0].id])
+        let b = record(.attended, parents: [sameAncestry ? roots[1].id : detour.id])
+        let c = record(nil, parents: [a.id]), d = record(.lateCancellation, parents: [b.id])
+        let history = roots + (sameAncestry ? [] : [detour]) + [a, b, c, d]
+        for order in [history, history.reversed()] {
+            let review = try #require(LedgerProjection.outcomes(order)[visit])
+            #expect(review.needsResolution && review.headIDs == [c.id, d.id])
+            #expect(review.decision?.kind == (sameAncestry ? .attended : .noShow))
+        }
+    }
+    let receipt = UUID()
+    for pair in [[record(.attended, payment: .prepaid(receipt)), record(.attended, payment: .prepaid(UUID()))],
+                 [record(.attended), record(.attended, waived: true)]] {
+        let a = record(nil, parents: [pair[0].id]), b = record(.noShow, parents: [pair[1].id])
+        let review = try #require(LedgerProjection.outcomes(pair + [a, b])[visit])
+        #expect(review.needsResolution && review.decision == nil && review.headIDs == [a.id, b.id])
     }
 }
 
