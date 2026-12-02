@@ -226,7 +226,7 @@ struct CalendarView: View {
         .task(id: [practice.visitPlanningRevision, attendeeRetry]) {
             await practice.refreshDayAttendees()
         }
-        .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.packageBalanceRevision,
+        .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.ledgerRevision,
                                   planning: practice.visitPlanningRevision)) {
             let ids = Set(dayAppointments.map(\.id))
             let menus = try? await practice.reader.read { try $0.attendanceCorrectionMenus(for: ids) }
@@ -290,7 +290,7 @@ struct CalendarView: View {
             } else if let interval = practice.calendar.dateInterval(of: .day, for: day),
                       let previews = dayPreviews, previews.query.day == day {
                 timeline(interval, appointments: dayAppointments, proposals: previews.visits, blackouts: blackouts)
-                    .task(id: [previews.query.planningRevision, practice.sessionNotesRevision, practice.packageBalanceRevision]) {
+                    .task(id: [previews.query.planningRevision, practice.sessionNotesRevision, practice.ledgerRevision]) {
                         await loadSessionNotes(for: dayAppointments, proposals: previews.visits.map(\.visit))
                     }
                     .id(interval.start)

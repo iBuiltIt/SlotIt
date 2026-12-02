@@ -23,7 +23,7 @@ struct PracticeOverviewView: View {
         let period: DateInterval?
         let scenePhase: ScenePhase
         let prices: Int
-        let balances: Int
+        let ledger: Int
         let visits: Int
         let retry: Int
     }
@@ -38,7 +38,7 @@ struct PracticeOverviewView: View {
 
     var body: some View {
         let request = Request(period: period, scenePhase: scenePhase, prices: practice.pricingSettingsRevision,
-                              balances: practice.packageBalanceRevision, visits: practice.visitPlanningRevision, retry: retry)
+                              ledger: practice.ledgerRevision, visits: practice.visitPlanningRevision, retry: retry)
         VStack(alignment: .leading, spacing: 0) {
             dateControls.padding(.horizontal, 28).padding(.vertical, 16)
             Divider()

@@ -494,15 +494,29 @@ extension PracticeStore {
     public func recordAttendance(_ input: AttendanceInput, appointmentID: UUID,
                                  expectedBookingHeads: Set<UUID>? = nil, expectedDecision: AttendanceDecision? = nil,
                                  id: UUID = UUID()) throws {
+        _ = try saveAttendance(input, appointmentID: appointmentID, selected: nil, expectedBookingHeads: expectedBookingHeads,
+                               expectedDecision: expectedDecision, id: id)
+    }
+
+    /// Validate the card the user acted on and record its charge in the same transaction.
+    public func recordAttendance(_ input: AttendanceInput, for selected: Appointment, id: UUID = UUID()) throws -> AttendanceDecision {
+        try saveAttendance(input, appointmentID: selected.id, selected: selected, expectedBookingHeads: nil,
+                           expectedDecision: nil, id: id)
+    }
+
+    private func saveAttendance(_ input: AttendanceInput, appointmentID: UUID, selected: Appointment?,
+                                expectedBookingHeads: Set<UUID>?, expectedDecision: AttendanceDecision?,
+                                id: UUID) throws -> AttendanceDecision {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
-            if try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) { return }
+            if let saved = try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) { return saved }
             let booking = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
+            if let selected, booking.time != selected.time || booking.clientID != selected.client.id { throw BookingError.appointmentChanged }
             if !input.kind.isCancellation, let time = booking.time,
                hasUnrecordedOutcome(booking.id, ledger: snapshot) {
                 try requireAvailableForAttendance(time, in: db)
             }
-            try record(input, booking: booking, id: id, expectedDecision: expectedDecision, snapshot: snapshot, in: db)
+            return try record(input, booking: booking, id: id, expectedDecision: expectedDecision, snapshot: snapshot, in: db)
         }
     }
 
@@ -532,20 +546,25 @@ extension PracticeStore {
 
     public func recordStandingAttendance(_ input: AttendanceInput, for selected: StandingVisit, id: UUID = UUID()) throws
         -> Appointment {
+        try saveStandingAttendance(input, for: selected, id: id).appointment
+    }
+
+    public func saveStandingAttendance(_ input: AttendanceInput, for selected: StandingVisit, id: UUID = UUID()) throws
+        -> (appointment: Appointment, decision: AttendanceDecision) {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
-            if try savedOutcome(id, appointmentID: selected.id, input: input, snapshot: snapshot) {
+            if let saved = try savedOutcome(id, appointmentID: selected.id, input: input, snapshot: snapshot) {
                 let booking = try ledgerBooking(selected.id, in: db)
                 guard let time = booking.time else { throw AttendanceError.appointmentNotEligible }
-                return Appointment(id: booking.id, client: try Self.client(withID: booking.clientID, in: db), time: time)
+                return (Appointment(id: booking.id, client: try Self.client(withID: booking.clientID, in: db), time: time), saved)
             }
             let visit = try matchingStandingVisit(selected, in: db)
             guard visit.slot.group == nil, try !bookingStates(in: db).contains(where: { $0.id == visit.id }) else {
                 throw AttendanceError.outcomeChanged
             }
             let appointment = try commit(visit, requireSelectedTime: true, in: db)
-            try record(input, booking: ledgerBooking(visit.id, in: db), id: id, snapshot: snapshot, in: db)
-            return appointment
+            let decision = try record(input, booking: ledgerBooking(visit.id, in: db), id: id, snapshot: snapshot, in: db)
+            return (appointment, decision)
         }
     }
 
@@ -556,7 +575,7 @@ extension PracticeStore {
         let reason = try cancellationReason(reason)
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
-            if try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) { return }
+            if try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) != nil { return }
             let before = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
             try cancel(before, reason: reason, in: db)
             let after = try ledgerBooking(appointmentID, in: db)
@@ -609,18 +628,19 @@ extension PracticeStore {
     }
 
     private func savedOutcome(_ id: UUID, appointmentID: UUID, input: AttendanceInput,
-                              snapshot: LedgerSnapshot) throws -> Bool {
-        guard let saved = snapshot.byID[id] else { return false }
+                              snapshot: LedgerSnapshot) throws -> AttendanceDecision? {
+        guard let saved = snapshot.byID[id] else { return nil }
         guard case .outcome(let op) = saved.fact, op.appointmentID == appointmentID,
               let decision = op.decision, matches(decision, input: input) else { throw AttendanceError.invalidEntry }
-        return true
+        return decision
     }
 
+    @discardableResult
     private func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
-                        expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot, in db: Database) throws {
+                        expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot, in db: Database) throws -> AttendanceDecision {
         let current = snapshot.outcomes[booking.id]
         if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
-           let decision = current?.decision, matches(decision, input: input) { return }
+           let decision = current?.decision, matches(decision, input: input) { return decision }
         let decision = try newDecision(input, booking: booking, snapshot: snapshot)
         if booking.group == nil, !input.kind.isCancellation {
             let client = try Self.client(withID: booking.clientID, in: db)
@@ -630,6 +650,7 @@ extension PracticeStore {
         if let expectedDecision, expectedDecision != decision { throw AttendanceError.outcomeChanged }
         let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [])
         try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)), in: db)
+        return decision
     }
 
     private func newDecision(_ input: AttendanceInput, booking: BookingState, cancellingBooking: Bool = false,

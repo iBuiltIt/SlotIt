@@ -311,7 +311,7 @@ struct WorkspaceView: View {
 
     private struct AttentionRefresh: Equatable {
         let visits: Int
-        let balances: Int
+        let ledger: Int
         let phase: ScenePhase
     }
 
@@ -320,7 +320,7 @@ struct WorkspaceView: View {
             navigationBar
             Divider()
             if practice.balanceRefreshFailed {
-                RefreshNotice("Session balances may be out of date.", action: "Retry Balances", retry: practice.refreshPackageBalances)
+                RefreshNotice("Attendance and session balances may be out of date.", action: "Try Again", retry: practice.refreshPackageBalances)
             }
             switch activePlanning?.source ?? route {
             case .calendar, .calendarVisit:
@@ -374,7 +374,7 @@ struct WorkspaceView: View {
         .environment(\.travelPracticeZone, deviceTimeZone.identifier == practice.store.timeZone.identifier
                      ? nil : practice.store.timeZone)
         .task(id: AttentionRefresh(visits: practice.visitPlanningRevision,
-                                   balances: practice.packageBalanceRevision, phase: scenePhase)) {
+                                   ledger: practice.ledgerRevision, phase: scenePhase)) {
             await practice.refreshSessionAttention()
         }
     }
@@ -644,10 +644,14 @@ enum VisitAttendance: String {
             self = .needsReview
             return
         }
-        switch review.decision?.kind {
-        case .attended: self = review.decision?.packagePayment == .needsPayment ? .needsPayment : .attended
+        guard let decision = review.decision else { return nil }
+        self.init(decision: decision)
+    }
+
+    init(decision: AttendanceDecision) {
+        switch decision.kind {
+        case .attended: self = decision.packagePayment == .needsPayment ? .needsPayment : .attended
         case .noShow: self = .noShow
-        case nil: return nil
         default: self = .needsReview
         }
     }
@@ -663,6 +667,22 @@ enum VisitAttendance: String {
         } else {
             return nil
         }
+    }
+}
+
+private struct CalendarAttendance: Sendable {
+    let soloIDs: Set<UUID>
+    let sharedIDs: Set<UUID>
+    let visits: [UUID: VisitAttendance]
+
+    init(solo: [UUID: AttendanceReview], shared: [UUID: GroupAttendanceReview]) {
+        soloIDs = Set(solo.compactMap { $0.value.decision != nil ? $0.key : nil })
+        sharedIDs = Set(shared.compactMap { $0.value.blocksBookingEdit ? $0.key : nil })
+        var visits = solo.compactMapValues(VisitAttendance.init(review:))
+        for (id, review) in shared where review.blocksBookingEdit {
+            visits[id] = VisitAttendance(groupReview: review)
+        }
+        self.visits = visits
     }
 }
 
@@ -687,6 +707,7 @@ final class CalendarPractice {
     private(set) var sessionBalances: [UUID: SessionBalance]
     private(set) var soloPackageBalances: [UUID: [GroupPackage: Int]]
     private(set) var noChargeClientIDs: Set<UUID>
+    private(set) var ledgerRevision = 0
     private(set) var packageBalanceRevision = 0
     private(set) var balanceRefreshFailed = false
     private(set) var dayAttendeePlans: DayAttendeePlans?
@@ -724,15 +745,10 @@ final class CalendarPractice {
         let bookings = snapshot.bookings
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
-        let legacyReviews = snapshot.attendanceReviews
-        legacySoloAttendanceIDs = Set(legacyReviews.filter { $0.value.decision != nil }.keys)
-        var attendance = legacyReviews.compactMapValues(VisitAttendance.init(review:))
-        let sharedReviews = snapshot.groupAttendanceReviews
-        sharedAttendanceIDs = Set(sharedReviews.filter { $0.value.blocksBookingEdit }.keys)
-        for (id, review) in sharedReviews where review.blocksBookingEdit {
-            attendance[id] = VisitAttendance(groupReview: review)
-        }
-        visitAttendance = attendance
+        let attendance = CalendarAttendance(solo: snapshot.attendanceReviews, shared: snapshot.groupAttendanceReviews)
+        legacySoloAttendanceIDs = attendance.soloIDs
+        sharedAttendanceIDs = attendance.sharedIDs
+        visitAttendance = attendance.visits
         sessionBalances = snapshot.sessionBalances
         soloPackageBalances = snapshot.soloPackageBalances
     }
@@ -1107,13 +1123,21 @@ final class CalendarPractice {
     }
 
     func refreshPackageBalances() {
+        // Day, history and reports read the committed ledger independently of the balance snapshot.
+        ledgerRevision += 1
         balanceRefresh?.cancel()
         balanceRefresh = Task {
             do {
-                let updated = try await reader.read { try $0.balanceSnapshot() }
+                let (attendance, sessions, packages) = try await reader.read { store in
+                    let snapshot = try store.attendanceSnapshot()
+                    return (CalendarAttendance(solo: snapshot.solo, shared: snapshot.shared), snapshot.sessions, snapshot.packages)
+                }
                 try Task.checkCancellation()
-                sessionBalances = updated.sessions
-                soloPackageBalances = updated.packages
+                visitAttendance = attendance.visits
+                legacySoloAttendanceIDs = attendance.soloIDs
+                sharedAttendanceIDs = attendance.sharedIDs
+                sessionBalances = sessions
+                soloPackageBalances = packages
                 balanceRefreshFailed = false
                 packageBalanceRevision += 1
             } catch {
@@ -1412,10 +1436,9 @@ final class CalendarPractice {
     }
 
     func recordAttendance(_ kind: AttendanceKind, for visit: StandingVisit) throws {
-        let appointment = try store.recordStandingAttendance(AttendanceInput(kind), for: visit)
-        update(appointment)
-        refreshSoloAttendance(for: appointment.id)
-        refreshPackageBalances()
+        let saved = try store.saveStandingAttendance(AttendanceInput(kind), for: visit)
+        update(saved.appointment)
+        showSavedAttendance(saved.decision, for: saved.appointment.id)
     }
 
     func saveGroupAttendance(_ preview: GroupAttendancePreview, in session: GroupAttendanceSession,
@@ -1423,51 +1446,37 @@ final class CalendarPractice {
         let result = try store.saveGroupAttendance(preview, in: session, id: id)
         if case .recorded(let review) = result {
             if session.standingVisit != nil { update(session.appointment) }
-            visitAttendance[session.id] = VisitAttendance(groupReview: review)
-            refreshGroupAttendance()
+            if review.blocksBookingEdit {
+                sharedAttendanceIDs.insert(session.id)
+                visitAttendance[session.id] = VisitAttendance(groupReview: review)
+            } else {
+                sharedAttendanceIDs.remove(session.id)
+                if !legacySoloAttendanceIDs.contains(session.id) { visitAttendance.removeValue(forKey: session.id) }
+            }
+            refreshPackageBalances()
         }
         return result
     }
 
     func saveGroupOverages(_ preview: GroupOveragePreview) throws {
         try store.saveGroupOverages(preview)
-        refreshGroupAttendance()
+        refreshPackageBalances()
     }
 
     func saveDropInPayment(_ choice: VisitDropInPayment.Choice, from review: VisitDropInPayment, id: UUID) throws {
         try store.saveDropInPayment(choice, from: review, id: id)
-        refreshGroupAttendance()
-    }
-
-    private func refreshGroupAttendance() {
         refreshPackageBalances()
-        refreshSoloAttendance()
-        if let reviews = try? store.groupAttendanceReviews() {
-            sharedAttendanceIDs = Set(reviews.filter { $0.value.blocksBookingEdit }.keys)
-            for (id, review) in reviews where review.blocksBookingEdit || !legacySoloAttendanceIDs.contains(id) {
-                visitAttendance[id] = VisitAttendance(groupReview: review)
-            }
-        }
     }
 
     func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) throws {
-        guard let booking = try store.bookingStates().first(where: { $0.id == appointment.id }),
-              booking.time == appointment.time, booking.clientID == appointment.client.id
-        else { throw BookingError.appointmentChanged }
-        try store.recordAttendance(AttendanceInput(kind), appointmentID: appointment.id,
-                                   expectedBookingHeads: booking.headIDs)
-        refreshSoloAttendance(for: appointment.id)
-        refreshPackageBalances()
+        let decision = try store.recordAttendance(AttendanceInput(kind), for: appointment)
+        showSavedAttendance(decision, for: appointment.id)
     }
 
-    private func refreshSoloAttendance(for appointmentID: UUID? = nil) {
-        if let appointmentID, let review = try? store.attendanceReview(appointmentID: appointmentID) {
-            visitAttendance[appointmentID] = VisitAttendance(review: review)
-        }
-        if let reviews = try? store.attendanceReviews() {
-            legacySoloAttendanceIDs = Set(reviews.filter { $0.value.decision != nil }.keys)
-            for (id, review) in reviews { visitAttendance[id] = VisitAttendance(review: review) }
-        }
+    private func showSavedAttendance(_ decision: AttendanceDecision, for id: UUID) {
+        legacySoloAttendanceIDs.insert(id)
+        visitAttendance[id] = VisitAttendance(decision: decision)
+        refreshPackageBalances()
     }
 
     func correctAttendance(_ preview: AttendanceCorrectionPreview, id: UUID) throws {
@@ -1480,12 +1489,18 @@ final class CalendarPractice {
         let note = preview.impact.previous?.packagePayment == .needsPayment && outcome == .attended
             ? "Applied prepaid session" : (outcome.map { "Changed attendance to \($0.rawValue)" } ?? "Cleared attendance")
         defer {
-            refreshGroupAttendance()
+            refreshPackageBalances()
         }
         try store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
                                     replacement: preview.replacement, note: note,
                                     expectedBookingHeads: preview.bookingHeads, expectedImpact: preview.impact, id: id)
-        visitAttendance[preview.appointmentID] = outcome
+        if let decision = preview.impact.proposed {
+            legacySoloAttendanceIDs.insert(preview.appointmentID)
+            visitAttendance[preview.appointmentID] = VisitAttendance(decision: decision)
+        } else {
+            legacySoloAttendanceIDs.remove(preview.appointmentID)
+            visitAttendance.removeValue(forKey: preview.appointmentID)
+        }
     }
 
     func save(_ draft: BookingDraft) throws -> Appointment {

@@ -36,6 +36,13 @@ final class PracticeReadCache {
     }
 }
 
+public struct PracticeAttendanceSnapshot: Sendable {
+    public let solo: [UUID: AttendanceReview]
+    public let shared: [UUID: GroupAttendanceReview]
+    public let sessions: [UUID: SessionBalance]
+    public let packages: [UUID: [GroupPackage: Int]]
+}
+
 public struct PracticeWorkspaceSnapshot: Sendable {
     public let hours: PracticeHours
     public let profiles: [ClientProfile]
@@ -52,6 +59,16 @@ public struct PracticeWorkspaceSnapshot: Sendable {
 }
 
 extension PracticeStore {
+    public func attendanceSnapshot() throws -> PracticeAttendanceSnapshot {
+        try db.read { db in
+            let ledger = try ledgerSnapshot(db)
+            let balances = try balanceSnapshot(in: db, ledger: ledger)
+            return try PracticeAttendanceSnapshot(solo: attendanceReviews(for: bookingStates(in: db), snapshot: ledger),
+                                                  shared: ledger.groupAttendance.reviews,
+                                                  sessions: balances.sessions, packages: balances.packages)
+        }
+    }
+
     public func workspaceSnapshot() throws -> PracticeWorkspaceSnapshot {
         try db.read { db in
             let states = try bookingStates(in: db)

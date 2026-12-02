@@ -88,7 +88,7 @@ struct SessionsView: View {
         let searchDay: Date?
         let planning: Int
         let notes: Int
-        let balances: Int
+        let ledger: Int
         let refresh: Int
     }
 
@@ -679,7 +679,7 @@ struct SessionsView: View {
     private var request: SessionRequest {
         SessionRequest(clientID: clientID, daysAhead: includesProjections ? daysAhead : 0,
             searchDay: includesProjections ? searchDay : nil, planning: practice.visitPlanningRevision,
-            notes: practice.sessionNotesRevision, balances: practice.packageBalanceRevision, refresh: refresh)
+            notes: practice.sessionNotesRevision, ledger: practice.ledgerRevision, refresh: refresh)
     }
 
     private func reload() { refresh += 1 }
