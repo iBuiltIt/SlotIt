@@ -76,6 +76,15 @@ package struct OfflineAccountBinding: Codable {
     }
 }
 
+struct RestoreConfirmation {
+    let session: SyncSession
+    let target: RestoreTarget
+
+    func isCurrent(in session: SyncSession) -> Bool {
+        self.session === session && session.store.canAccessPractice
+    }
+}
+
 @MainActor
 @Observable
 public final class HarnessModel {
@@ -90,7 +99,7 @@ public final class HarnessModel {
     public private(set) var lastEvent: String = SyncPhase.pending.text
     public private(set) var restoreReadOnly = false
     public var restorePreview: SnapshotEnvelope?
-    public var restorePreviewAccount: String?
+    private(set) var previewConfirmation: RestoreConfirmation?
     private var adapter: CloudKitAdapter?
     private let wantsSync: Bool
     private var started = false
@@ -363,35 +372,51 @@ public final class HarnessModel {
                 return
             }
             let snapshot = try session.store.exportSnapshot()
-            Task { await adapter.beginRestore(snapshot: snapshot) }
+            Task {
+                guard let review = await reviewRestore() else { return }
+                await adapter.beginRestore(snapshot: snapshot, reviewed: review.target)
+            }
             reload()
         } catch {
             lastError = String(describing: error)
         }
     }
 
-    public func previewRestore(_ url: URL) {
-        restorePreview = nil
-        restorePreviewAccount = nil
+    func reviewRestore() async -> RestoreConfirmation? {
+        guard let adapter else { return nil }
+        let origin = session
         do {
-            guard let account = session.store.accountID, session.store.canAccessPractice, adapter != nil
+            let target = try await adapter.reviewRestoreTarget()
+            guard self.adapter === adapter, origin === session, origin.store.canAccessPractice else { return nil }
+            return RestoreConfirmation(session: origin, target: target)
+        } catch {
+            if origin === session { lastError = error.localizedDescription }
+            return nil
+        }
+    }
+
+    func previewRestore(_ url: URL, from origin: SyncSession) async {
+        restorePreview = nil
+        previewConfirmation = nil
+        do {
+            guard origin === session, session.store.canAccessPractice, adapter != nil
             else { throw AccountStoreError.verificationRequired }
             let secured = url.startAccessingSecurityScopedResource()
             defer { if secured { url.stopAccessingSecurityScopedResource() } }
             let snapshot = try JSONDecoder().decode(SnapshotEnvelope.self, from: Data(contentsOf: url))
             try snapshot.verified()
-            restorePreviewAccount = account
+            guard let review = await reviewRestore(), origin === session else { return }
+            previewConfirmation = review
             restorePreview = snapshot
         } catch { lastError = error.localizedDescription }
     }
 
     public func restoreFromPreview(resume: Bool = false, recovering: Bool = false) {
-        defer { restorePreview = nil; restorePreviewAccount = nil }
-        guard let source = restorePreview, let adapter, session.store.canAccessPractice,
-              restorePreviewAccount == session.store.accountID else { return }
+        defer { restorePreview = nil; previewConfirmation = nil }
+        guard let source = restorePreview, let adapter, let review = previewConfirmation, review.isCurrent(in: session) else { return }
         Task {
-            if resume { await adapter.resumeRestore(snapshot: source) }
-            else { await adapter.beginRestore(snapshot: source, recovering: recovering) }
+            if resume { await adapter.resumeRestore(snapshot: source, reviewed: review.target) }
+            else { await adapter.beginRestore(snapshot: source, reviewed: review.target, recovering: recovering) }
         }
     }
 
@@ -400,9 +425,19 @@ public final class HarnessModel {
         Task { await adapter.resumeRestore() }
     }
 
-    public func abortRestore() {
-        guard let adapter else { return }
-        Task { await adapter.abortRestore() }
+    func reviewAbort() async -> RestoreConfirmation? {
+        guard let review = await reviewRestore() else { return nil }
+        guard review.target.allowsAbort else {
+            lastError = "This restore can no longer be aborted."
+            retryAccountIfNeeded()
+            return nil
+        }
+        return review
+    }
+
+    func abortRestore(_ review: RestoreConfirmation) {
+        guard review.isCurrent(in: session), let adapter else { return }
+        Task { await adapter.abortRestore(reviewed: review.target) }
     }
 
     public func confirmCloudUpload() {
@@ -416,7 +451,7 @@ public final class HarnessModel {
             rows = []
             selected = nil
             restorePreview = nil
-            restorePreviewAccount = nil
+            previewConfirmation = nil
             restoreReadOnly = true
             balance = 0
             conflictLines = []

@@ -2,6 +2,7 @@ import Foundation
 import CloudKit
 import SlotItPoCDomain
 import SlotItPoCStore
+@testable import SlotItPoCHarness
 @testable import SlotItPoCSync
 import Testing
 
@@ -98,6 +99,13 @@ private actor RotationCloud: PracticeRotationTransport {
             if let id = op.opId { zones[binding.zone]?.raw[id] = raw[id] }
         }
         return records.compactMap(\.opId)
+    }
+}
+
+// These tests perform the preview and confirmation consecutively unless they exercise a stale review.
+private extension PracticeRotation {
+    func abort() async throws {
+        try await abort(reviewed: reviewTarget())
     }
 }
 
@@ -383,4 +391,38 @@ func aStagedRestoreCannotRecreateAMissingHead(replacementMac: Bool) async throws
     try device.store.discardUnsent()
     #expect(Set(try device.store.appointmentOps().map(\.opId)) == [baseline.opId, acknowledged.opId])
     #expect(try device.store.outboxIds().isEmpty)
+}
+
+@Test func restoreConfirmationRequiresTheReviewedAccountSessionAndAttempt() async throws {
+    let cloud = RotationCloud()
+    let device = try RotationDevice(cloud)
+    let source = try device.store.exportSnapshot()
+    try await device.sync.begin(source)
+    let reviewedActive = try await device.sync.reviewTarget()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await device.sync.begin(source) })
+    let originalAttempt = try await device.sync.reviewTarget()
+    let origin = device.home
+    try await MainActor.run {
+        let store = try LocalStore(verifiedAccount: "fixture-account", directory: origin)
+        let model = HarnessModel(store: store)
+        let approval = RestoreConfirmation(session: model.session, target: originalAttempt)
+        #expect(approval.isCurrent(in: model.session))
+        try model.openPractice(verifiedAccount: "second-fixture-account", directory: origin)
+        #expect(!approval.isCurrent(in: model.session))
+    }
+
+    let other = try RotationDevice(cloud)
+    try await other.sync.abort(reviewed: originalAttempt)
+    // Even a return to the same prior Active zone has a fresh control record revision.
+    #expect(await fails { try await device.sync.begin(source, reviewed: reviewedActive) })
+    _ = try await other.sync.synchronize()
+    await cloud.stop(.beforeManifest)
+    #expect(await fails { try await other.sync.begin(source) })
+    let replacement = try #require(try await cloud.head())
+    #expect(replacement.head.phase == .staging)
+    #expect(await fails { try await other.sync.abort(reviewed: originalAttempt) })
+    #expect(await fails { try await other.sync.resume(source: source, reviewed: originalAttempt) })
+    #expect(try await cloud.head() == replacement)
+    try await other.sync.abort(reviewed: other.sync.reviewTarget())
 }

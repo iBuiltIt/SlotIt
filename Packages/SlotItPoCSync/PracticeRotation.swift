@@ -22,6 +22,15 @@ struct PracticeHeadRevision: Equatable, Sendable {
     let tag: Data
 }
 
+/// Identifies the account and the exact control record shown for a restore decision.
+package struct RestoreTarget: Equatable, Sendable {
+    fileprivate let account: String
+    fileprivate let revision: PracticeHeadRevision?
+    package var allowsAbort: Bool { revision?.head.phase == .staging && revision?.head.recoveringCutover == false }
+    package var isStaging: Bool { revision?.head.phase == .staging }
+    package var isCutover: Bool { revision?.head.phase == .cutover }
+}
+
 struct PracticeZoneContents: Sendable {
     var baseline: [SyncRecord] = []
     var later: [SyncRecord] = []
@@ -161,6 +170,16 @@ final class PracticeRotation: @unchecked Sendable {
         return result
     }
 
+    func reviewTarget() async throws -> RestoreTarget {
+        try await RestoreTarget(account: account, revision: revision())
+    }
+
+    private func revision(matching target: RestoreTarget?) async throws -> PracticeHeadRevision? {
+        let observed = try await reviewTarget()
+        guard target == nil || target == observed else { throw RotationFailure.changed }
+        return observed.revision
+    }
+
     func mayInitialize() async throws -> Bool {
         guard try store.rotationState().journal == nil, try localBinding() == nil else { return false }
         let phase = try await revision()?.head.phase
@@ -181,9 +200,9 @@ final class PracticeRotation: @unchecked Sendable {
 
     /// Called only after the Mac has confirmed the exact source. A new recovery attempt after
     /// an irreversible cutover also requires a fresh, explicit replacement confirmation.
-    func begin(_ source: SnapshotEnvelope, recovering: Bool = false) async throws {
+    func begin(_ source: SnapshotEnvelope, recovering: Bool = false, reviewed: RestoreTarget? = nil) async throws {
         try source.verified()
-        let old = try await revision()
+        let old = try await revision(matching: reviewed)
         let prior = old?.head
         if recovering {
             guard let prior, prior.phase == .cutover, let damaged = prior.target else { throw RotationFailure.unavailable }
@@ -219,10 +238,10 @@ final class PracticeRotation: @unchecked Sendable {
     }
 
     /// A replacement Mac can supply the matching backup, or finish from the acknowledged staged bytes.
-    func resume(source supplied: SnapshotEnvelope? = nil) async throws {
+    func resume(source supplied: SnapshotEnvelope? = nil, reviewed: RestoreTarget? = nil) async throws {
         let local = try journal()
-        var remote = try await revision()
-        if let local, local.expectedTag == remote?.tag, remote?.head != local.claim,
+        var remote = try await revision(matching: reviewed)
+        if reviewed == nil, let local, local.expectedTag == remote?.tag, remote?.head != local.claim,
            remote != nil || local.mayCreateAbsentHead == true {
             remote = try await transition(local.claim, replacing: remote)
         }
@@ -269,8 +288,8 @@ final class PracticeRotation: @unchecked Sendable {
         _ = try await synchronize()
     }
 
-    func abort() async throws {
-        guard let old = try await revision(), old.head.phase == .staging, !old.head.recoveringCutover
+    func abort(reviewed: RestoreTarget) async throws {
+        guard let old = try await revision(matching: reviewed), old.head.phase == .staging, !old.head.recoveringCutover
         else { throw RotationFailure.unavailable }
         if let prior = old.head.prior {
             do { _ = try await verifiedZone(prior) }

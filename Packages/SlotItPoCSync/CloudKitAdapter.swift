@@ -137,14 +137,28 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
         await refresh()
     }
 
+    private func boundRotation() async throws -> PracticeRotation {
+        guard await verifyBinding(), let account = session.store.accountID, session.rotationPermitted
+        else { throw AccountStoreError.verificationRequired }
+        let cloud = CloudKitRotationTransport(database: container.privateCloudDatabase) { [weak self] in
+            guard let self, await self.verifyBinding(), self.session.rotationPermitted else {
+                throw AccountStoreError.verificationRequired
+            }
+        }
+        return PracticeRotation(store: session.store, account: account, cloud: cloud)
+    }
+
+    package func reviewRestoreTarget() async throws -> RestoreTarget {
+        do { return try await boundRotation().reviewTarget() }
+        catch {
+            if let reason = Self.cloudDataLoss(error) { session.noteCloudDataLoss(reason) }
+            throw error
+        }
+    }
+
     private func turn(_ body: @escaping @Sendable (PracticeRotation) async throws -> Void) async {
         await performEngineTurn { [weak self] in
-            guard let self, let engine = self.engine, await self.verifyBinding(), let account = self.session.store.accountID,
-                  self.session.rotationPermitted else { return }
-            let cloud = CloudKitRotationTransport(database: self.container.privateCloudDatabase) { [weak self] in
-                guard let self, await self.verifyBinding(), self.session.rotationPermitted else { throw AccountStoreError.verificationRequired }
-            }
-            let rotation = PracticeRotation(store: self.session.store, account: account, cloud: cloud)
+            guard let self, let engine = self.engine, let rotation = try? await self.boundRotation() else { return }
             do {
                 // Process database deletion reasons before a missing head can start a new practice.
                 try await self.initialZoneFetch.require { try await engine.fetchChanges() }
@@ -190,21 +204,21 @@ public final class CloudKitAdapter: NSObject, CKSyncEngineDelegate, @unchecked S
 
     public func enqueueUnsent() async { await refresh() }
 
-    public func beginRestore(snapshot: SnapshotEnvelope, recovering: Bool = false) async {
+    package func beginRestore(snapshot: SnapshotEnvelope, reviewed: RestoreTarget, recovering: Bool = false) async {
         #if os(macOS)
-        await turn { try await $0.begin(snapshot, recovering: recovering) }
+        await turn { try await $0.begin(snapshot, recovering: recovering, reviewed: reviewed) }
         #endif
     }
 
-    public func resumeRestore(snapshot: SnapshotEnvelope? = nil) async {
+    package func resumeRestore(snapshot: SnapshotEnvelope? = nil, reviewed: RestoreTarget? = nil) async {
         #if os(macOS)
-        await turn { try await $0.resume(source: snapshot) }
+        await turn { try await $0.resume(source: snapshot, reviewed: reviewed) }
         #endif
     }
 
-    public func abortRestore() async {
+    package func abortRestore(reviewed: RestoreTarget) async {
         #if os(macOS)
-        await turn { try await $0.abort() }
+        await turn { try await $0.abort(reviewed: reviewed) }
         #endif
     }
 

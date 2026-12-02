@@ -10,6 +10,8 @@ public struct HarnessView: View {
     @State private var confirmingCloudUpload = false
     @State private var confirmingSession: SyncSession?
     @State private var confirmingAbort = false
+    @State private var abortReview: RestoreConfirmation?
+    @State private var choosingSession: SyncSession?
     @State private var previewingRestore = false
     @Bindable var model: HarnessModel
 
@@ -59,17 +61,21 @@ public struct HarnessView: View {
         #endif
         #if os(macOS)
         .fileImporter(isPresented: $choosingSnapshot, allowedContentTypes: [.json]) { result in
-            if case .success(let url) = result {
-                model.previewRestore(url)
-                previewingRestore = model.restorePreview != nil
+            if case .success(let url) = result, let origin = choosingSession {
+                Task {
+                    await model.previewRestore(url, from: origin)
+                    previewingRestore = model.restorePreview != nil
+                }
             }
+            choosingSession = nil
         }
         .confirmationDialog("Restore this snapshot?", isPresented: $previewingRestore, titleVisibility: .visible) {
             Button("Export Current Practice") { model.exportSnapshot() }
-            if model.restoreReadOnly {
+            if model.previewConfirmation?.target.isStaging == true {
                 Button("Resume Matching Restore") { model.restoreFromPreview(resume: true) }
+            } else if model.previewConfirmation?.target.isCutover == true {
                 Button("Replace Damaged Restore", role: .destructive) { model.restoreFromPreview(recovering: true) }
-            } else {
+            } else if model.previewConfirmation != nil {
                 Button("Replace Practice", role: .destructive) { model.restoreFromPreview() }
             }
             Button("Cancel", role: .cancel) {}
@@ -78,8 +84,8 @@ public struct HarnessView: View {
                 Text("This snapshot contains \(preview.appointmentOps.count) appointment operations and \(preview.ledgerOps.count) ledger operations. Replacing the practice changes what every device sees. Export the current practice first if you want to keep a copy.")
             }
         }
-        .confirmationDialog("Return to the previous practice?", isPresented: $confirmingAbort) {
-            Button("Abort Staging", role: .destructive) { model.abortRestore() }
+        .confirmationDialog("Return to the previous practice?", isPresented: $confirmingAbort, presenting: abortReview) { review in
+            Button("Abort Staging", role: .destructive) { model.abortRestore(review) }
             Button("Cancel", role: .cancel) {}
         }
         #endif
@@ -126,10 +132,19 @@ public struct HarnessView: View {
             Button("Discard unsent") { model.discardUnsent() }.disabled(model.restoreReadOnly)
             Button("Sign out") { model.signOut() }
             #if os(macOS)
-            Button("Restore Snapshot…") { choosingSnapshot = true }
+            Button("Restore Snapshot…") {
+                choosingSession = model.session
+                choosingSnapshot = true
+            }
             if model.restoreReadOnly {
                 Button("Resume Restore") { model.resumeRestore() }
-                Button("Abort Staging…") { confirmingAbort = true }
+                Button("Abort Staging…") {
+                    Task {
+                        guard let review = await model.reviewAbort() else { return }
+                        abortReview = review
+                        confirmingAbort = true
+                    }
+                }
             }
             #endif
         }
