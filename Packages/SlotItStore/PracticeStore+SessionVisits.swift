@@ -181,15 +181,6 @@ extension PracticeStore {
             }
             let attached = regularIDs.union(plannedClients)
 
-            let recordedPayer = decision?.payerID ?? shared?.settled?.soloHostID ??
-                decision?.purchaseID.flatMap { ledger.byID[$0]?.clientID }
-            let actualIDs = decision?.attendeeIDs ?? (solo?.decision?.kind == .attended ? regularIDs : [])
-            var relevantPeople = attached.union(actualIDs)
-            if let recordedPayer { relevantPeople.insert(recordedPayer) }
-            if let clientID { relevantPeople.formIntersection([clientID]) }
-            guard !relevantPeople.isEmpty else { return }
-
-            var sharedIssues: [SessionAttention.Kind] = []
             let blackouts: [TrainerBlock]
             if let booking {
                 blackouts = booking.canEdit && hasUnrecordedOutcome(id, ledger: ledger)
@@ -197,6 +188,20 @@ extension PracticeStore {
             } else {
                 blackouts = blocks.filter { $0.overlaps(time) }
             }
+            let hasOutcome = decision != nil || solo?.decision != nil
+            let allowExpectedCharge = !hasOutcome && !blocked && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
+            let expectedPayer = soloHostID ?? owners[roster.id] ?? (period == nil ? nil : booking?.clientID)
+            let recordedPayer = decision?.payerID ?? shared?.settled?.soloHostID ??
+                decision?.purchaseID.flatMap { ledger.byID[$0]?.clientID }
+            let actualIDs = decision?.attendeeIDs ?? (solo?.decision?.kind == .attended ? regularIDs : [])
+            var relevantPeople = attached.union(actualIDs)
+            if let recordedPayer { relevantPeople.insert(recordedPayer) }
+            // Overview prices the group portion on the owner's row, even if they aren't attending.
+            if period != nil, allowExpectedCharge, let expectedPayer { relevantPeople.insert(expectedPayer) }
+            if let clientID { relevantPeople.formIntersection([clientID]) }
+            guard !relevantPeople.isEmpty else { return }
+
+            var sharedIssues: [SessionAttention.Kind] = []
             if let booking, booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
                 sharedIssues.append(.bookingConflict)
             } else if (blocked && blackouts.isEmpty) || (booking?.canEdit == true && time.end > cutoff &&
@@ -211,11 +216,9 @@ extension PracticeStore {
             }
             let plannedIDs = attached.filter { !saved.away.contains(.client($0)) }
             let plannedGuests = dropIns.count { $0.person == .guest && !saved.away.contains($0.attendeeID) }
-            let hasOutcome = decision != nil || solo?.decision != nil
             let outcome: AttendanceKind? = decision.map { $0.headcount == 0 ? .noShow : .attended } ?? solo?.decision?.kind
             let soloGuestAttended = solo?.decision?.kind == .attended && (try? ledger.visitGuest(id).attending) == true
             let actualGuests = decision?.guestCount ?? (soloGuestAttended ? 1 : 0)
-            let allowExpectedCharge = !hasOutcome && !blocked && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
 
             let attendees = hasOutcome && outcome == .attended ? actualIDs : plannedIDs
             let rosterNames = Dictionary(uniqueKeysWithValues: (shared?.settled?.roster ?? roster).members.map { ($0.id, $0.name) })
@@ -264,7 +267,6 @@ extension PracticeStore {
                         charges.append(.init(package: package))
                     }
                 }
-                let expectedPayer = soloHostID ?? owners[roster.id] ?? (period == nil ? nil : booking?.clientID)
                 let expected = allowExpectedCharge ? expectedSessionCharges(for: person, payer: expectedPayer,
                     duration: time.duration, planned: plannedIDs, guests: plannedGuests,
                     dropIns: dropIns, noCharge: ledger.noChargeClientIDs) : []

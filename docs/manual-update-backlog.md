@@ -28,6 +28,8 @@ Explain hours worked and remaining, pre-tax **Earned** and **Expected total**,
 prepaid package discounts, and visits awaiting attendance, payment, or a price.
 Show **Needs a new time** in Day and Session Log for overlapping repeats,
 and how a committed booking in that slot counts toward the forecast.
+Use the expanded group subtotal to show how transferring ownership changes
+the expected charge for a booked visit with its original attendees.
 [Overview contract](Phase-B-design.md#mac-practice-overview)
 
 ## Clients, groups, and Session Log

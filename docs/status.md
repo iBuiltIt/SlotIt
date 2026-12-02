@@ -64,6 +64,14 @@ The report shows worked and upcoming hours, pre-tax **Earned**, and the
 **Expected total** at current rates.
 [Overview contract](Phase-B-design.md#mac-practice-overview)
 
+A booked group visit uses the current owner’s rate for its group charge.
+In the isolated Mac walkthrough, Day and the expanded Week subtotal each
+showed one hour at CAD 120 before and after a third member joined. Both
+showed CAD 150 after ownership transferred to that member. After relaunch,
+clicking the expanded visit opened Day with the booking selected. Planned
+Attendees showed only the two original attendees checked. The booking
+and ledger operation counts matched before and after the walkthrough.
+
 Day and Session Log flag overlapping repeats as **Needs a new time**.
 The isolated Mac walkthrough checked two 60-minute repeats at CAD 80 on
 February 1, 2027. Overview showed zero hours and CAD 0 when both were
@@ -362,14 +370,14 @@ drop-in ready to try in the isolated Mac build.
 
 - The [December 1 code review](code-review-20261201.md) recommends continued
   fake-client trials.
-  Overview can omit a transferred group's forecast charge. Product ledger
-  replay can misstate prepaid credit on conflicting edits. The report includes reproductions and proposed regression checks.
+  Product ledger replay can misstate prepaid credit on conflicting edits.
+  The report includes reproductions and proposed regression checks.
 - At eight attended visits a day for 50 weeks, measured prepaid practices
   used 2.59 MiB for a five-day week and 3.34 MiB for a seven-day week before
   visit notes. Full-history queries already delay the Mac UI at this scale.
 - The isolated Mac Release build and Swift test suite passed on December 1,
   including the opt-in representative practice check. The Release suite
-  passed 187 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
+  passed 188 product and 42 prototype tests. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and

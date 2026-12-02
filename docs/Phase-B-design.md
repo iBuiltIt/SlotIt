@@ -352,8 +352,11 @@ the same Sunday-first weeks as Calendar.
   charges. Attribute a group visit's charges to the group, including charges
   to self-paying attendees. Count the group's work time once.
 - **Expected total** adds the estimated amount for upcoming and in-progress
-  visits at the billed participants' current price-plan rates before sales
-  tax. An in-progress visit contributes its full estimate. Keep currencies
+  visits at the payers' current price-plan rates before sales tax. For a
+  booked group visit, price the group-billed attendees at the current
+  owner’s rate, even when that owner joined after booking. Use the saved
+  roster and the visit’s attendee plan for the headcount.
+  An in-progress visit contributes its full estimate. Keep currencies
   distinct. Clip hours to the period and assign the entire visit value to the
   date it started, using actual attendance time when supplied.
 - **Day** lists individual visits. In longer periods, click a client or

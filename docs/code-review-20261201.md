@@ -6,6 +6,7 @@
 - [x] **R2 · Migration backup retention** (`c077597`). Three retries reused one verified copy. Each of the three most recent distinct states could be recovered independently. [Retention checks](status.md#automatic-migration-backups)
 - [x] **R3 · Store and profile compatibility** (`4f036a8`). A newer practice stayed byte-identical after launch, retry and relaunch. Unfamiliar profile fields survived an edit, export and restore. [Compatibility checks](status.md#opening-a-practice-from-another-build)
 - [x] **M1 · Overlapping repeats in forecasts.** Day and Session Log flag the unplaced repeats. Overview counted zero hours for two competing proposals and one hour when a committed booking held the slot. [Mac walkthrough](status.md#practice-overview)
+- [x] **M2 · Booked group forecast after ownership transfer.** Adding a member kept the two-person forecast at CAD 120. Transferring ownership to that member changed it to CAD 150 for the same booked hour. [Mac walkthrough](status.md#practice-overview)
 
 ## Original review of `9a4e95a`
 

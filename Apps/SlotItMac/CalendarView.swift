@@ -226,7 +226,7 @@ struct CalendarView: View {
     private func calendarContent(_ dayAppointments: [Appointment]) -> some View {
         let blackouts = practice.blackouts(on: day)
         let query = DayQuery(day: day, planningRevision: practice.visitPlanningRevision)
-        Group {
+        VStack(spacing: 0) {
             if dayAppointments.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
                 ContentUnavailableView {
                     Label("No appointments", systemImage: "calendar")

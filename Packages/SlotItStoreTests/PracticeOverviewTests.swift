@@ -94,6 +94,48 @@ import Testing
     #expect(try fixture.counts() == counts)
 }
 
+@Test func bookedGroupForecastUsesCurrentOwnersRateAndBookedRoster() throws {
+    let fixture = OverviewPractice()
+    let store = try fixture.open("2026-12-01", minute: 720)
+    let standard = SessionPricing.Plan(name: "Standard", prices: [.init(duration: 60, people: 2, cents: 12_000)])
+    let alternate = SessionPricing.Plan(name: "Alternate", prices: [.init(duration: 60, people: 2, cents: 15_000)])
+    try store.saveSessionPricing(SessionPricing(durations: [60], maximumPeople: 3, plans: [standard, alternate]),
+                                expectedRevisionID: nil)
+    let owner = try store.addClientProfile(name: "Avery Example", details: .init(soloPricingPlanID: standard.id))
+    let partner = try store.addClient(name: "Blair Example")
+    let third = try store.addClientProfile(name: "Casey Example", details: .init(soloPricingPlanID: alternate.id))
+    let group = try store.createClientGroup(memberIDs: [owner.client.id, partner.id],
+                                            defaults: .init(duration: 60, name: "Morning Partners"))
+    let time = try fixture.time("2027-02-01", minute: 600)
+    let booked = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+
+    func checkForecast(cents: Int) throws {
+        let counts = try fixture.counts()
+        let expected = [BillingCurrency.canadianDollar: cents]
+        for unit in [Calendar.Component.day, .weekOfYear] {
+            let report = try store.practiceOverview(in: fixture.period(unit, time.civilDate))
+            #expect(report.visits.map(\.id) == [booked.id])
+            #expect(report.totals.remaining == 60)
+            #expect(report.totals.expected == expected)
+            #expect(report.breakdown.map(\.id) == [.group(group.id)])
+            let subtotal = try #require(report.breakdown.first)
+            #expect(subtotal.totals == report.totals)
+            #expect(subtotal.visits.map(\.id) == [booked.id])
+            #expect(subtotal.visits.first?.totals.expected == expected)
+        }
+        let current = try #require(try store.appointments().first { $0.id == booked.id })
+        #expect(current.group?.members.map(\.id) == [owner.client.id, partner.id])
+        #expect(try fixture.counts() == counts)
+    }
+
+    try checkForecast(cents: 12_000)
+    let expanded = try store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                  defaults: group.defaults, adding: [third.client.id])
+    try checkForecast(cents: 12_000)
+    _ = try store.transferGroupOwnership(groupID: group.id, expectedRevisionID: expanded.revisionID, to: third.client.id)
+    try checkForecast(cents: 15_000)
+}
+
 @Test(arguments: [false, true])
 func overviewCountsOnlyPlacedRepeats(monthlyIsBooked: Bool) throws {
     let fixture = OverviewPractice()
