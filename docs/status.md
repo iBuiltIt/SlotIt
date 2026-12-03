@@ -330,9 +330,7 @@ an empty practice, including an ordinary relaunch without launch arguments,
 then reached its iCloud connection choices from Settings.
 The Mac can verify and open a separately stored iCloud sample. An empty Mac
 checks again on activation and offers **Check iCloud Again**. The signed
-Mac reopened its original accepted practice after an update. First
-publication from iPhone still needs a signed development account without
-an existing cloud practice.
+Mac reopened its original accepted practice after an update.
 The shared store can now review connected bookings that overlap after
 delivery, recheck every visible hold and the new time before saving, and
 move or cancel an eligible booking. Profile edits save their exact pending
