@@ -216,6 +216,7 @@ public final class PracticeStore {
         migrator.registerMigration("profile-and-attendee-heads", migrate: RevisionStream.migrate)
         migrator.registerMigration("scheduled-drop-in-stop-identities", migrate: ScheduledDropIns.migrateStopIDs)
         migrator.registerMigration(PracticeSyncLocalStore.migration, migrate: PracticeSyncLocalStore.migrate)
+        migrator.registerMigration(LocalPracticeDrafts.migration, migrate: LocalPracticeDrafts.migrate)
         return migrator
     }()
 
@@ -226,7 +227,8 @@ public final class PracticeStore {
 
     @discardableResult
     public func addClientProfile(name: String, details: ClientDetails = ClientDetails(),
-                                 fileLocations: [UUID: ClientFileLocation] = [:]) throws -> ClientProfile {
+                                 fileLocations: [UUID: ClientFileLocation] = [:],
+                                 completingDraft draftID: UUID? = nil) throws -> ClientProfile {
         try validateFileLocations(fileLocations, for: details)
         return try db.write { db in
             var details = details
@@ -238,6 +240,7 @@ public final class PracticeStore {
                            arguments: [profile.revisionID, profile.client.id, profile.client.name])
             try PracticeDataRecords.append(profile, in: db)
             try saveFileLocations(fileLocations, clientID: profile.client.id, in: db)
+            try LocalPracticeDrafts.finish(draftID, kind: .clientProfile, in: db)
             return profile
         }
     }
@@ -268,7 +271,8 @@ public final class PracticeStore {
     }
 
     public func editClientProfile(clientID: UUID, expectedRevisionID: UUID, name: String,
-                                  details: ClientDetails, fileLocations: [UUID: ClientFileLocation]) throws
+                                  details: ClientDetails, fileLocations: [UUID: ClientFileLocation],
+                                  completingDraft draftID: UUID? = nil) throws
         -> (before: ClientProfileSnapshot, after: ClientProfileSnapshot) {
         let profile = try makeProfile(clientID: clientID, name: name, details: details)
         try validateFileLocations(fileLocations, for: details)
@@ -277,6 +281,7 @@ public final class PracticeStore {
             let before = try clientProfileSnapshot(current, in: db)
             let saved = try updateClientProfile(profile, current: current, expectedRevisionID: expectedRevisionID,
                                                 fileLocations: fileLocations, in: db)
+            try LocalPracticeDrafts.finish(draftID, kind: .clientProfile, in: db)
             return (before, try clientProfileSnapshot(saved, in: db))
         }
     }

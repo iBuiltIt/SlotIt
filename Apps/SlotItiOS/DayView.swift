@@ -3,21 +3,40 @@ import SlotItDomain
 
 struct DayView: View {
     let practice: PhonePractice
+    let jump: Jump?
+    let dataRevision: Int
     @State private var date: Date
     @State private var day: PhoneDay?
     @State private var dayFailed = false
     @State private var reload = 0
     @State private var draft: Draft?
+    @State private var note: PhoneSessionNoteRequest?
+    @State private var previousNote: PreviousNoteSheet?
+    @State private var attendance: Appointment?
+    @State private var selectedVisit: UUID?
     @Environment(\.scenePhase) private var scenePhase
 
-    init(practice: PhonePractice) {
+    init(practice: PhonePractice, jump: Jump? = nil, dataRevision: Int = 0) {
         self.practice = practice
+        self.jump = jump
+        self.dataRevision = dataRevision
         _date = State(initialValue: practice.calendar.startOfDay(for: practice.now))
+    }
+
+    struct Jump: Equatable {
+        let visitID: UUID
+        let date: Date
     }
 
     private struct Load: Equatable {
         let date: Date
         let reload: Int
+        let dataRevision: Int
+    }
+
+    private struct PreviousNoteSheet: Identifiable {
+        let id: UUID
+        let note: PreviousSessionNote
     }
 
     private struct Draft: Identifiable {
@@ -29,13 +48,27 @@ struct DayView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    dateControls
-                } footer: {
-                    if let zoneLabel { Text(zoneLabel) }
+            ScrollViewReader { scroll in
+                List {
+                    Section {
+                        dateControls
+                    } footer: {
+                        if let zoneLabel { Text(zoneLabel) }
+                    }
+                    schedule
                 }
-                schedule
+                .onChange(of: jump, initial: true) {
+                    guard let jump else { return }
+                    date = practice.calendar.startOfDay(for: jump.date)
+                    selectedVisit = jump.visitID
+                }
+                .onChange(of: selectedRowID) {
+                    if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
+                }
+                .onAppear {
+                    reload += 1
+                    if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
+                }
             }
             .navigationTitle("Day")
             .navigationBarTitleDisplayMode(.inline)
@@ -52,7 +85,7 @@ struct DayView: View {
                         .accessibilityIdentifier("day.add")
                 }
             }
-            .task(id: Load(date: date, reload: reload)) { await loadDay(for: date) }
+            .task(id: Load(date: date, reload: reload, dataRevision: dataRevision)) { await loadDay(for: date) }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { reload += 1 }
             }
@@ -62,12 +95,30 @@ struct DayView: View {
                     reload += 1
                 }
             }
+            .sheet(item: $note) {
+                PhoneSessionNoteEditor(practice: practice, request: $0) { reload += 1 }
+            }
+            .sheet(item: $previousNote) { PhonePreviousSessionNoteView(note: $0.note) }
+            .sheet(item: $attendance) {
+                PhoneSoloAttendanceEditor(practice: practice, appointment: $0) { reload += 1 }
+            }
         }
     }
 
     private var currentDay: PhoneDay? {
         guard let day, practice.calendar.isDate(day.date, inSameDayAs: date) else { return nil }
         return day
+    }
+
+    private var selectedRowID: String? {
+        guard let selectedVisit else { return nil }
+        return currentDay?.entries.first { entry in
+            switch entry.kind {
+            case .booked(let booking, _): booking.id == selectedVisit
+            case .standing(let visit, _): visit.id == selectedVisit
+            default: false
+            }
+        }?.id
     }
 
     private var dateControls: some View {
@@ -115,6 +166,8 @@ struct DayView: View {
                 }
                 ForEach(day.entries) { entry in
                     row(entry)
+                        .id(entry.id)
+                        .listRowBackground(entry.id == selectedRowID ? Color.accentColor.opacity(0.16) : nil)
                 }
             } else {
                 ProgressView("Loading day…")
@@ -143,12 +196,18 @@ struct DayView: View {
         case .booked(let booking, let state):
             let status = state?.overlappingBookingIDs.isEmpty == false ? "Time needs review" :
                 (state?.phase == .confirmed ? "Time locked" : "Booked")
-            entryLabel(booking.displayName, time: entry.interval, status: status)
-                .accessibilityIdentifier(entry.id)
+            visitRow(entry, name: booking.displayName, status: status,
+                     noteRequest: PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
+                                                          time: booking.time, note: currentDay?.notes.current[booking.id]),
+                     attendanceVisit: booking.group == nil && practice.now >= booking.time.end ? booking : nil,
+                     visitID: booking.id)
         case .standing(let visit, let needsNewTime):
-            entryLabel(visit.slot.displayName, time: entry.interval,
-                       status: needsNewTime ? "Needs a new time" : "Standing appointment")
-                .accessibilityIdentifier(entry.id)
+            let request = needsNewTime ? nil : visit.time.map {
+                PhoneSessionNoteRequest(target: .proposal(visit), name: visit.slot.displayName,
+                                        time: $0, note: currentDay?.notes.current[visit.id])
+            }
+            visitRow(entry, name: visit.slot.displayName, status: needsNewTime ? "Needs a new time" : "Standing appointment",
+                     noteRequest: request, attendanceVisit: nil, visitID: visit.id)
         case .blackout(let block):
             entryLabel(block.title ?? "Blackout", time: entry.interval,
                        status: block.title == nil ? nil : "Blackout")
@@ -156,6 +215,37 @@ struct DayView: View {
         case .hold(let name):
             entryLabel(name, time: entry.interval, status: "Time held for review")
                 .accessibilityIdentifier(entry.id)
+        }
+    }
+
+    private func visitRow(_ entry: PhoneDay.Entry, name: String, status: String, noteRequest: PhoneSessionNoteRequest?,
+                          attendanceVisit: Appointment?, visitID: UUID) -> some View {
+        let previous = currentDay?.notes.previous[visitID]
+        let current = currentDay?.notes.current[visitID]?.text
+        return HStack {
+            entryLabel(name, time: entry.interval, status: status)
+                .accessibilityIdentifier(entry.id)
+                .accessibilityAddTraits(entry.id == selectedRowID ? .isSelected : [])
+            Spacer()
+            if noteRequest != nil || attendanceVisit != nil || previous != nil {
+                Menu {
+                    if let noteRequest {
+                        Button(current == nil ? "Add Note…" : "Edit Note…") { note = noteRequest }
+                    }
+                    if let previous {
+                        Button("Previous Visit Note") { previousNote = PreviousNoteSheet(id: visitID, note: previous) }
+                    }
+                    if let attendanceVisit {
+                        Button("Attendance…") { attendance = attendanceVisit }
+                    }
+                } label: {
+                    Image(systemName: current == nil ? "ellipsis.circle" : "note.text")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Actions for \(name)")
+                .accessibilityIdentifier("visit-actions-\(visitID.uuidString)")
+            }
         }
     }
 

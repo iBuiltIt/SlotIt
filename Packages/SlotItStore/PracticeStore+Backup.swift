@@ -53,7 +53,7 @@ private enum BackupSchema {
     static func check(_ db: Database) throws {
         let names = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")
         let required = Set(tables + ["practice", "backup_state", "client_file_location", "grdb_migrations"])
-        let allowed = required.union(["practice_sync_state"])
+        let allowed = required.union(["practice_sync_state", "local_practice_draft"])
         let actual = Set(names)
         guard required.isSubset(of: actual), actual.isSubset(of: allowed) else {
             throw PracticeBackupError.unsupported
@@ -442,7 +442,7 @@ extension PracticeStore {
     private func requireEmptyForRestore(_ db: Database) throws {
         try BackupSchema.check(db)
         guard try !PracticeSyncLocalStore.preventsLocalRestore(in: db) else { throw PracticeBackupError.occupied }
-        for table in BackupSchema.tables + ["client_file_location"] {
+        for table in BackupSchema.tables + ["client_file_location", "local_practice_draft"] {
             if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table))") == true {
                 throw PracticeBackupError.occupied
             }

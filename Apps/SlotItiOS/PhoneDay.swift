@@ -6,6 +6,7 @@ struct PhoneDay: Sendable {
     let date: Date
     let clients: [Client]
     let entries: [Entry]
+    let notes: CalendarSessionNotes
 
     var firstOpening: AppointmentTime? {
         for entry in entries {
@@ -73,7 +74,13 @@ struct PhoneDay: Sendable {
             entries += openings(in: day, calendar: calendar, hours: hours, outside: unavailable)
         }
         entries.sort { ($0.interval.lowerBound, $0.id) < ($1.interval.lowerBound, $1.id) }
-        return Self(date: day.start, clients: clients, entries: entries)
+        let visibleBookings = bookings.filter { $0.time.start < day.end && day.start < $0.time.end }
+        let visibleProposals = (proposals + blockedProposals).filter { visit in
+            guard let time = visit.time else { return false }
+            return time.start < day.end && day.start < time.end
+        }
+        let notes = try store.calendarSessionNotes(for: visibleBookings, proposals: visibleProposals)
+        return Self(date: day.start, clients: clients, entries: entries, notes: notes)
     }
 
     private static func openings(in day: DateInterval, calendar: Calendar, hours: PracticeHours,

@@ -23,18 +23,24 @@ The isolated Mac verification build passed. The signed phone launch
 passed. On-device booking, offline reopen, keyboard and VoiceOver checks
 remain open. [iPhone build guide](building.md#slotit-for-iphone)
 
-Shared sync, local client workflows, and the calendar periods are next
-in integration while the owner tries the booking slice. The owner chose
-to recover unfinished iPhone profile and session-note drafts after
-relaunch. Save still submits the edit, with the existing stale-record
-checks. Draft recovery remains to be verified.
+In the iPhone sample workspace, **Clients** opens Active and Archived
+profiles and each client's History. The Simulator followed a History
+visit to the same Day booking and returned to the previous History list.
+It also terminated SlotIt with an unfinished new profile and an unfinished
+visit note, reopened each draft, and saved it. The shared store checked
+that an interrupted note save retains its draft and a completed save
+consumes it once. The installed phone build is still the solo booking trial.
+Full attendance, schedule changes, and calendar period walkthroughs remain open.
 
 The first-publish and initial-download foundations have local coverage.
 The tests cover account and generation checks, a durable publication
 journal, interrupted writes, encrypted CloudKit record encoding, and
 import of a verified baseline into an empty store. The import preserves
-the booking ID and standing schedule. App setup, ordinary delivery, and
-signed iCloud checks remain open.
+the booking ID and standing schedule. The owner approved the dedicated
+`iCloud.dev.slotit.SlotItDevelopment` container and the iCloud account
+already signed in on both devices. Xcode registered the container and
+associated it with the iPhone identifier. Mac signing, app setup,
+ordinary delivery, and signed iCloud checks remain open.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can

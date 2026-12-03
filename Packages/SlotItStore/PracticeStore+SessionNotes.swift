@@ -54,18 +54,20 @@ extension PracticeStore {
         }
     }
 
-    public func saveSessionNote(_ text: String, for bookingID: UUID, expectedRevisionID: UUID?) throws {
+    public func saveSessionNote(_ text: String, for bookingID: UUID, expectedRevisionID: UUID?,
+                                completingDraft draftID: UUID? = nil) throws {
         try db.write { db in
             let current = try SessionNoteRecords.current(for: bookingID, in: db)[bookingID]
             guard let booking = try bookingStates(in: db).first(where: { $0.id == bookingID }),
                   booking.time != nil || current?.text != nil else { throw BookingError.appointmentChanged }
             try SessionNoteRecords.save(SessionNote.content(text), visitID: bookingID,
                                         current: current, expectedRevisionID: expectedRevisionID, in: db)
+            try LocalPracticeDrafts.finish(draftID, kind: .sessionNote, in: db)
         }
     }
 
     public func bookStandingVisit(_ selected: StandingVisit, withSessionNote text: String,
-                                  expectedRevisionID: UUID?) throws -> Appointment {
+                                  expectedRevisionID: UUID?, completingDraft draftID: UUID? = nil) throws -> Appointment {
         guard let text = SessionNote.content(text) else { throw BookingError.invalidOperation }
         return try db.write { db in
             let visit = try matchingStandingVisit(selected, in: db)
@@ -73,6 +75,7 @@ extension PracticeStore {
             guard appointment.group == visit.slot.group?.roster else { throw BookingError.appointmentChanged }
             let current = try SessionNoteRecords.current(for: visit.id, in: db)[visit.id]
             try SessionNoteRecords.save(text, visitID: visit.id, current: current, expectedRevisionID: expectedRevisionID, in: db)
+            try LocalPracticeDrafts.finish(draftID, kind: .sessionNote, in: db)
             return appointment
         }
     }

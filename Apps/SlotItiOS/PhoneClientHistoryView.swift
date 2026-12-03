@@ -1,0 +1,441 @@
+import SlotItDomain
+import SlotItStore
+import SwiftUI
+
+struct PhoneClientHistoryView: View {
+    let practice: PhonePractice
+    let client: Client
+    let onOpenVisit: (UUID, Date) -> Void
+    let didChangeAttention: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var filter = Filter.history
+    @State private var search = ""
+    @State private var visits: [SessionVisit]?
+    @State private var balance: SessionBalance?
+    @State private var loadFailed = false
+    @State private var daysAhead = PracticeStore.sessionProjectionDays
+    @State private var refresh = 0
+    @State private var sleepRequest: SleepRequest?
+    @State private var visitNote: VisitNote?
+    @State private var actionMessage: String?
+
+    private enum Filter: String, CaseIterable {
+        case history = "History"
+        case scheduled = "Scheduled"
+        case attention = "Needs Attention"
+        case removed = "Skipped and Cancelled"
+        case all = "All Sessions"
+
+        var emptyTitle: String {
+            switch self {
+            case .history: "No attended sessions"
+            case .scheduled: "No scheduled sessions"
+            case .attention: "No sessions need attention"
+            case .removed: "No skipped, cancelled, or missed sessions"
+            case .all: "No sessions"
+            }
+        }
+
+        var includesRepeats: Bool { self != .history && self != .removed }
+    }
+
+    private struct Request: Equatable {
+        var refresh: Int
+        var daysAhead: Int
+        var searchDay: Date?
+    }
+
+    private struct SleepRequest: Identifiable {
+        let visit: SessionVisit
+        let issue: SessionAttention
+        var id: UUID { visit.id }
+    }
+
+    private struct VisitNote: Identifiable {
+        let id: UUID
+        let text: String
+    }
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in
+            historyList(asOf: practice.now)
+        }
+        .navigationTitle("History")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "Search sessions")
+        .task(id: request) { await load(request) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
+        }
+        .refreshable { await load(request) }
+        .sheet(item: $sleepRequest) { request in
+            PhoneAttentionWakeDate(calendar: practice.calendar, now: practice.now) { date in
+                try saveAttention(request.issue, on: request.visit, sleepUntil: date)
+            }
+        }
+        .sheet(item: $visitNote) { note in
+            NavigationStack {
+                ScrollView {
+                    Text(note.text).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle("Visit Note")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { visitNote = nil }
+                    }
+                }
+            }
+        }
+        .alert("Couldn’t update attention", isPresented: Binding(
+            get: { actionMessage != nil }, set: { if !$0 { actionMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionMessage ?? "")
+        }
+    }
+
+    private var format: Date.FormatStyle {
+        Date.FormatStyle(calendar: practice.calendar, timeZone: practice.calendar.timeZone)
+    }
+
+    private var request: Request {
+        Request(refresh: refresh, daysAhead: filter.includesRepeats ? daysAhead : 0,
+                searchDay: filter.includesRepeats ? searchDay : nil)
+    }
+
+    private var searchDay: Date? {
+        if let match = search.firstMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/),
+           let day = try? AppointmentTime(civilDate: String(match.output), minuteOfDay: 720,
+                                          zone: practice.calendar.timeZone, duration: 1) {
+            return practice.calendar.startOfDay(for: day.start)
+        }
+        if let match = search.firstMatch(of: /[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{2,4}/),
+           let date = try? Date(String(match.output), strategy: format.year(.defaultDigits).month(.defaultDigits).day()) {
+            return practice.calendar.startOfDay(for: date)
+        }
+        return nil
+    }
+
+    private func historyList(asOf now: Date) -> some View {
+        List {
+            Section {
+                Picker("Show sessions", selection: $filter) {
+                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .accessibilityIdentifier("session-log-filter")
+                if let balance {
+                    LabeledContent("Sessions left", value: phoneSessionCount(balance.remainingQuarterUnits))
+                }
+            } header: {
+                Text(client.name)
+            }
+            if loadFailed {
+                Section {
+                    Text("Couldn’t load sessions.").foregroundStyle(.secondary)
+                    Button("Try Again") { refresh += 1 }
+                }
+            }
+            if let visits {
+                let shown = visible(visits, asOf: now)
+                if shown.isEmpty && !loadFailed {
+                    let title = search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? filter.emptyTitle : "No matching sessions"
+                    ContentUnavailableView(title, systemImage: "clock")
+                }
+                ForEach(shown) { visit in
+                    visitRow(visit, asOf: now)
+                }
+                if filter.includesRepeats {
+                    Button("Show Later Repeats") { daysAhead += PracticeStore.sessionProjectionDays }
+                }
+            } else if !loadFailed {
+                ProgressView("Loading sessions")
+            }
+        }
+    }
+
+    private func visitRow(_ visit: SessionVisit, asOf now: Date) -> some View {
+        let date = visit.time.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year())
+        let time = visit.time.start.formatted(format.hour().minute())
+        let statuses = statusLabels(for: visit, asOf: now)
+        let expected = categories(of: visit, asOf: now).contains(.scheduled)
+        return HStack(alignment: .top, spacing: 12) {
+            Button {
+                showInCalendar(visit)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(date).font(.headline)
+                    Text("\(time) · \(visit.time.duration) min").foregroundStyle(.secondary)
+                    if let name = visit.groupName {
+                        if visit.attendedDropIns > 0 {
+                            Text("\(name) +\(visit.attendedDropIns)")
+                                .accessibilityLabel("\(name), \(visit.attendedDropIns) attended drop-ins")
+                        } else {
+                            Text(name)
+                        }
+                    }
+                    ForEach(statuses, id: \.self) { status in
+                        Text(status).foregroundStyle(.secondary)
+                    }
+                    if let text = visit.note?.text {
+                        Label(text, systemImage: "note.text").lineLimit(2).foregroundStyle(.secondary)
+                    }
+                    Text(chargeLabel(for: visit, expected: expected))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Shows the visit in Calendar")
+            .accessibilityIdentifier("history-visit-\(visit.id.uuidString)")
+            Menu {
+                Button("Show in Calendar") { showInCalendar(visit) }
+                if let text = visit.note?.text {
+                    Button("Read Note") { visitNote = VisitNote(id: visit.id, text: text) }
+                }
+                if filter == .attention || filter == .all {
+                    attentionActions(visit, asOf: now)
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.title3)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Actions for \(date), \(time)")
+        }
+        .padding(.vertical, 3)
+    }
+
+    @ViewBuilder
+    private func attentionActions(_ visit: SessionVisit, asOf now: Date) -> some View {
+        let issues = visit.attentionIssues(at: now).filter { $0.kind.canSleep }
+        ForEach(issues, id: \.kind) { issue in
+            let title = phoneAttentionTitle(issue.kind)
+            if issue.isSleeping(at: now) {
+                Button(issues.count == 1 ? "Wake Now" : "Wake \(title)") {
+                    do { try saveAttention(issue, on: visit, sleepUntil: nil) }
+                    catch { actionMessage = phoneAttentionError(error) }
+                }
+            } else {
+                Button(issues.count == 1 ? "Sleep Until…" : "Sleep \(title)…") {
+                    sleepRequest = SleepRequest(visit: visit, issue: issue)
+                }
+            }
+        }
+    }
+
+    private func chargeLabel(for visit: SessionVisit, expected: Bool) -> String {
+        let charges = expected ? visit.expectedCharges : visit.charges
+        if charges.isEmpty { return expected ? "Expected charge · No" : "Charged · No" }
+        return charges.map { charge in
+            let count = phoneSessionCount(charge.quarterUnits)
+            let sessions = charge.quarterUnits == 4 ? "\(count) session" : "\(count) sessions"
+            let package = charge.package.map { " from a \($0.people)-person package (\($0.duration) min)" } ?? ""
+            return expected ? "Expected to use \(sessions)\(package)" : "Charged \(sessions)\(package)"
+        }.joined(separator: "\n")
+    }
+
+    private func statusLabels(for visit: SessionVisit, asOf now: Date) -> [String] {
+        let issues = visit.attentionIssues(at: now)
+        var labels = issues.compactMap { issue -> String? in
+            if issue.isSleeping(at: now) {
+                guard filter == .all, let wake = issue.sleepUntil else { return nil }
+                let date = wake.formatted(format.month(.abbreviated).day().year())
+                return "\(phoneAttentionTitle(issue.kind)) sleeps until \(date)"
+            }
+            return phoneAttentionTitle(issue.kind)
+        }
+        if visit.outcome == .noShow {
+            labels.append("No-show")
+        } else if visit.wasRemoved {
+            if case .booking(let booking) = visit.source, booking.canRestoreStandingProposal {
+                labels.append("Skipped")
+            } else {
+                labels.append("Cancelled")
+            }
+        } else if visit.outcome == nil, visit.time.end > now,
+                  case .booking(let booking) = visit.source, booking.phase == .confirmed {
+            labels.append("Time locked")
+        }
+        if visit.isRepeating && visit.outcome == nil && !visit.wasRemoved { labels.append("Repeating") }
+        return labels
+    }
+
+    private func categories(of visit: SessionVisit, asOf now: Date) -> Set<Filter> {
+        if case .proposal = visit.source, visit.time.end <= now { return [] }
+        var matches: Set<Filter> = [.all]
+        if visit.attended { matches.insert(.history) }
+        if visit.wasRemoved && visit.isParticipant { matches.insert(.removed) }
+        let attention = visit.attentionIssues(at: now)
+        if visit.isParticipant && visit.outcome == nil && !visit.wasRemoved && visit.time.end > now &&
+            visit.blackouts.isEmpty && !attention.contains(where: { $0.kind == .bookingConflict || $0.kind == .needsNewTime }) {
+            matches.insert(.scheduled)
+        }
+        if attention.contains(where: { !$0.isSleeping(at: now) }) { matches.insert(.attention) }
+        return matches
+    }
+
+    private func visible(_ visits: [SessionVisit], asOf now: Date) -> [SessionVisit] {
+        let words = search.split(whereSeparator: { $0.isWhitespace || $0 == "," })
+        return visits.filter { visit in
+            let groups = categories(of: visit, asOf: now)
+            guard groups.contains(filter) else { return false }
+            if words.isEmpty { return true }
+            let start = visit.time.start
+            let calendar = practice.calendar
+            let dayOffset = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                                    to: calendar.startOfDay(for: start)).day
+            let relativeDays = [-1: "yesterday", 0: "today", 1: "tomorrow"]
+            let dates = [
+                visit.time.civilDate,
+                start.formatted(format.weekday(.wide).month(.wide).day().year()),
+                start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year()),
+                start.formatted(format.month(.defaultDigits).day().year()),
+                start.formatted(format.month(.defaultDigits).day().year(.twoDigits)),
+                start.formatted(format.hour().minute()),
+                dayOffset.flatMap { relativeDays[$0] } ?? ""
+            ]
+            let subjects = [visit.groupName ?? "Solo personal", client.name,
+                            visit.isRepeating ? "Repeating recurring repeat" : "One-off one off one-time once",
+                            visit.guestCount > 0 ? "Guest guests" : ""]
+            let fields = dates + subjects + visit.attendeeNames + groups.map(\.rawValue) + statusLabels(for: visit, asOf: now)
+            let text = fields.joined(separator: " ")
+            return words.allSatisfy { text.localizedStandardContains(String($0)) }
+        }.sorted { first, second in
+            if first.time.start == second.time.start { return first.id.uuidString < second.id.uuidString }
+            return filter == .scheduled ? first.time.start < second.time.start : first.time.start > second.time.start
+        }
+    }
+
+    private func showInCalendar(_ visit: SessionVisit) {
+        if case .booking(let booking) = visit.source, let time = booking.time {
+            onOpenVisit(visit.id, time.start)
+        } else {
+            onOpenVisit(visit.id, visit.time.start)
+        }
+    }
+
+    private func load(_ request: Request) async {
+        let cutoff = practice.now
+        let clientID = client.id
+        do {
+            let (visits, balance) = try await practice.reader.read { store in
+                var days: [Date] = []
+                if request.daysAhead > 0 {
+                    days = store.sessionProjectionDates(asOf: cutoff, daysAhead: request.daysAhead)
+                    if let date = request.searchDay, let first = days.first, date >= first, !days.contains(date) {
+                        days.append(date)
+                    }
+                }
+                return (try store.sessionVisits(for: clientID, projecting: days), try store.sessionBalance(for: clientID))
+            }
+            guard !Task.isCancelled, request == self.request else { return }
+            self.visits = visits
+            self.balance = balance
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled, request == self.request else { return }
+            loadFailed = true
+        }
+    }
+
+    private func saveAttention(_ issue: SessionAttention, on visit: SessionVisit, sleepUntil date: Date?) throws {
+        do {
+            try practice.store.setSessionAttention(issue, for: client.id, on: visit, sleepUntil: date)
+            didChangeAttention()
+            refresh += 1
+        } catch {
+            refresh += 1
+            throw error
+        }
+    }
+}
+
+private struct PhoneAttentionWakeDate: View {
+    let calendar: Calendar
+    let now: Date
+    let save: (Date) throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var date: Date
+    @State private var actionMessage: String?
+    @State private var saving = false
+
+    init(calendar: Calendar, now: Date, save: @escaping (Date) throws -> Void) {
+        self.calendar = calendar
+        self.now = now
+        self.save = save
+        _date = State(initialValue: calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: now) ?? now))
+    }
+
+    private var earliest: Date {
+        calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: now) ?? now)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                DatePicker("Wake date", selection: $date, in: earliest..., displayedComponents: .date)
+                    .environment(\.calendar, calendar)
+                    .environment(\.timeZone, calendar.timeZone)
+            }
+            .navigationTitle("Sleep Until")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: saveDate).disabled(saving)
+                }
+            }
+        }
+        .alert("Couldn’t save the wake date", isPresented: Binding(
+            get: { actionMessage != nil }, set: { if !$0 { actionMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionMessage ?? "")
+        }
+    }
+
+    private func saveDate() {
+        guard !saving else { return }
+        saving = true
+        do {
+            try save(date)
+            dismiss()
+        } catch {
+            saving = false
+            actionMessage = phoneAttentionError(error)
+        }
+    }
+}
+
+private func phoneAttentionTitle(_ kind: SessionAttention.Kind) -> String {
+    switch kind {
+    case .bookingConflict: "Booking conflict"
+    case .needsNewTime: "Needs a new time"
+    case .blackout: "Blackout"
+    case .attendanceReview: "Attendance needs review"
+    case .needsPayment: "Needs Payment"
+    case .overage: "Overage"
+    case .needsAttendance: "Needs Attendance"
+    }
+}
+
+private func phoneAttentionError(_ error: Error) -> String {
+    switch error as? SessionAttentionError {
+    case .chooseFutureDate: "Choose tomorrow or a later date."
+    case .issueChanged: "This issue changed. Open the visit’s Actions menu again."
+    case nil: "Try again."
+    }
+}

@@ -79,11 +79,11 @@ From a finished booking, record attendance using seeded credit, see the new
 balance in History, and correct the outcome. Add a note and find it on the
 next eligible visit. Open Needs Attention, defer an issue, and wake it again.
 
-**Decide first.** Choose whether an unfinished profile or note returns after
-the app is terminated. Use explicit Save for changes to the practice. Choose
-how to show Mac-only file references and existing `http` links. A labelled
-Mac reference and supported web links give the first version a usable route.
-Opening or relinking the same document on iPhone would need its own decision.
+**Decision.** The owner chose to reopen an unfinished profile or note in the
+same practice after termination. Save submits it and checks the saved
+revision. A labelled Mac-only reference stays visible. The phone opens
+HTTPS links and shows the address of an existing HTTP link. Opening or
+relinking the same document on iPhone would need its own decision.
 [Client file choices](ios-scope-and-risks.md#decide-how-client-files-work-on-iphone)
 
 **Check.** Cover Active and Archived search, same-name clients, full profile
