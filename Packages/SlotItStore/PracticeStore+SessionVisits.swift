@@ -122,7 +122,7 @@ extension PracticeStore {
                   current == expected, current.isSleeping(at: cutoff) == (date == nil) else {
                 throw SessionAttentionError.issueChanged
             }
-            try SessionAttentionRecords.append(current, wakeDay: wakeDay, in: db)
+            try SessionAttentionRecords.append(current, wakeDay: wakeDay, zone: calendar.timeZone, in: db)
         }
     }
 

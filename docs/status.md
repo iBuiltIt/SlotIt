@@ -75,6 +75,10 @@ Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
 exact records and leave the last saved note readable. The two-device trial
 needs a review route before enabling note delivery.
+Local attention checks preserve the Snooze or Wake edit and the practice
+date when a booking, attendance record, or standing occurrence arrives
+later. Competing changes stay available for review. Ordinary attention
+delivery remains open.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a

@@ -52,11 +52,16 @@ enum SessionAttentionRecords {
         return current
     }
 
-    static func append(_ issue: SessionAttention, wakeDay: String?, in db: Database) throws {
+    static func append(_ issue: SessionAttention, wakeDay: String?, zone: TimeZone, in db: Database) throws {
+        let binding = try PracticeSessionAttentionSyncOutbox.prepareLocalEdit(key: issue.key, zone: zone, in: db)
         let id = UUID()
         try db.execute(sql: "INSERT INTO session_attention_op VALUES (?, ?, ?, ?, ?, ?, ?)",
                        arguments: [id, issue.key.visitID, issue.kind.rawValue, issue.key.subject, issue.key.context,
                                    issue.revisionID, wakeDay])
         try db.execute(sql: "INSERT INTO session_attention_outbox VALUES (?)", arguments: [id])
+        if let binding {
+            let wire = PracticeSessionAttentionSyncWire(issue.key, predecessorID: issue.revisionID, wakeDate: wakeDay)
+            try PracticeSessionAttentionSyncOutbox.enroll(wire, id: id, binding: binding, in: db)
+        }
     }
 }
