@@ -12,7 +12,8 @@ extension PracticeStore {
     }
 
     /// Local replay only. All known ledger kinds can be staged. This path materializes
-    /// legacy receipts and refunds, standalone personal purchases, and solo outcomes whose dependencies exist.
+    /// legacy receipts and refunds, standalone personal purchases and their corrections,
+    /// and solo outcomes whose dependencies exist.
     public func applyReceivedLegacyLedgerSyncOperations(_ operations: [PracticeSyncStoredOperation],
                                                         for binding: PracticeSyncBinding) throws {
         try db.write { db in
@@ -55,6 +56,10 @@ extension PracticeStore {
                 }
             case .purchase, .refund, .resolveRefunds: break
             case .groupPurchase where staged[id]?.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType: break
+            case .reviseGroupPurchase(let revision)
+                where staged[id]?.recordType == PracticeLedgerSyncWire.personalPurchaseRevisionType:
+                guard try PracticeLedgerSyncWire.hasPersonalPurchaseRevisionEvidence(revision, for: binding, in: db)
+                else { continue }
             default: guard saved[id] != nil else { continue }
             }
             if let record = staged[id] {
@@ -83,7 +88,7 @@ enum PracticeLedgerSyncReplay {
                     try PracticeBookingSync.quarantine(stored, and: envelope, for: binding, in: db)
                 }
             } else {
-                if record.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType {
+                if record.recordType != PracticeLedgerSyncWire.recordType {
                     guard record.id != binding.practiceID, try !PracticeStore.containsBaselineOperationID(record.id, in: db)
                     else { throw PracticeSyncError.operationIdentityCollision }
                 }
@@ -101,9 +106,10 @@ enum PracticeLedgerSyncReplay {
         let rows = try Data.fetchAll(db, sql: """
             SELECT envelope FROM practice_sync_received received
             WHERE quarantined = 0
-              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?)
+              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?, ?)
               AND NOT EXISTS (SELECT 1 FROM ledger_op ledger WHERE ledger.id = received.op_id)
-            """, arguments: [PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType])
+            """, arguments: [PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType,
+                              PracticeLedgerSyncWire.personalPurchaseRevisionType])
         var result: [UUID: PracticeLedgerSyncWire.Record] = [:]
         for row in rows {
             let envelope = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row)

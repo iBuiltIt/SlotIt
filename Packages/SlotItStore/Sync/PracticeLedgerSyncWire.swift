@@ -7,6 +7,7 @@ import SlotItDomain
 enum PracticeLedgerSyncWire {
     static let recordType = "ledger-entry-v1"
     static let personalPurchaseRecordType = "ledger-personal-package-purchase-v1"
+    static let personalPurchaseRevisionType = "ledger-personal-package-revision-v1"
 
     struct Record {
         let entry: LedgerEntry
@@ -43,20 +44,54 @@ enum PracticeLedgerSyncWire {
 
     static func decode(_ envelope: PracticeSyncStoredOperation) throws -> Record {
         let type = envelope.operation.recordType
-        guard type == recordType || type == personalPurchaseRecordType else {
+        guard type == recordType || type == personalPurchaseRecordType || type == personalPurchaseRevisionType else {
             throw PracticeSyncImportError.unsupportedStream(type)
         }
         var record = try record(id: envelope.operation.id, payload: Data(envelope.operation.payloadJSON.utf8))
-        if type == personalPurchaseRecordType {
-            guard isPersonalPurchase(record.entry) else { throw PracticeSyncImportError.unsupportedPayload }
-            record.recordType = type
+        if type == personalPurchaseRecordType, !isPersonalPurchase(record.entry) {
+            throw PracticeSyncImportError.unsupportedPayload
         }
+        if type == personalPurchaseRevisionType, personalPurchaseRevision(record.entry) == nil {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+        record.recordType = type
         return record
     }
 
     static func isPersonalPurchase(_ entry: LedgerEntry) -> Bool {
         guard case .groupPurchase(let purchase) = entry.fact else { return false }
         return entry.clientID == purchase.groupID && purchase.sharedGroupID == nil && purchase.hasValidTerms
+    }
+
+    static func personalPurchaseRevision(_ entry: LedgerEntry) -> GroupPurchaseRevision? {
+        guard case .reviseGroupPurchase(let revision) = entry.fact, let buyer = entry.clientID,
+              revision.purchaseID != entry.id, !revision.predecessors.isEmpty, !revision.predecessors.contains(entry.id)
+        else { return nil }
+        if let purchase = revision.purchase {
+            guard purchase.groupID == buyer, purchase.sharedGroupID == nil, purchase.hasValidTerms else { return nil }
+        }
+        return revision
+    }
+
+    static func hasPersonalPurchaseRevisionEvidence(_ revision: GroupPurchaseRevision, for binding: PracticeSyncBinding,
+                                                    in db: Database) throws -> Bool {
+        // Standalone receipts and compound payments can share buyer fields.
+        // The exact retained envelope proves which path saved the receipt.
+        guard try hasExactStoredEnvelope(revision.purchaseID, type: personalPurchaseRecordType, for: binding, in: db)
+        else { return false }
+        for parent in revision.predecessors where parent != revision.purchaseID {
+            guard try hasExactStoredEnvelope(parent, type: personalPurchaseRevisionType, for: binding, in: db)
+            else { return false }
+        }
+        return true
+    }
+
+    private static func hasExactStoredEnvelope(_ id: UUID, type: String, for binding: PracticeSyncBinding,
+                                               in db: Database) throws -> Bool {
+        guard var stored = try stored(id, in: db), try !PracticeBookingSync.isQuarantined(id, in: db)
+        else { return false }
+        stored.recordType = type
+        return try PracticeBookingSync.variants(for: id, in: db).contains(envelope(stored, for: binding))
     }
 
     static func stored(_ id: UUID, in db: Database) throws -> Record? {

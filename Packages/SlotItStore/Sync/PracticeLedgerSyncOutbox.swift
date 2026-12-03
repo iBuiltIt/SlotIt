@@ -22,6 +22,14 @@ enum PracticeLedgerSyncOutbox {
               let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: state).acceptedBinding
         else { return }
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        if case .reviseGroupPurchase(let revision) = entry.fact {
+            // A correction before the original receipt's first delivery stays
+            // local so its earlier credit cannot appear alone on another device.
+            guard try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
+                                    arguments: [revision.purchaseID]) == true,
+                  try PracticeLedgerSyncWire.hasPersonalPurchaseRevisionEvidence(revision, for: binding, in: db)
+            else { return }
+        }
         guard try PracticeBookingSync.variants(for: entry.id, in: db).isEmpty else { throw PracticeSyncError.operationIdentityCollision }
         let envelope = PracticeLedgerSyncWire.envelope(.init(entry: entry, payload: payload, recordType: type), for: binding)
         let encoder = JSONEncoder()
@@ -67,6 +75,8 @@ enum PracticeLedgerSyncOutbox {
             return PracticeLedgerSyncWire.recordType
         case .groupPurchase where standalonePurchase && PracticeLedgerSyncWire.isPersonalPurchase(entry):
             return PracticeLedgerSyncWire.personalPurchaseRecordType
+        case .reviseGroupPurchase where PracticeLedgerSyncWire.personalPurchaseRevision(entry) != nil:
+            return PracticeLedgerSyncWire.personalPurchaseRevisionType
         case .outcome(let outcome):
             let solo = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(SELECT 1 FROM appointment_op WHERE appointment_id = ? AND kind = 'create' AND group_roster IS NULL)
@@ -114,15 +124,22 @@ enum PracticeLedgerSyncOutbox {
             UNION
             SELECT op_id FROM practice_sync_received WHERE quarantined = 1
             """))
-        let standalonePurchases = Set(envelopes.lazy
-            .filter { $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType }.map(\.operation.id))
-        // A standalone root would overstate available credit if an adjustment
-        // or allocation that depends on it is still local-only or quarantined.
+        // A receipt can overstate available credit when a dependent adjustment
+        // or allocation is local-only or quarantined. Allocations name the
+        // receipt root even if they draw on credit added by a revision.
         var heldAncestors = blocked
         for id in order.reversed() where heldAncestors.contains(id) {
             heldAncestors.formUnion(dependencies[id, default: []])
         }
-        let unavailable = blocked.union(standalonePurchases.intersection(heldAncestors))
+        let heldReceipts = envelopes.filter {
+            $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType ||
+                $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRevisionType
+        }.map(\.operation.id).filter { id in
+            if heldAncestors.contains(id) { return true }
+            guard case .reviseGroupPurchase(let revision)? = entries[id]?.fact else { return false }
+            return heldAncestors.contains(revision.purchaseID)
+        }
+        let unavailable = blocked.union(heldReceipts)
         let readyClients = try Set(UUID.fetchAll(db, sql: """
             SELECT client_id FROM client_profile_op root
             WHERE predecessor_id IS NULL

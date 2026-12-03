@@ -204,8 +204,12 @@ current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used
 one session from the replayed receipt. A pending receipt stays local if an
 unsent correction, transfer, or group allocation already changes its credit.
-Compound payments and later credit changes still need transport before the
-standalone receipts can be sent live.
+Local correction and void replay now require exact evidence of a standalone
+receipt and its linked revisions. Two local peers kept competing choices
+and refused a stale review. A void preserved settled attendance and both
+sides of existing transfers. An unsent receipt can still be corrected on
+its own device. Transfers and compound payments still need live transport
+and conflict checks before personal receipts can be sent.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
