@@ -31,7 +31,8 @@ extension PracticeStore {
     }
 
     public func acknowledgeVerifiedPracticeSyncOperations(_ confirmed: [PracticeSyncStoredOperation],
-                                                           for binding: PracticeSyncBinding, includesSessionNotes: Bool) throws {
+                                                           for binding: PracticeSyncBinding, includesDatedAbsences: Bool = false,
+                                                           includesSessionNotes: Bool) throws {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
             for entry in confirmed { try PracticeBookingSync.requireAddress(entry, for: binding) }
@@ -39,6 +40,10 @@ extension PracticeStore {
             try PracticeBookingSync.acknowledge(bookings.map(\.address), for: binding, in: db)
             let profiles = confirmed.filter { $0.operation.recordType == PracticeProfileSyncWire.recordType }
             try PracticeProfileSyncOutbox.acknowledge(profiles.map(\.address), for: binding, in: db)
+            if includesDatedAbsences {
+                let absences = confirmed.filter { $0.operation.recordType == PracticeClientAbsenceSyncWire.recordType }
+                try PracticeClientAbsenceSync.acknowledgeExact(absences, for: binding, zone: timeZone, in: db)
+            }
             if includesSessionNotes {
                 let notes = confirmed.filter { PracticeSessionNoteReplayRevision.recordTypes.contains($0.operation.recordType) }
                 if !notes.isEmpty { try PracticeSessionNoteSyncOutbox.acknowledgeExact(notes, for: binding, in: db) }

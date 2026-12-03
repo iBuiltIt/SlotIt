@@ -45,14 +45,8 @@ enum PracticeClientAbsenceSync {
             ORDER BY operation.sequence
             """)
         return try rows.compactMap { row in
-            let id: UUID = try row.decode(forColumn: "op_id")
             let entry = try decodeEnvelope(row, for: binding)
-            let wire = try PracticeClientAbsenceSyncWire.decode(entry, zone: zone)
-            guard try !PracticeBookingSync.isQuarantined(id, in: db),
-                  try clientIsReady(wire.clientID, forSend: true, in: db),
-                  try targetIsReady(wire, forSend: true, zone: zone, in: db)
-            else { return nil }
-            return entry
+            return try isReadyToSend(entry, zone: zone, in: db) ? entry : nil
         }
     }
 
@@ -66,6 +60,28 @@ enum PracticeClientAbsenceSync {
                 try db.execute(sql: "DELETE FROM client_schedule_outbox WHERE op_id = ?", arguments: [id])
             }
         }
+    }
+
+    static func acknowledgeExact(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone,
+                                 in db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        for receipt in receipts {
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            let id = receipt.operation.id
+            guard let row = try Row.fetchOne(db, sql: "SELECT op_id, envelope FROM \(table) WHERE op_id = ?", arguments: [id])
+            else { continue }
+            let entry = try decodeEnvelope(row, for: binding)
+            guard entry == receipt else { throw PracticeSyncError.operationIdentityCollision }
+            guard try isReadyToSend(entry, zone: zone, in: db) else { continue }
+            try db.execute(sql: "DELETE FROM client_schedule_outbox WHERE op_id = ?", arguments: [id])
+        }
+    }
+
+    private static func isReadyToSend(_ entry: PracticeSyncStoredOperation, zone: TimeZone, in db: Database) throws -> Bool {
+        let wire = try PracticeClientAbsenceSyncWire.decode(entry, zone: zone)
+        return try !PracticeBookingSync.isQuarantined(entry.operation.id, in: db)
+            && clientIsReady(wire.clientID, forSend: true, in: db)
+            && targetIsReady(wire, forSend: true, zone: zone, in: db)
     }
 
     static func apply(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {

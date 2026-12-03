@@ -137,10 +137,12 @@ delivery and a supported review route.
 Dated client absences and withdrawals save exact pending records. Local
 replay waits for the client and the absence named by a withdrawal, keeps
 concurrent withdrawals, and leaves affected bookings available for review.
-Mixed batches and verified initial downloads can also replay dated absences
-with bookings and profiles. The store holds a reused operation ID before
+Mixed batches and verified initial downloads replay dated absences with
+bookings and profiles. The store holds a reused operation ID before
 projecting either new record. The recovery summary counts each pending
-absence edit once. Live delivery remains open.
+absence edit once. The opt-in receipt path clears only exact, eligible
+changes. Checks preserved both pending edits after an altered receipt and
+cleared them on an exact retry. Signed delivery remains open.
 Dated practice blackouts preserve the author’s recorded time during replay
 so elapsed booking review stays consistent. The shared receiver and verified
 first download replay dated blackouts and withdrawals alongside bookings.

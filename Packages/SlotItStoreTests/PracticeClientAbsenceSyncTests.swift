@@ -329,6 +329,33 @@ import Testing
         #expect(try Fixture.rawPending(receiver).isEmpty)
     }
 
+    @Test func verifiedReceiptsClearOnlyExactDatedAbsenceIntentsWithTheStreamEnabled() throws {
+        let fixture = try Fixture()
+        let author = try fixture.peer()
+        let saved = try author.saveClientAbsence(clientID: fixture.client.id, firstDate: "2026-03-09", lastDate: "2026-03-09")
+        try author.withdrawClientAbsence(id: saved.id)
+        let entries = try author.pendingClientAbsenceSyncOperations(for: fixture.binding)
+        let add = try #require(entries.first)
+        let withdrawal = try #require(entries.last)
+        #expect(add.operation.id == saved.id && add != withdrawal)
+        try author.acknowledgeVerifiedPracticeSyncOperations(entries, for: fixture.binding, includesSessionNotes: true)
+        #expect(try Fixture.rawPending(author) == Set(entries.map(\.operation.id)))
+
+        let alteredWithdrawal = PracticeSyncStoredOperation(operation: PracticeSyncOperation(id: withdrawal.operation.id,
+            recordType: withdrawal.operation.recordType, payloadJSON: withdrawal.operation.payloadJSON + "\n"),
+            address: withdrawal.address, isBaseline: false)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try author.acknowledgeVerifiedPracticeSyncOperations([add, alteredWithdrawal], for: fixture.binding,
+                                                               includesDatedAbsences: true, includesSessionNotes: false)
+        }
+        #expect(try Fixture.rawPending(author) == Set(entries.map(\.operation.id)))
+
+        try author.acknowledgeVerifiedPracticeSyncOperations([withdrawal, add, withdrawal], for: fixture.binding,
+                                                           includesDatedAbsences: true, includesSessionNotes: false)
+        #expect(try Fixture.rawPending(author).isEmpty)
+        #expect(try author.clientAbsences(for: fixture.client.id).isEmpty)
+    }
+
     @Test func verifiedInitialDownloadAppliesTheMixedTailAndKeepsTheExactAbsenceReceipt() throws {
         let fixture = try Fixture()
         let delivery = try fixture.mixedDelivery()
