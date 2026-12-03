@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-02.
+Updated 2026-12-03.
 
 ## Current focus
 
@@ -46,7 +46,9 @@ both actions are visible on the confirmation.
 The iPhone local workspace has Clients, Calendar, Overview, and Settings.
 The Simulator created an empty practice and reopened it after termination.
 It created and booked a pair, recorded attendance and found its unpaid
-visit in payment review. It returned from a booked visit to its expanded
+visit in payment review. At Accessibility Medium, the attendance heading
+and actions remained readable and the switches shared a trailing edge.
+It returned from a booked visit to its expanded
 Overview subtotal. It searched bundled Help, copied version information,
 opened and closed the full license, and reached the Files backup actions.
 It also saved a solo purchase, used one session for attendance, and returned
@@ -91,7 +93,7 @@ when a choice would be unsafe. Both signed builds include **Compare Note
 Versions** in the booked visit’s Day menu for the verified development
 practice. The signed Mac opened the sheet from an existing fake booking.
 The Simulator showed an edited note and a clear on the same leading edge.
-At the largest accessibility text size, the title and long note wrapped,
+At Accessibility Medium, the title and long note wrapped,
 both buttons remained visible, and Save still applied the chosen note.
 The store saves a choice against every reviewed branch and refuses a changed
 review. Checks preserve drafts, all parents, and exact source payloads
@@ -214,6 +216,10 @@ and refused a stale review. A void preserved settled attendance and both
 sides of existing transfers. An unsent receipt can still be corrected on
 its own device. Transfers and compound payments still need live transport
 and conflict checks before personal receipts can be sent.
+The owner’s choice is pending for conflicting transfers that each funded
+an attendance with the same last prepaid session. The visit keeps its
+attendance. The open decision is whether payment can remain open for later
+review after the owner chooses which visit keeps the credit.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

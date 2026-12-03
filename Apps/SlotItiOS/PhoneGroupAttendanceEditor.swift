@@ -11,6 +11,7 @@ struct PhoneGroupAttendanceEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var context: Context?
     @State private var draft: PhoneGroupAttendanceDraft?
     @State private var reviewed: Reviewed?
@@ -54,21 +55,18 @@ struct PhoneGroupAttendanceEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                visitSection
-                if let context, let draft {
-                    if context.isCorrection { correctionSection }
-                    if !draft.clearing {
-                        regularsSection(context, draft: draft)
-                        dropInsSection(context, draft: draft)
-                    }
-                    paymentSections(context, draft: draft)
-                } else if issue == nil {
-                    ProgressView("Opening attendance")
+            VStack(spacing: 0) {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(title)
+                        .font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding([.horizontal, .top])
+                        .accessibilityAddTraits(.isHeader)
                 }
-                if let issue { issueSection(issue) }
+                attendanceForm
             }
-            .navigationTitle(context?.isCorrection == true ? "Edit Attendance" : "Record Attendance")
+            .navigationTitle(dynamicTypeSize.isAccessibilitySize ? "" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -93,6 +91,27 @@ struct PhoneGroupAttendanceEditor: View {
                 PhoneDropInPicker(catalog: context.catalog, candidates: candidates(context, draft: draft),
                                   title: "Add Drop-in", onChoose: addDropIn)
             }
+        }
+    }
+
+    private var title: LocalizedStringKey {
+        context?.isCorrection == true ? "Edit Attendance" : "Record Attendance"
+    }
+
+    private var attendanceForm: some View {
+        Form {
+            visitSection
+            if let context, let draft {
+                if context.isCorrection { correctionSection }
+                if !draft.clearing {
+                    regularsSection(context, draft: draft)
+                    dropInsSection(context, draft: draft)
+                }
+                paymentSections(context, draft: draft)
+            } else if issue == nil {
+                ProgressView("Opening attendance")
+            }
+            if let issue { issueSection(issue) }
         }
     }
 
@@ -210,8 +229,14 @@ struct PhoneGroupAttendanceEditor: View {
                         .buttonStyle(.borderless)
                 }
             }
-            Button("Add Drop-in", systemImage: "person.badge.plus") { showingPicker = true }
-                .accessibilityIdentifier("add-attendance-drop-in")
+            Button { showingPicker = true } label: {
+                Label {
+                    Text("Add Drop-in").fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "person.badge.plus")
+                }
+            }
+            .accessibilityIdentifier("add-attendance-drop-in")
         }
         .disabled(!canChange)
     }
