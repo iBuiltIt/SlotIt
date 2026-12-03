@@ -92,6 +92,11 @@ replay waits for the client and the absence named by a withdrawal, keeps
 concurrent withdrawals, and leaves affected bookings available for review.
 The recovery summary counts each pending absence edit once. Live delivery
 remains open.
+Dated practice blackouts now preserve the author’s recorded time during
+local replay so elapsed booking review stays consistent. The updated store
+keeps both withdrawal IDs if two devices remove the same blackout, and
+verified backups retain both. A backup with overlapping withdrawals needs
+the updated build. Recurring changes and live blackout delivery remain open.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a

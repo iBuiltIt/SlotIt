@@ -14,6 +14,8 @@ import Testing
         try store.recordAttendance(.init(.attended), appointmentID: visits[2].id)
         try store.saveSessionNote("Example note", for: visits[2].id, expectedRevisionID: nil)
         let absence = try store.saveClientAbsence(clientID: fixture.clientID, firstDate: "2026-12-04", lastDate: "2026-12-04")
+        let block = try TrainerBlock(id: UUID(), civilDate: "2026-12-04", localMinutes: 540..<600, zone: .gmt)
+        let blackout = try store.saveBlackout(store.previewBlackout(block))
         try store.saveLocalDraft(.init(id: UUID(), kind: .sessionNote, payload: Data("Example draft".utf8)))
         try store.db.write { db in
             let first = try #require(try UUID.fetchOne(db,
@@ -37,9 +39,13 @@ import Testing
             guard case .enrolledEnvelope(table: PracticeClientAbsenceSync.table, _) = item.record else { return false }
             return item.id == absence.id
         })
+        #expect(items.contains { item in
+            guard case .enrolledEnvelope(table: PracticeBlackoutSync.table, _) = item.record else { return false }
+            return item.id == blackout.id
+        })
         let summary = try store.preservedWorkSummary(for: replacement)
-        #expect(summary == PracticePreservedWorkSummary(moves: 2, attendanceChanges: 1, drafts: 1, otherChanges: 2))
-        #expect(summary.total == 6)
+        #expect(summary == PracticePreservedWorkSummary(moves: 2, attendanceChanges: 1, drafts: 1, otherChanges: 3))
+        #expect(summary.total == 7)
         #expect(try store.preservedWorkSummary(for: replacement) == summary)
         #expect(try store.pendingPracticeSyncOperations(for: replacement, includesClientProfiles: true).isEmpty)
     }

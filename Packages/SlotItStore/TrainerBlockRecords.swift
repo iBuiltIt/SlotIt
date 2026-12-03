@@ -3,6 +3,11 @@ import GRDB
 import SlotItDomain
 
 enum TrainerBlockRecords {
+    enum Operation {
+        case add(TrainerBlock)
+        case withdraw(UUID)
+    }
+
     static func migrateRules(_ db: Database) throws {
         try db.execute(sql: "ALTER TABLE trainer_block_op ADD COLUMN details BLOB")
     }
@@ -35,17 +40,7 @@ enum TrainerBlockRecords {
                 SELECT 1 FROM trainer_block_op withdrawal WHERE withdrawal.withdraws_id = creation.id
             )
             ORDER BY creation.civil_date, creation.start_minute, creation.end_minute, creation.id
-            """).map { row in
-                let start: Int = row["start_minute"]
-                let end: Int = row["end_minute"]
-                guard start < end else { throw ScheduleError.invalidTime }
-                let details: Data? = row["details"]
-                if let details {
-                    return try TrainerBlock(id: row["id"], civilDate: row["civil_date"], localMinutes: start..<end,
-                                            zone: zone, details: JSONDecoder().decode(TrainerBlock.Details.self, from: details))
-                }
-                return try TrainerBlock(id: row["id"], civilDate: row["civil_date"], localMinutes: start..<end, zone: zone)
-            }
+            """).map { try block($0, zone: zone) }
     }
 
     static func contains(id: UUID, in db: Database) throws -> Bool {
@@ -53,7 +48,7 @@ enum TrainerBlockRecords {
     }
 
     @discardableResult
-    static func add(_ block: TrainerBlock, in db: Database) throws -> TrainerBlock {
+    static func add(_ block: TrainerBlock, enrollForSync: Bool = true, in db: Database) throws -> TrainerBlock {
         if let existing = try Row.fetchOne(db, sql: """
             SELECT civil_date, start_minute, end_minute, details FROM trainer_block_op WHERE id = ?
             """, arguments: [block.id]),
@@ -70,15 +65,22 @@ enum TrainerBlockRecords {
                                         zone: block.zone, details: details)
             }
         }
+        try insert(block, in: db)
+        try enqueue(block.id, in: db)
+        if enrollForSync, PracticeBlackoutSyncWire.isStandalone(block.details) {
+            try PracticeBlackoutSync.enroll(.add(block), id: block.id, in: db)
+        }
+        return block
+    }
+
+    static func insert(_ block: TrainerBlock, in db: Database) throws {
         let details = try JSONEncoder().encode(block.details)
         try db.execute(sql: """
             INSERT INTO trainer_block_op (id, civil_date, start_minute, end_minute, details) VALUES (?, ?, ?, ?, ?)
             """, arguments: [block.id, block.civilDate, block.localMinutes.lowerBound, block.localMinutes.upperBound, details])
-        try enqueue(block.id, in: db)
-        return block
     }
 
-    static func withdraw(id: UUID, in db: Database) throws {
+    static func withdraw(id: UUID, enrollForSync: Bool = true, in db: Database) throws {
         let opID = UUID()
         try db.execute(sql: """
             INSERT INTO trainer_block_op (id, withdraws_id)
@@ -89,7 +91,35 @@ enum TrainerBlockRecords {
             """, arguments: [opID, id])
         if db.changesCount > 0 {
             try enqueue(opID, in: db)
+            if enrollForSync, let target = try Row.fetchOne(db, sql: "SELECT details FROM trainer_block_op WHERE id = ?", arguments: [id]),
+               try PracticeBlackoutSyncWire.isStandalone(details(target)) {
+                try PracticeBlackoutSync.enroll(.withdraw(id), id: opID, in: db)
+            }
         }
+    }
+
+    static func insertWithdrawal(_ id: UUID, target: UUID, in db: Database) throws {
+        try db.execute(sql: "INSERT INTO trainer_block_op (id, withdraws_id) VALUES (?, ?)", arguments: [id, target])
+    }
+
+    static func storedOperation(_ id: UUID, zone: TimeZone, in db: Database) throws -> Operation? {
+        try Row.fetchOne(db, sql: "SELECT * FROM trainer_block_op WHERE id = ?", arguments: [id]).map { row in
+            let target: UUID? = try row.decode(forColumn: "withdraws_id")
+            if let target { return .withdraw(target) }
+            return try .add(block(row, zone: zone))
+        }
+    }
+
+    private static func block(_ row: Row, zone: TimeZone) throws -> TrainerBlock {
+        let start: Int = try row.decode(forColumn: "start_minute")
+        let end: Int = try row.decode(forColumn: "end_minute")
+        guard start < end else { throw ScheduleError.invalidTime }
+        return try TrainerBlock(id: row["id"], civilDate: row["civil_date"], localMinutes: start..<end, zone: zone, details: details(row))
+    }
+
+    private static func details(_ row: Row) throws -> TrainerBlock.Details {
+        let saved: Data? = try row.decode(forColumn: "details")
+        return try saved.map { try JSONDecoder().decode(TrainerBlock.Details.self, from: $0) } ?? .init()
     }
 
     private static func enqueue(_ opID: UUID, in db: Database) throws {

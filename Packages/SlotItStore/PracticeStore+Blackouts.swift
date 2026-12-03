@@ -47,10 +47,10 @@ extension PracticeStore {
                 if old.recurrence != nil {
                     try retainBlackout(before: selected, in: db)
                 }
-                try TrainerBlockRecords.withdraw(id: old.id, in: db)
+                try TrainerBlockRecords.withdraw(id: old.id, enrollForSync: false, in: db)
             }
-            for later in preview.following { try TrainerBlockRecords.withdraw(id: later.id, in: db) }
-            return try TrainerBlockRecords.add(block, in: db)
+            for later in preview.following { try TrainerBlockRecords.withdraw(id: later.id, enrollForSync: false, in: db) }
+            return try TrainerBlockRecords.add(block, enrollForSync: preview.replaced == nil, in: db)
         }
     }
 
@@ -66,17 +66,17 @@ extension PracticeStore {
                 if future {
                     try retainBlackout(before: selected, in: db)
                     for later in try followingBlackouts(selected, in: db) {
-                        try TrainerBlockRecords.withdraw(id: later.id, in: db)
+                        try TrainerBlockRecords.withdraw(id: later.id, enrollForSync: false, in: db)
                     }
                 } else {
                     var details = block.details
                     details.seriesID = block.seriesID
                     details.skippedDates = (details.skippedDates + [selected.civilDate]).sorted()
                     try TrainerBlockRecords.add(try TrainerBlock(id: UUID(), civilDate: block.civilDate,
-                        localMinutes: block.localMinutes, zone: timeZone, details: details), in: db)
+                        localMinutes: block.localMinutes, zone: timeZone, details: details), enrollForSync: false, in: db)
                 }
             }
-            try TrainerBlockRecords.withdraw(id: block.id, in: db)
+            try TrainerBlockRecords.withdraw(id: block.id, enrollForSync: block.recurrence == nil, in: db)
         }
     }
 
@@ -152,7 +152,7 @@ extension PracticeStore {
         details.seriesID = block.seriesID
         details.endsBefore = selected.civilDate
         try TrainerBlockRecords.add(try TrainerBlock(id: UUID(), civilDate: block.civilDate,
-            localMinutes: block.localMinutes, zone: timeZone, details: details), in: db)
+            localMinutes: block.localMinutes, zone: timeZone, details: details), enrollForSync: false, in: db)
     }
 
     private func followingBlackouts(_ selected: TrainerBlock.Occurrence, in db: Database) throws -> [TrainerBlock] {

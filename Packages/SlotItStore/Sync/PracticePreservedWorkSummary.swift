@@ -113,6 +113,7 @@ private struct PreservedEdit {
         case PracticeSessionAttentionSyncOutbox.table: "session_attention_op"
         case PracticeWeeklyScheduleSyncOutbox.availabilityTable, PracticeClientAbsenceSync.table: "client_schedule_op"
         case PracticeWeeklyScheduleSyncOutbox.hoursTable: "practice_hours_op"
+        case PracticeBlackoutSync.table: "trainer_block_op"
         default: outbox
         }
     }
