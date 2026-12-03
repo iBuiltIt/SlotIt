@@ -147,6 +147,17 @@ outcome. Choose **Sleep Until** from **Needs Attention**, then **Wake Now**
 from **All Sessions**. Verify both records reach the signed iPhone and the
 visit stays in the same attendance state.
 
+For the solo attendance conflict trial, launch both development builds with
+`--development-sync --sync-development-solo-attendance`. Use a **No Charge**
+fake client and a finished standalone booking that reached both devices after
+publication. Open its Day actions. On iPhone choose **Attendance…** and record
+**Attended (No Charge)**. On Mac record **No-show** from the visit’s context
+menu. Make each edit before its device receives the other edit. Reconnect and
+open **Review Attendance Conflict…** from either visit. Save one version and
+check that both devices keep the booked time and the prepaid balance. Repeat
+with the other device saving the final choice. Keep **Lock Time** unused for
+this trial.
+
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking

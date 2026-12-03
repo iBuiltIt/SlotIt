@@ -91,6 +91,7 @@ struct MacDevelopmentTrial: View {
         }
         .onChange(of: sync.revision) {
             practice?.refreshAfterSessionBookingEdit(refreshingBlackouts: true)
+            practice?.refreshPackageBalances()
             if DevelopmentSyncHost.includesClientProfiles {
                 Task { await practice?.refreshDevelopmentClientProfiles() }
             }
@@ -105,6 +106,7 @@ struct MacDevelopmentTrial: View {
                                practice: $practice, openAttempt: $openAttempt)
                     .environment(sync)
                     .environment(\.attendanceMoveTrialAccess, attendanceMoveTrialAccess)
+                    .environment(\.soloAttendanceTrial, soloAttendanceTrial)
                     .environment(\.sessionNoteComparisonAccess, noteComparisonAccess)
                     .environment(\.requiresVerifiedSessionNoteEditing, DevelopmentSyncHost.includesSessionNotes)
                     .id(sync.cachedBinding?.generation.zone.zoneName)
@@ -140,6 +142,14 @@ struct MacDevelopmentTrial: View {
     private var attendanceMoveTrialAccess: AttendanceMoveTrialAccess? {
         guard let practice else { return nil }
         return sync.attendanceMoveTrialAccess(in: practice.store) {
+            scenePhase == .active && !choosing && !showingReplacementBackup && restoreReview == nil
+        }
+    }
+
+    private var soloAttendanceTrial: SoloAttendanceTrial {
+        guard DevelopmentSyncHost.includesSoloAttendanceChoices else { return .ordinary }
+        guard let practice else { return .scoped(nil) }
+        return sync.soloAttendanceTrial(in: practice.store) {
             scenePhase == .active && !choosing && !showingReplacementBackup && restoreReview == nil
         }
     }

@@ -4,13 +4,14 @@ import GRDB
 import SlotItDomain
 
 public enum PracticeBackupError: LocalizedError {
-    case unsupported, damaged, occupied
+    case unsupported, damaged, occupied, attendanceChangesHeld
 
     public var errorDescription: String? {
         switch self {
         case .unsupported: "This backup uses a format this version of SlotIt can’t open."
         case .damaged: "SlotIt couldn’t verify the backup. Choose another backup file."
         case .occupied: "This practice already has saved work. Open an empty practice to restore a backup."
+        case .attendanceChangesHeld: "Some attendance changes are still held for sync. They can’t be included in a copy of this practice yet."
         }
     }
 }
@@ -547,6 +548,8 @@ extension PracticeStore {
     static func captureInitialSyncSource(in db: Database) throws -> PracticeSyncSource {
         try BackupSchema.check(db)
         try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
+        guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
+        else { throw PracticeBackupError.attendanceChangesHeld }
         guard let practiceID = try UUID.fetchOne(db, sql: "SELECT practice_id FROM backup_state"),
               let zoneID = try String.fetchOne(db, sql: "SELECT time_zone FROM practice"),
               let zone = TimeZone(identifier: zoneID) else {
@@ -614,7 +617,7 @@ extension PracticeStore {
             laterOperations: contents.operations.filter { !$0.isBaseline }))
     }
 
-    public func importInitialSyncDownload(_ download: PracticeSyncDownload) throws {
+    public func importInitialSyncDownload(_ download: PracticeSyncDownload, includesSoloAttendanceChoices: Bool = false) throws {
         let binding = download.binding
         let content = try db.read { db in
             try requireEmptyForRestore(db)
@@ -627,7 +630,8 @@ extension PracticeStore {
             try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
             try PracticeRecurringBaselineMembership.record(download.baseline, for: binding, in: db)
             if !download.laterOperations.isEmpty {
-                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding, in: db)
+                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding,
+                                                                includesSoloAttendanceChoices: includesSoloAttendanceChoices, in: db)
             }
         }
         timeZone = staging.timeZone
@@ -636,7 +640,8 @@ extension PracticeStore {
     /// The caller authenticates this fresh head and detaches the old engine
     /// before installing. A validated restore pause survives a failed install.
     public func adoptVerifiedReplacement(_ download: PracticeSyncDownload, from source: PracticeSyncBinding,
-                                         authenticatedHead head: PracticeSyncHeadRevision) throws {
+                                         authenticatedHead head: PracticeSyncHeadRevision,
+                                         includesSoloAttendanceChoices: Bool = false) throws {
         let unlock = try databaseURL.map { try MigrationBackups.lockDirectory(for: $0) }
         defer { unlock?() }
         let replacement = download.binding
@@ -669,7 +674,8 @@ extension PracticeStore {
             try PracticeRecurringBaselineMembership.record(download.baseline, for: replacement, in: db)
             try PracticeBookingSyncEngineState.rebind(sourceFence, to: replacement, in: db)
             if !download.laterOperations.isEmpty {
-                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement, in: db)
+                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement,
+                                                                includesSoloAttendanceChoices: includesSoloAttendanceChoices, in: db)
             }
             try Self.restoreSurvivingFileLocations(localFiles, from: source, in: db)
             var omittedHistory: [String: BackupTable] = [:]
@@ -759,6 +765,8 @@ extension PracticeStore {
         let content = try db.read { db in
             try BackupSchema.check(db)
             try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
+            guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
+            else { throw PracticeBackupError.attendanceChangesHeld }
             try PracticeRecurringAttendeeReplay.requirePortableProjection(zone: timeZone, in: db)
             guard let id = try UUID.fetchOne(db, sql: "SELECT practice_id FROM backup_state") else {
                 throw PracticeBackupError.damaged

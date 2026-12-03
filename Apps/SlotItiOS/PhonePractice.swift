@@ -112,7 +112,8 @@ final class PhonePractice {
                              workspaceSelection: PhonePracticeWorkspaceSelection? = nil,
                              developmentLocation: DevelopmentLocation? = nil,
                              downloadedBinding: PracticeSyncBinding? = nil,
-                             download: PracticeSyncDownload? = nil) throws -> PhonePractice {
+                             download: PracticeSyncDownload? = nil,
+                             includesSoloAttendanceChoices: Bool = false) throws -> PhonePractice {
         let files = FileManager.default
         let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: protection)
@@ -125,7 +126,7 @@ final class PhonePractice {
         if let binding = downloadedBinding {
             let state = try store.syncInitializationStore.initializationState(for: binding.account)
             if state.acceptedBinding == nil, let download {
-                try store.importInitialSyncDownload(download)
+                try store.importInitialSyncDownload(download, includesSoloAttendanceChoices: includesSoloAttendanceChoices)
             } else if state.acceptedBinding != binding {
                 throw PracticeSyncError.headChanged
             }
@@ -192,7 +193,7 @@ final class PhonePractice {
         _ = try developmentDatabaseExists(in: directory)
         return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
                         developmentLocation: downloadLocation(original: binding, setupWorkspace: setupWorkspace),
-                        downloadedBinding: binding, download: download)
+                        downloadedBinding: binding, download: download, includesSoloAttendanceChoices: true)
     }
 
     static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample,

@@ -133,19 +133,25 @@ enum PracticeSoloAttendanceSyncDelivery {
         var result: [UUID: Set<UUID>] = [:]
         for row in rows {
             let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
-            try PracticeBookingSync.requireAddress(entry, for: binding, allowBaseline: row["quarantined"])
-            if entry.operation.recordType == PracticeSoloAttendanceSyncWire.recordType {
-                let attendance = try PracticeSoloAttendanceSyncWire.decode(entry)
-                result[attendance.appointmentID, default: []].insert(attendance.id)
-                continue
+            let quarantined: Bool = row["quarantined"]
+            try PracticeBookingSync.requireAddress(entry, for: binding, allowBaseline: quarantined)
+            do {
+                if entry.operation.recordType == PracticeSoloAttendanceSyncWire.recordType {
+                    let attendance = try PracticeSoloAttendanceSyncWire.decode(entry)
+                    result[attendance.appointmentID, default: []].insert(attendance.id)
+                    continue
+                }
+                let visit: UUID
+                switch try PracticeLedgerSyncWire.decode(entry).entry.fact {
+                case .outcome(let outcome): visit = outcome.appointmentID
+                case .groupAttendance(let outcome): visit = outcome.appointmentID
+                default: continue
+                }
+                result[visit, default: []].insert(entry.operation.id)
+            } catch where quarantined {
+                // The canonical typed receipt still protects its visit.
+                // A malformed quarantined variant cannot name another visit.
             }
-            let visit: UUID
-            switch try PracticeLedgerSyncWire.decode(entry).entry.fact {
-            case .outcome(let outcome): visit = outcome.appointmentID
-            case .groupAttendance(let outcome): visit = outcome.appointmentID
-            default: continue
-            }
-            result[visit, default: []].insert(entry.operation.id)
         }
         return result
     }

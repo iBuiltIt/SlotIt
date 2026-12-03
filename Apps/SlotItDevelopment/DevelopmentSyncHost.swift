@@ -47,6 +47,10 @@ final class DevelopmentSyncHost {
         runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--review-development-end-dates")
     }
 
+    nonisolated static var includesSoloAttendanceChoices: Bool {
+        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-solo-attendance")
+    }
+
     nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "SlotIt/Verification/DevelopmentSync", directoryHint: .isDirectory)
     }
@@ -300,7 +304,8 @@ final class DevelopmentSyncHost {
         try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles,
                                 includesDatedBlackouts: Self.includesDatedBlackouts,
                                 includesSessionNotes: Self.includesSessionNotes, includesSessionAttention: Self.includesSessionAttention,
-                                includesRecurringStopChoices: Self.includesRecurringEndDateReview)
+                                includesRecurringStopChoices: Self.includesRecurringEndDateReview,
+                                includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices)
     }
 
     func syncNow() async {
@@ -326,7 +331,8 @@ final class DevelopmentSyncHost {
                                          includesDatedBlackouts: Self.includesDatedBlackouts,
                                          includesSessionNotes: Self.includesSessionNotes,
                                          includesSessionAttention: Self.includesSessionAttention,
-                                         includesRecurringStopChoices: Self.includesRecurringEndDateReview)
+                                         includesRecurringStopChoices: Self.includesRecurringEndDateReview,
+                                         includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices)
             }
             throw error
         }

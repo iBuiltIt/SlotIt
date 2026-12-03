@@ -5,9 +5,11 @@ import SwiftUI
 struct PhoneSoloAttendanceEditor: View {
     let practice: PhonePractice
     let appointment: Appointment
+    var trialAccess: SoloAttendanceTrialAccess? = nil
     let didSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var session: Session?
     @State private var choice: Outcome?
     @State private var chargeMissedVisit = false
@@ -30,9 +32,11 @@ struct PhoneSoloAttendanceEditor: View {
         let bookingHeads: Set<UUID>
         let review: AttendanceReview
         let allowsNoShowCharge: Bool
+        let trialChoices: [Outcome]?
 
         var choices: [Outcome] {
-            switch review.decision?.kind {
+            if let trialChoices { return trialChoices }
+            return switch review.decision?.kind {
             case nil: [.attended, .noShow]
             case .attended: [.clear]
             case .noShow: [.attended, .clear]
@@ -58,34 +62,28 @@ struct PhoneSoloAttendanceEditor: View {
         PreviewRequest(choice: choice, chargeMissedVisit: choice == .noShow && chargeMissedVisit)
     }
 
+    private var accessIsAvailable: Bool { trialAccess?.isAvailable() ?? true }
+    private var title: String { session?.review.decision == nil ? "Record Attendance" : "Edit Attendance" }
+    private var wrapsTrialTitle: Bool { trialAccess != nil && dynamicType.isAccessibilitySize }
+
+    private struct Setup: Equatable {
+        let retry: Int
+        let accessIsAvailable: Bool
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Text(appointment.displayName).font(.headline)
-                    Text(appointment.time.start.formatted(
-                        Date.FormatStyle(calendar: practice.calendar, timeZone: practice.calendar.timeZone)
-                            .weekday(.wide).month().day().year().hour().minute()
-                    ))
-                    .foregroundStyle(.secondary)
+                if wrapsTrialTitle {
+                    Text(title).font(.headline).accessibilityAddTraits(.isHeader)
                 }
-                if let session, !session.choices.isEmpty {
-                    outcomeSection(session)
-                } else if error == nil {
-                    ProgressView("Opening attendance")
-                }
-                if let error {
-                    Section {
-                        Text(error).foregroundStyle(.red)
-                        if session == nil && !stale {
-                            Button("Try Again") { setupRetry += 1 }
-                        } else if preview == nil && !stale {
-                            Button("Try Again") { Task { await loadPreview(request) } }
-                        }
-                    }
+                if accessIsAvailable {
+                    attendanceForm
+                } else {
+                    Text("Attendance is unavailable. Return to the calendar and try again.")
                 }
             }
-            .navigationTitle(session?.review.decision == nil ? "Record Attendance" : "Edit Attendance")
+            .navigationTitle(wrapsTrialTitle ? "" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -94,14 +92,23 @@ struct PhoneSoloAttendanceEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                         .keyboardShortcut("s", modifiers: .command)
-                        .disabled(saving || stale || previewChoice != request || preview == nil)
+                        .disabled(!accessIsAvailable || saving || stale || previewChoice != request || preview == nil)
                         .accessibilityIdentifier("save-attendance")
                 }
             }
         }
         .interactiveDismissDisabled(saving)
-        .task(id: setupRetry) { await prepare() }
+        .task(id: Setup(retry: setupRetry, accessIsAvailable: accessIsAvailable)) { await prepare() }
         .task(id: request) { await loadPreview(request) }
+        .onChange(of: accessIsAvailable) { _, available in
+            guard !available else { return }
+            session = nil
+            choice = nil
+            preview = nil
+            previewChoice = nil
+            error = nil
+            showingSaveError = false
+        }
         .alert("Couldn’t save attendance", isPresented: $showingSaveError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -109,15 +116,40 @@ struct PhoneSoloAttendanceEditor: View {
         }
     }
 
-    private func outcomeSection(_ session: Session) -> some View {
+    @ViewBuilder
+    private var attendanceForm: some View {
         Section {
-            Picker("Outcome", selection: $choice) {
-                Text("Choose an outcome").tag(nil as Outcome?)
-                ForEach(session.choices, id: \.self) { outcome in
-                    Text(outcome.rawValue).tag(Optional(outcome))
+            Text(appointment.displayName).font(.headline)
+            Text(appointment.time.start.formatted(
+                Date.FormatStyle(calendar: practice.calendar, timeZone: practice.calendar.timeZone)
+                    .weekday(.wide).month().day().year().hour().minute()
+            ))
+            .foregroundStyle(.secondary)
+        }
+        if let session, !session.choices.isEmpty {
+            outcomeSection(session)
+        } else if error == nil {
+            ProgressView("Opening attendance")
+        }
+        if let error {
+            Section {
+                Text(error).foregroundStyle(.red)
+                if session == nil && !stale {
+                    Button("Try Again") { setupRetry += 1 }
+                } else if preview == nil && !stale {
+                    Button("Try Again") { Task { await loadPreview(request) } }
                 }
             }
-            .accessibilityIdentifier("attendance.outcome")
+        }
+    }
+
+    private func outcomeSection(_ session: Session) -> some View {
+        Section {
+            if wrapsTrialTitle {
+                outcomePicker(session).pickerStyle(.inline)
+            } else {
+                outcomePicker(session)
+            }
             if choice == .noShow && session.allowsNoShowCharge {
                 Toggle("Charge for the missed visit", isOn: $chargeMissedVisit)
             }
@@ -134,10 +166,24 @@ struct PhoneSoloAttendanceEditor: View {
         }
     }
 
+    private func outcomePicker(_ session: Session) -> some View {
+        Picker("Outcome", selection: $choice) {
+            Text("Choose an outcome").tag(nil as Outcome?)
+            ForEach(session.choices, id: \.self) { outcome in
+                Text(trialAccess != nil && outcome == .attended ? "Attended (No Charge)" : outcome.rawValue)
+                    .tag(Optional(outcome))
+            }
+        }
+        .accessibilityIdentifier("attendance.outcome")
+    }
+
     private func prepare() async {
+        guard accessIsAvailable else { return }
         error = nil
         let appointment = appointment
+        let binding = trialAccess?.binding
         do {
+            try trialAccess?.verify()
             let initial = try await practice.reader.read { store in
                 guard appointment.group == nil,
                       let booking = try store.bookingStates().first(where: { $0.id == appointment.id }),
@@ -146,6 +192,12 @@ struct PhoneSoloAttendanceEditor: View {
                 let review = try store.attendanceReview(appointmentID: appointment.id)
                 guard !review.hasLedgerConflict, !review.hasPendingOutcome, !review.hasActiveCancellation
                 else { throw AttendanceError.outcomeNeedsReview }
+                if let binding {
+                    let choices = SoloAttendanceTrialAccess.recordChoices(for: appointment.id, in: store, binding: binding)
+                    guard review.headIDs.isEmpty, !choices.isEmpty else { throw AttendanceError.appointmentNotEligible }
+                    return Session(bookingHeads: booking.headIDs, review: review, allowsNoShowCharge: false,
+                                   trialChoices: choices.map { $0 == .attended ? .attended : .noShow })
+                }
                 if review.decision == nil {
                     let roster = try store.groupAttendanceSession(for: appointment)
                     guard roster.review?.blocksBookingEdit != true,
@@ -153,19 +205,21 @@ struct PhoneSoloAttendanceEditor: View {
                     else { throw AttendanceError.attendeesNeedReview }
                 }
                 return Session(bookingHeads: booking.headIDs, review: review,
-                               allowsNoShowCharge: try store.practiceBilling().permitsCharge(for: .noShow))
+                               allowsNoShowCharge: try store.practiceBilling().permitsCharge(for: .noShow),
+                               trialChoices: nil)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, accessIsAvailable else { return }
             session = initial
+            if trialAccess != nil { stale = false }
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, accessIsAvailable else { return }
             stale = requiresReopening(error)
             self.error = attendanceMessage(error)
         }
     }
 
     private func loadPreview(_ request: PreviewRequest) async {
-        guard let session, request.choice != nil else {
+        guard accessIsAvailable, let session, request.choice != nil else {
             preview = nil
             previewChoice = nil
             return
@@ -176,6 +230,7 @@ struct PhoneSoloAttendanceEditor: View {
         previewChoice = nil
         operationID = UUID()
         let appointmentID = appointment.id
+        let binding = trialAccess?.binding
         do {
             let change = try await practice.reader.read { store in
                 if session.review.decision != nil {
@@ -183,13 +238,13 @@ struct PhoneSoloAttendanceEditor: View {
                         expectedHeads: session.review.headIDs, replacement: request.input)
                 }
                 guard let input = request.input else { throw AttendanceError.invalidEntry }
-                return try store.previewAttendance(input, appointmentID: appointmentID)
+                return try store.previewAttendance(input, appointmentID: appointmentID, soloAttendanceTrialBinding: binding)
             }
-            guard !Task.isCancelled, request == self.request else { return }
+            guard !Task.isCancelled, accessIsAvailable, request == self.request else { return }
             preview = change
             previewChoice = request
         } catch {
-            guard !Task.isCancelled, request == self.request else { return }
+            guard !Task.isCancelled, accessIsAvailable, request == self.request else { return }
             self.error = attendanceMessage(error)
             stale = requiresReopening(error)
         }
@@ -206,9 +261,10 @@ struct PhoneSoloAttendanceEditor: View {
 
     private func save() {
         let request = request
-        guard let session, let preview, previewChoice == request, !saving, !stale else { return }
+        guard accessIsAvailable, let session, let preview, previewChoice == request, !saving, !stale else { return }
         saving = true
         do {
+            try trialAccess?.verify()
             if session.review.decision != nil {
                 let note = request.choice == .clear ? "Cleared attendance" : "Changed attendance to attended"
                 try practice.store.correctAttendance(appointmentID: appointment.id, expectedHeads: session.review.headIDs,
@@ -216,7 +272,8 @@ struct PhoneSoloAttendanceEditor: View {
                     expectedImpact: preview, id: operationID)
             } else if let input = request.input, let decision = preview.proposed {
                 try practice.store.recordAttendance(input, appointmentID: appointment.id,
-                    expectedBookingHeads: session.bookingHeads, expectedDecision: decision, id: operationID)
+                    expectedBookingHeads: session.bookingHeads, expectedDecision: decision,
+                    soloAttendanceTrialBinding: trialAccess?.binding, id: operationID)
             } else {
                 throw AttendanceError.invalidEntry
             }
@@ -241,6 +298,7 @@ struct PhoneSoloAttendanceEditor: View {
     private func attendanceMessage(_ error: Error) -> String {
         if let conflict = error as? PracticeRevisionConflict { return conflict.localizedDescription }
         if error is BookingError { return "The visit changed. Open attendance again from the calendar." }
+        if error is PracticeSyncError { return "Attendance is unavailable. Open it again from the calendar." }
         switch error as? AttendanceError {
         case .appointmentNotEligible: return "Record attendance after the visit ends and any scheduling conflict is resolved."
         case .outcomeChanged: return "Attendance or available sessions changed. Open attendance again to review them."

@@ -494,12 +494,36 @@ using prepaid credit. Duplicate delivery and a retry after reopen preserved
 both receipts. The closed receiver now keeps a choice that arrives ahead of
 its original outcomes across reopen, then applies it once both exact
 receipts arrive. A third outcome or a conflicting choice in the journal
-keeps settlement on hold. The ordinary receiver and signed transport for
-this pair remain open. A separate closed receiver for the first
-zero-charge outcome waits for the original booking creation and checks
-its exact bytes, client and time in the accepted generation. Checks in
-both arrival orders kept a proven competing move and the recorded outcome
-visible together, without a debit. Existing outcome rivals stay held.
+keeps settlement on hold. The development apps now expose this comparison
+from a finished standalone visit’s Day actions. The development receiver
+can read these records on an ordinary reopen. Authoring and sending require
+the solo attendance trial flag. The ordinary queue sends the choice after
+both exact outcomes are confirmed. If an outcome arrives before the original
+booking is acknowledged, the acknowledgment releases the held result in the
+same transaction. Store checks covered both chooser devices, first download,
+and replacement. A backup waits while admitted evidence still needs replay.
+Ordinary corrections wait for their own sync support on visits with this
+exact connected ledger history. The signed apps recorded **No-show** on Mac
+and **Attended (No Charge)** on iPhone for two fake visits, with Mac transport
+paused during the edits. After resuming Mac sync, both choices appeared on
+each visit. The Mac chose No-show for December 1, and the iPhone chose
+Attended for December 2. The choices reached the other device without
+**Sync Now**. Returning to Mac fetched the iPhone choice and dismissed the
+open confirmation for the old selection. Both databases retained both
+original outcomes and one exact choice per visit. The booked times stayed
+at 1 p.m., with zero charges and empty attendance queues. At the largest
+text size, the signed iPhone showed the review action first, kept both sheet
+controls visible while scrolling, and saved after scrolling the confirmation.
+
+A separate closed receiver for the first zero-charge outcome waits for the
+original booking creation and checks its exact bytes, client and time in the
+accepted generation. Checks in both arrival orders kept a proven competing
+move and the recorded outcome visible together, without a debit. Existing outcome
+rivals stay held. A closed test of clearing one synced outcome found that a
+competing move still produces different review states depending on arrival
+order. Different Clear records for the same outcome also depend on arrival
+order. Clear stays outside ordinary sync until both copies can show the same
+review and hold new attendance.
 The apps and ordinary sync dispatcher still leave this stream closed. Offline
 probes found that an old no-show can block attendance after a concurrent move,
 and that a later clear can remain on one peer. A separate local dispatch check
@@ -1280,8 +1304,8 @@ drop-in ready to try in the isolated Mac build.
 ## Verification and release
 
 - The December 3 shared package regression after the profile review fix
-  passed 653 tests. The subsequent no-charge attendance work has focused
-  coverage for both typed and legacy pending entries.
+  passed 653 tests. The signed solo attendance changes passed 126 focused
+  Store tests covering replay, backup, replacement, and existing ledger paths.
 - The [December 1 code review](code-review-20261201.md) recommends continued
   fake-client trials.
   Local replay checks cover competing attendance payments, unequal

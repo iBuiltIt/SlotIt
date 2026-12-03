@@ -395,11 +395,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 acknowledgments.append(pending)
             }
         }
-        if !acknowledgments.isEmpty {
-            try await store.acknowledgeOperations(acknowledgments, for: binding)
-            try requireCurrent(engine)
-            removeTrackedSaves(for: acknowledgments.map(\.address), on: engine)
-        }
+        try await acknowledge(acknowledgments, on: engine)
     }
 
     private func resolveReceipt(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,
@@ -435,11 +431,16 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 guard (error as? CKError)?.code == .unknownItem else { throw error }
             }
         }
-        if !acknowledgments.isEmpty {
-            try await store.acknowledgeOperations(acknowledgments, for: binding)
-            try requireCurrent(engine)
-            removeTrackedSaves(for: acknowledgments.map(\.address), on: engine)
-        }
+        try await acknowledge(acknowledgments, on: engine)
+    }
+
+    private func acknowledge(_ acknowledgments: [PracticeSyncStoredOperation], on engine: CKSyncEngine) async throws {
+        guard !acknowledgments.isEmpty else { return }
+        try await store.acknowledgeOperations(acknowledgments, for: binding)
+        try requireCurrent(engine)
+        removeTrackedSaves(for: acknowledgments.map(\.address), on: engine)
+        // Acknowledging an outcome can release a waiting choice for dispatch.
+        try await enqueuePending(on: engine)
     }
 
     private func ordinaryEntry(from record: CKRecord) throws -> PracticeSyncStoredOperation {

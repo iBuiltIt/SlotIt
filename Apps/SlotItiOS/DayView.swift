@@ -23,12 +23,14 @@ struct DayView: View {
     @State private var visitSheet: VisitSheet?
     @State private var lastAttendeePlans: DayAttendeePlans?
     @State private var attendanceMoveReviews: Set<UUID> = []
+    @State private var soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action] = [:]
     @State private var scheduleSheet: ScheduleSheet?
     @State private var cancellation: Cancellation?
     @State private var actionError = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
+    @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
     #if DEBUG
     @Environment(\.phonePrepaidReviewScope) private var prepaidReviewScope
     @State private var prepaidReviews: Set<UUID> = []
@@ -51,6 +53,11 @@ struct DayView: View {
 
     private var writesEnabled: Bool { canWrite() }
     private var offersAttendanceMoveReview: Bool { attendanceMoveTrialAccess?.isAvailable() == true }
+
+    private var soloAttendanceAccess: SoloAttendanceTrialAccess? {
+        guard developmentSync, let access = soloAttendanceTrial.access, access.isAvailable() else { return nil }
+        return access
+    }
 
     private var developmentNoteAccess: SessionNoteComparisonAccess? {
         guard developmentSync, scenePhase == .active, writesEnabled, let access = noteComparisonAccess,
@@ -75,6 +82,8 @@ struct DayView: View {
             case bookingConflict(UUID)
             case rosterConflict(PlannedAttendeesTarget)
             case attendanceConflict(UUID)
+            case trialSoloAttendance(Appointment, SoloAttendanceTrialAccess)
+            case trialAttendanceConflict(UUID, SoloAttendanceTrialAccess)
             case attendanceMove(Appointment, AttendanceMoveTrialAccess)
             #if DEBUG
             case prepaidSession(PhonePrepaidReviewScope.Candidate, PhonePrepaidReviewScope)
@@ -90,6 +99,7 @@ struct DayView: View {
         let reload: Int
         let dataRevision: Int
         let reviewsAttendanceMoves: Bool
+        let soloAttendanceBinding: PracticeSyncBinding?
     }
 
     private struct PreviousNoteSheet: Identifiable {
@@ -158,7 +168,8 @@ struct DayView: View {
             }
         }
         .task(id: Load(date: date, reload: reload, dataRevision: dataRevision,
-                       reviewsAttendanceMoves: offersAttendanceMoveReview)) { await loadDay(for: date) }
+                       reviewsAttendanceMoves: offersAttendanceMoveReview,
+                       soloAttendanceBinding: soloAttendanceAccess?.binding)) { await loadDay(for: date) }
         .task(id: developmentNoteAccess != nil) { await restoreDevelopmentNoteDraft() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload += 1 }
@@ -222,6 +233,11 @@ struct DayView: View {
             }
         case .attendanceConflict(let id):
             SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id, onResolved: didEdit)
+        case .trialSoloAttendance(let visit, let access):
+            PhoneSoloAttendanceEditor(practice: practice, appointment: visit, trialAccess: access, didSave: didEdit)
+        case .trialAttendanceConflict(let id, let access):
+            SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id,
+                                         trialAccess: access, dataRevision: dataRevision, onResolved: didEdit)
         case .attendanceMove(let visit, let access):
             AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
                 reload += 1
@@ -362,14 +378,21 @@ struct DayView: View {
             let roster = attendeeRoster(for: booking.id)
             let moveNeedsReview = offersAttendanceMoveReview && attendanceMoveReviews.contains(booking.id)
             let prepaidNeedsReview = hasPrepaidReview(for: booking.id)
+            let soloAttendance = soloAttendanceAccess == nil ? nil : currentDay?.attendance?.solo[booking.id]
             let status = if hasOverlap { "Time needs review" }
                 else if moveNeedsReview { "Moved visit needs review" }
                 else if prepaidNeedsReview { "Prepaid session needs review" }
+                else if soloAttendance?.hasLedgerConflict == true { "Attendance needs review" }
+                else if soloAttendance?.decision?.kind == .attended { "Attended" }
+                else if soloAttendance?.decision?.kind == .noShow { "No-show" }
                 else { state?.phase == .confirmed ? "Time locked" : "Booked" }
             visitRow(entry, name: booking.displayName, status: status,
                      noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
                                      time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
                      visitID: booking.id, roster: roster, group: booking.group) {
+                if developmentSync, !hasOverlap, !moveNeedsReview, state?.canEdit == true, let access = soloAttendanceAccess {
+                    trialAttendanceActions(for: booking, access: access)
+                }
                 if let access = noteComparisonAccess, access.isAvailable() {
                     Button("Compare Note Versions…") {
                         guard access.isAvailable() else { return }
@@ -477,6 +500,26 @@ struct DayView: View {
             if needsPayment(shared?.decision) || solo?.decision?.packagePayment == .needsPayment {
                 Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func trialAttendanceActions(for booking: Appointment, access: SoloAttendanceTrialAccess) -> some View {
+        switch soloAttendanceTrialActions[booking.id] {
+        case .record:
+            Button("Attendance…") {
+                guard access.isAvailable() else { return }
+                visitSheet = VisitSheet(kind: .trialSoloAttendance(booking, access))
+            }
+            .accessibilityIdentifier("record-trial-solo-attendance")
+        case .review:
+            Button("Review Attendance Conflict…") {
+                guard access.isAvailable() else { return }
+                visitSheet = VisitSheet(kind: .trialAttendanceConflict(booking.id, access))
+            }
+            .accessibilityIdentifier("review-trial-solo-attendance")
+        case nil:
+            EmptyView()
         }
     }
 
@@ -659,13 +702,16 @@ struct DayView: View {
     private func loadDay(for requestedDate: Date) async {
         dayFailed = false
         do {
-            let loaded = try await practice.day(on: requestedDate, includesVisitDetails: !developmentSync)
+            let access = soloAttendanceAccess
+            let loaded = try await practice.day(on: requestedDate, includesVisitDetails: !developmentSync || access != nil)
             let moveReviews = await loadAttendanceMoveReviews(in: loaded)
+            let trialActions = await loadSoloAttendanceTrialActions(in: loaded, binding: access?.binding)
             #if DEBUG
             let paymentReviews = await loadPrepaidReviews(in: loaded)
             #endif
             try Task.checkCancellation()
             attendanceMoveReviews = moveReviews
+            soloAttendanceTrialActions = trialActions
             #if DEBUG
             prepaidReviews = paymentReviews
             #endif
@@ -701,6 +747,18 @@ struct DayView: View {
         return (try? await practice.reader.read { try scope.affectedVisits(candidates, in: $0) }) ?? []
     }
     #endif
+
+    private func loadSoloAttendanceTrialActions(in day: PhoneDay, binding: PracticeSyncBinding?) async
+        -> [UUID: SoloAttendanceTrialAccess.Action] {
+        guard let binding else { return [:] }
+        let ids = Set(day.entries.compactMap { entry -> UUID? in
+            guard case .booked(let booking, let state) = entry.kind, booking.group == nil,
+                  state?.phase == .scheduled, booking.time.end <= practice.now else { return nil }
+            return booking.id
+        })
+        guard !ids.isEmpty else { return [:] }
+        return (try? await practice.reader.read { SoloAttendanceTrialAccess.actions(for: ids, in: $0, binding: binding) }) ?? [:]
+    }
 
     private func loadAttendanceMoveReviews(in day: PhoneDay) async -> Set<UUID> {
         guard offersAttendanceMoveReview else { return [] }

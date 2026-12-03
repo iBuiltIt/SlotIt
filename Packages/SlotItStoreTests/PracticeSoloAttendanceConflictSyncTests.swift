@@ -323,6 +323,291 @@ import Testing
         #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func ordinaryFlagSendsOnlyTheExactPairAndTheChoiceAfterBothParentReceipts(resolvingOnMac: Bool) throws {
+        let fixture = try Fixture()
+        let mac = try fixture.reopenMac(), phone = try fixture.reopenPhone()
+        let visit = fixture.visit.id
+        let binding = fixture.binding
+        #expect(try mac.canReviewUnchangedSoloAttendance(appointmentID: visit, for: binding))
+        let roots = try fixture.authorConflictingOutcomes(mac: mac, phone: phone)
+        #expect(try mac.canReviewUnchangedSoloAttendance(appointmentID: visit, for: binding) == false)
+        try mac.recordPurchase(.init(date: "2026-12-01", sessions: 2, amount: 15_000), clientID: fixture.client.id)
+
+        for (store, local, remote) in [(mac, roots[0], roots[1]), (phone, roots[1], roots[0])] {
+            #expect(try store.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false).isEmpty)
+            #expect(try store.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                           includesSoloAttendanceChoices: true) == [local])
+            try store.applyReceivedPracticeSyncOperations([remote], for: binding, includesSoloAttendanceChoices: true)
+            try fixture.expectConflict(with: roots, on: store)
+            #expect(try store.canReviewUnchangedSoloAttendance(appointmentID: visit, for: binding))
+        }
+        let author = resolvingOnMac ? mac : phone, peer = resolvingOnMac ? phone : mac
+        let local = resolvingOnMac ? roots[0] : roots[1]
+        let other = resolvingOnMac ? roots[1] : roots[0]
+        let heads = Set(roots.map(\.operation.id))
+        let balances = try [author, peer].map { try $0.sessionBalance(for: fixture.client.id) }
+        try author.resolveAttendance(appointmentID: visit, expectedHeads: heads, choosing: other.operation.id,
+                                     soloAttendanceTrialBinding: binding)
+        try author.resolveAttendance(appointmentID: visit, expectedHeads: heads, choosing: other.operation.id,
+                                     soloAttendanceTrialBinding: binding)
+        let choice = try fixture.resolution(from: author, selecting: other.operation.id, with: heads)
+        #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                        includesSoloAttendanceChoices: true) == [local])
+        let variant = PracticeSyncStoredOperation(
+            operation: .init(id: choice.operation.id, recordType: choice.operation.recordType,
+                             payloadJSON: choice.operation.payloadJSON + "\n"),
+            address: choice.address, isBaseline: false)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try author.acknowledgeVerifiedPracticeSyncOperations([local, variant], for: binding, includesSessionNotes: false,
+                                                                 includesSoloAttendanceChoices: true)
+        }
+        #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                        includesSoloAttendanceChoices: true) == [local])
+        try author.acknowledgeVerifiedPracticeSyncOperations([local], for: binding, includesSessionNotes: false)
+        #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                        includesSoloAttendanceChoices: true) == [local])
+        try author.acknowledgeVerifiedPracticeSyncOperations([local, local], for: binding, includesSessionNotes: false,
+                                                             includesSoloAttendanceChoices: true)
+        #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                        includesSoloAttendanceChoices: true) == [choice])
+
+        try peer.applyReceivedPracticeSyncOperations([choice, local, choice], for: binding, includesSoloAttendanceChoices: true)
+        try author.acknowledgeVerifiedPracticeSyncOperations([choice, choice], for: binding, includesSessionNotes: false,
+                                                             includesSoloAttendanceChoices: true)
+        #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                        includesSoloAttendanceChoices: true).isEmpty)
+        #expect(try peer.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                      includesSoloAttendanceChoices: true) == [other])
+        for (store, balance) in zip([author, peer], balances) {
+            #expect(try store.attendanceReview(appointmentID: visit).headIDs == [choice.operation.id])
+            #expect(try store.sessionBalance(for: fixture.client.id) == balance)
+            #expect(try store.db.read { try PracticeSoloAttendanceConflictSync.hasHeldReceipts(for: binding, in: $0) } == false)
+        }
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try author.resolveAttendance(appointmentID: visit, expectedHeads: heads, choosing: local.operation.id,
+                                         soloAttendanceTrialBinding: binding)
+        }
+    }
+
+    @Test func ordinaryMixedFetchUsesTheExactBookingEchoBeforeProjectingAnEarlyChoice() throws {
+        let fixture = try Fixture(acknowledgeMacCreation: false)
+        let binding = fixture.binding
+        let mac = try fixture.reopenMac(), phone = try fixture.reopenPhone()
+        let visit = fixture.visit.id
+        let roots = try fixture.authorConflictingOutcomes(mac: fixture.makePeer(), phone: phone)
+        try phone.applyReceivedPracticeSyncOperations([roots[0]], for: binding, includesSoloAttendanceChoices: true)
+        let heads = Set(roots.map(\.operation.id))
+        try phone.resolveAttendance(appointmentID: visit, expectedHeads: heads, choosing: roots[1].operation.id,
+                                     soloAttendanceTrialBinding: binding)
+        let choice = try fixture.resolution(from: phone, selecting: roots[1].operation.id, with: heads)
+        #expect(try mac.pendingBookingSyncOperations(for: binding) == [fixture.booking])
+        try mac.applyReceivedPracticeSyncOperations([choice], for: binding, includesSoloAttendanceChoices: true)
+        #expect(try mac.db.read { try PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: $0) })
+        let cold = try fixture.reopenMac()
+        try cold.applyReceivedPracticeSyncOperations([roots[1], fixture.booking, roots[0]], for: binding,
+                                                     includesSoloAttendanceChoices: true)
+        #expect(try cold.pendingBookingSyncOperations(for: binding).isEmpty)
+        #expect(try cold.attendanceReview(appointmentID: visit).headIDs == [choice.operation.id])
+        #expect(try cold.db.read { try PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: $0) } == false)
+    }
+
+    @Test func anExactBookingAcknowledgmentReplaysPreviouslyHeldAttendanceAndChoiceWithoutAnotherFetch() throws {
+        let fixture = try Fixture(acknowledgeMacCreation: false)
+        let binding = fixture.binding
+        let remote = try fixture.reopenPhone()
+        let roots = try fixture.authorConflictingOutcomes(mac: fixture.makePeer(), phone: remote)
+        let selected = roots[1].operation.id
+        let heads = Set(roots.map(\.operation.id))
+        try remote.applyReceivedPracticeSyncOperations([roots[0]], for: binding, includesSoloAttendanceChoices: true)
+        try remote.resolveAttendance(appointmentID: fixture.visit.id, expectedHeads: heads, choosing: selected,
+                                     soloAttendanceTrialBinding: binding)
+        let choice = try fixture.resolution(from: remote, selecting: selected, with: heads)
+        let mac = try fixture.reopenMac()
+        try mac.applyReceivedPracticeSyncOperations([choice] + roots, for: binding, includesSoloAttendanceChoices: true)
+        #expect(try mac.attendanceReview(appointmentID: fixture.visit.id).headIDs.isEmpty)
+        let cold = try fixture.reopenMac()
+        let original = fixture.booking
+        let variant = PracticeSyncStoredOperation(
+            operation: .init(id: original.operation.id, recordType: original.operation.recordType,
+                             payloadJSON: original.operation.payloadJSON + "\n"),
+            address: original.address, isBaseline: false)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try cold.acknowledgeVerifiedPracticeSyncOperations([variant], for: binding, includesSessionNotes: false,
+                                                               replaysStagedSoloAttendance: true)
+        }
+        #expect(try cold.pendingBookingSyncOperations(for: binding) == [original])
+        #expect(try cold.acknowledgeVerifiedPracticeSyncOperations([original], for: binding, includesSessionNotes: false,
+                                                                 replaysStagedSoloAttendance: true) == 3)
+        #expect(try cold.pendingBookingSyncOperations(for: binding).isEmpty)
+        #expect(try cold.attendanceReview(appointmentID: fixture.visit.id).headIDs == [choice.operation.id])
+        #expect(try cold.acknowledgeVerifiedPracticeSyncOperations([original], for: binding, includesSessionNotes: false,
+                                                                 replaysStagedSoloAttendance: true) == 0)
+        try fixture.expectOriginalEvidence(roots, on: cold)
+    }
+
+    @Test(arguments: [false, true])
+    func aColdOrdinaryEditorCannotCorrectExactTypedHistoryButAPortableLocalCopyCan(settled: Bool) throws {
+        let fixture = try Fixture()
+        let mac = try fixture.reopenMac()
+        let visit = fixture.visit.id, binding = fixture.binding
+        let roots = try fixture.authorConflictingOutcomes(mac: mac, phone: fixture.reopenPhone())
+        if settled {
+            try mac.applyReceivedPracticeSyncOperations([roots[1]], for: binding, includesSoloAttendanceChoices: true)
+            try mac.resolveAttendance(appointmentID: visit, expectedHeads: Set(roots.map(\.operation.id)),
+                                      choosing: roots[0].operation.id, soloAttendanceTrialBinding: binding)
+        }
+        let cold = try fixture.reopenMac()
+        let heads = try cold.attendanceReview(appointmentID: visit).headIDs
+        #expect(try cold.attendanceCorrectionMenus(for: [visit])[visit, default: []].isEmpty)
+        #expect(try cold.previewAttendanceCorrections(for: fixture.visit, replacements: [nil, .init(.attended)]).isEmpty)
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try cold.previewAttendanceCorrection(appointmentID: visit, expectedHeads: heads, replacement: nil)
+        }
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try cold.correctAttendance(appointmentID: visit, expectedHeads: heads, replacement: .init(.attended), note: "Fake correction")
+        }
+        #expect(try cold.attendanceReview(appointmentID: visit).headIDs == heads)
+
+        let url = fixture.directory.appending(path: "Portable local copy.slotitbackup")
+        _ = try cold.exportBackup(to: url)
+        let local = try PracticeStore(inMemoryWith: .gmt, now: Fixture.clock)
+        try local.restoreBackup(local.previewRestore(from: url))
+        #expect(try local.previewAttendanceCorrection(appointmentID: visit, expectedHeads: heads, replacement: nil).proposed == nil)
+        try local.correctAttendance(appointmentID: visit, expectedHeads: heads, replacement: nil, note: "Fake local correction")
+        #expect(try local.attendanceReview(appointmentID: visit).decision == nil)
+    }
+
+    @Test func defaultReceiveAndMalformedBatchRetainTheOldCheckpointAndExactStagedChoice() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let phone = try fixture.reopenPhone()
+        let roots = try fixture.authorConflictingOutcomes(mac: fixture.reopenMac(), phone: phone)
+        let heads = Set(roots.map(\.operation.id))
+        try phone.applyReceivedPracticeSyncOperations([roots[0]], for: binding, includesSoloAttendanceChoices: true)
+        try phone.resolveAttendance(appointmentID: fixture.visit.id, expectedHeads: heads, choosing: roots[1].operation.id,
+                                     soloAttendanceTrialBinding: binding)
+        let choice = try fixture.resolution(from: phone, selecting: roots[1].operation.id, with: heads)
+        let peer = try fixture.makePeer(withBooking: false)
+        let checkpoint = Data("old fixture checkpoint".utf8)
+        try peer.saveBookingSyncCheckpoint(checkpoint, for: binding)
+        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeLedgerSyncWire.recordType)) {
+            try peer.applyReceivedPracticeSyncOperations([choice], for: binding)
+        }
+        #expect(try peer.bookingSyncCheckpoint(for: binding) == checkpoint)
+        #expect(try peer.db.read { try PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: $0) })
+        try peer.applyReceivedPracticeSyncOperations([choice], for: binding, includesSoloAttendanceChoices: true)
+        #expect(try peer.practiceSyncReplayBlockReason(for: binding) == nil)
+        try peer.applyReceivedPracticeSyncOperations([roots[0]], for: binding, includesSoloAttendanceChoices: true)
+
+        let badID = UUID()
+        let malformed = PracticeSyncStoredOperation(
+            operation: .init(id: badID, recordType: PracticeSoloAttendanceSyncWire.recordType, payloadJSON: "{}"),
+            address: binding.address(for: badID), isBaseline: false)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try peer.applyReceivedPracticeSyncOperations([fixture.booking, roots[1], malformed], for: binding,
+                                                         includesSoloAttendanceChoices: true)
+        }
+        #expect(try peer.appointments().isEmpty)
+        #expect(try peer.bookingSyncCheckpoint(for: binding) == checkpoint)
+        #expect(try peer.practiceSyncReplayBlockReason(for: binding) == .malformedPayload)
+        let evidence = try peer.db.read { try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: $0) }
+        #expect(evidence.contains(choice) && evidence.contains(roots[0]) && evidence.contains(malformed))
+    }
+
+    @Test func ordinaryAliasCannotReplaceAnAlreadyMaterializedTypedRoot() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let roots = try fixture.authorConflictingOutcomes(mac: fixture.reopenMac(), phone: fixture.reopenPhone())
+        let peer = try fixture.makePeer()
+        let original = roots[0]
+        try peer.applyReceivedPracticeSyncOperations([original], for: binding, includesSoloAttendanceChoices: true)
+        let alias = PracticeSyncStoredOperation(
+            operation: .init(id: original.operation.id, recordType: fixture.booking.operation.recordType,
+                             payloadJSON: fixture.booking.operation.payloadJSON),
+            address: original.address, isBaseline: false)
+        try peer.applyReceivedPracticeSyncOperations([alias, roots[1]], for: binding, includesSoloAttendanceChoices: true)
+        #expect(try peer.bookingHistory(appointmentID: fixture.visit.id).map(\.id) == [fixture.booking.operation.id])
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [original.operation.id])
+        #expect(try peer.db.read { try PracticeBookingSync.isQuarantined(original.operation.id, in: $0) })
+        #expect(try peer.db.read { try PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: $0) })
+    }
+
+    @Test func ordinaryMixedReceiptsProjectTheNewProfileAndBookingBeforeAttendance() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let mac = try fixture.reopenMac()
+        let client = try mac.addClientProfile(name: "Jordan Example", details: .init(noCharge: true)).client
+        let profile = try #require(try mac.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true)
+            .first { $0.operation.recordType == PracticeProfileSyncWire.recordType })
+        try mac.acknowledgeVerifiedPracticeSyncOperations([profile], for: binding, includesSessionNotes: false)
+        let time = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 840, zone: .gmt, duration: 60)
+        let visit = try mac.book(clientID: client.id, at: time)
+        let booking = try #require(try mac.pendingBookingSyncOperations(for: binding).first)
+        try mac.applyReceivedPracticeSyncOperations([booking], for: binding, includesSoloAttendanceChoices: true)
+        try mac.recordAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
+        let outcome = try #require(try mac.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+                                                                       includesSoloAttendanceChoices: true).first)
+        let peer = try fixture.makePeer()
+        try peer.applyReceivedPracticeSyncOperations([outcome, booking, profile], for: binding, includesSoloAttendanceChoices: true)
+        #expect(try peer.appointments().contains(visit))
+        #expect(try peer.attendanceReview(appointmentID: visit.id).decision?.noCharge == true)
+    }
+
+    @Test func aMalformedQuarantinedVariantDoesNotPreventAnUnrelatedExactBooking() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let mac = try fixture.reopenMac()
+        let phone = try fixture.reopenPhone()
+        let roots = try fixture.authorConflictingOutcomes(mac: mac, phone: phone)
+        let local = roots[0]
+        let bad = PracticeSyncStoredOperation(
+            operation: .init(id: local.operation.id, recordType: local.operation.recordType, payloadJSON: "{}"),
+            address: local.address, isBaseline: false)
+        try mac.quarantineBookingSyncCollision(local: local, remote: bad, for: binding)
+        let time = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 840, zone: .gmt, duration: 60)
+        let other = try phone.book(clientID: fixture.client.id, at: time)
+        let booking = try #require(try phone.pendingBookingSyncOperations(for: binding).first)
+        try mac.applyReceivedPracticeSyncOperations([roots[1], booking], for: binding, includesSoloAttendanceChoices: true)
+        #expect(try mac.appointments().contains(other))
+        #expect(try mac.attendanceReview(appointmentID: fixture.visit.id).headIDs == [local.operation.id])
+        #expect(try mac.practiceSyncReplayBlockReason(for: binding) == nil)
+        #expect(try mac.db.read { try PracticeSoloAttendanceConflictSync.hasHeldReceipts(for: binding, in: $0) })
+    }
+
+    @Test func trialSaveChecksEligibilityInItsWriteAndRetriesOnlyTheExactFirstResult() throws {
+        let fixture = try Fixture(noCharge: false)
+        let mac = try fixture.reopenMac()
+        let visit = fixture.visit.id, binding = fixture.binding
+        let firstID = UUID()
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try mac.recordAttendance(.init(.attended), appointmentID: visit, soloAttendanceTrialBinding: binding, id: firstID)
+        }
+        let priced = try fixture.makePeer()
+        try priced.setPracticeBilling(.init(visitRate: 8500))
+        #expect(try priced.previewAttendance(.init(.noShow), appointmentID: visit).proposed?.value == 0)
+        #expect(throws: AttendanceError.outcomeChanged) {
+            _ = try priced.previewAttendance(.init(.noShow), appointmentID: visit, soloAttendanceTrialBinding: binding)
+        }
+        #expect(try mac.attendanceReview(appointmentID: visit).headIDs.isEmpty)
+        let heads: Set<UUID> = [fixture.booking.operation.id]
+        try mac.recordAttendance(.init(.noShow), appointmentID: visit, expectedBookingHeads: heads,
+                                 soloAttendanceTrialBinding: binding, id: firstID)
+        try mac.recordAttendance(.init(.noShow), appointmentID: visit, expectedBookingHeads: heads,
+                                 soloAttendanceTrialBinding: binding, id: firstID)
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try mac.recordAttendance(.init(.noShow), appointmentID: visit, expectedBookingHeads: [UUID()],
+                                     soloAttendanceTrialBinding: binding, id: firstID)
+        }
+        #expect(try mac.attendanceReview(appointmentID: visit).headIDs == [firstID])
+        let locked = try fixture.makePeer()
+        try locked.confirm(appointmentID: visit)
+        #expect(try !locked.canReviewUnchangedSoloAttendance(appointmentID: visit, for: binding))
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try locked.recordAttendance(.init(.noShow), appointmentID: visit, soloAttendanceTrialBinding: binding)
+        }
+    }
+
     private final class Fixture {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let client: Client
@@ -332,9 +617,9 @@ import Testing
         let baseline: PracticeSyncBaseline
         let booking: PracticeSyncStoredOperation
 
-        init() throws {
+        init(acknowledgeMacCreation: Bool = true, noCharge: Bool = true) throws {
             let seed = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
-            let host = try seed.addClientProfile(name: "Taylor Example", details: .init(noCharge: true)).client
+            let host = try seed.addClientProfile(name: "Taylor Example", details: .init(noCharge: noCharge ? true : nil)).client
             client = host
             try seed.recordPurchase(.init(date: "2026-12-01", sessions: 2, amount: 15_000), clientID: host.id)
             let source = try seed.captureInitialSyncSource()
@@ -355,7 +640,7 @@ import Testing
             let creation = try #require(try mac.pendingBookingSyncOperations(for: binding).first)
             booking = creation
             try phone.applyReceivedBookingSyncOperations([creation], for: binding)
-            try mac.applyReceivedBookingSyncOperations([creation], for: binding)
+            if acknowledgeMacCreation { try mac.applyReceivedBookingSyncOperations([creation], for: binding) }
         }
 
         deinit { try? FileManager.default.removeItem(at: directory) }

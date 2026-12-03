@@ -3,6 +3,37 @@ import GRDB
 import SlotItDomain
 
 extension PracticeStore {
+    public func canReviewUnchangedSoloAttendance(appointmentID: UUID, for binding: PracticeSyncBinding) throws -> Bool {
+        try db.read { db in
+            try PracticeBookingSync.requireBinding(binding, in: db)
+            guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+                  try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
+                  let booking = try bookingStates(in: db).first(where: { $0.id == appointmentID })
+            else { return false }
+            return try isEligibleSoloAttendanceTrialBooking(booking, binding: binding, in: db) &&
+                PracticeSoloAttendanceConflictSync.canReview(booking, for: binding, in: self, db: db)
+        }
+    }
+
+    func requireSoloAttendanceTrialBinding(_ binding: PracticeSyncBinding, in db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        guard binding.account.environment == .development,
+              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+        else { throw PracticeSyncError.headChanged }
+    }
+
+    func isEligibleSoloAttendanceTrialBooking(_ booking: BookingState, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        guard let time = booking.time, time.end <= now(), booking.phase == .scheduled,
+              booking.overlappingBookingIDs.isEmpty, let root = booking.headIDs.first,
+              try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: booking.id,
+                clientID: booking.clientID, time: time, rootID: root, binding: binding, in: db) != nil,
+              try !PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db).contains(booking.id)
+        else { return false }
+        let client = try Self.client(withID: booking.clientID, in: db)
+        let planned = try plannedAttendance(for: booking, roster: .solo(client), in: db)
+        return planned.dropIns.isEmpty && planned.away.isEmpty
+    }
+
     /// Closed replay for standalone first outcomes from the exact same unchanged
     /// booking and an explicit choice between them.
     func applyReceivedUnchangedSoloAttendanceConflictOperations(_ operations: [PracticeSyncStoredOperation],
@@ -61,6 +92,94 @@ enum PracticeSoloAttendanceConflictSync {
         }
     }
 
+    static func isSettlementReceipt(_ receipt: PracticeSyncStoredOperation) throws -> Bool {
+        guard receipt.operation.recordType == PracticeLedgerSyncWire.recordType else { return false }
+        return try Settlement(receipt) != nil
+    }
+
+    static func hasExactFirstReceipt(id: UUID, expectedBookingHeads: Set<UUID>?, expectedClientID: UUID?,
+                                     binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        let variants = try PracticeBookingSync.variants(for: id, in: db)
+        guard variants.count == 1, let receipt = variants.first,
+              receipt.operation.recordType == PracticeSoloAttendanceSyncWire.recordType,
+              try !PracticeBookingSync.isQuarantined(id, in: db)
+        else { return false }
+        try PracticeBookingSync.requireAddress(receipt, for: binding)
+        let root = try PracticeSoloAttendanceSyncWire.decode(receipt)
+        guard expectedBookingHeads == nil || expectedBookingHeads == [root.proof.bookingCreateID],
+              expectedClientID == nil || expectedClientID == root.clientID else { return false }
+        return try PracticeLedgerSyncWire.stored(id, in: db)?.payload == root.ledger.payload
+    }
+
+    static func hasExactCurrentChoice(_ outcome: OutcomeState, booking: BookingState, binding: PracticeSyncBinding,
+                                      snapshot: LedgerSnapshot, in db: Database) throws -> Bool {
+        let roots = try witnesses(for: binding, in: db)[booking.id, default: []]
+        guard let root = roots.first, !snapshot.hasPendingOutcome(booking.id) else { return false }
+        return try permitsDelivery(of: root.receipt, with: roots,
+            observed: PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)[booking.id, default: []],
+            history: outcomeHistory(for: booking.id, in: snapshot.entries), outcome: outcome, booking: booking,
+            binding: binding, in: db)
+    }
+
+    static func hasHeldReceipts(in db: Database) throws -> Bool {
+        guard let binding = try acceptedBinding(in: db) else { return false }
+        return try hasHeldReceipts(for: binding, in: db)
+    }
+
+    static func hasHeldReceipts(for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        try PracticeBookingSync.requireBinding(binding, in: db)
+        let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
+        if blocked.contains(where: { $0.operation.recordType == PracticeSoloAttendanceSyncWire.recordType ||
+            (try? isSettlementReceipt($0)) == true }) { return true }
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT received.envelope, received.quarantined, ledger.payload AS installed
+            FROM practice_sync_received received LEFT JOIN ledger_op ledger ON ledger.id = received.op_id
+            WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') IN (?, ?)
+            """, arguments: [PracticeSoloAttendanceSyncWire.recordType, PracticeLedgerSyncWire.recordType])
+        for row in rows {
+            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
+            let quarantined: Bool = row["quarantined"]
+            let payload: Data
+            if receipt.operation.recordType == PracticeSoloAttendanceSyncWire.recordType {
+                if quarantined {
+                    try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: true)
+                    return true
+                }
+                payload = try PracticeSoloAttendanceSyncWire.decode(receipt).ledger.payload
+            } else {
+                let settlement = quarantined ? try? Settlement(receipt) : try Settlement(receipt)
+                guard let settlement else { continue }
+                payload = settlement.ledger.payload
+            }
+            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: quarantined)
+            if quarantined || payload != (row["installed"] as Data?) { return true }
+        }
+        return false
+    }
+
+    private static func acceptedBinding(in db: Database) throws -> PracticeSyncBinding? {
+        try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1").flatMap {
+            try JSONDecoder().decode(PracticeSyncInitializationState.self, from: $0).acceptedBinding
+        }
+    }
+
+    static func canReview(_ booking: BookingState, for binding: PracticeSyncBinding, in store: PracticeStore,
+                          db: Database) throws -> Bool {
+        let visit = booking.id
+        let snapshot = try store.ledgerSnapshot(db)
+        guard !snapshot.hasPendingOutcome(visit), snapshot.groupAttendance.reviews[visit] == nil,
+              try !hasSequentialClear(for: visit, binding: binding, in: db)
+        else { return false }
+        let observed = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)[visit, default: []]
+        let history = outcomeHistory(for: visit, in: snapshot.entries)
+        if history.isEmpty { return observed.isEmpty }
+        let roots = try witnesses(for: binding, in: db)[visit, default: []]
+        guard isPair(roots), roots.allSatisfy(\.installed), observed == Set(roots.map(\.id)),
+              observed == Set(history.map(\.id)), snapshot.outcomes[visit]?.needsResolution == true
+        else { return false }
+        return try hasExactEvidence(roots, for: binding, state: booking, in: db)
+    }
+
     static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                          in db: Database) throws {
         var roots: [PracticeSyncStoredOperation] = []
@@ -95,7 +214,9 @@ enum PracticeSoloAttendanceConflictSync {
             """, arguments: [PracticeLedgerSyncWire.recordType])
         let candidates = try rows.compactMap { row in
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
-            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: row["quarantined"])
+            let quarantined: Bool = row["quarantined"]
+            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: quarantined)
+            if quarantined { return try? Settlement(receipt) }
             return try Settlement(receipt)
         }
         return Dictionary(grouping: candidates, by: { $0.operation.appointmentID })
@@ -120,11 +241,14 @@ enum PracticeSoloAttendanceConflictSync {
             WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
             ORDER BY received.op_id, received.envelope
             """, arguments: [PracticeSoloAttendanceSyncWire.recordType])
-        let witnesses = try rows.map { row in
+        let witnesses: [Witness] = try rows.compactMap { row in
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
-            try PracticeBookingSync.requireAddress(receipt, for: binding)
-            return try Witness(receipt: receipt, record: PracticeSoloAttendanceSyncWire.decode(receipt),
-                               quarantined: row.decode(forColumn: "quarantined"), installed: row.decode(forColumn: "installed"))
+            let quarantined: Bool = row["quarantined"]
+            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: quarantined)
+            do {
+                return try Witness(receipt: receipt, record: PracticeSoloAttendanceSyncWire.decode(receipt),
+                                   quarantined: quarantined, installed: row.decode(forColumn: "installed"))
+            } catch where quarantined { return nil }
         }
         return Dictionary(grouping: witnesses, by: { $0.record.appointmentID })
     }
@@ -202,8 +326,7 @@ enum PracticeSoloAttendanceConflictSync {
     }
 
     static func hasUnreviewedEvidence(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
-        guard let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
-              let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: data).acceptedBinding,
+        guard let binding = try acceptedBinding(in: db),
               let roots = try witnesses(for: binding, in: db)[visit],
               roots.contains(where: { heads.contains($0.id) })
         else { return false }
@@ -211,21 +334,118 @@ enum PracticeSoloAttendanceConflictSync {
         return try isPair(roots) && stagedSettlements(for: binding, in: db)[visit]?.isEmpty == false
     }
 
+    /// Ordinary correction cannot publish a successor of this exact history.
+    /// Portable and legacy rows have no same-generation typed receipt.
+    static func holdsOrdinaryCorrection(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
+        guard heads.count == 1, let head = heads.first,
+              let binding = try acceptedBinding(in: db), binding.account.environment == .development
+        else { return false }
+        if let first = try materializedFirstWitness(head, for: binding, in: db) {
+            return first.record.appointmentID == visit
+        }
+        guard let stored = try PracticeLedgerSyncWire.stored(head, in: db),
+              let choice = try? Settlement(PracticeLedgerSyncWire.envelope(stored, for: binding)),
+              choice.operation.appointmentID == visit,
+              try PracticeBookingSync.variants(for: head, in: db).contains(choice.receipt)
+        else { return false }
+        let roots = try choice.operation.predecessors.compactMap { try materializedFirstWitness($0, for: binding, in: db) }
+        return isPair(roots) && choice.matches(roots)
+    }
+
+    private static func materializedFirstWitness(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws -> Witness? {
+        let variants = try PracticeBookingSync.variants(for: id, in: db)
+        for receipt in variants where receipt.operation.recordType == PracticeSoloAttendanceSyncWire.recordType && !receipt.isBaseline {
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            guard let root = try? PracticeSoloAttendanceSyncWire.decode(receipt),
+                  try PracticeLedgerSyncWire.stored(id, in: db)?.payload == root.ledger.payload
+            else { continue }
+            return try Witness(receipt: receipt, record: root, quarantined: PracticeBookingSync.isQuarantined(id, in: db), installed: true)
+        }
+        return nil
+    }
+
     private static func hasCanonicalReceipt(_ settlement: Settlement, in db: Database) throws -> Bool {
         try !PracticeBookingSync.isQuarantined(settlement.id, in: db) &&
             PracticeBookingSync.variants(for: settlement.id, in: db) == [settlement.receipt]
     }
 
-    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws {
+    static func pendingSettlements(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database)
+        throws -> [PracticeSyncStoredOperation] {
+        let enrolled = try enrolledSettlements(for: binding, in: db)
+        return try eligibleSettlements(enrolled, for: binding, in: store, db: db).map(\.receipt)
+    }
+
+    static func acknowledgeSettlements(_ confirmed: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                       in store: PracticeStore, db: Database) throws {
+        guard !confirmed.isEmpty else { return }
+        let enrolled = try enrolledSettlements(for: binding, in: db)
+        let byID = Dictionary(uniqueKeysWithValues: enrolled.map { ($0.id, $0) })
+        var matches: [UUID: Settlement] = [:]
+        for receipt in confirmed {
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            guard try isSettlementReceipt(receipt) else { throw PracticeSyncImportError.unsupportedPayload }
+            let id = receipt.operation.id
+            if let local = byID[id] {
+                guard local.receipt == receipt else { throw PracticeSyncError.operationIdentityCollision }
+                matches[id] = local
+            } else {
+                let known = try PracticeBookingSync.variants(for: id, in: db)
+                guard known.isEmpty || known.contains(receipt) else { throw PracticeSyncError.operationIdentityCollision }
+            }
+        }
+        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return }
+        let eligible = try eligibleSettlements(Array(matches.values), for: binding, in: store, db: db)
+        for settlement in eligible {
+            try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [settlement.id])
+        }
+    }
+
+    private static func enrolledSettlements(for binding: PracticeSyncBinding, in db: Database) throws -> [Settlement] {
+        try PracticeLedgerSyncOutbox.enrolled(for: binding, in: db).compactMap { receipt in
+            guard receipt.operation.recordType == PracticeLedgerSyncWire.recordType else { return nil }
+            return try Settlement(receipt)
+        }
+    }
+
+    private static func eligibleSettlements(_ settlements: [Settlement], for binding: PracticeSyncBinding,
+                                            in store: PracticeStore, db: Database) throws -> [Settlement] {
+        guard !settlements.isEmpty else { return [] }
+        let witnesses = try witnesses(for: binding, in: db)
+        let held = try PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db)
+        let observed = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
+        let states = Dictionary(uniqueKeysWithValues: try store.bookingStates(in: db).map { ($0.id, $0) })
+        let snapshot = try store.ledgerSnapshot(db)
+        return try settlements.filter { settlement in
+            let visit = settlement.operation.appointmentID
+            let roots = witnesses[visit, default: []]
+            guard !held.contains(visit), !snapshot.hasPendingOutcome(visit), let first = roots.first,
+                  let booking = states[visit], let outcome = snapshot.outcomes[visit], outcome.headIDs == [settlement.id],
+                  settlement.matches(roots),
+                  try permitsDelivery(of: first.receipt, with: roots, observed: observed[visit, default: []],
+                    history: outcomeHistory(for: visit, in: snapshot.entries), outcome: outcome, booking: booking,
+                    binding: binding, in: db)
+            else { return false }
+            // Installed roots with no local intent are exact peer receipts or
+            // local receipts already acknowledged in this accepted generation.
+            return try roots.allSatisfy { root in
+                try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
+                                  arguments: [root.id]) == true
+            }
+        }
+    }
+
+    @discardableResult
+    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
         let settlements = try stagedSettlements(for: binding, in: db)
         let candidates = try witnesses(for: binding, in: db).filter { visit, roots in
             settlements[visit] != nil || roots.contains { !$0.installed }
         }
-        guard !candidates.isEmpty else { return }
+        guard !candidates.isEmpty else { return 0 }
         let entries = try LedgerRecords.entries(in: db)
         let held = try PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db)
         let observed = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
         let states = Dictionary(uniqueKeysWithValues: try store.bookingStates(in: db).map { ($0.id, $0) })
+        var inserted = 0
         for (visit, roots) in candidates {
             let history = outcomeHistory(for: visit, in: entries)
             let choices = settlements[visit, default: []]
@@ -244,6 +464,7 @@ enum PracticeSoloAttendanceConflictSync {
                 else { throw PracticeSyncError.operationIdentityCollision }
                 try store.validateLedgerEntry(root.record.ledger.entry, in: db)
                 try PracticeLedgerSyncWire.insert(root.record.ledger, in: db)
+                inserted += 1
             }
             if let choice {
                 guard try !PracticeStore.containsBaselineOperationID(choice.id, in: db)
@@ -252,7 +473,9 @@ enum PracticeSoloAttendanceConflictSync {
                 let parents = Dictionary(uniqueKeysWithValues: roots.map { ($0.id, $0.record.ledger.entry) })
                 try store.validateDependencies(choice.ledger.entry, with: parents)
                 try PracticeLedgerSyncWire.insert(choice.ledger, in: db)
+                inserted += 1
             }
         }
+        return inserted
     }
 }

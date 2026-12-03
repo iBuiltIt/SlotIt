@@ -2,20 +2,100 @@ import SlotItDomain
 import SlotItStore
 import SwiftUI
 
+struct SoloAttendanceTrialAccess: Sendable {
+    let binding: PracticeSyncBinding
+    let isAvailable: @MainActor @Sendable () -> Bool
+    let verify: @MainActor @Sendable () throws -> Void
+    let didCommit: @MainActor @Sendable () -> Void
+
+    enum Action: Sendable {
+        case record([AttendanceKind])
+        case review
+    }
+
+    static func actions(for ids: Set<UUID>, in store: PracticeStore,
+                        binding: PracticeSyncBinding) -> [UUID: Action] {
+        var actions: [UUID: Action] = [:]
+        for id in ids {
+            guard (try? store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding)) == true,
+                  let review = try? store.attendanceReview(appointmentID: id) else { continue }
+            if review.hasLedgerConflict {
+                actions[id] = .review
+            } else {
+                let choices = recordChoices(for: id, in: store, binding: binding)
+                if !choices.isEmpty { actions[id] = .record(choices) }
+            }
+        }
+        return actions
+    }
+
+    static func recordChoices(for id: UUID, in store: PracticeStore, binding: PracticeSyncBinding) -> [AttendanceKind] {
+        [AttendanceKind.attended, .noShow].filter {
+            (try? store.previewAttendance(AttendanceInput($0), appointmentID: id,
+                                          soloAttendanceTrialBinding: binding)) != nil
+        }
+    }
+}
+
+enum SoloAttendanceTrial: Sendable {
+    case ordinary
+    case scoped(SoloAttendanceTrialAccess?)
+
+    var access: SoloAttendanceTrialAccess? {
+        if case .scoped(let access) = self { access } else { nil }
+    }
+
+    var isScoped: Bool {
+        if case .scoped = self { true } else { false }
+    }
+}
+
+private struct SoloAttendanceTrialKey: EnvironmentKey {
+    static let defaultValue: SoloAttendanceTrial = .ordinary
+}
+
+extension EnvironmentValues {
+    var soloAttendanceTrial: SoloAttendanceTrial {
+        get { self[SoloAttendanceTrialKey.self] }
+        set { self[SoloAttendanceTrialKey.self] = newValue }
+    }
+}
+
+#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+extension DevelopmentSyncHost {
+    func soloAttendanceTrial(in store: PracticeStore, foreground: @escaping @MainActor @Sendable () -> Bool) -> SoloAttendanceTrial {
+        guard Self.includesSoloAttendanceChoices else { return .ordinary }
+        guard let access, let binding = cachedBinding else { return .scoped(nil) }
+        let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
+            guard let self, let store, foreground(), self.access != nil, self.cachedBinding == binding else { return false }
+            return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
+        }
+        return .scoped(SoloAttendanceTrialAccess(binding: binding, isAvailable: isAvailable, verify: { [weak self] in
+            guard let self, isAvailable() else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+        }, didCommit: { [weak self] in self?.localEditCommitted() }))
+    }
+}
+#endif
+
 struct SoloAttendanceConflictReview: View {
     let store: PracticeStore
     let reader: PracticeReader
     let bookingID: UUID
+    var trialAccess: SoloAttendanceTrialAccess? = nil
+    var dataRevision = 0
     let onResolved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var snapshot: Snapshot?
     @State private var selected: UUID?
     @State private var attempt = 0
     @State private var checking = false
     @State private var loadFailed = false
+    @State private var outsideTrialScope = false
     @State private var saving = false
     @State private var confirming = false
     @State private var message: String?
@@ -46,36 +126,69 @@ struct SoloAttendanceConflictReview: View {
         let recordedAt: Date
     }
 
-    private var canAct: Bool { !saving && !checking && !loadFailed && snapshot?.canChoose == true }
+    private struct Load: Equatable {
+        let attempt: Int
+        let dataRevision: Int
+        let accessIsAvailable: Bool
+    }
+
+    private var accessIsAvailable: Bool { trialAccess?.isAvailable() ?? true }
+    private var canAct: Bool { accessIsAvailable && !saving && !checking && !loadFailed && snapshot?.canChoose == true }
+
+    private var usesCompactTrialActions: Bool {
+        #if os(iOS)
+        trialAccess != nil && dynamicType.isAccessibilitySize
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if let message { Text(message).foregroundStyle(.secondary) }
-                if loadFailed { Button("Try Again") { reload() } }
-                if let snapshot {
-                    current(snapshot)
-                    if !snapshot.choices.isEmpty {
-                        choices(snapshot)
+                if usesCompactTrialActions {
+                    Text("Review Attendance Conflict")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if !accessIsAvailable {
+                    Text("Attendance review is unavailable. Return to the calendar and try again.")
+                } else {
+                    if let message { Text(message).foregroundStyle(.secondary) }
+                    if loadFailed { Button("Try Again") { reload() } }
+                    if let snapshot {
+                        current(snapshot)
+                        if !snapshot.choices.isEmpty { choices(snapshot) }
+                    } else if outsideTrialScope {
+                        if message == nil { Text("No attendance conflict to review.") }
+                    } else if !loadFailed {
+                        ProgressView("Checking attendance records")
                     }
-                } else if !loadFailed {
-                    ProgressView("Checking attendance records")
                 }
             }
-            .navigationTitle("Review Attendance Conflict")
+            .navigationTitle(usesCompactTrialActions ? "" : "Review Attendance Conflict")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Use Selected Outcome") { confirming = true }
+                    Button(usesCompactTrialActions ? "Use" : "Use Selected Outcome") { confirming = true }
+                        .accessibilityLabel("Use Selected Outcome")
                         .disabled(selected == nil || !canAct)
                         .accessibilityIdentifier("use-attendance-conflict-choice")
                 }
             }
         }
         .conflictSheetSize()
-        .task(id: attempt) { await load() }
+        .task(id: Load(attempt: attempt, dataRevision: dataRevision, accessIsAvailable: accessIsAvailable)) { await load() }
+        .onChange(of: accessIsAvailable) { _, available in
+            guard !available else { return }
+            snapshot = nil
+            selected = nil
+            confirming = false
+            error = nil
+            message = nil
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload(message: message) }
         }
@@ -83,7 +196,7 @@ struct SoloAttendanceConflictReview: View {
             Button("Cancel", role: .cancel) {}
             Button("Save Attendance", action: save)
         } message: {
-            if let choice = snapshot?.choices.first(where: { $0.id == selected }) {
+            if accessIsAvailable, let choice = snapshot?.choices.first(where: { $0.id == selected }) {
                 Text("\(choice.payer) · \(outcomeLabel(choice.operation.decision)). \(chargeSummary(choice.operation.decision)) The booked time stays as scheduled.")
             }
         }
@@ -143,7 +256,9 @@ struct SoloAttendanceConflictReview: View {
         } header: {
             Text("Competing Outcomes")
         } footer: {
-            Text("Each outcome keeps its recorded charge choice. A separate prepaid credit dispute may still need review.")
+            if trialAccess == nil {
+                Text("Each outcome keeps its recorded charge choice. A separate prepaid credit dispute may still need review.")
+            }
         }
     }
 
@@ -226,20 +341,29 @@ struct SoloAttendanceConflictReview: View {
     }
 
     private func load() async {
+        guard accessIsAvailable else { return }
         let id = bookingID
         let count = attempt
+        let binding = trialAccess?.binding
+        checking = true
         do {
-            let result = try await reader.read { try Self.read(id, store: $0) }
-            guard !Task.isCancelled, count == attempt else { return }
+            let result = try await reader.read { store -> Snapshot? in
+                if let binding, try !store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding) {
+                    return nil
+                }
+                return try Self.read(id, store: store)
+            }
+            guard !Task.isCancelled, count == attempt, accessIsAvailable else { return }
             if result != snapshot {
                 selected = nil
                 confirming = false
             }
             snapshot = result
+            outsideTrialScope = binding != nil && result == nil
             loadFailed = false
             checking = false
         } catch {
-            guard !Task.isCancelled, count == attempt else { return }
+            guard !Task.isCancelled, count == attempt, accessIsAvailable else { return }
             message = "Couldn’t check the latest attendance records."
             loadFailed = true
             checking = false
@@ -251,8 +375,10 @@ struct SoloAttendanceConflictReview: View {
         saving = true
         defer { saving = false }
         do {
+            try trialAccess?.verify()
             guard try Self.read(bookingID, store: store) == snapshot else { throw AttendanceError.outcomeChanged }
-            try store.resolveAttendance(appointmentID: bookingID, expectedHeads: snapshot.eligibleHeads, choosing: selected)
+            try store.resolveAttendance(appointmentID: bookingID, expectedHeads: snapshot.eligibleHeads, choosing: selected,
+                                        soloAttendanceTrialBinding: trialAccess?.binding)
             self.selected = nil
             onResolved()
             reload(message: "Attendance saved on this device.")

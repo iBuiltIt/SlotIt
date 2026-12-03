@@ -165,19 +165,24 @@ enum PracticeBookingSyncEngineState {
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM scheduled_drop_in WHERE id = received.op_id)
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM scheduled_drop_in_stop WHERE id = received.op_id)
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM scheduled_drop_in_stop_choice WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
                 ELSE 0 END
             ORDER BY received.op_id, received.envelope
             """, arguments: [PracticeProfileSyncWire.recordType, PracticeBookingSyncWire.recordType,
                               PracticeClientAbsenceSyncWire.recordType, PracticeSessionNoteSyncWire.recordType,
                               PracticeSessionNoteResolutionRecords.recordType, PracticeSessionAttentionSyncWire.recordType,
                               PracticeBlackoutSyncWire.recordType, PracticeRecurringAttendeeWire.planType,
-                              PracticeRecurringAttendeeWire.stopType, PracticeRecurringStopChoices.recordType])
-        return try rows.map { row in
+                              PracticeRecurringAttendeeWire.stopType, PracticeRecurringStopChoices.recordType,
+                              PracticeSoloAttendanceSyncWire.recordType, PracticeLedgerSyncWire.recordType])
+        return try rows.compactMap { row in
             let bytes: Data = try row.decode(forColumn: "envelope")
             let id: UUID = try row.decode(forColumn: "op_id")
             let entry = try decodeReceipt(bytes)
             guard entry.operation.id == id else { throw PracticeSyncImportError.unsupportedPayload }
             try PracticeBookingSync.requireAddress(entry, for: binding)
+            if entry.operation.recordType == PracticeLedgerSyncWire.recordType,
+               try !PracticeSoloAttendanceConflictSync.isSettlementReceipt(entry) { return nil }
             return bytes
         }
     }

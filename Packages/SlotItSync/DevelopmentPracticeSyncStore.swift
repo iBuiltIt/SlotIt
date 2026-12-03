@@ -11,13 +11,17 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let includesSessionNotes: Bool
     private let includesSessionAttention: Bool
     private let includesRecurringStopChoices: Bool
+    private let includesSoloAttendanceChoices: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
+    private let projectedAfterAcknowledgment: @MainActor (Int) -> Void
 
     init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
          includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
          includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
+         includesSoloAttendanceChoices: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
+         projectedAfterAcknowledgment: @escaping @MainActor (Int) -> Void = { _ in },
          hasAccess: @escaping @MainActor () -> Bool) {
         self.store = store
         self.binding = binding
@@ -27,7 +31,9 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         self.includesSessionNotes = includesSessionNotes
         self.includesSessionAttention = includesSessionAttention
         self.includesRecurringStopChoices = includesRecurringStopChoices
+        self.includesSoloAttendanceChoices = includesSoloAttendanceChoices
         self.observedWriteAccess = observedWriteAccess
+        self.projectedAfterAcknowledgment = projectedAfterAcknowledgment
         self.hasAccess = hasAccess
     }
 
@@ -94,20 +100,22 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
                                                                      includesDatedBlackouts: includesDatedBlackouts,
                                                                      includesSessionNotes: includesSessionNotes,
                                                                      includesSessionAttention: includesSessionAttention,
-                                                                     includesRecurringStopChoices: includesRecurringStopChoices)
+                                                                     includesRecurringStopChoices: includesRecurringStopChoices,
+                                                                     includesSoloAttendanceChoices: includesSoloAttendanceChoices)
     }
 
     func applyReceivedOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
-        try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding)
+        // A normal reopen can receive records already published by the opt-in trial.
+        try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding, includesSoloAttendanceChoices: true)
     }
 
     func acknowledgeOperations(_ confirmed: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
-        try currentStore(for: binding).acknowledgeVerifiedPracticeSyncOperations(confirmed, for: binding,
-                                                                                includesDatedAbsences: includesDatedAbsences,
-                                                                                includesDatedBlackouts: includesDatedBlackouts,
-                                                                                includesSessionNotes: includesSessionNotes,
-                                                                                includesSessionAttention: includesSessionAttention,
-                                                                                includesRecurringStopChoices: includesRecurringStopChoices)
+        let projected = try currentStore(for: binding).acknowledgeVerifiedPracticeSyncOperations(confirmed, for: binding,
+            includesDatedAbsences: includesDatedAbsences, includesDatedBlackouts: includesDatedBlackouts,
+            includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
+            includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
+            replaysStagedSoloAttendance: true)
+        if projected > 0 { projectedAfterAcknowledgment(projected) }
     }
 
     func quarantineCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,

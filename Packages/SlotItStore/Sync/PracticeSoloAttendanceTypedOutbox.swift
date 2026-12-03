@@ -137,8 +137,8 @@ enum PracticeSoloAttendanceTypedOutbox {
         return Set((waiting + held).map(\.appointmentID))
     }
 
-    private static func unchangedBookingReceipt(appointmentID: UUID, clientID: UUID, time: AppointmentTime, rootID: UUID,
-                                                binding: PracticeSyncBinding, in db: Database) throws -> PracticeSyncStoredOperation? {
+    static func unchangedBookingReceipt(appointmentID: UUID, clientID: UUID, time: AppointmentTime, rootID: UUID,
+                                        binding: PracticeSyncBinding, in db: Database) throws -> PracticeSyncStoredOperation? {
         let history = try BookingRecords.operations(in: db, appointmentID: appointmentID)
         guard history.count == 1, let root = history.first, root.id == rootID, root.kind == .create,
               root.predecessors.isEmpty, root.group == nil, root.standingSlotID == nil, root.occurrenceDate == nil,

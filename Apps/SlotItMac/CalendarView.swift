@@ -120,6 +120,7 @@ enum MacVisitConflictReview: Identifiable {
     case booking(UUID)
     case attendees(PlannedAttendeesTarget)
     case attendance(UUID)
+    case trialAttendance(UUID, SoloAttendanceTrialAccess)
     case attendanceMove(Appointment, AttendanceMoveTrialAccess)
     #if DEBUG
     case prepaidSession(Appointment)
@@ -130,6 +131,7 @@ enum MacVisitConflictReview: Identifiable {
         case .booking(let id): "booking-\(id)"
         case .attendees(let target): "attendees-\(target.id)"
         case .attendance(let id): "attendance-\(id)"
+        case .trialAttendance(let id, _): "trial-attendance-\(id)"
         case .attendanceMove(let visit, _): "attendance-move-\(visit.id)"
         #if DEBUG
         case .prepaidSession(let visit): "prepaid-session-\(visit.id)"
@@ -151,6 +153,12 @@ enum MacVisitConflictReview: Identifiable {
         case .attendance(let id):
             SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id) {
                 practice.refreshPackageBalances()
+            }
+        case .trialAttendance(let id, let access):
+            SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id,
+                                         trialAccess: access, dataRevision: practice.ledgerRevision) {
+                practice.refreshPackageBalances()
+                access.didCommit()
             }
         case .attendanceMove(let visit, let access):
             AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
@@ -224,6 +232,8 @@ struct CalendarView: View {
     @State private var attendanceMoveReviews: Set<UUID> = []
     @State private var prepaidSessionReviews: Set<UUID> = []
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
+    @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
+    @State private var soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action] = [:]
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
@@ -254,6 +264,8 @@ struct CalendarView: View {
     var body: some View {
         let dayAppointments = practice.appointments(on: day)
         let reviewsAttendanceMoves = attendanceMoveTrialAccess?.isAvailable() == true
+        let soloAttendanceAccess = soloAttendanceTrial.access
+        let soloAttendanceBinding = soloAttendanceAccess?.isAvailable() == true ? soloAttendanceAccess?.binding : nil
         let calendar = practice.calendar
         let week = mode == .week ? CalendarWeek(containing: day, calendar: calendar) : nil
         let month = mode == .month ? CalendarMonth(containing: day, calendar: calendar) : nil
@@ -315,7 +327,7 @@ struct CalendarView: View {
             }
         }
         .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.ledgerRevision,
-                                  planning: practice.visitPlanningRevision)) {
+                                  planning: practice.visitPlanningRevision, soloAttendanceBinding: soloAttendanceBinding)) {
             let ids = Set(dayAppointments.filter { $0.group == nil }.map(\.id))
             let review = try? await practice.reader.read { store in
                 let reviews = ids.isEmpty ? [:] : (try? store.attendanceReviews()) ?? [:]
@@ -329,12 +341,14 @@ struct CalendarView: View {
                     prepaid = Set(dayAppointments.filter { (try? trial.comparison(for: $0, in: store)) != nil }.map(\.id))
                 }
                 #endif
-                return (try store.attendanceCorrectionMenus(for: ids), disputed, prepaid)
+                let trial = soloAttendanceBinding.map { SoloAttendanceTrialAccess.actions(for: ids, in: store, binding: $0) } ?? [:]
+                return (try store.attendanceCorrectionMenus(for: ids), disputed, prepaid, trial)
             }
             guard !Task.isCancelled else { return }
             corrections = review?.0 ?? [:]
             soloAttendanceReviews = review?.1 ?? []
             prepaidSessionReviews = review?.2 ?? []
+            soloAttendanceTrialActions = review?.3 ?? [:]
         }
         .task(id: CorrectionQuery(appointments: reviewsAttendanceMoves ? dayAppointments : [],
                                   revision: practice.ledgerRevision, planning: practice.visitPlanningRevision)) {
@@ -520,6 +534,8 @@ struct CalendarView: View {
                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs, soloAttendanceReviews: soloAttendanceReviews,
                            attendanceMoveReviews: attendanceMoveTrialAccess?.isAvailable() == true ? attendanceMoveReviews : [],
                            attendanceMoveTrialAccess: attendanceMoveTrialAccess,
+                           soloAttendanceTrial: soloAttendanceTrial, soloAttendanceTrialActions: soloAttendanceTrialActions,
+                           recordTrialAttendance: recordTrialAttendance,
                            prepaidSessionReviews: prepaidSessionReviews,
                            plannedVisitIDs: Set((attendeePlans?.dropIns ?? [:]).keys).union((attendeePlans?.away ?? [:]).keys),
                            conflictedPlans: attendeePlans?.conflicts ?? [],
@@ -745,6 +761,25 @@ struct CalendarView: View {
         }
     }
 
+    private func recordTrialAttendance(_ kind: AttendanceKind, for appointment: Appointment, access: SoloAttendanceTrialAccess) {
+        do {
+            try access.verify()
+            guard let booking = try practice.store.bookingStates().first(where: { $0.id == appointment.id }),
+                  booking.clientID == appointment.client.id, booking.time == appointment.time
+            else { throw BookingError.appointmentChanged }
+            let input = AttendanceInput(kind)
+            let preview = try practice.store.previewAttendance(input, appointmentID: appointment.id,
+                                                               soloAttendanceTrialBinding: access.binding)
+            try practice.store.recordAttendance(input, appointmentID: appointment.id,
+                                               expectedBookingHeads: booking.headIDs, expectedDecision: preview.proposed,
+                                               soloAttendanceTrialBinding: access.binding)
+            practice.refreshPackageBalances()
+            access.didCommit()
+        } catch {
+            self.error = saveMessage(error)
+        }
+    }
+
     private func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) {
         do {
             try practice.recordAttendance(kind, for: appointment)
@@ -832,6 +867,7 @@ struct CalendarView: View {
         let appointments: [Appointment]
         let revision: Int
         let planning: Int
+        var soloAttendanceBinding: PracticeSyncBinding? = nil
     }
 
     private struct BookedStartsQuery: Equatable {
@@ -907,6 +943,9 @@ private struct DayTimeline: View {
     let soloAttendanceReviews: Set<UUID>
     let attendanceMoveReviews: Set<UUID>
     let attendanceMoveTrialAccess: AttendanceMoveTrialAccess?
+    let soloAttendanceTrial: SoloAttendanceTrial
+    let soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action]
+    let recordTrialAttendance: (AttendanceKind, Appointment, SoloAttendanceTrialAccess) -> Void
     let prepaidSessionReviews: Set<UUID>
     let plannedVisitIDs: Set<UUID>
     let conflictedPlans: Set<UUID>
@@ -1488,7 +1527,8 @@ private struct DayTimeline: View {
             if attendeeConflict {
                 Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.proposal(visit))) }
             }
-            if !card.isBumped && !attendeeConflict && !attendeePlansUnavailable && card.proposalIssue == nil {
+            if !soloAttendanceTrial.isScoped && !card.isBumped && !attendeeConflict &&
+                !attendeePlansUnavailable && card.proposalIssue == nil {
                 visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
                                        corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
                                        openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance,
@@ -1519,7 +1559,7 @@ private struct DayTimeline: View {
                     .accessibilityIdentifier("review-prepaid-session")
             }
             #endif
-            if soloReview && !prepaidReview {
+            if !soloAttendanceTrial.isScoped && soloReview && !prepaidReview {
                 Button("Review Attendance Conflict…") { reviewConflict(.attendance(appointment.id)) }
             }
             if attendeeConflict {
@@ -1527,7 +1567,11 @@ private struct DayTimeline: View {
             }
             let ordinaryAttendance = !card.isBumped && !scheduleConflict && !soloReview &&
                 !moveReview && !prepaidReview && !attendeeConflict && !attendeePlansUnavailable
-            if ordinaryAttendance {
+            if soloAttendanceTrial.isScoped {
+                if !card.isBumped && !scheduleConflict && !moveReview && !prepaidReview {
+                    trialAttendanceActions(for: appointment)
+                }
+            } else if ordinaryAttendance {
                 attendanceActions(for: appointment)
             } else if !card.isBumped && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
                 Button("Review Payment…") { reviewPayment(appointment) }
@@ -1574,6 +1618,31 @@ private struct DayTimeline: View {
         } label: {
             if confirm { Label("Lock Time", systemImage: "lock") }
             else { Label("Unlock Time", systemImage: "lock.open") }
+        }
+    }
+
+    @ViewBuilder
+    private func trialAttendanceActions(for appointment: Appointment) -> some View {
+        if let access = soloAttendanceTrial.access, access.isAvailable() {
+            switch soloAttendanceTrialActions[appointment.id] {
+            case .record(let choices):
+                if choices.contains(.attended) {
+                    Button("Attended (No Charge)") { recordTrialAttendance(.attended, appointment, access) }
+                        .accessibilityIdentifier("record-trial-no-charge")
+                }
+                if choices.contains(.noShow) {
+                    Button("No-show") { recordTrialAttendance(.noShow, appointment, access) }
+                        .accessibilityIdentifier("record-trial-no-show")
+                }
+            case .review:
+                Button("Review Attendance Conflict…") {
+                    guard access.isAvailable() else { return }
+                    reviewConflict(.trialAttendance(appointment.id, access))
+                }
+                .accessibilityIdentifier("review-trial-solo-attendance")
+            case nil:
+                EmptyView()
+            }
         }
     }
 

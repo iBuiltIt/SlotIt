@@ -174,8 +174,11 @@ import Testing
 
         let edited = try fixture.peerWithFirst()
         let corrected = UUID()
-        try edited.correctAttendance(appointmentID: fixture.visit.id, expectedHeads: [fixture.first.operation.id],
-                                     replacement: .init(.attended), note: "Fake paid correction", id: corrected)
+        let legacy = try fixture.peerWithLegacyFirst()
+        try legacy.correctAttendance(appointmentID: fixture.visit.id, expectedHeads: [fixture.first.operation.id],
+                                      replacement: .init(.attended), note: "Fake paid correction", id: corrected)
+        let existing = try #require(try legacy.ledgerHistory().first { $0.id == corrected })
+        try edited.replayLedgerEntries([existing])
         let balance = try edited.sessionBalance(for: fixture.visit.client.id)
         #expect(balance.usedQuarterUnits == 4)
         #expect(try edited.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
@@ -307,6 +310,13 @@ import Testing
             return store
         }
 
+        func peerWithLegacyFirst() throws -> PracticeStore {
+            let store = try peer()
+            try deliver(root, to: store)
+            try store.replayLedgerEntries([PracticeSoloAttendanceSyncWire.decode(first).ledger.entry])
+            return store
+        }
+
         func deliverFirst(to store: PracticeStore) throws {
             try store.applyReceivedFirstSoloAttendanceSyncOperations([first], for: binding)
         }
@@ -316,7 +326,7 @@ import Testing
         }
 
         func clear(firstDigest: String? = nil) throws -> PracticeSyncStoredOperation {
-            let store = try peerWithFirst()
+            let store = try peerWithLegacyFirst()
             let id = UUID()
             try store.correctAttendance(appointmentID: visit.id, expectedHeads: [first.operation.id], replacement: nil,
                                          note: "Fake ordinary correction", id: id)

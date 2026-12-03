@@ -129,7 +129,8 @@ public final class DevelopmentPracticeSyncSession {
     public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
                       includesClientProfiles: Bool = false, includesDatedAbsences: Bool = false,
                       includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
-                      includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false) async throws {
+                      includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
+                      includesSoloAttendanceChoices: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
         let current = try verify(request)
@@ -142,8 +143,12 @@ public final class DevelopmentPracticeSyncSession {
         let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles,
             includesDatedAbsences: includesDatedAbsences, includesDatedBlackouts: includesDatedBlackouts,
             includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
-            includesRecurringStopChoices: includesRecurringStopChoices,
-            observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) }) { [weak self] in
+            includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
+            observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) },
+            projectedAfterAcknowledgment: { [weak self] count in
+                guard let self, let engineID = self.engineID else { return }
+                self.receive(.received(count), from: engineID)
+            }) { [weak self] in
             self?.mayUseStore(for: request.id) == true
         }
         let pending = try await adapter.pendingOperations(for: binding).count
@@ -197,7 +202,7 @@ public final class DevelopmentPracticeSyncSession {
                 replacementRequired = fence.replacementBinding
             }
         }
-        try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head)
+        try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head, includesSoloAttendanceChoices: true)
         return download.binding
     }
 

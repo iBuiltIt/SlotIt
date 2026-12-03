@@ -261,6 +261,8 @@ struct PhoneDevelopmentTrial: View {
                     onLocalEdit: sync.localEditCommitted)
                 .environment(\.attendanceMoveTrialAccess,
                              sync.attendanceMoveTrialAccess(in: practice.store) { canEditWorkspace })
+                .environment(\.soloAttendanceTrial,
+                             sync.soloAttendanceTrial(in: practice.store) { canEditWorkspace })
                 .environment(\.sessionNoteComparisonAccess,
                              sync.noteComparisonAccess(in: practice.store, reader: practice.reader) { canEditWorkspace })
         }
