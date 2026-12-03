@@ -166,6 +166,41 @@ import Testing
         #expect(pauses == [true, false])
     }
 
+    @Test @MainActor func developmentAdapterSendsAndAcknowledgesDatedAbsencesOnlyWhenEnabled() async throws {
+        let source = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        let client = try source.addClient(name: "Avery Example")
+        let captured = try source.captureInitialSyncSource()
+        let generation = PracticeSyncGeneration(number: 1, zone: PracticeSyncZoneID(ownerName: account.userRecordName),
+                                               baseline: captured.baseline)
+        let accepted = PracticeSyncBinding(account: account, practiceID: captured.practiceID, generation: generation)
+        let contents = PracticeSyncZoneContents(manifest: PracticeSyncManifest(binding: accepted),
+            operations: captured.baseline.operations.map {
+                .init(operation: $0, address: accepted.address(for: $0.id), isBaseline: true)
+            })
+        let store = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        try store.importInitialSyncBaseline(contents, for: accepted)
+        let absence = try store.saveClientAbsence(clientID: client.id, firstDate: "2026-12-08", lastDate: "2026-12-09")
+        let disabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, observedWriteAccess: { _ in }, hasAccess: { true })
+        var hasAccess = true
+        let enabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesDatedAbsences: true,
+                                                  observedWriteAccess: { _ in }, hasAccess: { hasAccess })
+        #expect(try await disabled.pendingOperations(for: accepted).isEmpty)
+        let pending = try await enabled.pendingOperations(for: accepted)
+        #expect(pending.map(\.operation.id) == [absence.id])
+        try await disabled.acknowledgeOperations(pending, for: accepted)
+        #expect(try await enabled.pendingOperations(for: accepted) == pending)
+
+        hasAccess = false
+        await #expect(throws: PracticeSyncError.wrongAccount) {
+            try await enabled.acknowledgeOperations(pending, for: accepted)
+        }
+        hasAccess = true
+        #expect(try await enabled.pendingOperations(for: accepted) == pending)
+        try await enabled.acknowledgeOperations(pending, for: accepted)
+        #expect(try await enabled.pendingOperations(for: accepted).isEmpty)
+        #expect(try store.clientAbsences(for: client.id) == [absence])
+    }
+
     @Test func outboundAliasesSelectOneCanonicalSaveAndNeverRetargetForeignWork() throws {
         let local = try binding(number: 1, account: account)
         let replacement = try binding(number: 2, account: account)

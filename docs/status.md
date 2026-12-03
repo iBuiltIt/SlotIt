@@ -151,7 +151,9 @@ bookings and profiles. The store holds a reused operation ID before
 projecting either new record. The recovery summary counts each pending
 absence edit once. The opt-in receipt path clears only exact, eligible
 changes. Checks preserved both pending edits after an altered receipt and
-cleared them on an exact retry. Signed delivery remains open.
+cleared them on an exact retry. The development adapter can opt in to the
+same queue and acknowledgement path under the verified binding. The apps
+leave sending disabled. Signed delivery and a native editor remain open.
 Dated practice blackouts preserve the author’s recorded time during replay
 so elapsed booking review stays consistent. The shared receiver and verified
 first download replay dated blackouts and withdrawals alongside bookings.
