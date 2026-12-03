@@ -1,0 +1,35 @@
+import GRDB
+
+extension PracticeStore {
+    /// Applies a complete ordinary fetch under its accepted binding. A booking
+    /// whose client root is missing or quarantined stays in the exact receipt
+    /// journal until that dependency is ready. A rejected batch throws before
+    /// its caller can advance the fetch checkpoint.
+    public func applyReceivedPracticeSyncOperations(_ operations: [PracticeSyncStoredOperation],
+                                                    for binding: PracticeSyncBinding) throws {
+        try db.write { try applyReceivedPracticeSyncOperations(operations, for: binding, in: $0) }
+    }
+
+    func applyReceivedPracticeSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                             in db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        var profiles: [PracticeSyncStoredOperation] = []
+        var bookings: [PracticeSyncStoredOperation] = []
+        for entry in operations {
+            try PracticeBookingSync.requireAddress(entry, for: binding)
+            switch entry.operation.recordType {
+            case PracticeProfileSyncWire.recordType: profiles.append(entry)
+            case PracticeBookingSyncWire.recordType: bookings.append(entry)
+            default: throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType)
+            }
+        }
+
+        // Record both streams before projecting either so a same-ID collision
+        // can hold both candidates even when they carry different record types.
+        let (_, confirmed) = try rememberReceivedBookingSyncOperations(bookings, for: binding, in: db)
+        try applyReceivedProfileSyncOperations(profiles, for: binding, in: db)
+        let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db)
+        if !staged.isEmpty { try replayBookingOperations(staged, deferringUnreadyClients: true, in: db) }
+        try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
+    }
+}

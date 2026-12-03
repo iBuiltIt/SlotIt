@@ -731,7 +731,8 @@ extension PracticeStore {
         try db.write { try replayBookingOperations(operations, in: $0) }
     }
 
-    func replayBookingOperations(_ operations: [BookingOperation], in db: Database) throws {
+    func replayBookingOperations(_ operations: [BookingOperation], deferringUnreadyClients: Bool = false,
+                                 in db: Database) throws {
         let existing = try BookingRecords.operations(in: db)
         var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
         var identities = Dictionary(grouping: existing, by: \.appointmentID).compactMapValues(\.first)
@@ -749,6 +750,12 @@ extension PracticeStore {
         let children = Dictionary(grouping: byID.values.flatMap { operation in
             operation.predecessors.map { (id: $0, child: operation) }
         }, by: \.id)
+        let readyClients = try deferringUnreadyClients ? Set(UUID.fetchAll(db, sql: """
+            SELECT client_id FROM client_revision root
+            WHERE NOT EXISTS (
+                SELECT 1 FROM practice_sync_received received WHERE received.op_id = root.id AND quarantined
+            )
+            """)) : nil
         for operation in incoming {
             let parents = operation.predecessors.compactMap { byID[$0] }
             guard parents.allSatisfy({ acceptsParent($0, for: operation) }),
@@ -768,7 +775,9 @@ extension PracticeStore {
             for child in children[operation.id, default: []] {
                 try validateEffect(child.child, parents: child.child.predecessors.compactMap { byID[$0] })
             }
-            try BookingRecords.append(operation, pendingUpload: false, in: db)
+            if readyClients?.contains(operation.clientID) != false {
+                try BookingRecords.append(operation, pendingUpload: false, in: db)
+            }
         }
     }
 

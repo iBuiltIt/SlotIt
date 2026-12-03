@@ -10,8 +10,8 @@ public enum PracticeProfileSyncError: Error, Equatable, Sendable {
 }
 
 extension PracticeStore {
-    /// Preview the ordinary profile wire format using the existing local outbox.
-    /// A live sender needs to durably enroll each address when its edit commits.
+    /// Inspect all locally pending profile revisions, including earlier intents
+    /// without a bound envelope. Senders use pendingProfileSyncOperations.
     public func previewPendingProfileSyncOperations(for binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
         try db.read { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -21,6 +21,10 @@ extension PracticeStore {
                 ORDER BY profile.sequence
                 """)
             return try ids.map { id in
+                if let enrolled = try PracticeProfileSyncOutbox.entry(for: id, in: db) {
+                    try PracticeBookingSync.requireAddress(enrolled, for: binding)
+                    return enrolled
+                }
                 guard let wire = try PracticeProfileSyncWire.storedRevision(id, in: db) else {
                     throw PracticeSyncImportError.unsupportedPayload
                 }

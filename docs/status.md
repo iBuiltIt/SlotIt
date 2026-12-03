@@ -65,9 +65,12 @@ The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
 The shared store can now review connected bookings that overlap after
 delivery, recheck every visible hold and the new time before saving, and
-move or cancel an eligible booking. Local profile replay preserves competing
-revisions and unknown optional fields. The review screens and live profile
-delivery still need app wiring and checks.
+move or cancel an eligible booking. Profile edits save their exact pending
+envelope with the edit. Local mixed-batch replay preserves competing
+profiles and unknown optional fields, and keeps a booking pending until
+its client profile arrives. These checks passed across relaunch and
+interrupted replay. Live profile delivery still needs integration and
+signed checks.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

@@ -85,6 +85,7 @@ enum PracticeDataRecords {
                               profile.details.inactiveFrom, details])
         if let predecessor { try RevisionStream.profile.attach(heads.subtracting([predecessor]), to: profile.revisionID, in: db) }
         try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [profile.revisionID])
+        try PracticeProfileSyncOutbox.enroll(profile.revisionID, in: db)
     }
 
     static func assignUnassignedPricePlans(to defaultPlanID: @autoclosure () throws -> UUID?, in db: Database) throws {

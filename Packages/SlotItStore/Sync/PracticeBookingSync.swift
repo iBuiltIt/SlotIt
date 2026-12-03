@@ -149,6 +149,21 @@ enum PracticeBookingSync {
         return try data.map(decode).compactMap { try? PracticeBookingSyncWire.booking($0) }
     }
 
+    static func stagedOperations(for binding: PracticeSyncBinding, in db: Database) throws -> [BookingOperation] {
+        let envelopes = try Data.fetchAll(db, sql: """
+            SELECT envelope FROM practice_sync_received received
+            WHERE quarantined = 0
+              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
+              AND NOT EXISTS(SELECT 1 FROM appointment_op visit WHERE visit.id = received.op_id)
+            ORDER BY op_id
+            """, arguments: [PracticeBookingSyncWire.recordType])
+        return try envelopes.map { data in
+            let entry = try decode(data)
+            try requireAddress(entry, for: binding)
+            return try PracticeBookingSyncWire.booking(entry)
+        }
+    }
+
     private static func encode(_ entry: PracticeSyncStoredOperation) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -176,12 +191,26 @@ extension PracticeStore {
     func applyReceivedBookingSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                                             in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        let (incoming, confirmed) = try rememberReceivedBookingSyncOperations(operations, for: binding, in: db)
+        // Keep divergent envelopes and project neither when both arrive in the same batch.
+        let accepted = try incoming.filter { try !PracticeBookingSync.isQuarantined($0.id, in: db) }
+        if !accepted.isEmpty { try replayBookingOperations(accepted, in: db) }
+        // An exact fetch can confirm a save even if its original acknowledgment was lost.
+        try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
+    }
+
+    func rememberReceivedBookingSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                               in db: Database) throws -> ([BookingOperation], [PracticeSyncRecordAddress]) {
+        guard !operations.isEmpty else { return ([], []) }
         let existing = try BookingRecords.operations(in: db)
         let stored = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
         var replay: [BookingOperation] = []
         var confirmed: [PracticeSyncRecordAddress] = []
         for operation in operations {
             try PracticeBookingSync.requireAddress(operation, for: binding)
+            guard operation.operation.recordType == PracticeBookingSyncWire.recordType else {
+                throw PracticeSyncImportError.unsupportedStream(operation.operation.recordType)
+            }
             let variants = try PracticeBookingSync.variants(for: operation.operation.id, in: db)
             if variants.contains(operation) {
                 if try PracticeBookingSync.pendingEntry(operation.operation.id, in: db) == operation {
@@ -200,11 +229,7 @@ extension PracticeStore {
                 try PracticeBookingSync.remember(operation, asQuarantined: false, in: db)
             }
         }
-        // Keep divergent envelopes and project neither when both arrive in the same batch.
-        let accepted = try replay.filter { try !PracticeBookingSync.isQuarantined($0.id, in: db) }
-        if !accepted.isEmpty { try replayBookingOperations(accepted, in: db) }
-        // An exact fetch can confirm a save even if its original acknowledgment was lost.
-        try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
+        return (replay, confirmed)
     }
 
     public func quarantineBookingSyncCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,

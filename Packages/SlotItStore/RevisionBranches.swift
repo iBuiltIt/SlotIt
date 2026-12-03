@@ -115,7 +115,9 @@ enum RevisionStream: CaseIterable {
             """, arguments: [id, chosen])
         try attach(other, to: id, in: db)
         switch self {
-        case .profile: try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [id])
+        case .profile:
+            try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [id])
+            try PracticeProfileSyncOutbox.enroll(id, in: db)
         case .attendees: try db.execute(sql: "INSERT INTO planned_attendees_outbox (op_id) VALUES (?)", arguments: [id])
         }
         return true

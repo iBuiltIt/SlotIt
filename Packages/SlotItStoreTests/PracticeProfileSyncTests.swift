@@ -77,7 +77,9 @@ import Testing
 
         let resolutionID = UUID()
         try pair.first.resolveClientProfile(client, choosing: first.operation.id, observedHeads: heads, id: resolutionID)
-        let resolved = try #require(pair.first.previewPendingProfileSyncOperations(for: pair.binding).first { $0.operation.id == resolutionID })
+        let resolved = try #require(pair.first.pendingProfileSyncOperations(for: pair.binding).first { $0.operation.id == resolutionID })
+        try pair.first.resolveClientProfile(client, choosing: first.operation.id, observedHeads: heads, id: resolutionID)
+        #expect(try pair.first.pendingProfileSyncOperations(for: pair.binding) == [first, resolved])
         try pair.second.applyReceivedProfileSyncOperations([resolved, second, first], for: pair.binding)
         #expect(try pair.second.clientProfile(id: client).client.name == "Taylor First")
         #expect(try pair.second.clientProfileHeads(for: client).map(\.revisionID) == [resolutionID])

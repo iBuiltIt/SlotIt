@@ -55,7 +55,7 @@ private enum BackupSchema {
         let required = Set(tables + ["practice", "backup_state", "client_file_location", "grdb_migrations"])
         let allowed = required.union([
             "practice_sync_state", "local_practice_draft", "practice_sync_booking_outbox",
-            "practice_sync_received", "practice_sync_engine",
+            "practice_sync_received", "practice_sync_engine", "practice_sync_profile_outbox",
         ])
         let actual = Set(names)
         guard required.isSubset(of: actual), actual.isSubset(of: allowed) else {
@@ -184,7 +184,7 @@ private enum InitialSyncRecords {
     ]
     static let relationOwners = [
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
-        "client_profile_parent": (operationTable: "client_profile_op", key: "child_id"),
+        "client_profile_parent": (operationTable: "client_profile_op", key: "revision_id"),
         "client_revision": (operationTable: "client_profile_op", key: "id"),
         "standing_slot_revision": (operationTable: "standing_slot", key: "replacement_id"),
     ]
