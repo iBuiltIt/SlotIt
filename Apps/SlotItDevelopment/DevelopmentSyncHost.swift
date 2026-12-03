@@ -2,8 +2,17 @@
 import Foundation
 import Observation
 import OSLog
+import SlotItDomain
 import SlotItStore
 import SlotItSync
+
+struct RecurringAttendeeStopInventoryAccess: Sendable {
+    let review: RecurringAttendeeStopReviewAccess
+    let load: @MainActor @Sendable () async throws -> (
+        entries: [RecurringAttendeeStopInventoryEntry], timeZone: TimeZone,
+        clientNames: [UUID: String], groupNames: [UUID: String]
+    )
+}
 
 @MainActor
 @Observable
@@ -32,6 +41,10 @@ final class DevelopmentSyncHost {
 
     nonisolated static var includesSessionAttention: Bool {
         runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-attention")
+    }
+
+    nonisolated static var includesRecurringEndDateReview: Bool {
+        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--review-development-end-dates")
     }
 
     nonisolated static var directory: URL {
@@ -140,6 +153,68 @@ final class DevelopmentSyncHost {
                 if Self.includesSessionNotes { self.localEditCommitted() }
             }
         }, saveEdit: saveEdit)
+    }
+
+    func recurringAttendeeStopInventoryAccess(in store: PracticeStore,
+                                              foreground: @escaping @MainActor @Sendable () -> Bool) -> RecurringAttendeeStopInventoryAccess? {
+        guard Self.runsDevelopmentTrial, let access, let binding = cachedBinding else { return nil }
+        let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
+            guard let self, let store, foreground(), self.access != nil, self.cachedBinding == binding else { return false }
+            return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
+        }
+        guard isAvailable() else { return nil }
+
+        let verifiedStore: @MainActor @Sendable () throws -> PracticeStore = { [weak self, weak store] in
+            guard let self, let store else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+            guard isAvailable(),
+                  try store.syncInitializationStore.initializationState(for: access.account).acceptedBinding == binding,
+                  try store.bookingSyncWriteFence(for: binding)?.isRestorePending != true,
+                  try store.initiatingReplacementHold(for: binding) == nil else { throw PracticeSyncError.headChanged }
+            return store
+        }
+
+        let review = RecurringAttendeeStopReviewAccess(isAvailable: isAvailable, load: { planID in
+            try Task.checkCancellation()
+            let value = try verifiedStore().reviewRecurringAttendeeStops(for: planID, binding: binding)
+            try Task.checkCancellation()
+            _ = try verifiedStore()
+            return value
+        }, resolve: { [weak self] resolution in
+            let store = try verifiedStore()
+            _ = try store.resolveRecurringAttendeeStop(for: resolution.planID, keeping: resolution.selectedHead,
+                expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
+            if isAvailable() { self?.revision += 1 }
+        })
+
+        return RecurringAttendeeStopInventoryAccess(review: review, load: {
+            try Task.checkCancellation()
+            let store = try verifiedStore()
+            let entries = try store.unresolvedRecurringAttendeeStops(binding: binding)
+            let plans = entries.compactMap(\.plan)
+            let clientIDs = Set(plans.compactMap { plan -> UUID? in
+                if case .client(let id) = plan.person { return id }
+                return nil
+            }).union(plans.compactMap(\.soloHostID))
+            let groupIDs = Set(plans.filter { $0.soloHostID == nil }.map(\.groupID))
+            var clientNames: [UUID: String] = [:]
+            if !clientIDs.isEmpty {
+                for client in try store.clients() where clientIDs.contains(client.id) && !client.hasProfileConflict {
+                    clientNames[client.id] = client.nickname ?? client.name
+                }
+            }
+            var groupNames: [UUID: String] = [:]
+            if !groupIDs.isEmpty {
+                let groups = try store.clientGroups() + store.disbandedClientGroups()
+                groupNames = Dictionary(grouping: groups.filter { groupIDs.contains($0.id) }, by: \.id).compactMapValues { matches in
+                    guard matches.count == 1, let group = matches.first else { return nil }
+                    return group.roster.name
+                }
+            }
+            try Task.checkCancellation()
+            _ = try verifiedStore()
+            return (entries, store.timeZone, clientNames, groupNames)
+        })
     }
 
     func verifyAccount() async throws {

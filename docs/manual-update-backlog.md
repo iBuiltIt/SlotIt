@@ -45,6 +45,10 @@ and pictures have been checked in bundled Help. Follow the
   for the group and purchase actions, `ios-group-attendance.png` for
   reviewing payer and credit, and `ios-overview-visit.png` for opening a
   visit from the selected subtotal and returning to it.
+- When recurring end-date review enters the product build, add its route to
+  [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
+  with two fake dates and the Save action. Explain that planned visits from
+  the chosen date onward omit the attendee.
 - Add iPhone steps to [Practice setup](../manual/practice-setup.md) and
   [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
   creating a local practice and `ios-files-restore-preview.png` for choosing

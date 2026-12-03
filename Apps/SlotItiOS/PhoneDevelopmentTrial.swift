@@ -22,6 +22,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var attemptedReplacement: PracticeSyncBinding?
     @State private var preservedWork: PracticePreservedWorkSummary?
     @State private var showingPreservedWork = false
+    @State private var showingRecurringEndDates = false
     @State private var hasParkedSetupPractice = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -92,6 +93,11 @@ struct PhoneDevelopmentTrial: View {
         }
         .sheet(isPresented: $showingPreservedWork) {
             if let preservedWork { PhonePreservedWorkView(summary: preservedWork) }
+        }
+        .sheet(isPresented: $showingRecurringEndDates) {
+            if let recurringEndDateAccess {
+                RecurringAttendeeStopInventorySheet(access: recurringEndDateAccess, revision: sync.revision)
+            }
         }
         .confirmationDialog(setupWorkspace == nil ? "Publish this sample to iCloud?" : "Continue publishing this practice?",
                             isPresented: $showingPublish, titleVisibility: .visible) {
@@ -188,6 +194,7 @@ struct PhoneDevelopmentTrial: View {
             showingPublish = false
             preservedWork = nil
             showingPreservedWork = false
+            showingRecurringEndDates = false
         }
     }
 
@@ -231,6 +238,11 @@ struct PhoneDevelopmentTrial: View {
             .font(.footnote)
     }
 
+    private var recurringEndDateAccess: RecurringAttendeeStopInventoryAccess? {
+        guard DevelopmentSyncHost.includesRecurringEndDateReview, let practice else { return nil }
+        return sync.recurringAttendeeStopInventoryAccess(in: practice.store) { canEditWorkspace }
+    }
+
     @ViewBuilder
     private var controls: some View {
         if sync.access != nil, practice != nil {
@@ -247,6 +259,10 @@ struct PhoneDevelopmentTrial: View {
                     Button("Open Restored Practice") { Task { await installReplacement(target) } }
                         .disabled(loading || sync.session.isBusy)
                 } else {
+                    if recurringEndDateAccess != nil {
+                        Button("Review End Dates…") { showingRecurringEndDates = true }
+                            .disabled(loading || sync.session.isBusy)
+                    }
                     Button("Sync Now") { Task { await sync.syncNow() } }.disabled(loading || sync.session.isBusy)
                 }
             } else {

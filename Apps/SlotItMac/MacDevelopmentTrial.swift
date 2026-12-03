@@ -19,6 +19,7 @@ struct MacDevelopmentTrial: View {
     @State private var openedWorkspace: MacDevelopmentPracticeAdoption.Opened?
     @State private var attemptedReplacement: PracticeSyncBinding?
     @State private var showingReplacementBackup = false
+    @State private var showingRecurringEndDates = false
     @State private var restoreReview: RestoreReview?
     @State private var reverifiedThisActivation = false
     @Environment(\.scenePhase) private var scenePhase
@@ -44,6 +45,7 @@ struct MacDevelopmentTrial: View {
         workspaceWithSyncObservers
         .onChange(of: sync.access?.account) {
             if sync.access == nil {
+                showingRecurringEndDates = false
                 forgetWorkspace()
                 if scenePhase == .active { checkCloudOnActivation() }
             }
@@ -141,6 +143,13 @@ struct MacDevelopmentTrial: View {
         }
     }
 
+    private var recurringEndDateAccess: RecurringAttendeeStopInventoryAccess? {
+        guard DevelopmentSyncHost.includesRecurringEndDateReview, let practice else { return nil }
+        return sync.recurringAttendeeStopInventoryAccess(in: practice.store) {
+            scenePhase == .active && !choosing && !showingReplacementBackup && restoreReview == nil
+        }
+    }
+
     private var syncBar: some View {
         HStack {
             Text(sync.statusMessage).font(.callout)
@@ -158,6 +167,10 @@ struct MacDevelopmentTrial: View {
                     Button("Cancel Replacement…") { Task { await reviewRestoreAction(.abort) } }
                         .disabled(sync.session.isBusy || choosing)
                 } else {
+                    if recurringEndDateAccess != nil {
+                        Button("Review End Dates…") { showingRecurringEndDates = true }
+                            .disabled(sync.session.isBusy)
+                    }
                     Button("Review Restore Backup…") { showingReplacementBackup = true }
                         .disabled(openedWorkspace == nil || sync.editsPaused || choosing)
                     Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.session.isBusy)
@@ -171,6 +184,11 @@ struct MacDevelopmentTrial: View {
     private var restoreViews: some View {
         workspace
             .safeAreaInset(edge: .bottom) { syncBar }
+            .sheet(isPresented: $showingRecurringEndDates) {
+                if let recurringEndDateAccess {
+                    RecurringAttendeeStopInventorySheet(access: recurringEndDateAccess, revision: sync.revision)
+                }
+            }
             .sheet(isPresented: $showingReplacementBackup) {
                 if let workspace = openedWorkspace, let access = sync.access {
                     MacPracticeReplacementPreview(store: workspace.store, binding: workspace.binding, verifyAccess: {

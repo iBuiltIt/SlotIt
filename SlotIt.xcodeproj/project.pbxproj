@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		DD0000000000000000000260 /* SessionNoteConflictComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000260 /* SessionNoteConflictComparison.swift */; };
 		DD0000000000000000000261 /* SessionNoteConflictComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000260 /* SessionNoteConflictComparison.swift */; };
+		DD0000000000000000000262 /* RecurringAttendeeStopConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000262 /* RecurringAttendeeStopConflictReview.swift */; };
+		DD0000000000000000000263 /* RecurringAttendeeStopConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000262 /* RecurringAttendeeStopConflictReview.swift */; };
 		DD0000000000000000000253 /* RefundConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000252 /* RefundConflictReview.swift */; };
 		DD0000000000000000000252 /* RefundConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000252 /* RefundConflictReview.swift */; };
 		DD0000000000000000000251 /* PhoneSkippedVisitsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000251 /* PhoneSkippedVisitsView.swift */; };
@@ -127,6 +129,7 @@
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000260 /* SessionNoteConflictComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionNoteConflictComparison.swift; path = Apps/SlotItShared/SessionNoteConflictComparison.swift; sourceTree = SOURCE_ROOT; };
+		AA0000000000000000000262 /* RecurringAttendeeStopConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RecurringAttendeeStopConflictReview.swift; path = Apps/SlotItShared/RecurringAttendeeStopConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000252 /* RefundConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RefundConflictReview.swift; path = Apps/SlotItShared/RefundConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000251 /* PhoneSkippedVisitsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSkippedVisitsView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000219 /* MacDevelopmentPracticeAdoption.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDevelopmentPracticeAdoption.swift; sourceTree = "<group>"; };
@@ -368,6 +371,7 @@
 				AA0000000000000000000025 /* LICENSE */,
 				AA00000000000000000001C0 /* DevelopmentSyncHost.swift */,
 				AA0000000000000000000260 /* SessionNoteConflictComparison.swift */,
+				AA0000000000000000000262 /* RecurringAttendeeStopConflictReview.swift */,
 				AA0000000000000000000252 /* RefundConflictReview.swift */,
 				AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */,
 				AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */,
@@ -549,6 +553,7 @@
 			files = (
 				DD0000000000000000000101 /* SlotItiOSApp.swift in Sources */,
 				DD0000000000000000000260 /* SessionNoteConflictComparison.swift in Sources */,
+				DD0000000000000000000262 /* RecurringAttendeeStopConflictReview.swift in Sources */,
 				DD0000000000000000000252 /* RefundConflictReview.swift in Sources */,
 				DD0000000000000000000251 /* PhoneSkippedVisitsView.swift in Sources */,
 				DD0000000000000000000218 /* PhoneDevelopmentFirstConnection.swift in Sources */,
@@ -616,6 +621,7 @@
 			files = (
 				DD0000000000000000000011 /* SlotItApp.swift in Sources */,
 				DD0000000000000000000261 /* SessionNoteConflictComparison.swift in Sources */,
+				DD0000000000000000000263 /* RecurringAttendeeStopConflictReview.swift in Sources */,
 				DD0000000000000000000253 /* RefundConflictReview.swift in Sources */,
 				DD0000000000000000000219 /* MacDevelopmentPracticeAdoption.swift in Sources */,
 				DD0000000000000000000254 /* MacPracticeReplacementPreview.swift in Sources */,
