@@ -316,16 +316,28 @@ enum PracticeRecurringAttendeeReplay {
         return unsettled
     }
 
+    static func reservePortableEvidence(for id: UUID, recordType: String, binding: PracticeSyncBinding,
+                                        in db: Database) throws -> Bool {
+        guard let wire = try PracticeRecurringAttendeeWire.installed(id, in: db), wire.recordType == recordType,
+              let operation = try retainedOperation(id: id, wire: wire, in: db) else { return false }
+        let entry = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
+        if let rival = try PracticeBookingSync.variants(for: id, in: db).first(where: { $0.operation != operation }) {
+            try PracticeBookingSync.quarantine(entry, and: rival, for: binding, in: db)
+        } else {
+            try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
+        }
+        return true
+    }
+
     private static func retainedOperation(id: UUID, wire: PracticeRecurringAttendeeWire, in db: Database)
         throws -> PracticeSyncOperation? {
-        let operation = try wire.operation(id: id)
         let payload: String?
         switch wire {
         case .plan: payload = nil
         case .stop: payload = try PracticeRecurringStopChoices.rootEvidence(for: id, in: db)
         case .choice: payload = try PracticeRecurringStopChoices.choiceEvidence(for: id, in: db)
         }
-        return payload.map { PracticeSyncOperation(id: id, recordType: operation.recordType, payloadJSON: $0) }
+        return payload.map { PracticeSyncOperation(id: id, recordType: wire.recordType, payloadJSON: $0) }
     }
 
     static func requirePortableProjection(zone: TimeZone, in db: Database) throws {

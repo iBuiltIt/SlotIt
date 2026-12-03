@@ -93,9 +93,11 @@ open. It rejects malformed ancestry without changing the saved cutoff.
 New group attendance requires review when the competing dates can change
 who attends or whose prepaid session is used. Preview and Save both check
 the visit, including moved visits and dated overrides. Existing attendance,
-ordinary payment review, and exact save retries stay available. Ordinary
-CloudKit routing, the native review route, and the solo attendance guard
-remain open.
+ordinary payment review, and exact save retries stay available. The shared
+receiver and verified downloads now replay the plan, stop, and choice with
+profiles and bookings. Tests preserve exact held records across reopen and
+protect the accepted checkpoint. Live sending, the native review route,
+and the solo attendance guard remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

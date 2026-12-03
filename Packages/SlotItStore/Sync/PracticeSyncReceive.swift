@@ -87,6 +87,7 @@ extension PracticeStore {
         var blackouts: [PracticeSyncStoredOperation] = []
         var notes: [PracticeSyncStoredOperation] = []
         var attention: [PracticeSyncStoredOperation] = []
+        var recurringAttendees: [PracticeSyncStoredOperation] = []
         for entry in operations {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             switch entry.operation.recordType {
@@ -96,6 +97,9 @@ extension PracticeStore {
             case PracticeBlackoutSyncWire.recordType: blackouts.append(entry)
             case PracticeSessionNoteSyncWire.recordType, PracticeSessionNoteResolutionRecords.recordType: notes.append(entry)
             case PracticeSessionAttentionSyncWire.recordType: attention.append(entry)
+            case PracticeRecurringAttendeeWire.planType, PracticeRecurringAttendeeWire.stopType,
+                 PracticeRecurringStopChoices.recordType:
+                recurringAttendees.append(entry)
             default: throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType)
             }
         }
@@ -108,9 +112,11 @@ extension PracticeStore {
         try PracticeBlackoutSync.remember(blackouts, for: binding, zone: timeZone, in: db)
         try PracticeSessionNoteSyncInbox.remember(notes, for: binding, in: db)
         try PracticeSessionAttentionSyncInbox.remember(attention, for: binding, zone: timeZone, in: db)
+        try PracticeRecurringAttendeeReplay.remember(recurringAttendees, for: binding, zone: timeZone, in: db)
         try applyReceivedProfileSyncOperations(profiles, for: binding, in: db)
         let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db)
         if !staged.isEmpty { try replayBookingOperations(staged, deferringUnreadyClients: true, in: db) }
+        try PracticeRecurringAttendeeReplay.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeClientAbsenceSync.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeBlackoutSync.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeSessionNoteSyncInbox.applyReady(for: binding, in: db)
@@ -129,8 +135,16 @@ extension PracticeStore {
             SELECT ? WHERE EXISTS(SELECT 1 FROM session_attention_op WHERE id = ?)
             UNION ALL
             SELECT ? WHERE EXISTS(SELECT 1 FROM trainer_block_op WHERE id = ?)
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM scheduled_drop_in WHERE id = ?)
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM scheduled_drop_in_stop WHERE id = ?)
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM scheduled_drop_in_stop_choice WHERE id = ?)
             """, arguments: [PracticeBookingSyncWire.recordType, id, PracticeProfileSyncWire.recordType, id,
-                              PracticeSessionAttentionSyncWire.recordType, id, PracticeBlackoutSyncWire.recordType, id])
+                              PracticeSessionAttentionSyncWire.recordType, id, PracticeBlackoutSyncWire.recordType, id,
+                              PracticeRecurringAttendeeWire.planType, id, PracticeRecurringAttendeeWire.stopType, id,
+                              PracticeRecurringStopChoices.recordType, id])
         if let stored = try ClientScheduleRecords.storedOperation(id, in: db) {
             let absence = PracticeClientAbsenceSyncWire(clientID: stored.clientID, change: stored.change)
             types.append(absence == nil ? PracticeWeeklyScheduleSyncRevision.availabilityType : PracticeClientAbsenceSyncWire.recordType)
@@ -146,11 +160,13 @@ extension PracticeStore {
         for variant in variants { try PracticeBookingSync.requireAddress(variant, for: binding, allowBaseline: true) }
         let recordedTypes = Set(variants.map(\.operation.recordType))
         for missing in otherTypes.subtracting(recordedTypes) {
-            // A verified note baseline can retain the actual ordinary payload
-            // independently of this generation's receipt journal.
-            guard noteTypes.contains(missing), try PracticeSessionNoteSyncInbox.reservePortableEvidence(for: id,
-                recordType: missing, binding: binding, in: db)
-            else { throw PracticeSyncError.operationIdentityCollision }
+            // Portable history can retain the exact ordinary payload independently
+            // of this generation's journal. Normalized rows alone cannot attest to those bytes.
+            if noteTypes.contains(missing), try PracticeSessionNoteSyncInbox.reservePortableEvidence(for: id,
+                recordType: missing, binding: binding, in: db) { continue }
+            if try PracticeRecurringAttendeeReplay.reservePortableEvidence(for: id, recordType: missing,
+                binding: binding, in: db) { continue }
+            throw PracticeSyncError.operationIdentityCollision
         }
     }
 }

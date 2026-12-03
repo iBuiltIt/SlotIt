@@ -78,6 +78,14 @@ enum PracticeRecurringAttendeeWire: Equatable {
     case stop(Stop)
     case choice(PracticeRecurringStopChoices.Choice)
 
+    var recordType: String {
+        switch self {
+        case .plan: Self.planType
+        case .stop: Self.stopType
+        case .choice: PracticeRecurringStopChoices.recordType
+        }
+    }
+
     static func decode(_ entry: PracticeSyncStoredOperation, in zone: TimeZone) throws -> Self {
         let operation = entry.operation
         let data = Data(operation.payloadJSON.utf8)
@@ -108,17 +116,12 @@ enum PracticeRecurringAttendeeWire: Equatable {
     func operation(id: UUID) throws -> PracticeSyncOperation {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        switch self {
-        case .plan(let plan):
-            return PracticeSyncOperation(id: id, recordType: Self.planType,
-                                         payloadJSON: String(decoding: try encoder.encode(plan), as: UTF8.self))
-        case .stop(let stop):
-            return PracticeSyncOperation(id: id, recordType: Self.stopType,
-                                         payloadJSON: String(decoding: try encoder.encode(stop), as: UTF8.self))
-        case .choice(let choice):
-            return PracticeSyncOperation(id: id, recordType: PracticeRecurringStopChoices.recordType,
-                                         payloadJSON: String(decoding: try encoder.encode(choice), as: UTF8.self))
+        let payload = switch self {
+        case .plan(let plan): try encoder.encode(plan)
+        case .stop(let stop): try encoder.encode(stop)
+        case .choice(let choice): try encoder.encode(choice)
         }
+        return PracticeSyncOperation(id: id, recordType: recordType, payloadJSON: String(decoding: payload, as: UTF8.self))
     }
 
     static func installed(_ id: UUID, in db: Database) throws -> Self? {
