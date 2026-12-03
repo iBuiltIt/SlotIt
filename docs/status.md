@@ -79,6 +79,11 @@ Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention
 delivery remains open.
+Weekly availability and practice hours save their exact revisions for
+local replay. Checks preserve the prior revision, stage missing dependencies,
+and hold competing changes for one weekday while applying independent
+weekdays. Existing bookings stay intact. These streams still need live
+delivery and a supported review route.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a

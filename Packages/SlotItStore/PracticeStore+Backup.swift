@@ -58,6 +58,8 @@ private enum BackupSchema {
             "practice_sync_received", "practice_sync_engine", "practice_sync_profile_outbox",
             PracticeSessionNoteSyncOutbox.table,
             PracticeSessionAttentionSyncOutbox.table,
+            PracticeWeeklyScheduleSyncOutbox.availabilityTable,
+            PracticeWeeklyScheduleSyncOutbox.hoursTable,
             PracticeObsoletePendingInventory.table,
             PracticeReplacementWriters.table,
         ])

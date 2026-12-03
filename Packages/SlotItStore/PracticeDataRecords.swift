@@ -116,11 +116,13 @@ enum PracticeDataRecords {
     }
 
     static func appendHours(weekday: Int, windows: [Range<Int>], in db: Database) throws {
+        let enrollment = try PracticeWeeklyScheduleSyncOutbox.prepareHours(weekday: weekday, windows: windows, in: db)
         let id = UUID()
         try db.execute(sql: """
             INSERT INTO practice_hours_op (id, weekday, windows, predecessor_id)
             VALUES (?, ?, ?, (SELECT id FROM practice_hours_op WHERE weekday = ? ORDER BY sequence DESC LIMIT 1))
             """, arguments: [id, weekday, try JSONEncoder().encode(windows), weekday])
         try db.execute(sql: "INSERT INTO practice_data_outbox (hours_op_id) VALUES (?)", arguments: [id])
+        try enrollment?.enroll(id, in: db)
     }
 }

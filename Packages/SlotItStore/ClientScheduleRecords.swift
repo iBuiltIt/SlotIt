@@ -60,8 +60,10 @@ struct ClientScheduleRecords {
            try JSONDecoder().decode(Change.self, from: existing["payload"]) == change {
             return
         }
+        let enrollment = try PracticeWeeklyScheduleSyncOutbox.prepareAvailability(change, clientID: clientID, in: db)
         try db.execute(sql: "INSERT INTO client_schedule_op (id, client_id, payload) VALUES (?, ?, ?)",
                        arguments: [id, clientID, try JSONEncoder().encode(change)])
         try db.execute(sql: "INSERT INTO client_schedule_outbox (op_id) VALUES (?)", arguments: [id])
+        try enrollment?.enroll(id, in: db)
     }
 }
