@@ -69,39 +69,29 @@ struct BookingConflictReview: View {
         }
     }
 
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
+
+    private var pinsActions: Bool {
+        #if os(iOS)
+        dynamicTypeSize.isAccessibilitySize
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                if !writesEnabled() {
-                    Text("Edits are paused while SlotIt checks this practice.")
-                        .accessibilityIdentifier("booking-conflict.writes-paused")
-                }
-                if let message { Text(message).foregroundStyle(.secondary) }
-                if loadFailed { Button("Try Again") { reload() } }
-                switch snapshot {
-                case .competing(let edits):
-                    competing(edits)
-                case .overlap(let overlap):
-                    overlaps(overlap, permitsActions: true)
-                case .settled:
-                    ContentUnavailableView("No booking conflict to review", systemImage: "calendar.badge.checkmark")
-                case nil:
-                    if !loadFailed { ProgressView("Checking the schedule") }
-                }
-            }
-            .navigationTitle("Review Booking Conflict")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                }
-                if case .competing = snapshot {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Use Selected Change") { confirming = true }
-                            .disabled(selectedID == nil || !canAct)
-                            .accessibilityIdentifier("use-booking-resolution")
+            reviewLayout
+                .toolbar {
+                    if !pinsActions {
+                        ToolbarItem(placement: .cancellationAction) { doneButton }
+                        if case .competing = snapshot {
+                            ToolbarItem(placement: .confirmationAction) { useSelectedButton }
+                        }
                     }
                 }
-            }
         }
         .conflictSheetSize()
         .task(id: request) { await load() }
@@ -135,6 +125,82 @@ struct BookingConflictReview: View {
             Text(saveError ?? "")
         }
     }
+
+    private var reviewLayout: some View {
+        #if os(iOS)
+        VStack(spacing: 0) {
+            if pinsActions { pinnedActions }
+            reviewList
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(pinsActions ? .hidden : .automatic, for: .navigationBar)
+        #else
+        reviewList.navigationTitle("Review Booking Conflict")
+        #endif
+    }
+
+    private var reviewList: some View {
+        List {
+            #if os(iOS)
+            Text("Review Booking Conflict")
+                .font(.title2.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            #endif
+            if !writesEnabled() {
+                Text("Edits are paused while SlotIt checks this practice.")
+                    .accessibilityIdentifier("booking-conflict.writes-paused")
+            }
+            if let message { Text(message).foregroundStyle(.secondary) }
+            if loadFailed { Button("Try Again") { reload() } }
+            switch snapshot {
+            case .competing(let edits):
+                competing(edits)
+            case .overlap(let overlap):
+                overlaps(overlap, permitsActions: true)
+            case .settled:
+                ContentUnavailableView("No booking conflict to review", systemImage: "calendar.badge.checkmark")
+            case nil:
+                if !loadFailed { ProgressView("Checking the schedule") }
+            }
+        }
+    }
+
+    private var doneButton: some View {
+        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+    }
+
+    private var useSelectedButton: some View {
+        Button("Use Selected Change") { confirming = true }
+            .disabled(selectedID == nil || !canAct)
+            .accessibilityIdentifier("use-booking-resolution")
+    }
+
+    #if os(iOS)
+    private var pinnedActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                doneButton.buttonStyle(.bordered).fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 12)
+                if case .competing = snapshot {
+                    useSelectedButton.buttonStyle(.borderedProminent).fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                doneButton.buttonStyle(.bordered)
+                if case .competing = snapshot {
+                    useSelectedButton.buttonStyle(.borderedProminent)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+    #endif
 
     private var canAct: Bool { writesEnabled() && !loadFailed && !refreshing && !saving }
 

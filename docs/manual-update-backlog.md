@@ -94,7 +94,8 @@ and pictures have been checked in bundled Help. Follow the
   [Groups](../manual/groups.md), and [Attendance and notes](../manual/attendance.md).
   Keep `calendar-move.png`, `client-history.png`, and `planned-attendees.png`
   with their settled examples. Capture `mac-booking-conflict.png` and
-  `ios-booking-conflict.png` to show where held times are reviewed.
+  `ios-booking-conflict.png` to show where held times are reviewed. Include
+  the complete iPhone title and both actions in the large-text capture.
 - Add **Review Refund Conflict** to [Purchases](../manual/purchases.md).
   Show how to keep a recorded refund within the available sessions and find
   refunds already applied. Capture `mac-refund-conflict.png` and

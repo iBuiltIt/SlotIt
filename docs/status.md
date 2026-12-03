@@ -384,7 +384,10 @@ after the Mac reopened. Saving the cancellation on the Mac now wakes sync
 even when the appointment list stays the same. The open iPhone received the
 Mac choice without **Sync Now**. The saved records agreed on both parents
 and one resolution, with zero pending edits or ledger entries for the visit.
-A conflict run with the phone radios off remains open.
+A conflict run with the phone radios off remains open. The iPhone booking
+review title now wraps, and both actions stay above the scrolling list
+at accessibility sizes. The Simulator used the full title and saved a
+choice at standard and largest text.
 Profile edits save their exact pending
 envelope with the edit. Local mixed-batch replay preserves competing
 profiles and unknown optional fields, and keeps a booking pending until
