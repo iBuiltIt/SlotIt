@@ -170,7 +170,7 @@ import Testing
         #expect(try peer.scheduledDropInPlans(for: fixture.slot.id).isEmpty)
     }
 
-    private struct Fixture {
+    struct Fixture {
         let owner: ClientProfile
         let other: Client
         let slot: StandingSlot
@@ -207,8 +207,9 @@ import Testing
 
         var plan: PracticeRecurringAttendeeWire.Plan { makePlan(guest: nil) }
 
-        func peer() throws -> PracticeStore {
-            let peer = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
+        func peer(at url: URL? = nil) throws -> PracticeStore {
+            let peer = try url.map { try PracticeStore(url: $0, initialTimeZone: .gmt, now: Self.clock) }
+                ?? PracticeStore(inMemoryWith: .gmt, now: Self.clock)
             let contents = PracticeSyncZoneContents(manifest: .init(binding: binding), operations: baseline.operations.map {
                 PracticeSyncStoredOperation(operation: $0, address: binding.address(for: $0.id), isBaseline: true)
             })
@@ -217,7 +218,8 @@ import Testing
         }
 
         func scopedRoot(digest: String? = nil, ownerRootID: UUID? = nil, namedGuest: UUID? = nil,
-                        extra: String = "", under binding: PracticeSyncBinding? = nil) throws -> PracticeSyncStoredOperation {
+                        extra: String = "", under binding: PracticeSyncBinding? = nil,
+                        operationID: UUID? = nil) throws -> PracticeSyncStoredOperation {
             struct Body: Encodable {
                 let plan: PracticeRecurringAttendeeWire.Plan
                 let ownerRootID: UUID
@@ -226,9 +228,9 @@ import Testing
             let body = Body(plan: makePlan(guest: namedGuest), ownerRootID: ownerRootID ?? owner.revisionID,
                             scopeDigest: digest ?? scopeDigest)
             let json = String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
-            let operation = PracticeSyncOperation(id: rootID, recordType: PracticeRecurringScopedPlanRootWire.recordType,
+            let operation = PracticeSyncOperation(id: operationID ?? rootID, recordType: PracticeRecurringScopedPlanRootWire.recordType,
                                                   payloadJSON: String(json.dropLast()) + extra + "}")
-            return .init(operation: operation, address: (binding ?? self.binding).address(for: rootID), isBaseline: false)
+            return .init(operation: operation, address: (binding ?? self.binding).address(for: operation.id), isBaseline: false)
         }
 
         private func makePlan(guest: UUID?) -> PracticeRecurringAttendeeWire.Plan {

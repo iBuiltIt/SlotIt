@@ -20,6 +20,12 @@ enum PracticeScopedRecurringPlanRootEvidence {
         try Row.fetchOne(db, sql: "SELECT * FROM \(table) WHERE schedule_id = ?", arguments: [id]).map(operation)
     }
 
+    static func represents(_ operation: PracticeSyncOperation, zone: TimeZone, in db: Database) throws -> Bool {
+        guard try stored(operation.id, in: db) == operation else { return false }
+        try validate(operation, zone: zone, in: db)
+        return true
+    }
+
     /// The materialized plan and this historical wire operation belong in the same transaction.
     static func retain(_ operation: PracticeSyncOperation, zone: TimeZone, in db: Database) throws {
         try validate(operation, zone: zone, in: db)

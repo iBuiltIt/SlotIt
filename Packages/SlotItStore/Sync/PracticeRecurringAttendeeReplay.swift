@@ -364,6 +364,7 @@ enum PracticeRecurringAttendeeReplay {
     }
 
     static func requirePortableProjection(zone: TimeZone, in db: Database) throws {
+        try PracticeScopedRecurringPlanRootReplay.requirePortableProjection(zone: zone, in: db)
         // These rows are intentionally outside the portable / baseline format.
         // Only export when their exact contents can be reproduced from the
         // installed history, without dropping a competing or pending fact.

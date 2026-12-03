@@ -52,22 +52,27 @@ extension PracticeStore {
             else { throw PracticeSyncError.operationIdentityCollision }
             guard blocked.allSatisfy({ $0 == entry }) else { return .waitingForReplay }
 
-            let series = wire.plan.seriesID
-            guard let scope = try PracticeRecurringBaselineMembership.read(for: binding, in: db)?.soloStandingProof(for: series)
-            else { return .waitingForVerifiedScope }
-            guard wire.plan.soloHostID == scope.ownerClientID, wire.ownerRootID == scope.ownerRootID,
-                  wire.scopeDigest == scope.digest else { throw PracticeSyncImportError.unsupportedPayload }
-            guard try PracticeRecurringPlanRootReceiveChecks.scopeIsUnchanged(series: series, scope: scope, in: db)
-            else { return .standingOrOwnerChanged }
-            guard try !PracticeRecurringPlanRootReceiveChecks.hasLinkedBooking(series: series, binding: binding, in: db)
-            else { return .linkedBookingNeedsReview }
-            return .ready(entry)
+            return try PracticeRecurringPlanRootReceiveChecks.readiness(of: wire, entry: entry, for: binding, in: db)
         }
     }
 }
 
-private enum PracticeRecurringPlanRootReceiveChecks {
-    static func scopeIsUnchanged(series: UUID, scope: PracticeRecurringBaselineMembership.SoloStandingProof,
+enum PracticeRecurringPlanRootReceiveChecks {
+    static func readiness(of wire: PracticeRecurringScopedPlanRootWire, entry: PracticeSyncStoredOperation,
+                          for binding: PracticeSyncBinding, in db: Database) throws -> PracticeRecurringPlanRootReceivePreview {
+        let series = wire.plan.seriesID
+        guard let scope = try PracticeRecurringBaselineMembership.read(for: binding, in: db)?.soloStandingProof(for: series)
+        else { return .waitingForVerifiedScope }
+        guard wire.plan.soloHostID == scope.ownerClientID, wire.ownerRootID == scope.ownerRootID,
+              wire.scopeDigest == scope.digest else { throw PracticeSyncImportError.unsupportedPayload }
+        guard try scopeIsUnchanged(series: series, scope: scope, in: db)
+        else { return .standingOrOwnerChanged }
+        guard try !hasLinkedBooking(series: series, binding: binding, in: db)
+        else { return .linkedBookingNeedsReview }
+        return .ready(entry)
+    }
+
+    private static func scopeIsUnchanged(series: UUID, scope: PracticeRecurringBaselineMembership.SoloStandingProof,
                                  in db: Database) throws -> Bool {
         guard try !PracticeBookingSync.isQuarantined(series, in: db),
               try !PracticeBookingSync.isQuarantined(scope.ownerRootID, in: db),
@@ -97,7 +102,7 @@ private enum PracticeRecurringPlanRootReceiveChecks {
             """, arguments: [PracticeProfileSyncWire.recordType, scope.ownerClientID.uuidString.lowercased()]) == true
     }
 
-    static func hasLinkedBooking(series: UUID, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+    private static func hasLinkedBooking(series: UUID, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
         if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM appointment_op WHERE standing_id = ?)",
                             arguments: [series]) == true { return true }
         let held = try PracticeBookingSync.heldOperations(in: db)

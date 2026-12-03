@@ -196,7 +196,10 @@ They require its evidence and reject a mismatched or missing record. The
 previous build refused the new backup and baseline before changing its
 destination. The updated build restored and re-exported real fixtures
 from each of the three earlier backup versions.
-Accepting and sending these plans and the signed competing dates trial
+A closed receiver now retains the exact scoped plan across restart until
+its standing and owner evidence is ready. Once accepted, the plan and
+its evidence save together. Verified copies refuse to discard a staged or
+quarantined root. Ordinary delivery and the signed competing dates trial
 remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
