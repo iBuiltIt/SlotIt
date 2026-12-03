@@ -15,8 +15,8 @@ the iPhone app adds Help.
   move between matching sections, as do **⌥←** and **⌥→**. **Results**
   returns to the list with the last match selected and in view. **Contents**
   opens the index and ends the search. Clearing the field returns to the
-  current article. Readers can select a picture to enlarge it and use
-  **Close** or Escape to resume reading in place.
+  current article. Help shows compact picture previews. Select a picture
+  to enlarge it and use **Close** or Escape to resume reading in place.
 - Make Help keyboard and accessibility friendly. Images have useful alt
   text and use synthetic examples. Keep chapters short and task-focused.
   [User-facing language](user-facing-language.md)
@@ -34,9 +34,11 @@ the iPhone app adds Help.
    `HelpTopics.json` for the Help window.
 3. In an authorized manual pass, update the entries agreed for that pass.
    Capture affected screenshots from a current build with fake clients.
-   Keep the pointer and its highlight out of the picture. For a Mac
-   dialog, capture the sheet alone as a PNG with transparent corners.
-   With its window ID, use `screencapture -x -a -o -l <id> <file.png>`.
+   Keep the pointer and its highlight out of the picture. Capture Mac
+   sheets and menus as PNGs with transparent corners. For a sheet with a
+   window ID, use `screencapture -x -a -o -l <id> <file.png>`. If capturing
+   a translucent menu on its own makes it look dim, keep the on-screen
+   colors inside the menu’s native outline.
    Stage pictures before replacing the source files and check captions and alt
    text against the result.
 4. Build and open Help offline in each affected app. Follow the changed

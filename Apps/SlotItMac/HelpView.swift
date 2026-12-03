@@ -283,12 +283,16 @@ struct HelpView: View {
             if let url = Bundle.main.resourceURL?.appending(path: "manual").appending(path: path),
                let image = NSImage(contentsOf: url) {
                 let caption = block.caption ?? ""
+                let size = image.size
+                let previewScale = min(2.0 / 3.0, 260 / size.width, 210 / size.height)
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
                         enlarged = HelpPicture(id: path, image: image, description: block.text, caption: caption)
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 330)
+                            Image(nsImage: image)
+                                .resizable().scaledToFit()
+                                .frame(width: size.width * previewScale, height: size.height * previewScale)
                             Label("Enlarge picture", systemImage: "plus.magnifyingglass")
                                 .font(.callout).foregroundStyle(Color.accentColor)
                         }

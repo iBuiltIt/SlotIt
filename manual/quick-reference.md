@@ -6,7 +6,9 @@
 
 ## Get to the right place
 
-**⌘1** opens Calendar. **⌘2** opens Clients. **⌘3** opens Overview.
+**⌥1** opens Calendar. **⌥2** opens Clients. **⌥3** opens Overview. Open **Navigate** to see these shortcuts alongside the four period shortcuts.
+
+![The Navigate menu shows Option 1, 2, and 3 for Calendar, Clients, and Overview, and Command 1 through 4 for Day, Week, Month, and Year.](images/navigate-shortcuts.png "Open Navigate to find the shortcut for each view.")
 
 **⌘[** goes back to the last screen you visited. **⌘]** takes you forward again.
 
@@ -18,11 +20,13 @@ When typing in a field, **⌘A** selects its text, **⌘X** cuts, **⌘C** copie
 
 ## Calendar
 
+**⌘1** opens Day, **⌘2** opens Week, **⌘3** opens Month, and **⌘4** opens Year. These keys also open the chosen Calendar view from Clients and other practice screens. In Overview they change the report period.
+
 **⌘N** starts an appointment on the selected date. **⇧⌘N** creates a client. To start with a particular time filled in, right-click an empty spot in Day and choose **New Appointment…**.
 
-**⌥←** and **⌥→** go back or forward one day, week, month, or year, depending on the view. Choose **Today** to return to the current date.
+**⌥←** and **⌥→** go back or forward one day, week, month, or year, depending on the view. Choose **Today** to return to the current date and bring the current time into view in Day.
 
-**Return** on a focused day in Week or Month opens that date in Day. In Year it opens the date in Month. Double-clicking the date does the same thing.
+**Return** on a focused date or visit in Week or Month opens it in Day. In Year it opens the date in Month. Double-clicking does the same thing. In Year, Left and Right move the selection one day, and Up and Down move it one week. Use **⌘[** and **⌘]** to go back and forward after opening a date or visit.
 
 **Return** on a selected, editable Day card opens its date and time. You can also double-click it. To move it on the same day, drag the card in 15-minute steps. **Escape** cancels a drag before you release the card.
 
@@ -40,7 +44,7 @@ In **Start time**, type **3 pm** or **15:00** for three in the afternoon. Bare h
 
 ## Clients and groups
 
-**⌘F** puts you in **Search clients** and selects the current search so you can type a new name. Use **↓** or **↑** to highlight a match, then **Return** to open the card. Return opens the first match if you haven’t highlighted one.
+In Clients, **⌥2** or **⌘F** puts you in **Search clients** and selects the current search so you can type a new name. Use **↓** or **↑** to highlight a match, then **Return** to open the card. Return opens the first match if you haven’t highlighted one.
 
 **⌘N** creates a client when the list is set to **Active**. **⇧⌘A** switches between **Active** and **Archived**.
 
@@ -77,6 +81,8 @@ In **Buy Sessions**, **Edit Purchase**, and **Transfer Sessions**, **Return** ac
 **Delete** or **Forward Delete** asks whether to remove the selected purchase. To see the receipt first, double-click its row or click its chevron. **⌘Z** can restore an unused purchase you just deleted. [Correct or remove a purchase](purchases.md#correct-or-remove-a-purchase)
 
 ## Overview
+
+**⌘1**, **⌘2**, **⌘3**, and **⌘4** switch the report to Day, Week, Month, and Year while you’re in Overview.
 
 **⌥←** and **⌥→** go to the previous or next reporting period. Choose **Today** to return to the current period.
 

@@ -16,19 +16,21 @@ If you’re looking at the **Day** calendar and you can see the time you want, r
 
 ### If the visit repeats
 
-Set **Repeats** to **Every Week**. For **First date**, choose the first Wednesday Sam will come.
+Set **Repeats** to **Weekly**. For **First date**, choose the first Wednesday Sam will come.
 
 Enter **3 pm** in **Start time** and press Tab. Set **Duration in minutes** to **60**.
 
-![Sam Reed’s New Appointment form with Every Week selected, a start time of 15:00, and a duration of 60 minutes.](images/sam-weekly-booking.png "Check that the form says Every Wednesday before you save.")
+![Sam Reed’s New Appointment form with Weekly selected and Every Wednesday below the appointment fields.](images/sam-weekly-booking.png "Check that the form says Every Wednesday before you save.")
 
 Choose **Save Repeating Appointment**.
 
 The first Wednesday is now booked. Look at the following Wednesday and you’ll see Sam at three there, too. Later Wednesdays follow the standing schedule until you book or change an individual visit.
 
+For a visit on Mondays and Wednesdays every three weeks, choose **Repeats → Custom…**. Set **Every 3 weeks**, then select **Mon** and **Wed** under **Repeat on**. The **First date** must fall on one of the days you select. Start on Wednesday for one visit in the first week, then both a Monday and a Wednesday visit every three weeks after that.
+
 ### If you’re booking just one visit
 
-Leave **Repeats** set to **Once**. Choose the **Date**, enter the **Start time** and **Duration in minutes**, then choose **Book Appointment**. You’ll see the visit on the calendar for that date.
+Leave **Repeats** set to **Never**. Choose the **Date**, enter the **Start time** and **Duration in minutes**, then choose **Book Appointment**. You’ll see the visit on the calendar for that date.
 
 ### If SlotIt says the time is taken
 

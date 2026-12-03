@@ -1,10 +1,10 @@
 # Look up a client’s history and details
 
-“Did I come in last Wednesday, or was that the week before?” Open Sam’s card in **Clients** and choose **History**. The first list shows just the visits Sam attended, newest first. If you moved Wednesday’s visit to noon, look for the noon start.
+“Did I come in last Wednesday, or was that the week before?” Open Sam’s card in **Clients** and choose **History**. If you moved Wednesday’s visit to 4 p.m., look for the 4 p.m. start.
 
 ## Find the right person
 
-Choose **Clients** or press **⌘2**, then type a name or nickname in **Search clients**. If two clients share a name, look just below it for a nickname, phone ending, email, city, or short ID. Click the person you want, or use the arrow keys to highlight them and press Return. Press **⌘F** to search again.
+Choose **Clients** or press **⌥2**, then type a name or nickname in **Search clients**. If two clients share a name, look just below it for a nickname, phone ending, email, city, or short ID. Click the person you want, or use the arrow keys to highlight them and press Return. Press **⌥2** again or press **⌘F** to select the current search and type a new name.
 
 At the top of the card, **Available Sessions** shows what the person has left. For example, **4 × 60 min · 1 person** means Sam has four one-hour solo sessions. Choose **Purchases** to see what Sam bought or transferred. Choose **History** for dates and attendance.
 
@@ -12,13 +12,13 @@ To look up someone who usually comes with Sam, click their group name on the car
 
 ## Find a visit in the Session Log
 
-In **Search sessions**, enter **Wednesday** to narrow Sam’s list, or type a full date such as **2026-12-02**. You can also search for a group, another attendee, a time, or words such as **repeating** or **no-show**. Clear the search with the × to see the full list again.
+Under **History: Sam Reed**, enter **Wednesday** in **Search sessions** to narrow Sam’s list, or type a full date such as **2026-12-02**. You can also search for a group, another attendee, a time, or words such as **repeating** or **no-show**. Clear the search with the × to see the full list again.
 
 The filter beside the search box decides which visits to look through.
 
-**History** shows visits this person attended, including visits they joined as a named drop-in. Read across for the date, start time, and duration. A **+2** beside a group name means two extra people actually attended, including any unnamed guests.
+**History** shows visits this person attended, newest first, including visits they joined as a named drop-in. Read across for the date, start time, and duration. A **+2** beside a group name means two extra people actually attended, including any unnamed guests.
 
-![Sam’s Session Log shows a 60-minute noon visit with Yes in the Charged column.](images/client-history.png "Choose History to see when Sam came. Read across to Charged to see whether Sam used a session.")
+![History: Sam Reed above a 60-minute visit at 4 p.m. The row shows Needs Payment and No under Charged.](images/client-history.png "Read across to Charged to see whether Sam used a session.")
 
 **Scheduled** shows upcoming visits and visits in progress, earliest first. It includes usual repeating times. For a repeat farther ahead, enter a full date or choose **Show Later Repeats**.
 
@@ -28,7 +28,7 @@ The filter beside the search box decides which visits to look through.
 
 **All Sessions** searches across the lists, including visits you put to sleep. Choose this when you know the date but can’t remember what happened.
 
-To see a visit alongside the rest of that day, choose **Actions → Show in Calendar**. To book another visit for this client, choose **New Appointment** at the top of the log.
+To see a visit alongside the rest of that day, choose **Actions → Show in Calendar**. SlotIt opens **Day**, selects the visit, and brings it into view when its card is available. To book another visit for this client, choose **New Appointment** at the top of the log.
 
 ## Check a charge or come back to an issue
 

@@ -4,19 +4,29 @@
 
 In **Calendar**, use the date picker to go straight to a date. Choose **Day**, **Week**, **Month**, or **Year** to see that date in context. **Today** brings you back to today in the practice time zone.
 
+From Calendar, Clients, or a client’s history, press **⌘1**, **⌘2**, **⌘3**, or **⌘4** to open Calendar in Day, Week, Month, or Year. When you’re in Overview, those keys change the report period.
+
 To enter a date with the keyboard, select the month, day, or year in the date field and type its number.
 
 The arrows move one day, week, month, or year at a time, depending on the view. You can also press **⌥←** or **⌥→**. In Day, the same commands are under **Navigate → Previous Day** and **Navigate → Next Day**.
 
 In **Week** or **Month**, type a name in **Filter by client**. Searching for a group member also finds their group visits. The search carries across when you switch between Week and Month. Blackouts stay visible so you can still see when the practice is closed. Clear the name to see everyone again.
 
-![Week view filtered by Avery. Monday has a group visit, Tuesday has Avery’s own visit, and Wednesday still has a blackout marker.](images/calendar-week.png "A search for Avery shows both the visits Avery booked alone and the group visits Avery belongs to.")
+Scroll to see the rest of a busy week. Timed blackouts appear among the visits with their start and end times. In **Day**, **Week**, and **Month**, one-time visits are blue. Repeating visits are purple and have a repeat symbol, even if you’ve moved one to a different time.
 
-Scroll through a busy week. In Month, days show times and names when there’s room, or a clock with a count when space is tight. Double-click a date in either view to open it in **Day**.
+In **Day** and **Week**, a red dot and dotted line mark the current time. **Today** in Day brings that line into view. **Week**, **Month**, and **Year** circle today’s date in red.
 
-In **Year**, scroll through the months and click a date to select it. Today’s number appears in the accent color. The selected date has a shaded background. Double-click a date, or select it and press Return, to open that date in **Month**.
+![Week filtered to Sam Reed, with a 9–10 a.m. blackout, a purple repeating visit, a blue one-time visit, and red marks for today and the current time.](images/calendar-week.png "Blackouts stay visible even when you filter by client.")
 
-![Year view with December 1 selected and December 2 shown in blue as today.](images/calendar-year.png "The shaded date is the one you selected. Double-click it to open that month.")
+In **Month**, each date shows as many visits as fit. When there are more, the clock shows the total for that date and filter. When today’s visits overflow, the rows show visits in progress and still to come. Other dates show their earliest visits first. Enlarge the window to see more rows.
+
+In **Week** or **Month**, double-click a date to open it in **Day**. Double-click a visit to select it and bring it into view in Day. You can also focus the date or visit and press Return.
+
+In **Year**, click a date to select it. With Year focused, press Left or Right to move one day, or Up or Down to move one week. Press Return or double-click the date to open it in **Month**.
+
+![Year view with December 2 circled in red as today and December 1 shaded after selection with an arrow key.](images/calendar-year.png "Press Return to open the shaded date in Month.")
+
+After opening a date or visit, press **⌘[** to go back to the view you came from and **⌘]** to go forward again. If you opened a visit from Week or Month, going forward selects it again. These keys also retrace opening Month from Year and then Day from Month.
 
 ## Book and move an appointment
 
@@ -40,9 +50,9 @@ A standing visit appears on each date it’s due. Looking at the calendar leaves
 
 ## Move an appointment
 
-To move a visit to another time on the same day, drag its card up or down in **Day**. For example, drag Sam’s Wednesday visit from three o’clock to noon. The start time moves in 15-minute steps. Release the card at noon to change just that Wednesday. Next Wednesday still shows three o’clock.
+To move a visit to another time on the same day, drag its card up or down in **Day**. For example, drag Sam’s Wednesday visit from 3 p.m. to 4 p.m. The start time moves in 15-minute steps. Release the card at 4 p.m. to change just that Wednesday. Next Wednesday still shows 3 p.m.
 
-![The Wednesday Day calendar with Sam Reed’s card from noon to one and five sessions left.](images/calendar-move.png "After the move, Sam’s card lines up with noon. Moving the visit leaves all five prepaid sessions available.")
+![Day calendar with Sam Reed’s full-width purple card at 4 p.m., a repeat symbol on the card, and the red current-time marker below it.](images/calendar-move.png "After the move, Sam’s card lines up with 4 p.m. The repeat symbol shows that it’s part of the standing schedule.")
 
 If the time you want is out of view, hold the card near the top or bottom of the calendar to scroll. Press Escape before you release it if you change your mind. If moving the visit would shift other bookings, SlotIt shows their old and new times. Choose **Save moves** to accept them or **Cancel** to keep the original times. A locked visit stays put. If it’s in the way, choose another time.
 
@@ -54,7 +64,11 @@ If SlotIt shows another standing visit on the new date, review both times. Choos
 
 ## Change the repeating schedule
 
-Start on the first date you want to change. Right-click that visit, choose **Edit Date & Time…**, then **This and Future Repeats**. Change the start date, time, duration, or **Repeats**. For example, if Sam will now come every other Wednesday, choose **Every 2 Weeks**. For a monthly visit, choose the calendar date or the weekday it falls on. A visit on the 31st skips shorter months. A visit on the fifth Wednesday skips months with only four Wednesdays.
+Start on the first date you want to change. Right-click that visit, choose **Edit Date & Time…**, then **This and Future Repeats**. Change the start date, time, duration, or **Repeats**. If Sam will now come every other Wednesday, choose **Biweekly**.
+
+For **Monthly**, use **Repeat by** to choose **Date of the Month** or **Weekday of the Month**. A visit on the 31st skips shorter months. A visit on the fifth Wednesday skips months with only four Wednesdays.
+
+For **Weekdays**, choose a first date from Monday through Friday. For **Weekends**, start on Saturday or Sunday. For **Custom…**, set the number of weeks between repeats and choose the days under **Repeat on**. The first date must fall on a selected day. For example, [start a Monday and Wednesday pattern on Wednesday](add-client-book-visit.md#if-the-visit-repeats) to skip the earlier Monday in that first week.
 
 Choose **Review Changes**. Compare the old and new patterns and check the new first date. Look through any booked visits listed. A time that moves may also unlock. Visits that have already ended keep their booked times. Choose **Save Changes** when the review matches what you agreed.
 
@@ -72,7 +86,7 @@ If you just moved or deleted the wrong visit, or ended a series by mistake, open
 
 For a day off, choose **Block Time…** in Calendar, enter an optional title, and turn on **All Day**. For a holiday spanning several days, leave **Repeats** at **Never**, turn on **Multiple days**, and choose the **Last date** you’ll be away.
 
-For a regular break, right-click its start time in Day and choose **Block Time…**. Enter the start and end times, then choose how often it repeats. To give the break a last date, select **End on a date**.
+For a regular break, right-click its start time in Day and choose **Block Time…**. Enter the start and end times, then choose how often it repeats. To block Monday and Wednesday every three weeks, choose **Repeats → Custom…**, set **Every 3 weeks**, and select **Mon** and **Wed** under **Repeat on**. Start on one of those days. To give the break a last date, select **End on a date**.
 
 Choose **Review Blackout**. Check the affected bookings and standing repeats before you choose **Save Blackout**. The list looks ahead 90 days for unbooked repeats. Timed blackouts appear as shaded bands in Day. All-day blackouts appear above the timeline.
 
@@ -80,4 +94,4 @@ Choose **Review Blackout**. Check the affected bookings and standing repeats bef
 
 Click a blackout to see who needs a new time. Beside a visit, choose **Move Visit…** to rebook it, even if its time was locked. Choose **Cancel Without Charge…** for a booked visit or **Skip This Visit…** for an unbooked repeat if the client won’t come. A booked visit stays on the calendar until you decide.
 
-If your plans change, open the blackout again. You can edit or remove a one-time block. For a repeating block, choose **Skip This Blackout…**, **Edit This and Future Repeats…**, or **End This and Future Repeats…**. Removing a block frees that time. Any visits you already moved or cancelled keep those changes.
+To skip a single break, open the blackout on that date and choose **Actions → Skip This Blackout…**, then **Skip This Blackout**. Later dates keep their usual times. In the same **Actions** menu, choose **Edit This and Future Repeats…** to change the pattern from that date, or **End This and Future Repeats…** to stop it. You can also edit or remove a one-time blackout. Removing a blackout frees that time. Any visits you already moved or cancelled keep those changes.

@@ -34,7 +34,7 @@ retraced Year → Month → Day and Week → Day in both directions after
 double-click and Return. It also checked Return on a Month date with a visit,
 the current-time position on returning to today's Day, and a Month
 appointment round trip. The Mac build and Help link validation passed.
-[Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) · [Help backlog](manual-update-backlog.md)
+[Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
 ### Mac navigation shortcuts
 
@@ -46,8 +46,6 @@ and Overview keeping their own selected dates. With **Search clients**
 focused, **⌥1** and **⌥3** navigated, **⌥2** selected the existing search
 without inserting a character, and **⌘2** opened Calendar in Week. An open
 appointment sheet kept its own text input. The owner tested the shortcuts.
-The [Help backlog](manual-update-backlog.md) tracks the text changes and a
-Navigate menu picture.
 
 ### Mac manual
 
@@ -57,12 +55,27 @@ lists shortcuts by screen. In bundled Help, the revised chapters opened from sea
 Option–Left and Option–Right stepped through matches, and Results returned to
 the last match selected.
 
+The December 2 manual pass brought the repeat presets, calendar navigation,
+client history, and Overview changes into five Help pages. The isolated Mac
+build opened the revised pages and enlarged all eight new or updated
+pictures. The Navigate picture keeps the menu’s light colors and has
+transparent rounded corners. The walkthrough checked the new
+repeat and blackout controls, calendar jumps, Month overflow, the History
+jump, and the Overview totals.
+The original fake practice is back in place. The
+[Help backlog](manual-update-backlog.md) is clear.
+
+The owner approved smaller picture previews in Mac Help. The isolated
+build checked the tall Navigate menu and the wide Week calendar. Both
+opened at the same popup size as before and returned to the article when
+closed.
+
 The isolated Mac walkthrough covered moving one repeating visit, booking from
 a client’s History or an empty time in Day, and choosing another time after a
 conflict. It also checked both ways to pay for a recorded visit, correcting a
 used two-person receipt, both sides of a credit transfer, and the new owner’s
 rate on a booked pair. A backup restored Sam’s moved visit, note and credit
-into an empty calendar. The original verification practice is back in place.
+into an empty calendar.
 
 ### Mac practice backup and restore
 
@@ -298,9 +311,7 @@ overlapping blocks, stale review, rollback, and daylight-saving boundaries.
 The owner approved the repeat presets and weekly **Custom…** for Mac
 appointments and blackouts. Owner trial is open in the isolated Mac build.
 Choose **Custom…** to select days and the number of weeks between active
-weeks. The first date must be on a selected day. The
-[Help backlog](manual-update-backlog.md) tracks the repeat instructions
-and booking picture.
+weeks. The first date must be on a selected day.
 
 In **Edit Date & Time…**, choose **This and Future Repeats**, then change
 **Repeats**. The review shows the current and new patterns, the new start,
