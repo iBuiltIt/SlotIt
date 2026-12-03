@@ -2,16 +2,36 @@
 
 Updated 2026-12-02.
 
-## Current Mac work
+## Current focus
 
-The local Mac app supports client cards, dated and repeating bookings,
-attendance, and prepaid balances. Work on the Mac until the owner confirms
-that it meets the practice’s needs.
+The owner confirmed that the Mac meets their daily-use needs and gave a
+standing Go for all [iPhone development stages](ios-development-plan.md),
+including signed development checks with fake data. Use the
+[scope and open issues](ios-scope-and-risks.md) as the parity baseline.
+Ask the owner about material product decisions, iPhone or Apple ID access,
+and irreversible actions. Production CloudKit schema promotion and public
+release require separate approval. There are no Mac client records to
+carry forward. Email templates are future work.
+
+The first iPhone trial is installed and open on the owner’s iPhone 13.
+In **Sample practice**, choose **Available** or **Add**, select a fake
+client, and save a dated solo visit. The Simulator walkthrough verified
+date navigation, cancelling a draft, repeated Save, and reopening the
+same booking. The shared store checks verified overlap rejection, civil
+time, and rollback and retry between the booking and outbox writes.
+The isolated Mac verification build passed. The signed phone launch
+passed. On-device booking, offline reopen, keyboard and VoiceOver checks
+remain open. [iPhone build guide](building.md#slotit-for-iphone)
+
+Shared sync, local client workflows, and the calendar periods are next
+in integration while the owner tries the booking slice.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can
 use with real records. The owner has yet to declare Release 1. Use fake
 clients in development.
+
+## Mac capabilities and verification
 
 ### About SlotIt
 
@@ -624,12 +644,14 @@ drop-in ready to try in the isolated Mac build.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the
   practice-midnight wake and a new payment issue while attendance was asleep.
+- The iPhone app builds with an iOS 17 deployment target. The sample
+  practice ran in the iOS 27.2 simulator and launched on a signed iPhone.
+  Product sync on signed devices remains open.
 - Development data is disposable. When the owner declares Release 1,
   retain a populated database and verified export from that build, using
   fake clients. Use both to verify future upgrades and restore compatibility.
   No Release 1 fixture is due yet.
-- iPhone design, development, and signed product sync are deferred until
-  Mac acceptance. The sync prototype is archived at `archive/slotit-sync-poc`.
+- The sync prototype is archived at `archive/slotit-sync-poc`.
   Use its findings to plan product checks for live rotating-zone recovery,
   background Mac delivery, and cellular-only iPhone delivery.
   [Sync findings and archive](PoC-findings.md)

@@ -1,0 +1,259 @@
+# SlotIt for iPhone development plan
+
+Approved for development December 2, 2026. The
+[scope and open issues](ios-scope-and-risks.md)
+set the baseline for Mac workflow parity. Build the native iPhone target in
+this repository using the shared domain and store. The Mac has no client
+records to migrate. Start with clean stores and fake practices. Email
+templates and other features outside the scope baseline stay deferred.
+
+## Decide before starting
+
+The owner confirmed that the Mac meets their daily-use needs and gave
+standing **Go** for all stages, including signed checks with fake data.
+The Mac Release 1 declaration and distribution checks remain separate.
+Use the simulator for iteration and get permission to use the owner's
+iPhone and Apple ID for signed checks.
+[Mac acceptance contract](Phase-B-design.md#8-milestones-and-acceptance)
+
+Each stage below describes a trial. Deliver verified slices and continue
+independent work while the owner tries them. Ask when a material product
+decision or irreversible action needs the owner's input. Production
+CloudKit schema promotion and public release require separate approval.
+Record current results and scope in [status](status.md) and approved
+product decisions in the product design and ADR.
+[Earlier iPhone boundary](ADR-001-shared-engine-persistence-and-sync.md#ios-companion-boundary)
+
+## 1. Book a visit on the iPhone
+
+**Try.** Open SlotIt to Today in a fake practice. Tap an available time, book
+a solo client from the sample list, and reopen the app offline to find the
+same booking. Try another booking that overlaps it and see how to choose a
+different time.
+
+**Decide first.** Start with a chronological Day list, a visible Add action,
+and an explicit date and time editor. Use this first tryout to judge whether
+the owner can see available time and reach the editor quickly enough.
+
+**Check.** Launch the normal iPhone target with the shared GRDB store. Check
+practice-local dates, keyboard and VoiceOver access to Save, and relaunch
+after a save. Browsing writes nothing. A completed save keeps one booking and
+one pending sync operation, including after an interrupted write or repeated
+tap. Compare the booking and overlap results with the Mac and shared tests.
+[Local cases A3, A6, and A7](Phase-B-design.md#automated-domain-and-local-store-cases)
+
+## 2. Try one practice on both devices
+
+**Try.** Connect a disposable fake Mac practice, open it on a signed iPhone,
+and move one dated booking offline. Reconnect with the Mac off, then open the
+Mac and check the new time. Make a second edit on Mac and see it arrive on the
+open phone. Compare what each app says about saving locally, pending work,
+and catching up.
+
+**Decide first.** Choose the development signing identity, iPhone bundle ID,
+and test Apple IDs. Use Mac-first setup for this trial. Decide what wait is
+usable when switching devices, including whether foreground catch-up or
+**Sync Now** is enough when passive or cellular delivery lags. Check that
+expectation against signed results before release.
+
+**Check.** Build the shared product transport around the approved account
+binding, practice head, and generation from the first upload. Start with the
+records needed for this trial and map the remaining operation streams for
+later stages. The owner can try initial download before the two-way edit.
+Check the account and existing cloud practice before first publication.
+Apply iOS Data Protection to the local database and sidecars, use encrypted
+fields for sensitive CloudKit payloads from first use, and verify interrupted
+publish and retry in development. Use the same booking ID on both devices
+and preserve its standing rule. Verify offline saves with Wi-Fi and cellular
+off, then measure foreground, passive background-Mac, and cellular-only
+iPhone delivery separately. On ordinary offline relaunch, keep local edits
+available and verify identity and generation before sending again. Signed
+sync acceptance follows the full account and restore checks in Stage 8.
+[Signed cases D1, D2, and transport portions of D4](Phase-B-design.md#signed-mac-and-iphone-cases)
+· [Prototype findings](PoC-findings.md)
+
+## 3. Run a working day with solo clients
+
+**Try.** Find a client by name, edit the profile, and move or cancel a visit.
+From a finished booking, record attendance using seeded credit, see the new
+balance in History, and correct the outcome. Add a note and find it on the
+next eligible visit. Open Needs Attention, defer an issue, and wake it again.
+
+**Decide first.** Choose whether an unfinished profile or note returns after
+the app is terminated. Use explicit Save for changes to the practice. Choose
+how to show Mac-only file references and existing `http` links. A labelled
+Mac reference and supported web links give the first version a usable route.
+Opening or relinking the same document on iPhone would need its own decision.
+[Client file choices](ios-scope-and-risks.md#decide-how-client-files-work-on-iphone)
+
+**Check.** Cover Active and Archived search, same-name clients, full profile
+editing, labelled references, solo booking and restore, time lock, note
+history, Session Log filters, and a return from History to the selected Day
+visit. Check what happens when a draft is dismissed, a save fails, or the app
+is interrupted. Let a visit end and verify that attendance and balance change
+only on explicit save. Compare No Show, cleared attendance, and prepaid and
+unpaid outcomes with Mac. [Local cases A3–A4](Phase-B-design.md#automated-domain-and-local-store-cases)
+· [Signed daily workflow D6](Phase-B-design.md#signed-mac-and-iphone-cases)
+
+## 4. Manage the standing schedule
+
+**Try.** Find a visit from Week, Month, and Year, then return to where you
+started. Create a repeating appointment, move one occurrence, and change
+future repeats after reviewing booked dates and locks. Add a blackout, review
+the affected visits, and move or cancel one.
+
+**Decide first.** Confirm editing standing schedules and practice blackouts
+on iPhone. Agree on what the owner needs to see in a compact Week or Month
+cell, and what can open in a list. Keep an explicit time editor reachable by
+touch and VoiceOver. Treat dragging as a layout choice the owner can judge
+after trying the editor.
+
+**Check.** Cover all four periods, date navigation, current-time and blackout
+cues, Week and Month filters, overflow, and returning to the same position.
+Check repeat presets, custom days and intervals, skip and restore, ending a
+series, blackout variations, and Undo and Redo for the edits the Mac covers.
+Verify that projections create no bookings by themselves and a series edit
+preserves committed visits unless the owner explicitly approves their moves.
+Test blocked and adjacent slots, a second standing visit on the destination
+date, travel across time zones, and the daylight-saving boundary.
+[Local cases A1–A3 and A6](Phase-B-design.md#automated-domain-and-local-store-cases)
+
+## 5. Run a group visit
+
+**Try.** Set up a regular pair. Mark a member away and add a named drop-in or
+guest, first for one date and then for several repeats. Check who is expected,
+record who came and who pays, and see the result in each person’s history.
+Transfer ownership and compare an already booked visit with a future one.
+
+**Decide first.** Choose how the phone shows regulars, guests, and payer
+choices during planning and attendance. Confirm where an owner should settle
+a disputed roster before allowing an affected visit to be charged.
+
+**Check.** Cover membership changes, handover of personal repeats, ownership,
+disband with review, past groups, and assignment of any unallocated group
+credit in a supported practice. Check moved and skipped dates, ending a guest
+plan, and corrections to group attendance. Preserve booked rosters and
+recorded charges. Define and replay competing initial stop dates for the same
+attendee plan before importing those edits from another device. Keep a stale
+or disputed roster visible and guard attendance while it needs review.
+[Group workflows](../manual/groups.md) · [Planned attendee contract](Phase-B-design.md#planned-attendees)
+
+## 6. Handle purchases, payment follow-up, and Overview
+
+**Try.** Set a price, record a package purchase, correct the receipt, and
+transfer unused sessions. Review an unpaid or group-overage visit and apply
+the right credit or payment. Then open Overview, expand a subtotal, jump to
+the visit, and return to the expanded report. The purchase and payment trial
+can go to the owner before the Overview trial.
+
+**Decide first.** Confirm that iPhone can make the same supported purchase,
+payment, and pricing edits as Mac, and show the built-in Overview. Choose
+which figures appear in a compact row and which are revealed in its detail.
+Refund authoring and a general report builder would be new product scope.
+
+**Check.** Match saved receipts, balances, and both sides of a transfer on
+both devices. Cover price plans and overrides, currency, tax, discount and
+locale entry, eligible receipt correction or removal, and payment review
+including payer change, upgrade, buy and apply, and no-charge choices. Recheck
+an open quote after prices or available credit change, and reject a repeated
+or stale save. Compare worked and expected hours and amounts for all four
+Overview periods, including separate currencies and per-visit rounding.
+[Purchase and pricing Help](../manual/purchases.md) · [Payment review](Phase-B-design.md#review-payment)
+· [Overview contract](Phase-B-design.md#mac-practice-overview)
+
+## 7. Settle competing edits
+
+**Try.** Disconnect both devices. Move a booking on Mac and cancel it on
+iPhone. Reconnect, see both choices and the time holds, and settle the
+schedule. In a separate run, record different attendance on each device and
+follow the ledger review without changing the booked time.
+
+**Decide first.** Agree which conflicts can be resolved on iPhone. A dated
+schedule choice on the phone is a useful starting point. Assign an explicit
+route for profile, recurrence, roster, and financial disputes, including the
+Mac controls needed where only store resolution exists today.
+
+**Check.** Finish the read and write transport for all streams in the
+agreed parity scope. As each stream is added, replay out-of-order deliveries,
+duplicates, and stale resolutions before opening it to two-device trials.
+Check the update-required path for an unsupported operation and preservation
+of unknown optional fields. Check independent schedule and ledger resolution,
+competing bookings, duplicate attendance, and incompatible edits to profile,
+pattern, or roster. A new booking in a time hold must fail as soon as that
+device knows about the hold. Repeat attendance must apply at most one debit.
+Compare IDs, balances, and open issues on both apps after convergence.
+[Local cases A5 and A8](Phase-B-design.md#automated-domain-and-local-store-cases)
+· [Signed case D3](Phase-B-design.md#signed-mac-and-iphone-cases)
+
+## 8. Recover a practice and change accounts
+
+**Try.** Save a verified backup through Files and restore it into an empty
+fake practice. Then leave one unsent move and one unsent attendance on the
+phone while restoring an earlier snapshot from Mac. Reconnect the phone and
+check that it shows the restored practice, with the old pending changes kept
+apart for recovery. Sign out, switch to a second test Apple ID, and return to
+the original account to try the pending-work recovery choices.
+
+**Decide first.** Confirm whether a fresh iPhone may start a local practice
+before it connects to iCloud, and whether it may initiate cloud Replace. The
+proposed release path supports verified export and empty local restore on
+iPhone and uses the approved Mac-led cloud Replace with phone adoption. Agree
+on which Mac and iPhone builds must exchange backup files and what the owner
+can export or discard after re-verifying the original account.
+
+**Check.** Test local backup and restore across the agreed builds, including
+a cancelled or failed export, damaged data, and a destination that gained
+records after preview. Check real sign-out, a second Apple ID, lost
+acknowledgements, reinstall, and mixed signed versions. Keep the previous
+practice private after sign-out and check that its work can be sent or
+exported only after the prescribed re-verification. If both devices can start
+locally, check the first-connection choice when a cloud practice already
+exists. Test positive restore evidence and a returning phone both with and
+without relaunch or deletion events. A normal offline launch stays editable.
+Restore evidence pauses edits, and verified adoption fences obsolete writes
+and quarantines old pending work. Exercise interrupted initialization, abort
+before cutover, and recovery after losing the initiating Mac. Complete these
+signed account and recovery checks before accepting product sync.
+[Local cases A7 and A9–A11](Phase-B-design.md#automated-domain-and-local-store-cases)
+· [Signed cases D4, D5, and D7](Phase-B-design.md#signed-mac-and-iphone-cases)
+
+## 9. Try the release candidate as a practice owner
+
+**Try.** Install a clean build through the chosen distribution route. Open a
+fake practice from Mac, take the phone offline for a working day, and check
+what caught up when you reconnect. Find an answer in offline Help, open an
+illustration, and return to the task. Update the installed build and check
+that the practice is still there. Use fake records for any pre-release trial
+with another practice owner.
+
+**Decide first.** Choose the distribution channel and supported phone and iOS
+range. Confirm which workflows must pass the owner’s trial and whether the
+measured background and cellular delivery meets the agreed freshness needs.
+Approve the Help pass with platform-specific steps and pictures. Ask for
+production schema promotion separately after the signed checks pass.
+
+**Check.** Exercise the agreed parity workflows and failure paths on a real
+phone with representative practice data, including responsiveness, VoiceOver,
+Dynamic Type, and updating an installed practice. Verify the bundled manual,
+About, copyable version/build, notices, and icon. Once a populated Mac
+Release 1 fixture exists, verify first sync from it using fake records and
+compare IDs, bookings, attendance, and balances. Before enabling iCloud for
+real practices, finish the signed release checks and smoke-test the promoted
+environment with fake records after approval. [Representative practice check](building.md#representative-practice-verification)
+· [Bundled Help checks](help.md#build-and-check) · [Release acceptance](Phase-B-design.md#8-milestones-and-acceptance)
+
+## Checks to carry through the stages
+
+- Use a fake practice through the normal app entry point. Reuse the shared
+  Swift tests, and run the Mac regression for shared behavior touched by the
+  slice. Use `dev.slotit.KeyboardVerification` for Mac verification builds.
+  Record which workflows passed on a simulator and which passed on signed
+  hardware. [Build and test guide](building.md)
+- When adding an editable workflow, exercise Save, cancellation, retry, and
+  any Undo or Redo that the Mac provides. Verify the shared rule that gives
+  the feature its result and the user-visible path when a save or refresh
+  fails. Once the workflow syncs, try receiving a change while its draft or
+  review is open.
+- Record Help work as screens change, naming affected pictures and what to
+  capture. Use the one shared manual source when the Help pass is approved.
+  [Manual update backlog](manual-update-backlog.md)

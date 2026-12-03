@@ -7,6 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		DD0000000000000000000101 /* SlotItiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000101 /* SlotItiOSApp.swift */; };
+		DD0000000000000000000102 /* PhonePractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000102 /* PhonePractice.swift */; };
+		DD0000000000000000000103 /* DayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000103 /* DayView.swift */; };
+		DD0000000000000000000104 /* BookingEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000104 /* BookingEditor.swift */; };
+		DD0000000000000000000105 /* SlotItStore in Frameworks */ = {isa = PBXBuildFile; productRef = FF0000000000000000000101 /* SlotItStore */; };
+		DD0000000000000000000106 /* PhoneDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000106 /* PhoneDay.swift */; };
+		DD0000000000000000000120 /* PhoneBookingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000121 /* PhoneBookingTests.swift */; };
 		DD0000000000000000000011 /* SlotItApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* SlotItApp.swift */; };
 		DD0000000000000000000012 /* SlotItStore in Frameworks */ = {isa = PBXBuildFile; productRef = FF0000000000000000000001 /* SlotItStore */; };
 		DD0000000000000000000013 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* CalendarView.swift */; };
@@ -35,7 +42,26 @@
 		DD0000000000000000000035 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000025 /* LICENSE */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		DD0000000000000000000123 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = GG0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CC0000000000000000000101;
+			remoteInfo = "SlotIt iPhone";
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		AA0000000000000000000100 /* SlotIt.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SlotIt.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000101 /* SlotItiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlotItiOSApp.swift; sourceTree = "<group>"; };
+		AA0000000000000000000102 /* PhonePractice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePractice.swift; sourceTree = "<group>"; };
+		AA0000000000000000000103 /* DayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000104 /* BookingEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookingEditor.swift; sourceTree = "<group>"; };
+		AA0000000000000000000105 /* SlotItiOS.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = SlotItiOS.xcconfig; sourceTree = "<group>"; };
+		AA0000000000000000000106 /* PhoneDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDay.swift; sourceTree = "<group>"; };
+		AA0000000000000000000120 /* SlotItiOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SlotItiOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000121 /* PhoneBookingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneBookingTests.swift; sourceTree = "<group>"; };
 		AA0000000000000000000001 /* SlotItApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlotItApp.swift; sourceTree = "<group>"; };
 		AA0000000000000000000002 /* SlotIt.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SlotIt.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000003 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
@@ -65,6 +91,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		DD0000000000000000000111 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DD0000000000000000000105 /* SlotItStore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DD0000000000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -76,6 +110,29 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		BB0000000000000000000120 /* iPhone UI Tests */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000121 /* PhoneBookingTests.swift */,
+			);
+			name = "iPhone UI Tests";
+			path = Apps/SlotItiOSUITests;
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000101 /* SlotIt for iPhone */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000101 /* SlotItiOSApp.swift */,
+				AA0000000000000000000102 /* PhonePractice.swift */,
+				AA0000000000000000000103 /* DayView.swift */,
+				AA0000000000000000000106 /* PhoneDay.swift */,
+				AA0000000000000000000104 /* BookingEditor.swift */,
+				AA0000000000000000000105 /* SlotItiOS.xcconfig */,
+			);
+			name = "SlotIt for iPhone";
+			path = Apps/SlotItiOS;
+			sourceTree = "<group>";
+		};
 		BB0000000000000000000001 /* SlotIt */ = {
 			isa = PBXGroup;
 			children = (
@@ -110,6 +167,8 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000002 /* SlotIt.app */,
+				AA0000000000000000000100 /* SlotIt.app */,
+				AA0000000000000000000120 /* SlotItiOSUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -118,6 +177,8 @@
 			isa = PBXGroup;
 			children = (
 				BB0000000000000000000001 /* SlotIt */,
+				BB0000000000000000000101 /* SlotIt for iPhone */,
+				BB0000000000000000000120 /* iPhone UI Tests */,
 				AA0000000000000000000005 /* manual */,
 				AA0000000000000000000025 /* LICENSE */,
 				BB0000000000000000000002 /* Products */,
@@ -127,6 +188,39 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		CC0000000000000000000120 /* SlotItiOSUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = II0000000000000000000120 /* Build configuration list for PBXNativeTarget "SlotItiOSUITests" */;
+			buildPhases = (
+				DD0000000000000000000121 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = (
+				DD0000000000000000000122 /* PBXTargetDependency */,
+			);
+			name = SlotItiOSUITests;
+			productName = SlotItiOSUITests;
+			productReference = AA0000000000000000000120 /* SlotItiOSUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		CC0000000000000000000101 /* SlotIt iPhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = II0000000000000000000101 /* Build configuration list for PBXNativeTarget "SlotIt iPhone" */;
+			buildPhases = (
+				DD0000000000000000000110 /* Sources */,
+				DD0000000000000000000111 /* Frameworks */,
+				DD0000000000000000000112 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = "SlotIt iPhone";
+			packageProductDependencies = (
+				FF0000000000000000000101 /* SlotItStore */,
+			);
+			productName = SlotIt;
+			productReference = AA0000000000000000000100 /* SlotIt.app */;
+			productType = "com.apple.product-type.application";
+		};
 		CC0000000000000000000001 /* SlotIt */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = II0000000000000000000001 /* Build configuration list for PBXNativeTarget "SlotIt" */;
@@ -161,6 +255,10 @@
 					CC0000000000000000000001 = {
 						CreatedOnToolsVersion = 27.2;
 					};
+					CC0000000000000000000120 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = CC0000000000000000000101;
+					};
 				};
 			};
 			buildConfigurationList = II0000000000000000000002 /* Build configuration list for PBXProject "SlotIt" */;
@@ -180,11 +278,19 @@
 			projectRoot = "";
 			targets = (
 				CC0000000000000000000001 /* SlotIt */,
+				CC0000000000000000000101 /* SlotIt iPhone */,
+				CC0000000000000000000120 /* SlotItiOSUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		DD0000000000000000000112 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DD0000000000000000000004 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -215,6 +321,26 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		DD0000000000000000000121 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DD0000000000000000000120 /* PhoneBookingTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD0000000000000000000110 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DD0000000000000000000101 /* SlotItiOSApp.swift in Sources */,
+				DD0000000000000000000102 /* PhonePractice.swift in Sources */,
+				DD0000000000000000000103 /* DayView.swift in Sources */,
+				DD0000000000000000000106 /* PhoneDay.swift in Sources */,
+				DD0000000000000000000104 /* BookingEditor.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DD0000000000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -244,7 +370,57 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		DD0000000000000000000122 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CC0000000000000000000101 /* SlotIt iPhone */;
+			targetProxy = DD0000000000000000000123 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		EE0000000000000000000120 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.slotit.SlotIt.iOS.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = "SlotIt iPhone";
+			};
+			name = Debug;
+		};
+		EE0000000000000000000121 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.slotit.SlotIt.iOS.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = "SlotIt iPhone";
+			};
+			name = Release;
+		};
+		EE0000000000000000000101 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AA0000000000000000000105 /* SlotItiOS.xcconfig */;
+			buildSettings = {};
+			name = Debug;
+		};
+		EE0000000000000000000102 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AA0000000000000000000105 /* SlotItiOS.xcconfig */;
+			buildSettings = {};
+			name = Release;
+		};
 		EE0000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -330,6 +506,24 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		II0000000000000000000120 /* Build configuration list for PBXNativeTarget "SlotItiOSUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE0000000000000000000120 /* Debug */,
+				EE0000000000000000000121 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		II0000000000000000000101 /* Build configuration list for PBXNativeTarget "SlotIt iPhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE0000000000000000000101 /* Debug */,
+				EE0000000000000000000102 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		II0000000000000000000001 /* Build configuration list for PBXNativeTarget "SlotIt" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -358,6 +552,11 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		FF0000000000000000000101 /* SlotItStore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = HH0000000000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = SlotItStore;
+		};
 		FF0000000000000000000001 /* SlotItStore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = HH0000000000000000000001 /* XCLocalSwiftPackageReference "." */;

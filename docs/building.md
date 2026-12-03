@@ -59,6 +59,31 @@ practice. If Computer Use asks for approval while the owner is away,
 continue independent implementation and automated checks and record
 the native walkthrough as pending.
 
+## SlotIt for iPhone
+
+Open the workspace project in Xcode and select the shared **SlotIt iPhone**
+scheme and an iPhone simulator. Enable **--fake-practice** in the scheme’s
+Run arguments for the sample practice. On the first launch, Debug creates
+three fake client profiles and 9 a.m. to 6 p.m. practice hours. The sample
+practice keeps its bookings when you reopen the app. Its database is separate
+from the normal local practice.
+
+Run the booking test on an installed iPhone Simulator destination. Substitute
+its identifier from `xcrun simctl list devices available`.
+
+```sh
+xcodebuild -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
+  -destination 'platform=iOS Simulator,id=SIMULATOR_ID' \
+  -derivedDataPath .build/ios -parallel-testing-enabled NO test
+```
+
+The UI test selects a fresh verification database and a fixed practice date
+on each run. It relaunches with the same database to check the saved visit.
+The product iPhone bundle identifier is `dev.slotit.SlotIt.iOS`. A physical
+device build needs an authorized Apple Development team and a profile for
+that identifier. Follow the [development plan](ios-development-plan.md)
+for signed iCloud checks using fake practices.
+
 ## Representative practice verification
 
 Run the opt-in end-to-end SQLite scenario in Release for performance

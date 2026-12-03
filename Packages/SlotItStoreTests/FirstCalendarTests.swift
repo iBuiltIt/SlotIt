@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import SlotItDomain
 import SlotItStore
 import Testing
@@ -64,6 +65,35 @@ func appointmentClockEntryRejectsInvalidInput(_ input: String) {
         try store.move(appointmentID: second.id, to: time(555))
     }
     #expect(try store.appointments() == [first, second])
+}
+
+@Test func oneOffBookingRetriesAfterAnInterruptedOutboxWrite() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = directory.appending(path: "practice.sqlite")
+    let store = try PracticeStore(url: database, initialTimeZone: .gmt)
+    let client = try store.addClient(name: "Avery Example")
+    let time = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 540, zone: .gmt, duration: 60)
+    let inspection = try DatabaseQueue(path: database.path)
+
+    try inspection.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER fail_booking_outbox BEFORE INSERT ON appointment_outbox
+            BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try store.book(clientID: client.id, at: time) }
+    #expect(try store.appointments().isEmpty)
+    #expect(try inspection.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM appointment_op") } == 0)
+    #expect(try inspection.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM appointment_outbox") } == 0)
+
+    try inspection.write { try $0.execute(sql: "DROP TRIGGER fail_booking_outbox") }
+    let booked = try store.book(clientID: client.id, at: time)
+    #expect(throws: ScheduleError.overlap(client: client.name)) { try store.book(clientID: client.id, at: time) }
+    let reopened = try PracticeStore(url: database)
+    #expect(try reopened.appointments() == [booked])
+    #expect(try inspection.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM appointment_op") } == 1)
+    #expect(try inspection.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM appointment_outbox") } == 1)
 }
 
 @Test func wallTimeRejectsSpringGapAndUsesFirstOccurrenceInFall() throws {

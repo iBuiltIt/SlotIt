@@ -7,6 +7,8 @@ for the working agreement.
 | --- | --- |
 | Product goals and scope | [Product brief](../SlotIt.md) |
 | Workflow contracts, open decisions, and acceptance cases | [Product design](Phase-B-design.md) |
+| Mac workflow coverage and decisions for the iPhone app | [iPhone scope and open issues](ios-scope-and-risks.md) |
+| iPhone build order, owner tryouts, and checks | [iPhone development plan](ios-development-plan.md) |
 | Architecture, account isolation, and restore | [ADR-001](ADR-001-shared-engine-persistence-and-sync.md) |
 | Build and verification commands | [Build and test](building.md) |
 | Signed prototype evidence relevant to future sync work | [Sync prototype findings](PoC-findings.md) |

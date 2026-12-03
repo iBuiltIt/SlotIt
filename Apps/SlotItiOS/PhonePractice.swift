@@ -1,0 +1,123 @@
+import Foundation
+import SlotItDomain
+import SlotItStore
+
+@MainActor
+final class PhonePractice {
+    let store: PracticeStore
+    let reader: PracticeReader
+    let isFake: Bool
+    private let clock: @Sendable () -> Date
+
+    var now: Date { clock() }
+
+    var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = store.timeZone
+        return calendar
+    }
+
+    private init(store: PracticeStore, reader: PracticeReader, isFake: Bool, clock: @escaping @Sendable () -> Date) {
+        self.store = store
+        self.reader = reader
+        self.isFake = isFake
+        self.clock = clock
+    }
+
+    static func open() throws -> PhonePractice {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+        let root = support.appending(path: "SlotIt", directoryHint: .isDirectory)
+        #if DEBUG
+        if let fixture = try PhoneVerificationPractice.selected() {
+            let directory = root.appending(path: "Verification", directoryHint: .isDirectory)
+                .appending(path: fixture.workspace, directoryHint: .isDirectory)
+            let practice = try open(in: directory, zone: fixture.zone, isFake: true, clock: fixture.clock)
+            try fixture.prepare(practice.store, in: directory)
+            return practice
+        }
+        #endif
+        return try open(in: root.appending(path: "Practice", directoryHint: .isDirectory),
+                        zone: .current, isFake: false, clock: Date.init)
+    }
+
+    func day(on date: Date) async throws -> PhoneDay {
+        let calendar = calendar
+        return try await reader.read { store in
+            try PhoneDay.read(date, calendar: calendar, from: store)
+        }
+    }
+
+    private static func open(in directory: URL, zone: TimeZone, isFake: Bool,
+                             clock: @escaping @Sendable () -> Date) throws -> PhonePractice {
+        let files = FileManager.default
+        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: protection)
+        try files.setAttributes(protection, ofItemAtPath: directory.path)
+        let url = directory.appending(path: "practice.sqlite", directoryHint: .notDirectory)
+        for suffix in ["", "-wal", "-shm", "-journal"] where files.fileExists(atPath: url.path + suffix) {
+            try files.setAttributes(protection, ofItemAtPath: url.path + suffix)
+        }
+        let store = try PracticeStore(url: url, initialTimeZone: zone, now: clock)
+        let reader = try PracticeReader(url: url, now: clock)
+        return PhonePractice(store: store, reader: reader, isFake: isFake, clock: clock)
+    }
+}
+
+#if DEBUG
+private struct PhoneVerificationPractice {
+    private static let enabledKey = "opensFakePractice"
+    private static let zone = TimeZone(identifier: "America/New_York") ?? .gmt
+
+    let workspace: String
+    let clock: @Sendable () -> Date
+    var zone: TimeZone { Self.zone }
+
+    static func selected() throws -> Self? {
+        let arguments = ProcessInfo.processInfo.arguments
+        let preferences = UserDefaults.standard
+        guard arguments.contains("--fake-practice") else {
+            return preferences.bool(forKey: enabledKey) ? Self(workspace: "Tryout", clock: Date.init) : nil
+        }
+
+        let workspace: String
+        if let index = arguments.firstIndex(of: "--verification-workspace") {
+            let next = arguments.index(after: index)
+            guard arguments.indices.contains(next), let id = UUID(uuidString: arguments[next]) else {
+                throw ScheduleError.invalidReference
+            }
+            workspace = id.uuidString
+        } else {
+            workspace = "Tryout"
+        }
+
+        let clock: @Sendable () -> Date
+        if let index = arguments.firstIndex(of: "--verification-date") {
+            let next = arguments.index(after: index)
+            guard arguments.indices.contains(next) else { throw ScheduleError.invalidTime }
+            let noon = try AppointmentTime(civilDate: arguments[next], minuteOfDay: 720, zone: zone, duration: 1).start
+            clock = { noon }
+        } else {
+            clock = Date.init
+        }
+        if workspace == "Tryout" {
+            preferences.set(true, forKey: enabledKey)
+        }
+        return Self(workspace: workspace, clock: clock)
+    }
+
+    func prepare(_ store: PracticeStore, in directory: URL) throws {
+        let marker = directory.appending(path: "sample-ready", directoryHint: .notDirectory)
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+
+        let existingNames = Set(try store.clients().map(\.name))
+        for name in ["Avery Example", "Robin Example", "Sam Example"] where !existingNames.contains(name) {
+            try store.addClient(name: name)
+        }
+        for weekday in 1...7 {
+            try store.setPracticeHours(weekday: weekday, windows: [540..<1080])
+        }
+        try Data().write(to: marker, options: .atomic)
+    }
+}
+#endif

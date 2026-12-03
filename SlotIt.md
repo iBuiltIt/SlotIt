@@ -20,7 +20,7 @@ SlotIt should make this small, relationship-driven business easier to run **with
 
 It is not intended to be a subscription product, a cloud platform, a marketplace, or a generalized business-management suite. **No SlotIt-operated accounts, no SlotIt-hosted subscription service, and no recurring charges.** An Apple/iCloud account may be required for cross-device synchronization; define useful behavior without an iCloud connection.
 
-The Mac is the complete workspace and the current development focus. Defer all iPhone app work until the owner has tried the Mac app and says it meets the practice's needs. The later iPhone companion will use iCloud synchronization with the Mac. Source code will be published under the [Unlicense](LICENSE). The first Mac binary will be signed and notarized for direct distribution.
+The Mac is the complete workspace. The owner confirmed that it meets their daily-use needs and approved development of the iPhone companion. The companion will use iCloud synchronization with the Mac. Source code will be published under the [Unlicense](LICENSE). The first Mac binary will be signed and notarized for direct distribution.
 
 ### Product philosophy
 
@@ -473,7 +473,7 @@ Aim for a dependable Mac application for one trainer. Build toward it in small s
 11. Provide straightforward client session-history and balance reports.
 12. Protect client data with the approved device controls and verify local recovery. Verify account isolation and recovery before enabling iCloud sync for real practices.
 
-**Deferred companion work.** After the owner accepts the Mac app as meeting the practice's needs, revisit the iPhone day calendar, offline dated edits, and signed Mac–iPhone synchronization and conflict checks.
+**Companion work.** The [iPhone development plan](docs/ios-development-plan.md) covers the day calendar, offline dated edits, and signed Mac–iPhone synchronization and conflict checks.
 
 **Likely post-MVP:** richer month view; customizable report builder; polished invoice/receipt generation; email notifications and confirmation requests; configurable low-balance reminders; more sophisticated pricing/credits; broader profession-specific variants.
 

@@ -1,0 +1,17 @@
+CODE_SIGN_STYLE = Automatic
+CURRENT_PROJECT_VERSION = 1
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_CFBundleDisplayName = SlotIt
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+MARKETING_VERSION = 0.1
+OTHER_SWIFT_FLAGS = $(inherited) -parse-as-library
+PRODUCT_BUNDLE_IDENTIFIER = dev.slotit.SlotIt.iOS
+PRODUCT_NAME = SlotIt
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+TARGETED_DEVICE_FAMILY = 1
