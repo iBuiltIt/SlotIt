@@ -296,8 +296,7 @@ struct DayView: View {
         case .available(let time):
             Button { openEditor(at: time) } label: {
                 trailingRow {
-                    entryLabel("Available", time: entry.interval)
-                        .foregroundStyle(Color.accentColor)
+                    entryLabel("Available", time: entry.interval, isAvailable: true)
                 } action: {
                     PhoneRowActionIcon(systemName: "plus.circle")
                         .accessibilityHidden(true)
@@ -520,10 +519,10 @@ struct DayView: View {
         onLocalEdit()
     }
 
-    private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil) -> some View {
+    private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil, isAvailable: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.headline)
-            Text(timeLabel(time)).foregroundStyle(.secondary)
+            Text(name).font(.headline).foregroundStyle(isAvailable ? Color.accentColor : .primary)
+            Text(timeLabel(time)).foregroundStyle(isAvailable ? .primary : .secondary)
             if let status { Text(status).font(.subheadline).foregroundStyle(.secondary) }
         }
         .accessibilityElement(children: .combine)

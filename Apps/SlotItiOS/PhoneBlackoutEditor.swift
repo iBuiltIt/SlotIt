@@ -410,6 +410,9 @@ private struct PhoneBlackoutCancellationReview: View {
         NavigationStack {
             List {
                 Section {
+                    Text("Cancel Without Charge?")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
                     Text(booking.displayName).font(.headline)
                     Text(PhoneStandingFormatting.dateTime(booking.time))
                 } footer: {
@@ -417,8 +420,6 @@ private struct PhoneBlackoutCancellationReview: View {
                 }
                 if let error { Text(error).accessibilityIdentifier("blackout.cancellation.error") }
             }
-            .navigationTitle("Cancel Without Charge?")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Keep Visit", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

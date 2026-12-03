@@ -557,6 +557,56 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testBlackoutReviewsAnExistingBookingAndCancelsItExplicitly() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        element("day.next", in: app).tap()
+        XCTAssertTrue(element("day.today", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8), app.debugDescription)
+        let visitID = visit.identifier
+        let bookingID = String(visitID.dropFirst("day.visit.".count))
+
+        element("day.schedule-actions", in: app).tap()
+        labelled("Add Blackout…", in: app).tap()
+        let title = app.textFields["blackout.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
+        title.tap()
+        title.typeText("Fake practice closure")
+        let save = element("blackout.save", in: app)
+        save.tap()
+        XCTAssertTrue(labelled("Affected Visits", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(labelled("Avery Example", in: app).exists)
+        keepScreenshot(app, named: "Blackout review with the affected booking")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(element(visitID, in: app).waitForExistence(timeout: 8), app.debugDescription)
+
+        let blackout = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "day.blackout.")).firstMatch
+        XCTAssertTrue(blackout.waitForExistence(timeout: 8))
+        blackout.press(forDuration: 1)
+        labelled("Edit Blackout…", in: app).tap()
+        let affectedVisit = element("blackout.visit.\(bookingID)", in: app)
+        XCTAssertTrue(affectedVisit.waitForExistence(timeout: 8), app.debugDescription)
+        affectedVisit.tap()
+        labelled("Cancel Without Charge…", in: app).tap()
+        let cancel = element("blackout.cancellation.save", in: app)
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Cancel Without Charge?"].exists)
+        keepScreenshot(app, named: "Blackout cancellation confirmation")
+        cancel.tap()
+        XCTAssertTrue(labelled("No visits need a new time.", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        element("blackout.cancel", in: app).tap()
+        XCTAssertTrue(blackout.waitForExistence(timeout: 8))
+        XCTAssertTrue(element(visitID, in: app).waitForNonExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
     func testDayActionColumnAtAccessibilityTextSize() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)
@@ -567,6 +617,7 @@ final class PhoneBookingTests: XCTestCase {
         let visit = visits(in: app).firstMatch
         XCTAssertTrue(visit.waitForExistence(timeout: 5))
         let bookedID = visit.identifier
+        keepScreenshot(app, named: "Day standard text")
 
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]

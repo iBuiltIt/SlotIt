@@ -22,6 +22,10 @@ and pictures have been checked in bundled Help. Follow the
   to skip and restore the same occurrence. Add `ios-move-visit.png` and
   `ios-schedule-actions.png` showing the time editor, Undo/Redo, and
   **Skipped Repeats** in the schedule menu.
+- Add the iPhone blackout steps to [Day Calendar](../manual/day-calendar.md).
+  Capture `ios-blackout-review.png` with an affected fake booking and
+  `ios-blackout-cancel.png` with **Cancel Without Charge?**, the client,
+  and both actions. Keep `blackout-review.png` for the Mac workflow.
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.

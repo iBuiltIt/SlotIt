@@ -37,7 +37,11 @@ fixture covers overnight visits, blackouts, filtering and daylight saving.
 The Simulator skipped a projected weekly visit and restored the same
 occurrence through **Skipped Repeats** in the Day schedule menu.
 Rendered Day captures show the booked ellipsis and Available plus on the
-same centerline at standard and large text sizes.
+same centerline at standard and large text sizes. The Available time uses
+the primary text color. The Simulator previewed a one-time blackout with an
+affected booking, saved the blackout, and kept that booking until the
+separate **Cancel Without Charge** confirmation. The full question and
+both actions are visible on the confirmation.
 
 The iPhone local workspace has Clients, Calendar, Overview, and Settings.
 The Simulator created an empty practice and reopened it after termination.
@@ -274,7 +278,8 @@ clients in development.
 
 The isolated Mac Release target compiled as a universal arm64 and x86_64
 app. The iPhone Release target compiled locally for arm64 with iOS 17 as
-its minimum deployment version. The Release Store benchmark recovered 30 fake
+its minimum deployment version and includes the bundled Help. The Release
+Store benchmark recovered 30 fake
 clients, 36 standing slots, and 576 historical visits. The 95th percentile
 for warm calendar reads was 36 ms in Day and 41 ms in Week on this Mac.
 Signed phone responsiveness and the oldest supported iOS runtime still
