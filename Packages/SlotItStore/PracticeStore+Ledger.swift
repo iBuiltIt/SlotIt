@@ -446,9 +446,13 @@ extension PracticeStore {
         try db.read { db in
             let booking = try ledgerBooking(appointmentID, in: db)
             let snapshot = try ledgerSnapshot(db)
-            return AttendanceImpact(previous: nil, proposed: try newDecision(
+            let proposed = try newDecision(
                 input, booking: booking, cancellingBooking: cancellingBooking, snapshot: snapshot
-            ))
+            )
+            if booking.group == nil, !input.kind.isCancellation {
+                try requireCertainRecurringAttendees(for: booking, in: db)
+            }
+            return AttendanceImpact(previous: nil, proposed: proposed)
         }
     }
 
@@ -664,6 +668,7 @@ extension PracticeStore {
             let client = try Self.client(withID: booking.clientID, in: db)
             let planned = try plannedAttendance(for: booking, roster: .solo(client), in: db)
             guard planned.dropIns.isEmpty, planned.away.isEmpty else { throw AttendanceError.attendeesNeedReview }
+            try requireCertainRecurringAttendees(for: booking, roster: .solo(client), in: db)
         }
         if let expectedDecision, expectedDecision != decision { throw AttendanceError.outcomeChanged }
         let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [],

@@ -4,28 +4,39 @@ import SlotItDomain
 
 extension PracticeStore {
     func requireCertainRecurringAttendees(for session: GroupAttendanceSession, in db: Database) throws {
-        let bookings = try bookingStates(in: db)
-        let seriesID: UUID
         if let visit = session.standingVisit {
-            seriesID = visit.slot.seriesID
+            try requireCertainRecurringAttendees(visitID: session.id, time: session.appointment.time, seriesID: visit.slot.seriesID,
+                                                  rosterID: session.roster.id, regularClientIDs: session.roster.members.map(\.id),
+                                                  in: db)
         } else {
-            guard let booking = bookings.first(where: { $0.id == session.id }),
-                  let series = try standingSeriesID(for: booking, in: db) else { return }
-            seriesID = series
+            let bookings = try bookingStates(in: db)
+            guard let booking = bookings.first(where: { $0.id == session.id }) else { return }
+            try requireCertainRecurringAttendees(for: booking, roster: session.roster, bookings: bookings, in: db)
         }
+    }
 
-        let saved = try PlannedAttendeeRecords.current(for: session.id, in: db)
-        let fixedAttendees = Set(session.roster.members.map { PlannedAttendeeID.client($0.id) } +
-            saved.dropIns.map(\.attendeeID))
+    func requireCertainRecurringAttendees(for booking: BookingState, roster: GroupRoster? = nil,
+                                          bookings: [BookingState]? = nil, in db: Database) throws {
+        guard let time = booking.time, let seriesID = try standingSeriesID(for: booking, in: db) else { return }
+        let roster = roster ?? booking.group
+        try requireCertainRecurringAttendees(visitID: booking.id, time: time, seriesID: seriesID,
+                                              rosterID: roster?.id ?? booking.clientID,
+                                              regularClientIDs: roster?.members.map(\.id) ?? [booking.clientID],
+                                              bookings: bookings, in: db)
+    }
+
+    private func requireCertainRecurringAttendees(visitID: UUID, time: AppointmentTime, seriesID: UUID, rosterID: UUID,
+                                                  regularClientIDs: [UUID], bookings: [BookingState]? = nil, in db: Database) throws {
+        let saved = try PlannedAttendeeRecords.current(for: visitID, in: db)
+        let fixedAttendees = Set(regularClientIDs.map(PlannedAttendeeID.client) + saved.dropIns.map(\.attendeeID))
         let schedules = try ScheduledDropIns.schedules(in: db, seriesID: seriesID).filter { schedule in
             let attendee = PlannedDropIn(id: schedule.id, person: schedule.person)
-            return schedule.groupID == session.roster.id && !saved.removedRecurring.contains(schedule.id) &&
+            return schedule.groupID == rosterID && !saved.removedRecurring.contains(schedule.id) &&
                 !fixedAttendees.contains(attendee.attendeeID)
         }
         let unsettled = try PracticeRecurringAttendeeReplay.unsettledStops(for: schedules.map(\.id), zone: timeZone, in: db)
         guard !unsettled.isEmpty else { return }
 
-        let time = session.appointment.time
         let calendar = StandingSlot.weekCalendar(in: timeZone)
         let earliestStopAfterVisit = time.civilDate == "9999-12-31" ? nil :
             calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: time.start))
@@ -40,7 +51,7 @@ extension PracticeStore {
             guard choices.contains(nil) else { continue }
             choices.remove(nil)
             choices.formUnion(attendanceBillingOptions(for: projector, stop: unsettled[schedule.id],
-                                                        visitID: session.id, earliestStopAfterVisit: earliestStopAfterVisit))
+                                                        visitID: visitID, earliestStopAfterVisit: earliestStopAfterVisit))
             possibleBilling[attendee.attendeeID] = choices
         }
         guard !possibleBilling.values.contains(where: { $0.count > 1 }) else {
