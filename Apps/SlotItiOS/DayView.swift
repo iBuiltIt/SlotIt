@@ -505,7 +505,7 @@ struct DayView: View {
                 }
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
-                .accessibilityLabel("Actions for \(name)")
+                .accessibilityLabel("Actions for \(name), \(timeLabel(entry.interval))")
                 .accessibilityIdentifier("visit-actions-\(visitID.uuidString)")
             }
         }

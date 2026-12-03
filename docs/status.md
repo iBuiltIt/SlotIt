@@ -54,6 +54,9 @@ notes, ledger and accepted iCloud practice, with empty booking queues.
 The iPhone 13 also showed both arrows and the full Overview range at that
 size. Device Hub verified the booking and availability actions on the same
 trailing edge, readable client rows, and Help search with the software keyboard.
+The Day action menu’s accessibility label includes the visit’s practice-local
+time. A largest-text Simulator check opened both actions for two visits with
+the same client and read a different time for each.
 Wrapped Settings labels keep both lines in the same text column. The signed
 iPhone kept the Help search controls on one row at the largest size. Next
 opened the following match and Results returned to the list.
@@ -77,8 +80,8 @@ opened and closed the full license, and reached the Files backup actions.
 It also saved a solo purchase, used one session for attendance, and returned
 the session by clearing attendance. In Purchase History it corrected the
 same receipt to three sessions, transferred two, and found the transfer in
-both clients’ histories. All 13 native Simulator regression walkthroughs
-passed, as did the receipt and transfer walkthrough. The Simulator kept an
+both clients’ histories. All 19 tests in the iPhone Simulator workflow suite
+passed. The Simulator kept an
 unused receipt after Cancel, removed it and its available session after
 confirmation, and preserved a second receipt after its sessions were
 transferred. A purchase entered from **Review Payment** in History or

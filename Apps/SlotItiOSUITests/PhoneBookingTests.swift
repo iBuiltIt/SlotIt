@@ -730,6 +730,65 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testDayMenusDistinguishSameClientVisitsAtLargestText() {
+        let app = launchSamplePractice(atLargestText: true)
+        let clientName = "Avery Example"
+
+        func reveal(_ target: XCUIElement, towardStart: Bool = false) {
+            let list = app.collectionViews.firstMatch
+            let scroll = list.exists ? list : app.scrollViews.firstMatch
+            for _ in 0..<10 {
+                if target.exists && target.isHittable { return }
+                XCTAssertTrue(scroll.exists, app.debugDescription)
+                let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardStart ? 0.28 : 0.8))
+                let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardStart ? 0.8 : 0.28))
+                start.press(forDuration: 0.15, thenDragTo: end)
+            }
+            XCTAssertTrue(target.exists && target.isHittable, app.debugDescription)
+        }
+
+        func bookOpening(_ minute: Int) {
+            let opening = element("day.open.\(minute)", in: app)
+            reveal(opening)
+            opening.tap()
+            let picker = element("booking.client", in: app)
+            reveal(picker)
+            picker.tap()
+            let client = labelled(clientName, in: app)
+            reveal(client)
+            client.tap()
+
+            let save = app.buttons["booking.save"]
+            XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+            XCTAssertTrue(save.isHittable, app.debugDescription)
+            save.tap()
+            XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+        }
+
+        func normalizedLabel(_ element: XCUIElement) -> String {
+            element.label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+
+        let menus = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "visit-actions-"))
+        bookOpening(540)
+        let initialMenu = menus.firstMatch
+        reveal(initialMenu)
+        let firstMenuIdentifier = initialMenu.identifier
+
+        bookOpening(600)
+        let secondMenu = menus.matching(NSPredicate(format: "identifier != %@", firstMenuIdentifier)).firstMatch
+        reveal(secondMenu)
+        XCTAssertEqual(normalizedLabel(secondMenu), "Actions for Avery Example, 10:00 AM – 11:00 AM")
+        keepScreenshot(app, named: "10 a.m. visit action at largest text")
+
+        let firstMenu = element(firstMenuIdentifier, in: app)
+        reveal(firstMenu, towardStart: true)
+        XCTAssertEqual(normalizedLabel(firstMenu), "Actions for Avery Example, 9:00 AM – 10:00 AM")
+        keepScreenshot(app, named: "9 a.m. visit action at largest text")
+    }
+
+    @MainActor
     private func buyAveryReceipt(in app: XCUIApplication) {
         labelled("Clients", in: app).tap()
         let avery = labelled("Avery Example", in: app)
@@ -770,7 +829,7 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
-    private func launchSamplePractice(priced: Bool = false) -> XCUIApplication {
+    private func launchSamplePractice(priced: Bool = false, atLargestText: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
@@ -779,6 +838,10 @@ final class PhoneBookingTests: XCTestCase {
             "--verification-date", "2026-12-03",
         ]
         if priced { app.launchArguments.append("--verification-pricing") }
+        if atLargestText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+                                    "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US"]
+        }
         if app.state != .notRunning { app.terminate() }
         app.launch()
         return app
