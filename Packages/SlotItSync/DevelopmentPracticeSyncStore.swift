@@ -84,6 +84,10 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     }
     #endif
 
+    func localHeldAttendanceMoveCount(for binding: PracticeSyncBinding) throws -> Int {
+        try currentStore(for: binding).localHeldAttendanceMoveCount(for: binding)
+    }
+
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {
         try currentStore(for: binding).pendingPracticeSyncOperations(for: binding, includesClientProfiles: includesClientProfiles,
                                                                      includesDatedAbsences: includesDatedAbsences,

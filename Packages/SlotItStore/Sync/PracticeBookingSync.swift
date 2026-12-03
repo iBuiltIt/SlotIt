@@ -67,25 +67,47 @@ enum PracticeBookingSync {
         try remember(entry, asQuarantined: false, in: db)
     }
 
+    // A witnessed move and its pending descendants stay in the ordinary
+    // outbox until their recorded attendance can reach this generation.
+    private static let heldAttendanceWitnessBranches = """
+        attendance_witness_moves(id) AS (
+            SELECT context.booking_op_id FROM \(AttendanceMoveRecords.contextTable) context
+            JOIN appointment_outbox pending_move ON pending_move.op_id = context.booking_op_id
+            WHERE json_array_length(CAST(context.outcome_heads AS TEXT)) > 0
+        ),
+        attendance_witness_branch(id) AS (
+            SELECT id FROM attendance_witness_moves
+            UNION
+            SELECT relation.child_id FROM appointment_parent relation
+            JOIN attendance_witness_branch parent ON relation.parent_id = parent.id
+        )
+        """
+
+    static func localHeldAttendanceMoveCount(for binding: PracticeSyncBinding, in db: Database) throws -> Int {
+        let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
+        guard (state?["replay_block"] as Data?) == nil, try !areWritesPaused(in: db) else { return 0 }
+        let envelopes = try Data.fetchAll(db, sql: """
+            WITH RECURSIVE \(heldAttendanceWitnessBranches)
+            SELECT pending.envelope FROM practice_sync_booking_outbox pending
+            JOIN attendance_witness_moves move ON pending.op_id = move.id
+            """)
+        for bytes in envelopes { try requireAddress(decode(bytes), for: binding) }
+        return envelopes.count
+    }
+
     static func pending(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
         try requireBinding(binding, in: db)
         guard try !PracticeInitiatingReplacementHoldRecords.isHeld(in: db) else { return [] }
-        // Ordinary booking delivery cannot establish that an attendance
-        // witness has reached this generation. Retain the exact local move
-        // and hold its pending descendants until such proof is available.
         let data = try Data.fetchAll(db, sql: """
-            WITH RECURSIVE held(id) AS (
+            WITH RECURSIVE \(heldAttendanceWitnessBranches), quarantined(id) AS (
                 SELECT op_id FROM practice_sync_received WHERE quarantined
                 UNION
-                SELECT context.booking_op_id FROM \(AttendanceMoveRecords.contextTable) context
-                JOIN appointment_outbox pending_move ON pending_move.op_id = context.booking_op_id
-                WHERE json_array_length(CAST(context.outcome_heads AS TEXT)) > 0
-                UNION
-                SELECT relation.child_id FROM appointment_parent relation JOIN held ON relation.parent_id = held.id
+                SELECT relation.child_id FROM appointment_parent relation JOIN quarantined ON relation.parent_id = quarantined.id
             )
             SELECT pending.envelope
             FROM practice_sync_booking_outbox pending JOIN appointment_op visit ON pending.op_id = visit.id
-            WHERE pending.op_id NOT IN (SELECT id FROM held) AND NOT EXISTS (
+            WHERE pending.op_id NOT IN (SELECT id FROM quarantined)
+              AND pending.op_id NOT IN (SELECT id FROM attendance_witness_branch) AND NOT EXISTS (
                 SELECT 1 FROM appointment_parent relation
                 JOIN appointment_outbox unsent_parent ON unsent_parent.op_id = relation.parent_id
                 LEFT JOIN practice_sync_booking_outbox available ON available.op_id = relation.parent_id
@@ -228,6 +250,10 @@ enum PracticeBookingSync {
 }
 
 extension PracticeStore {
+    package func localHeldAttendanceMoveCount(for binding: PracticeSyncBinding) throws -> Int {
+        try db.read { try PracticeBookingSync.localHeldAttendanceMoveCount(for: binding, in: $0) }
+    }
+
     public func pendingBookingSyncOperations(for binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
         try db.read { try PracticeBookingSync.pending(for: binding, in: $0) }
     }

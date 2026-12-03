@@ -382,6 +382,11 @@ without resending them. The closed no-charge receiver also releases a move
 that already named that outcome. It keeps the move sequential and avoids a
 false conflict. Checks verified backups before and after replay.
 Previously projected moves with missing evidence still need recovery.
+The development footer counts a saved move held for attendance separately
+from work ready to sync. It preserves account, update and recovery messages.
+An offline Simulator fixture showed one eligible change and one held move
+before and after a cold launch. The two exact booking envelopes and saved
+attendance bytes remained queued. Both signed development apps built.
 The owner chose to review the move and recorded outcome on either device
 and keep existing attendance
 and charges until that choice. New dated solo moves and outcomes record the

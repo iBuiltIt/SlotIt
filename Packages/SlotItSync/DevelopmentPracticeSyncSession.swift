@@ -43,6 +43,7 @@ public final class DevelopmentPracticeSyncSession {
     public private(set) var status = PracticeSyncEngineStatus.idle
     public private(set) var isBusy = false
     public private(set) var pendingCount = 0
+    private var heldAttendanceMoveCount = 0
     public private(set) var editsPaused = false
     public private(set) var replacementRequired: PracticeSyncBinding?
     public private(set) var initiatingReplacement = false
@@ -117,6 +118,12 @@ public final class DevelopmentPracticeSyncSession {
             && adapter?.owns(store, binding: binding) == true
     }
 
+    public func localHeldAttendanceMoveCount(for binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess) -> Int {
+        guard self.binding == binding, request.account == binding.account, mayUseStore(for: request.id),
+              !editsPaused, replacementRequired == nil else { return 0 }
+        return heldAttendanceMoveCount
+    }
+
     /// The store must already contain the exact accepted binding. An offline
     /// access value opens the local copy without starting CloudKit operations.
     public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
@@ -153,6 +160,7 @@ public final class DevelopmentPracticeSyncSession {
         #endif
         editsPaused = fence?.isRestorePending == true || initiatingReplacement
         replacementRequired = fence?.replacementBinding
+        refreshHeldAttendanceMoveCount()
         if editsPaused { show(.restoring) }
         else if try store.bookingSyncCollisionCount(for: binding) > 0 { show(.operationCollision) }
         else { show(current.canSync ? .idle : .offline) }
@@ -355,6 +363,7 @@ public final class DevelopmentPracticeSyncSession {
     public func localChangesCommitted() async throws {
         guard let access, let binding, let adapter else { return }
         _ = try verify(access)
+        refreshHeldAttendanceMoveCount()
         let pending = try await adapter.pendingOperations(for: binding).count
         _ = try verify(access)
         pendingCount = pending
@@ -517,9 +526,21 @@ public final class DevelopmentPracticeSyncSession {
             case .caughtUp, .idle: pendingCount = 0
             default: break
             }
+            refreshHeldAttendanceMoveCount()
             show(status)
-        case .received: onEvent(event)
+        case .received:
+            refreshHeldAttendanceMoveCount()
+            onEvent(event)
         }
+    }
+
+    private func refreshHeldAttendanceMoveCount() {
+        guard let access, let binding, let adapter, mayUseStore(for: access.id),
+              !editsPaused, replacementRequired == nil else {
+            heldAttendanceMoveCount = 0
+            return
+        }
+        heldAttendanceMoveCount = (try? adapter.localHeldAttendanceMoveCount(for: binding)) ?? 0
     }
 
     private func mayUseStore(for accessID: UUID) -> Bool {
@@ -584,6 +605,7 @@ public final class DevelopmentPracticeSyncSession {
         adapter = nil
         binding = nil
         pendingCount = 0
+        heldAttendanceMoveCount = 0
         if !keepingRestoreState {
             editsPaused = false
             replacementRequired = nil
@@ -603,6 +625,7 @@ public final class DevelopmentPracticeSyncSession {
         editsPaused = observation != .active
         if case .adoptionRequired(let binding) = observation { replacementRequired = binding }
         else { replacementRequired = nil }
+        refreshHeldAttendanceMoveCount()
     }
 
     private func clearAccess() {

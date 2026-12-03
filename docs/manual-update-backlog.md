@@ -73,6 +73,9 @@ and pictures have been checked in bundled Help. Follow the
 - Explain the update required sync message in [Practice setup](../manual/practice-setup.md)
   when iCloud sync enters the product build. Show how to resume syncing
   after updating while previously saved edits remain on the device.
+- In the same iCloud Help pass, explain the footer when a saved move waits
+  for its attendance record. Show a fake Day with an ordinary pending
+  change alongside one held move in `ios-attendance-sync-hold.png`.
 - When iCloud replacement enters the product build, add the Mac review
   and verified current-practice export steps to [Backup](../manual/backup.md).
   Capture `mac-icloud-replacement-preview.png` with a fake selected backup
