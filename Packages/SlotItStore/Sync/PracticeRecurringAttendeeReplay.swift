@@ -290,6 +290,32 @@ enum PracticeRecurringAttendeeReplay {
         }
     }
 
+    enum StopAlternatives {
+        case dates(Set<String?>)
+        case unresolved
+    }
+
+    static func unsettledStops(for planIDs: [UUID], zone: TimeZone, in db: Database) throws -> [UUID: StopAlternatives] {
+        guard !planIDs.isEmpty else { return [:] }
+        let received = groupStops(try receipts(zone: zone, in: db))
+        var unsettled: [UUID: StopAlternatives] = [:]
+        for id in planIDs {
+            let stops = received[id, default: []]
+            let review = try review(planID: id, stops: stops, in: db)
+            switch review.status {
+            case .competingDates:
+                unsettled[id] = .dates(Set(review.candidates.map { Optional($0.date) } + [review.visibleStopDate]))
+            case .stopHistoryNeedsReview, .identityConflict:
+                unsettled[id] = .unresolved
+            case .waitingForDependencies where !stops.isEmpty:
+                unsettled[id] = .unresolved
+            default:
+                break
+            }
+        }
+        return unsettled
+    }
+
     private static func retainedOperation(id: UUID, wire: PracticeRecurringAttendeeWire, in db: Database)
         throws -> PracticeSyncOperation? {
         let operation = try wire.operation(id: id)

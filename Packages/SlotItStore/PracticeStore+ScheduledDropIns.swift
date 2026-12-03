@@ -579,6 +579,12 @@ extension PracticeStore {
     func scheduledDropInPlans(in db: Database, seriesID: UUID?, bookingStates: [BookingState]? = nil) throws
         -> [ScheduledDropInPlan] {
         let schedules = try ScheduledDropIns.schedules(in: db, seriesID: seriesID)
+        return try scheduledDropInProjectors(for: schedules, seriesID: seriesID, bookingStates: bookingStates, in: db)
+            .map { $0.plan(stoppedBefore: $0.schedule.stoppedBefore) }
+    }
+
+    func scheduledDropInProjectors(for schedules: [ScheduledDropIn], seriesID: UUID?, bookingStates: [BookingState]? = nil,
+                                   in db: Database) throws -> [ScheduledDropInPlanProjector] {
         guard !schedules.isEmpty else { return [] }
         let skipped = try ScheduledDropIns.savedSkips(in: db, seriesID: seriesID)
         let revisions = try ScheduledDropIns.revisions(in: db, seriesID: seriesID)
@@ -587,21 +593,12 @@ extension PracticeStore {
         let projections = Dictionary(uniqueKeysWithValues: Set(schedules.map(\.seriesID)).map { id in
             (id, dropInProjection(slots: slotsBySeries[id, default: []], bookings: bookings))
         })
-        return schedules.map { schedule in
-            let changes = revisions[schedule.id, default: []]
-            guard let projection = projections[schedule.seriesID] else {
-                return ScheduledDropInPlan(schedule: schedule, visits: [], revisions: changes)
+        return schedules.compactMap { schedule in
+            projections[schedule.seriesID].map { projection in
+                ScheduledDropInPlanProjector(schedule: schedule, projection: projection,
+                                            skips: skipped[schedule.id, default: []],
+                                            revisions: revisions[schedule.id, default: []])
             }
-            let exceptions = skipped[schedule.id, default: []]
-            var visits = projection.visits(for: schedule, skipping: exceptions)
-            for change in changes {
-                let replacement = ScheduledDropIn(id: schedule.id, seriesID: schedule.seriesID, groupID: schedule.groupID,
-                                                  person: schedule.person, startDate: change.fromDate, ending: change.ending,
-                                                  stoppedBefore: schedule.stoppedBefore, soloHostID: schedule.soloHostID)
-                visits.removeAll { $0.occurrenceDate >= change.fromDate }
-                visits.append(contentsOf: projection.visits(for: replacement, skipping: exceptions))
-            }
-            return ScheduledDropInPlan(schedule: schedule, visits: visits, revisions: changes)
         }
     }
 
@@ -610,5 +607,29 @@ extension PracticeStore {
         return ScheduledDropInProjection(slots: slots, bookings: bookings.filter { booking in
             booking.heads.contains { $0.standingSlotID.map(slotIDs.contains) == true }
         }, timeZone: timeZone)
+    }
+}
+
+struct ScheduledDropInPlanProjector {
+    let schedule: ScheduledDropIn
+    fileprivate let projection: ScheduledDropInProjection
+    fileprivate let skips: Set<UUID>
+    fileprivate let revisions: [ScheduledDropInRevision]
+
+    func plan(stoppedBefore: String?) -> ScheduledDropInPlan {
+        func visits(from startDate: String, ending: ScheduledDropIn.Ending) -> [ScheduledDropInVisit] {
+            let projected = ScheduledDropIn(id: schedule.id, seriesID: schedule.seriesID, groupID: schedule.groupID,
+                                            person: schedule.person, startDate: startDate, ending: ending,
+                                            stoppedBefore: stoppedBefore, usesOwnSessions: schedule.usesOwnSessions,
+                                            soloHostID: schedule.soloHostID)
+            return projection.visits(for: projected, skipping: skips)
+        }
+
+        var result = visits(from: schedule.startDate, ending: schedule.ending)
+        for change in revisions {
+            result.removeAll { $0.occurrenceDate >= change.fromDate }
+            result.append(contentsOf: visits(from: change.fromDate, ending: change.ending))
+        }
+        return ScheduledDropInPlan(schedule: schedule, visits: result, revisions: revisions)
     }
 }

@@ -90,7 +90,12 @@ evidence. Backups with competing stop history need the updated reader.
 The closed receiver waits for a remote choice’s parents, preserves the
 exact payload, and keeps the previous cutoff while another head remains
 open. It rejects malformed ancestry without changing the saved cutoff.
-Ordinary CloudKit routing and guards on affected attendance remain open.
+New group attendance requires review when the competing dates can change
+who attends or whose prepaid session is used. Preview and Save both check
+the visit, including moved visits and dated overrides. Existing attendance,
+ordinary payment review, and exact save retries stay available. Ordinary
+CloudKit routing, the native review route, and the solo attendance guard
+remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

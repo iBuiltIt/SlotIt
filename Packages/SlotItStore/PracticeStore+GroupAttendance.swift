@@ -93,6 +93,9 @@ extension PracticeStore {
             let snapshot = try ledgerSnapshot(db)
             let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
             guard live == session else { throw AttendanceError.outcomeChanged }
+            if hasUnrecordedOutcome(session.id, ledger: snapshot) {
+                try requireCertainRecurringAttendees(for: live, in: db)
+            }
             return try groupAttendancePreview(attendeeIDs, guestCount: guestCount, useSmallerPackage: useSmallerPackage,
                                               in: live, snapshot: snapshot, appliesPrepaidSession: appliesPrepaidSession,
                                               appliesPersonalSessionFor: appliesPersonalSessionFor,
@@ -116,6 +119,7 @@ extension PracticeStore {
             let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
             guard live == session else { throw AttendanceError.outcomeChanged }
             if hasUnrecordedOutcome(session.id, ledger: snapshot) {
+                try requireCertainRecurringAttendees(for: live, in: db)
                 try requireAvailableForAttendance(live.appointment.time, in: db)
             }
             let current = try groupAttendancePreview(operation.decision?.attendeeIDs,

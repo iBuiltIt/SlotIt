@@ -6,6 +6,154 @@ import Testing
 
 @Suite struct PracticeRecurringAttendeeReplayTests {
     @Test(arguments: [false, true])
+    func aNewStopDisputeFencesAttendanceEvenWithTheSameVisibleRoster(booked: Bool) throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.attendancePeer()
+        let date = try RecurringReplayFixture.time("2026-12-03").start
+        let visit = try #require(fixture.slot.visit(on: date))
+        let before = try fixture.stop("2026-12-01")
+        let after = try fixture.stop("2026-12-12")
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, before], for: fixture.binding)
+
+        let session: GroupAttendanceSession
+        if booked {
+            let booking = try peer.bookStandingVisit(slotID: fixture.slot.id, on: date)
+            session = try peer.groupAttendanceSession(for: booking)
+        } else {
+            session = try peer.groupAttendanceSession(for: visit)
+        }
+        let regulars = Set(session.roster.members.map(\.id))
+        let preview = try peer.previewGroupAttendance(regulars, in: session)
+        let history = try peer.bookingHistory(appointmentID: visit.id)
+        let ledger = try peer.ledgerHistory()
+
+        try peer.applyReceivedRecurringAttendeeOperations([after], for: fixture.binding)
+        if booked { #expect(try peer.groupAttendanceSession(for: session.appointment) == session) }
+        else { #expect(try peer.groupAttendanceSession(for: visit) == session) }
+        #expect(throws: AttendanceError.attendeesNeedReview) {
+            try peer.previewGroupAttendance(regulars, in: session)
+        }
+        let requestID = UUID()
+        #expect(throws: AttendanceError.attendeesNeedReview) {
+            try peer.saveGroupAttendance(preview, in: session, id: requestID)
+        }
+        #expect(try peer.bookingHistory(appointmentID: visit.id) == history)
+        #expect(try peer.ledgerHistory() == ledger)
+
+        try peer.resolveRecurringAttendeeStop(for: fixture.root.operation.id, keeping: before.operation.id,
+            expectedHeads: [before.operation.id, after.operation.id], binding: fixture.binding)
+        guard case .recorded = try peer.saveGroupAttendance(preview, in: session, id: requestID) else {
+            Issue.record("Expected attendance after choosing the displayed cutoff")
+            return
+        }
+        #expect(try peer.ledgerHistory().count == ledger.count + 1)
+    }
+
+    @Test func anEarlierMovedVisitCanRecordWhileALaterAttendanceReceiptStillRetriesExactly() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.attendancePeer()
+        let before = try fixture.stop("2026-12-01")
+        let after = try fixture.stop("2026-12-12")
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, before], for: fixture.binding)
+        let date = try RecurringReplayFixture.time("2026-12-03").start
+        let booking = try peer.bookStandingVisit(slotID: fixture.slot.id, on: date)
+        let session = try peer.groupAttendanceSession(for: booking)
+        let regulars = Set(session.roster.members.map(\.id))
+        let preview = try peer.previewGroupAttendance(regulars, in: session)
+        let requestID = UUID()
+        let recorded = try peer.saveGroupAttendance(preview, in: session, id: requestID)
+
+        try peer.applyReceivedRecurringAttendeeOperations([after], for: fixture.binding)
+        let history = try peer.ledgerHistory()
+        #expect(try peer.saveGroupAttendance(preview, in: session, id: requestID) == recorded)
+        #expect(try peer.ledgerHistory() == history)
+        let historicalSession = try peer.groupAttendanceSession(for: booking)
+        #expect(historicalSession.review?.decision?.attendeeIDs == regulars)
+        _ = try peer.previewGroupAttendance(regulars, in: historicalSession)
+
+        let moved = try peer.groupAttendanceSession(for: fixture.moved)
+        #expect(moved.scheduledDropIns.map(\.id) == [fixture.root.operation.id])
+        let movedPreview = try peer.previewGroupAttendance(regulars, guestCount: 1, in: moved)
+        guard case .recorded = try peer.saveGroupAttendance(movedPreview, in: moved) else {
+            Issue.record("Expected attendance at the earlier actual time of the moved visit")
+            return
+        }
+        #expect(try peer.bookingHistory(appointmentID: fixture.moved.id) == fixture.bookingHistory)
+        #expect(try peer.ledgerHistory().count == history.count + 1)
+    }
+
+    @Test func aDatedRemovalKeepsAnUncertainGuestOffTheAttendanceRoster() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.attendancePeer()
+        let after = try fixture.stop("2026-12-12")
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, after], for: fixture.binding)
+        let date = try RecurringReplayFixture.time("2026-12-03").start
+        let booking = try peer.bookStandingVisit(slotID: fixture.slot.id, on: date)
+        let review = try peer.reviewPlannedAttendees(for: .booking(booking))
+        try peer.savePlannedAttendees([], removedRecurring: [fixture.root.operation.id], review: review, id: UUID())
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.stop("2026-12-01")], for: fixture.binding)
+
+        let session = try peer.groupAttendanceSession(for: booking)
+        #expect(session.scheduledDropIns.isEmpty)
+        let preview = try peer.previewGroupAttendance(Set(session.roster.members.map(\.id)), in: session)
+        guard case .recorded = try peer.saveGroupAttendance(preview, in: session) else {
+            Issue.record("Expected attendance with the dated removal settled")
+            return
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func duplicateNamedPlansCanChangeTheEffectivePayerWithoutChangingThePerson(samePayer: Bool) throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.attendancePeer()
+        let client = try peer.addClient(name: "Alex Example")
+        let root = try fixture.namedPlan(for: client.id, start: "2026-11-26", usesOwnSessions: true)
+        let fallback = try fixture.namedPlan(for: client.id, start: "2026-12-03", usesOwnSessions: samePayer)
+        let before = try fixture.stop("2026-12-01", planID: root.operation.id)
+        let after = try fixture.stop("2026-12-12", planID: root.operation.id)
+        try peer.applyReceivedRecurringAttendeeOperations([root, fallback, before, after], for: fixture.binding)
+        let date = try RecurringReplayFixture.time("2026-12-03").start
+        let booking = try peer.bookStandingVisit(slotID: fixture.slot.id, on: date)
+        let session = try peer.groupAttendanceSession(for: booking)
+        #expect(session.scheduledDropIns.map(\.attendeeID) == [.client(client.id)])
+        let attendees = Set(session.roster.members.map(\.id) + [client.id])
+        if samePayer {
+            let preview = try peer.previewGroupAttendance(attendees, in: session)
+            #expect(preview.operation.decision?.attendeePayments[client.id] == .needsPayment)
+        } else {
+            #expect(throws: AttendanceError.attendeesNeedReview) {
+                try peer.previewGroupAttendance(attendees, in: session)
+            }
+        }
+    }
+
+    @Test(arguments: [nil, 2] as [Int?])
+    func aChoiceMissingEvidenceOnlyFencesVisitsWithinThePlansScope(visitCount: Int?) throws {
+        let fixture = try RecurringReplayFixture(visitCount: visitCount)
+        let peer = try fixture.attendancePeer(on: "2027-01-20")
+        let before = try fixture.stop("2026-12-01")
+        let after = try fixture.stop("2026-12-12")
+        let choice = try fixture.choice([before, after], keeping: before)
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, before], for: fixture.binding)
+        try peer.applyReceivedRecurringAttendeeOperations([choice], for: fixture.binding)
+        #expect(try fixture.review(in: peer).status == .waitingForDependencies)
+
+        let inside = try peer.bookStandingVisit(slotID: fixture.slot.id, on: RecurringReplayFixture.time("2026-12-03").start)
+        let held = try peer.groupAttendanceSession(for: inside)
+        let attendees = Set(held.roster.members.map(\.id))
+        #expect(throws: AttendanceError.attendeesNeedReview) {
+            try peer.previewGroupAttendance(attendees, in: held)
+        }
+        let outside = try visitCount.map { _ in fixture.moved } ??
+            peer.bookStandingVisit(slotID: fixture.slot.id, on: RecurringReplayFixture.time("2027-01-14").start)
+        let clear = try peer.groupAttendanceSession(for: outside)
+        _ = try peer.previewGroupAttendance(attendees, in: clear)
+
+        try peer.applyReceivedRecurringAttendeeOperations([after], for: fixture.binding)
+        _ = try peer.previewGroupAttendance(attendees, in: held)
+    }
+
+    @Test(arguments: [false, true])
     func aChoiceWaitsForAllParentsAndPreservesItsExactPayload(choiceFirst: Bool) throws {
         let fixture = try RecurringReplayFixture()
         let first = try fixture.stop("2026-12-01")
@@ -467,7 +615,7 @@ private final class RecurringReplayFixture {
     let bookingHistory: [BookingOperation]
     let root: PracticeSyncStoredOperation
 
-    init() throws {
+    init(visitCount: Int? = nil) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let seed = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
         let host = try seed.addClient(name: "Taylor Example")
@@ -496,7 +644,8 @@ private final class RecurringReplayFixture {
         binding = PracticeSyncBinding(account: account, practiceID: captured.practiceID,
             generation: .init(number: 1, zone: .init(ownerName: account.userRecordName), baseline: baseline))
         let operation = try PracticeRecurringAttendeeWire.plan(.init(seriesID: slot.seriesID, groupID: group.id, soloHostID: nil,
-            clientID: nil, startDate: first.civilDate, visitCount: nil, endDate: "2027-01-07", usesOwnSessions: false)).operation(id: UUID())
+            clientID: nil, startDate: first.civilDate, visitCount: visitCount, endDate: visitCount == nil ? "2027-01-07" : nil,
+            usesOwnSessions: false)).operation(id: UUID())
         root = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: operation.id), isBaseline: false)
     }
 
@@ -520,8 +669,23 @@ private final class RecurringReplayFixture {
         return store
     }
 
-    func stop(_ date: String) throws -> PracticeSyncStoredOperation {
-        let stop = PracticeRecurringAttendeeWire.Stop(planID: root.operation.id, effectiveDate: date)
+    func attendancePeer(on today: String = "2026-12-15") throws -> PracticeStore {
+        let now = try Self.time(today).start
+        let store = try PracticeStore(inMemoryWith: .gmt, now: { now })
+        try store.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
+        return store
+    }
+
+    func namedPlan(for clientID: UUID, start: String, usesOwnSessions: Bool) throws -> PracticeSyncStoredOperation {
+        let group = try #require(slot.group)
+        let operation = try PracticeRecurringAttendeeWire.plan(.init(seriesID: slot.seriesID, groupID: group.id, soloHostID: nil,
+            clientID: clientID, startDate: start, visitCount: nil, endDate: "2027-01-07",
+            usesOwnSessions: usesOwnSessions)).operation(id: UUID())
+        return PracticeSyncStoredOperation(operation: operation, address: binding.address(for: operation.id), isBaseline: false)
+    }
+
+    func stop(_ date: String, planID: UUID? = nil) throws -> PracticeSyncStoredOperation {
+        let stop = PracticeRecurringAttendeeWire.Stop(planID: planID ?? root.operation.id, effectiveDate: date)
         let operation = try PracticeRecurringAttendeeWire.stop(stop).operation(id: stop.id)
         return PracticeSyncStoredOperation(operation: operation, address: binding.address(for: stop.id), isBaseline: false)
     }
