@@ -21,7 +21,7 @@ same booking. The shared store checks verified overlap rejection, civil
 time, and rollback and retry between the booking and outbox writes.
 The isolated Mac verification build and signed phone launch passed. The
 signed iPhone moved a synced booking. A native on-device booking walkthrough,
-offline reopen, keyboard and VoiceOver checks remain open.
+keyboard and VoiceOver checks remain open.
 [iPhone build guide](building.md#slotit-for-iphone)
 
 In the iPhone sample workspace, **Clients** opens Active and Archived
@@ -231,14 +231,18 @@ signed Mac displayed the revised time. The iPhone initially retained a
 pending upload after the Mac applied the move. After a signed relaunch,
 the corrected foreground read verified the exact outgoing record and the
 iPhone cleared the pending count. A later note exercise verified passive
-Mac delivery. Offline visits, passive iPhone delivery, cellular, VoiceOver
-and signed account-switch checks remain open.
-The radio-off fixture is a booked fake visit for Casey on December 10. The
-signed iPhone received it at 10:30 a.m. with an empty booking queue, and
-the Mac sees the same booking. The prepared check moves it to noon and
-reopens it while offline. The owner’s radio change is pending.
-An accepted offline workspace now keeps its pending change count visible
-if a network retry fails.
+Mac delivery. Passive iPhone delivery, cellular, VoiceOver, and signed
+account-switch checks remain open.
+The signed iPhone 13 opened the same sample with Airplane Mode on and Wi-Fi
+off. Through Device Hub, the native **Move Visit** editor moved Casey’s
+fake December 10 booking from 10:30 a.m. to noon. A full iPhone app restart
+kept the exact move and its one queued change. Reconnecting acknowledged
+the move and cleared the queue. The signed Mac app reopened and showed
+Casey once at noon and Avery’s 9 a.m. standing appointment. No **Sync Now**
+was used. Standing rules and the iPhone ledger matched the original copy.
+The ordinary signed iPhone build was restored. While offline, the footer
+showed a generic sync error despite the available local calendar. The
+network failure status still needs a signed retest after correction.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.

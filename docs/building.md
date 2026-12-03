@@ -120,6 +120,14 @@ choose **Sync Now**. Open the same date on iPhone, use **Sync Now** if needed,
 and check the visit. Edit that visit on iPhone, then verify its new time on
 the Mac. Check offline, passive background, and cellular delivery separately.
 
+For the radio-off check, install and launch the signed iPhone build while
+the iPhone is online. Ask the owner to turn on Airplane Mode and turn off
+Wi-Fi in Settings. Keep the iPhone attached by USB. Use Device Hub to view
+and operate the iPhone while offline. Move a fake dated booking, restart
+the app, and check that the same booking reopens with one queued change.
+Ask the owner to reconnect. Confirm the exact iPhone change clears its
+queue and appears on Mac, recording whether either device needed **Sync Now**.
+
 For the client profile trial, launch both builds with
 `--development-sync --sync-development-client-profiles`. Create or change a
 fake profile in **Clients** on either device and check the same profile on the
