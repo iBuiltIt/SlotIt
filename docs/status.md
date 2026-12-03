@@ -178,6 +178,11 @@ portable restore confers no current-generation proof. A read-only receiver
 check now verifies the exact slot and owner for an anonymous solo plan. It
 holds when the standing rule, owner or a linked booking needs review. It
 can inspect the exact held envelope without advancing the checkpoint.
+Verified copies can carry the exact received version of an accepted plan.
+They require its evidence and reject a mismatched or missing record. The
+previous build refused the new backup and baseline before changing its
+destination. The updated build restored and re-exported real fixtures
+from each of the three earlier backup versions.
 Accepting and sending these plans and the signed competing dates trial
 remain open.
 

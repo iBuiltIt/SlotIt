@@ -50,10 +50,11 @@ private enum BackupSchema {
     static let reviewedClear = AttendanceMoveClearRecords.table
     static let sequentialClear = AttendanceSequentialClearRecords.table
     static let clearRelations = [reviewedClear, sequentialClear]
+    static let scopedPlanRoot = PracticeScopedRecurringPlanRootEvidence.table
 
     static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + attendanceMoveRelations +
         clearRelations +
-        ["scheduled_drop_in_stop_choice_outbox"] + """
+        [scopedPlanRoot, "scheduled_drop_in_stop_choice_outbox"] + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
@@ -250,9 +251,13 @@ private enum InitialSyncRecords {
         "scheduled_drop_in_stop_choice_parent": (operationTable: "scheduled_drop_in_stop_choice", key: "choice_id"),
         "scheduled_drop_in_stop_evidence": (operationTable: "scheduled_drop_in_stop", key: "stop_id"),
         "scheduled_drop_in_stop_visible": (operationTable: "scheduled_drop_in", key: "schedule_id"),
+        BackupSchema.scopedPlanRoot: (operationTable: "scheduled_drop_in", key: "schedule_id"),
     ]
     static let operationTables = Dictionary(uniqueKeysWithValues:
-        streams.map { ($0.value, $0.key) } + [(AttendanceSequentialClearRecords.baselineRecordType, "ledger_op")])
+        streams.map { ($0.value, $0.key) } + [
+            (AttendanceSequentialClearRecords.baselineRecordType, "ledger_op"),
+            (PracticeScopedRecurringPlanRootEvidence.baselineRecordType, "scheduled_drop_in"),
+        ])
     static let headerType = "practice-v1"
 
     struct Header: Codable {
@@ -308,6 +313,7 @@ private enum InitialSyncRecords {
         try PracticeSyncSessionHistory.validate(in: db, zone: timeZone)
         let groupRoots = try PracticeSyncGroupHistory.validate(in: db, zone: timeZone)
         try PracticeSyncAttendeeHistory.validate(in: db, zone: timeZone)
+        try PracticeScopedRecurringPlanRootEvidence.validateAll(zone: timeZone, in: db)
 
         var attached: [String: [UUID: [String: [[String: BackupValue]]]]] = [:]
         for (table, relation) in relationOwners {
@@ -326,8 +332,13 @@ private enum InitialSyncRecords {
                 let id = try id(row["id"])
                 let relations = attached[table]?.removeValue(forKey: id) ?? [:]
                 let arrivalOrder = BackupTable.orderedByArrival.contains(table) ? index : nil
-                let recordType = relations[BackupSchema.sequentialClear] == nil
-                    ? type : AttendanceSequentialClearRecords.baselineRecordType
+                let recordType = if relations[BackupSchema.scopedPlanRoot] != nil {
+                    PracticeScopedRecurringPlanRootEvidence.baselineRecordType
+                } else if relations[BackupSchema.sequentialClear] != nil {
+                    AttendanceSequentialClearRecords.baselineRecordType
+                } else {
+                    type
+                }
                 operations.append(PracticeSyncOperation(id: id, recordType: recordType,
                     payloadJSON: try encode(Payload(record: row, relations: relations, arrivalOrder: arrivalOrder))))
             }
@@ -353,6 +364,12 @@ private enum InitialSyncRecords {
                 guard sequentialEvidence?.count == 1 else { throw PracticeSyncImportError.unsupportedPayload }
             } else {
                 guard sequentialEvidence == nil else { throw PracticeSyncImportError.unsupportedPayload }
+            }
+            let scopedPlanEvidence = value.relations[BackupSchema.scopedPlanRoot]
+            if operation.recordType == PracticeScopedRecurringPlanRootEvidence.baselineRecordType {
+                guard scopedPlanEvidence?.count == 1 else { throw PracticeSyncImportError.unsupportedPayload }
+            } else {
+                guard scopedPlanEvidence == nil else { throw PracticeSyncImportError.unsupportedPayload }
             }
             guard try id(value.record["id"]) == operation.id else { throw PracticeSyncImportError.unsupportedPayload }
             if BackupTable.orderedByArrival.contains(table) {
@@ -406,6 +423,7 @@ private struct BackupContent: Codable {
     let linkedFiles: [String]
 
     var appSchemaVersion: Int {
+        if tables[BackupSchema.scopedPlanRoot]?.rows.isEmpty == false { return 4 }
         if tables[BackupSchema.sequentialClear]?.rows.isEmpty == false { return 3 }
         return tables[BackupSchema.reviewedClear]?.rows.isEmpty == false ? 2 : 1
     }
@@ -452,12 +470,13 @@ private struct BackupContent: Codable {
     }
 
     func install(in db: Database) throws {
-        let known = Set(BackupSchema.tables).subtracting(BackupSchema.attendanceMoveRelations + BackupSchema.clearRelations)
+        let optionalEvidence = BackupSchema.attendanceMoveRelations + BackupSchema.clearRelations + [BackupSchema.scopedPlanRoot]
+        let known = Set(BackupSchema.tables).subtracting(optionalEvidence)
         // Snapshots predating multi-parent resolutions contain only the
         // predecessor_id columns. They have no extra edges to restore.
         let previousSchema = known.subtracting(BackupSchema.noteResolutionTables).subtracting(BackupSchema.recurringStopTables)
         let singleParentSchema = previousSchema.subtracting(RevisionStream.allCases.map(\.parents))
-        let roster = Set(tables.keys).subtracting(BackupSchema.attendanceMoveRelations + BackupSchema.clearRelations)
+        let roster = Set(tables.keys).subtracting(optionalEvidence)
         let previousRoster = roster.subtracting(BackupSchema.recurringStopTables)
         let recurring = roster.intersection(BackupSchema.recurringStopTables)
         guard generation == 0, TimeZone(identifier: timeZone) != nil,
@@ -509,7 +528,7 @@ private struct PracticeBackupFile: Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
-        guard header.format == "slotit-snapshot", header.formatVersion == 1, [1, 2, 3].contains(header.appSchemaVersion)
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, [1, 2, 3, 4].contains(header.appSchemaVersion)
         else { throw PracticeBackupError.unsupported }
         guard let file = try? decoder.decode(Self.self, from: data),
               file.operationCount == file.content.operationCount,
@@ -759,7 +778,8 @@ extension PracticeStore {
             }
             var tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
             for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables,
-                             Set(BackupSchema.attendanceMoveRelations), [BackupSchema.reviewedClear], [BackupSchema.sequentialClear]]
+                             Set(BackupSchema.attendanceMoveRelations), [BackupSchema.reviewedClear], [BackupSchema.sequentialClear],
+                             [BackupSchema.scopedPlanRoot]]
                 where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
                 for name in optional { tables.removeValue(forKey: name) }
             }
@@ -835,6 +855,7 @@ extension PracticeStore {
 
 extension PracticeStore {
     private func validateRestoredHistory(_ db: Database) throws {
+        try PracticeScopedRecurringPlanRootEvidence.validateAll(zone: timeZone, in: db)
         let bookings = try BookingRecords.operations(in: db)
         let byID = Dictionary(uniqueKeysWithValues: bookings.map { ($0.id, $0) })
         let visitIDs = Set(bookings.map(\.appointmentID))

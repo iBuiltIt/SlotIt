@@ -253,6 +253,7 @@ public final class PracticeStore {
         migrator.registerMigration(AttendanceMoveRecords.migration, migrate: AttendanceMoveRecords.migrate)
         migrator.registerMigration(AttendanceMoveClearRecords.migration, migrate: AttendanceMoveClearRecords.migrate)
         migrator.registerMigration(AttendanceSequentialClearRecords.migration, migrate: AttendanceSequentialClearRecords.migrate)
+        migrator.registerMigration(PracticeScopedRecurringPlanRootEvidence.migration, migrate: PracticeScopedRecurringPlanRootEvidence.migrate)
         return migrator
     }()
 
