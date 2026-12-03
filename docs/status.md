@@ -20,8 +20,9 @@ date navigation, cancelling a draft, repeated Save, and reopening the
 same booking. The shared store checks verified overlap rejection, civil
 time, and rollback and retry between the booking and outbox writes.
 The isolated Mac verification build and signed phone launch passed. The
-signed iPhone moved a synced booking. A native on-device booking walkthrough,
-keyboard and VoiceOver checks remain open.
+signed iPhone moved a synced booking and saved a new fake solo visit through
+the native editor at the largest text size. VoiceOver still needs a signed
+walkthrough.
 [iPhone build guide](building.md#slotit-for-iphone)
 
 In the iPhone sample workspace, **Clients** opens Active and Archived
@@ -42,6 +43,9 @@ the primary text color. Calendar and Overview date controls stay on one row
 when they fit and stack when space is tight. The standard and largest-text
 Simulator checks kept both arrows, the full date range and Overview totals
 readable. The Day booking menu cleared the tab bar at the largest size.
+The iPhone 13 also showed both arrows and the full Overview range at that
+size. Device Hub verified the booking and availability actions on the same
+trailing edge, readable client rows, and Help search with the software keyboard.
 The Simulator previewed a one-time blackout with an
 affected booking, saved the blackout, and kept that booking until the
 separate **Cancel Without Charge** confirmation. The full question and
@@ -247,8 +251,11 @@ the move and cleared the queue. The signed Mac app reopened and showed
 Casey once at noon and Avery’s 9 a.m. standing appointment. No **Sync Now**
 was used. Standing rules and the iPhone ledger matched the original copy.
 The ordinary signed iPhone build was restored. While offline, the footer
-showed a generic sync error despite the available local calendar. The
-network failure status still needs a signed retest after correction.
+showed a generic sync error despite the available local calendar. Local
+checks now recognize specific connectivity failures after opening an
+accepted practice and keep the pending count visible for unknown sync
+errors. Account, recovery, and data review messages take precedence.
+The corrected footer still needs a signed radio-off retest.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.

@@ -14,7 +14,7 @@ public struct DevelopmentPracticeSyncAccess: Sendable {
 }
 
 public enum DevelopmentPracticeSyncSessionError: Error, Equatable, Sendable {
-    case entitlementUnavailable, verifiedAccountRequired, busy
+    case entitlementUnavailable, verifiedAccountRequired, busy, syncOffline
 }
 
 /// The app may reopen a bound copy offline only with the same device identity

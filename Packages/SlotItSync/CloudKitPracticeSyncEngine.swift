@@ -1,10 +1,12 @@
 import CloudKit
 import Foundation
+import OSLog
 import SlotItStore
 
 /// An engine instance belongs to one accepted practice generation. Replace it
 /// when the app adopts another generation or opens another account's store.
 public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
+    private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Transport")
     public let binding: PracticeSyncBinding
     private let transport: CloudKitPracticeSyncTransport
     private let database: CKDatabase
@@ -25,7 +27,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     private var submitted: [CKRecord.ID: PracticeSyncStoredOperation] = [:]
     private var fetch: Fetch?
     private var lastFetch: Date?
-    private var status = PracticeSyncEngineStatus.idle
+    private(set) var status = PracticeSyncEngineStatus.idle
 
     private struct Fetch {
         var operations: [PracticeSyncStoredOperation] = []
@@ -120,6 +122,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             }
         } catch {
             report(error)
+            if case .failed = status {
+                Self.logger.error("Ordinary sync error codes: \(DevelopmentPracticeSyncConnectivity.diagnosticCodes(error), privacy: .public)")
+            }
             throw error
         }
     }
@@ -567,6 +572,15 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             if case .restoring = error { show(.restoring) }
             return
         }
+        if let loss = Self.dataLoss(error) {
+            cloudLoss = loss
+            show(.recoveryRequired(loss))
+            return
+        }
+        if DevelopmentPracticeSyncConnectivity.isOffline(error) {
+            show(DevelopmentPracticeSyncConnectivity.statusAfterFailure(status))
+            return
+        }
         if case PracticeSyncImportError.unsupportedStream(let stream) = error {
             // Keep the last accepted checkpoint and leave the outbox intact.
             // The newer build can read the rejected batch again.
@@ -594,13 +608,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 show(.failed(code: nil))
             }
         } else if let cloud = error as? CKError {
-            if let loss = Self.dataLoss(cloud) {
-                cloudLoss = loss
-                show(.recoveryRequired(loss))
-                return
-            }
             switch cloud.code {
-            case .networkUnavailable, .networkFailure, .serviceUnavailable: show(.offline)
             case .notAuthenticated, .accountTemporarilyUnavailable: show(.accountUnavailable)
             case .quotaExceeded: show(.storageFull)
             case .zoneNotFound:

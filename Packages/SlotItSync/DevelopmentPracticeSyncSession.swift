@@ -315,7 +315,7 @@ public final class DevelopmentPracticeSyncSession {
     public func syncNow() async throws {
         try beginCommand()
         defer { isBusy = false }
-        guard let access, binding != nil else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
+        guard let access, let binding else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
         do {
             _ = try verify(access)
             if engine == nil {
@@ -323,11 +323,33 @@ public final class DevelopmentPracticeSyncSession {
                 try await startEngine()
             }
         } catch {
+            if DevelopmentPracticeSyncConnectivity.isOffline(error), finishOfflineSync(for: access, binding: binding) {
+                throw DevelopmentPracticeSyncSessionError.syncOffline
+            }
             report(error)
             throw error
         }
-        // The engine reports the sync outcome from its own callback stream.
-        try await engine?.syncNow()
+        guard let engine else { return }
+        do { try await engine.syncNow() }
+        catch {
+            if DevelopmentPracticeSyncConnectivity.isOffline(error) {
+                // Apply this failure before yielding back to the host. The SDK
+                // callback stream can deliver its status after the command returns.
+                let reported = await engine.status
+                if self.engine === engine, finishOfflineSync(for: access, binding: binding, engineStatus: reported) {
+                    throw DevelopmentPracticeSyncSessionError.syncOffline
+                }
+            }
+            throw error
+        }
+    }
+
+    private func finishOfflineSync(for access: DevelopmentPracticeSyncAccess, binding: PracticeSyncBinding,
+                                   engineStatus: PracticeSyncEngineStatus? = nil) -> Bool {
+        guard self.binding == binding, adapter != nil, mayUseStore(for: access.id),
+              !editsPaused, replacementRequired == nil else { return false }
+        show(DevelopmentPracticeSyncConnectivity.statusAfterFailure(status, engine: engineStatus))
+        return true
     }
 
     public func localChangesCommitted() async throws {

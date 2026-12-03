@@ -104,7 +104,9 @@ final class DevelopmentSyncHost {
         case .updateRequired: return Self.updateRequiredMessage
         case .unreadableChange: return Self.unreadableChangeMessage
         case .operationCollision: return "Conflicting sync records need review."
-        case .failed: return "Couldn’t sync. Try again."
+        case .failed:
+            let count = session.pendingCount
+            return count == 0 ? "Couldn’t sync. Try again." : "Saved here. \(pendingChanges(count)) Couldn’t sync. Try again."
         }
     }
 
@@ -273,8 +275,10 @@ final class DevelopmentSyncHost {
     func syncNow() async {
         failure = nil
         do { try await session.syncNow() }
-        catch {
-            if !session.editsPaused, session.status != .offline || access == nil { display(error) }
+        catch DevelopmentPracticeSyncSessionError.syncOffline {
+            // The accepted workspace's sync status is already available.
+        } catch {
+            if !session.editsPaused { display(error, whileSyncing: true) }
         }
     }
 
@@ -305,7 +309,7 @@ final class DevelopmentSyncHost {
         }
     }
 
-    func display(_ error: any Error) {
+    func display(_ error: any Error, whileSyncing: Bool = false) {
         let details = error as NSError
         Self.logger.error("Trial error \(details.domain, privacy: .public) code \(details.code, privacy: .public).")
         if let syncError = error as? PracticeSyncError {
@@ -340,7 +344,9 @@ final class DevelopmentSyncHost {
         case DevelopmentPracticeSyncSessionError.busy, is CancellationError:
             break
         default:
-            failure = "Couldn’t open or sync the sample practice. Try again."
+            if !whileSyncing || access == nil || cachedBinding == nil {
+                failure = "Couldn’t open or sync the sample practice. Try again."
+            }
         }
     }
 
