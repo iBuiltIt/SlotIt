@@ -38,7 +38,11 @@ The Simulator skipped a projected weekly visit and restored the same
 occurrence through **Skipped Repeats** in the Day schedule menu.
 Rendered Day captures show the booked ellipsis and Available plus on the
 same centerline at standard and large text sizes. The Available time uses
-the primary text color. The Simulator previewed a one-time blackout with an
+the primary text color. Calendar and Overview date controls stay on one row
+when they fit and stack when space is tight. The standard and largest-text
+Simulator checks kept both arrows, the full date range and Overview totals
+readable. The Day booking menu cleared the tab bar at the largest size.
+The Simulator previewed a one-time blackout with an
 affected booking, saved the blackout, and kept that booking until the
 separate **Cancel Without Charge** confirmation. The full question and
 both actions are visible on the confirmation.

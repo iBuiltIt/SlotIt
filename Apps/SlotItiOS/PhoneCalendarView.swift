@@ -149,7 +149,7 @@ struct PhoneCalendarView<DayContent: View>: View {
     }
 
     private var controls: some View {
-        HStack {
+        PhoneDatePager {
             Button { shift(by: -1) } label: {
                 Label("Previous \(page.period.rawValue.lowercased())", systemImage: "chevron.left")
                     .labelStyle(.iconOnly)
@@ -157,11 +157,11 @@ struct PhoneCalendarView<DayContent: View>: View {
             }
             .keyboardShortcut(.leftArrow, modifiers: .option)
             .accessibilityIdentifier(pagingID("previous"))
-            Spacer()
+        } date: {
             DatePicker("Practice date", selection: Binding(get: { page.date }, set: selectDateAndReveal), displayedComponents: .date)
                 .labelsHidden()
                 .accessibilityIdentifier(pagingID("date"))
-            Spacer()
+        } next: {
             Button { shift(by: 1) } label: {
                 Label("Next \(page.period.rawValue.lowercased())", systemImage: "chevron.right")
                     .labelStyle(.iconOnly)
@@ -333,5 +333,41 @@ struct PhoneCalendarView<DayContent: View>: View {
         page = entry.page
         filter = entry.filter
         showingFilter = entry.showingFilter
+    }
+}
+
+struct PhoneDatePager<Previous: View, DateControl: View, Next: View>: View {
+    private let minimumSpacing: CGFloat?
+    private let previous: Previous
+    private let date: DateControl
+    private let next: Next
+
+    init(minimumSpacing: CGFloat? = nil, @ViewBuilder previous: () -> Previous,
+         @ViewBuilder date: () -> DateControl, @ViewBuilder next: () -> Next) {
+        self.minimumSpacing = minimumSpacing
+        self.previous = previous()
+        self.date = date()
+        self.next = next()
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                previous
+                Spacer(minLength: minimumSpacing)
+                date
+                Spacer(minLength: minimumSpacing)
+                next
+            }
+            VStack(spacing: 4) {
+                date
+                HStack {
+                    previous
+                    Spacer(minLength: minimumSpacing)
+                    next
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }

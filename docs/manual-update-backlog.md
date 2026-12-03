@@ -16,7 +16,8 @@ and pictures have been checked in bundled Help. Follow the
   time, and `ios-new-visit.png` showing the visit editor. Show the
   Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
   showing the Month day preview with its route to Day. Use fake clients.
-  The Mac pictures still show the Mac workflow.
+  Show the date and arrows on separate rows in a large-text example. The Mac
+  pictures still show the Mac workflow.
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for a
   repeating visit, its time lock, and the Day schedule actions. Show how
   to skip and restore the same occurrence. Add `ios-move-visit.png` and
@@ -44,7 +45,8 @@ and pictures have been checked in bundled Help. Follow the
   and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
   for the group and purchase actions, `ios-group-attendance.png` for
   reviewing payer and credit, and `ios-overview-visit.png` for opening a
-  visit from the selected subtotal and returning to it.
+  visit from the selected subtotal and returning to it. Include a large-text
+  Overview example with the full range and totals visible.
 - When recurring end-date review enters the product build, add its route to
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from

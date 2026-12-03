@@ -94,19 +94,20 @@ struct PhoneOverviewView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("overview.period")
 
-            HStack {
+            PhoneDatePager(minimumSpacing: 4) {
                 pageButton(-1, title: "Previous \(mode.rawValue.lowercased())", icon: "chevron.left", id: "overview.previous")
-                Spacer(minLength: 4)
+            } date: {
                 DatePicker("Overview date", selection: Binding(get: { date }, set: select), displayedComponents: .date)
                     .labelsHidden()
                     .accessibilityIdentifier("overview.date")
-                Spacer(minLength: 4)
+            } next: {
                 pageButton(1, title: "Next \(mode.rawValue.lowercased())", icon: "chevron.right", id: "overview.next")
             }
 
             if let period {
                 Text(PhoneOverviewLabels.period(period, mode: mode, calendar: calendar))
                     .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("overview.period.title")
             }
