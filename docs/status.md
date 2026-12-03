@@ -441,11 +441,16 @@ nicknames. The iPhone saved the choice locally and the Mac showed it
 after **Sync Now**. Both databases retained the same resolution, both
 exact parent revisions, and no pending profile edits. Store checks cover
 both arrival orders, an already-open card, and backup and restore of an
-unresolved profile. The Mac choice and passive profile settlement still
-need signed checks. At accessibility sizes the iPhone comparison wraps its
-heading and keeps **Done** and **Use Selected Version** above the list.
-Standard- and largest-text Simulator checks opened both versions and the
-confirmation without changing the fake profile.
+unresolved profile. In a second signed trial the Mac saved the choice, and
+the iPhone received it on foreground activation without **Sync Now**. The
+already-open iPhone comparison kept its old selection until a retry. The
+Store refused the stale save. Both copies retained one exact resolution and
+both original edits, with no pending profile entries. The open comparison
+needs to refresh when a sync change arrives. At accessibility sizes the
+iPhone comparison wraps its heading and keeps **Done** and **Use Selected
+Version** above the list. Simulator checks passed at standard and largest
+text. The signed iPhone 13 showed the full heading and kept both controls
+available while scrolling and selecting at the largest text size.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.
