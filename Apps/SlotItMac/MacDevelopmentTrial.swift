@@ -20,6 +20,7 @@ struct MacDevelopmentTrial: View {
     @State private var attemptedReplacement: PracticeSyncBinding?
     @State private var showingReplacementBackup = false
     @State private var restoreReview: RestoreReview?
+    @State private var reverifiedThisActivation = false
     @Environment(\.scenePhase) private var scenePhase
 
     private enum RestoreAction: Equatable {
@@ -68,10 +69,16 @@ struct MacDevelopmentTrial: View {
             }
         }
         .onChange(of: sync.access?.account) {
-            if sync.access == nil { forgetWorkspace() }
+            if sync.access == nil {
+                forgetWorkspace()
+                if scenePhase == .active { checkCloudOnActivation() }
+            }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { checkCloudOnActivation() }
+            if phase == .active {
+                reverifiedThisActivation = false
+                checkCloudOnActivation()
+            }
         }
         .onChange(of: sync.session.replacementRequired) { considerReplacement() }
         .onChange(of: sync.session.isBusy) { considerReplacement() }
@@ -189,7 +196,11 @@ struct MacDevelopmentTrial: View {
     }
 
     private func checkCloudOnActivation() {
-        if sync.access != nil, sync.cachedBinding != nil {
+        if sync.access == nil {
+            guard initialized, !reverifiedThisActivation else { return }
+            reverifiedThisActivation = true
+            Task { await verify() }
+        } else if sync.cachedBinding != nil {
             Task { await sync.syncNow() }
         } else if initialized, !usesLegacyWorkspace, practice == nil {
             Task { await verify() }

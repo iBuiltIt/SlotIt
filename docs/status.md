@@ -154,6 +154,10 @@ displayed Taylor without **Sync Now**. Repeating sync kept one profile.
 The fallback reads the verified baseline and later operations. Measure it
 with a representative cloud practice. Passive delivery and signed competing
 profile resolution still need checks.
+The Mac hides the practice when account access changes and tries once per
+activation to verify the saved account. A signed check with a simulated
+account notification reopened the same fake practice without a manual retry.
+The real sign-out and second-account checks remain open.
 An unsupported sync record now preserves the rejected record and the last
 accepted checkpoint. The development apps ask for an update. Checks cover
 pausing sends across relaunch, continuing to check for a restore, and
