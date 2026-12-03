@@ -18,9 +18,10 @@ and pictures have been checked in bundled Help. Follow the
   showing the Month day preview with its route to Day. Use fake clients.
   The Mac pictures still show the Mac workflow.
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for a
-  repeating visit, its time
-  lock, and the Day schedule actions. Add `ios-move-visit.png` and
-  `ios-schedule-actions.png` showing the date and time editor and Undo/Redo.
+  repeating visit, its time lock, and the Day schedule actions. Show how
+  to skip and restore the same occurrence. Add `ios-move-visit.png` and
+  `ios-schedule-actions.png` showing the time editor, Undo/Redo, and
+  **Skipped Repeats** in the schedule menu.
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.

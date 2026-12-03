@@ -79,6 +79,7 @@ struct DayView: View {
             case edit(PhoneStandingTimeEditor.Purpose)
             case end(StandingVisit)
             case skip(StandingVisit)
+            case skipped
             case blackout(TrainerBlock.Occurrence?)
         }
         let id = UUID()
@@ -193,6 +194,7 @@ struct DayView: View {
                                                                  opening: day.firstOpening)))
             }
             .disabled(currentDay?.clients.isEmpty != false)
+            Button("Skipped Repeats…") { scheduleSheet = ScheduleSheet(kind: .skipped) }
             Button("Add Blackout…") { scheduleSheet = ScheduleSheet(kind: .blackout(nil)) }
             if let undo = scheduleHistory?.undoTitle {
                 Button("Undo \(undo)") { reverse(.undo) }
@@ -216,6 +218,8 @@ struct DayView: View {
             PhoneStandingEndReview(practice: practice, visit: visit, onSave: apply)
         case .skip(let visit):
             PhoneStandingSkipReview(practice: practice, action: .skip(visit), onSave: apply)
+        case .skipped:
+            PhoneSkippedVisitsView(practice: practice, date: date, onSave: apply)
         case .blackout(let occurrence):
             PhoneBlackoutEditor(practice: practice, date: date, occurrence: occurrence, onSave: { day in
                 date = day

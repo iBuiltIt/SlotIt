@@ -2,6 +2,44 @@ import XCTest
 
 final class PhoneBookingTests: XCTestCase {
     @MainActor
+    func testRestoresTheSameSkippedRepeat() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        element("standing.repeat", in: app).tap()
+        labelled("Weekly", in: app).tap()
+        app.buttons["booking.save"].tap()
+        XCTAssertTrue(visits(in: app).firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+
+        labelled("Week", in: app).tap()
+        element("calendar.next", in: app).tap()
+        let nextWeek = element("calendar.week.day.2026-12-10", in: app)
+        XCTAssertTrue(nextWeek.waitForExistence(timeout: 8), app.debugDescription)
+        nextWeek.tap()
+
+        let proposal = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "day.standing.")).firstMatch
+        XCTAssertTrue(proposal.waitForExistence(timeout: 8))
+        let identity = String(proposal.identifier.dropFirst("day.standing.".count))
+        element("visit-actions-\(identity)", in: app).tap()
+        labelled("Skip This Visit…", in: app).tap()
+        element("standing.skip.save", in: app).tap()
+        XCTAssertTrue(proposal.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        element("day.schedule-actions", in: app).tap()
+        labelled("Skipped Repeats…", in: app).tap()
+        let skipped = element("standing.skipped.\(identity)", in: app)
+        XCTAssertTrue(skipped.waitForExistence(timeout: 8), app.debugDescription)
+        skipped.tap()
+        element("standing.skip.save", in: app).tap()
+        XCTAssertTrue(skipped.waitForNonExistence(timeout: 8), app.debugDescription)
+        element("standing.skipped.done", in: app).tap()
+        XCTAssertTrue(element("day.standing.\(identity)", in: app).waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
     func testCreatesAndBooksAGroupFromTheClientProfile() {
         let app = launchSamplePractice(priced: true)
         labelled("Clients", in: app).tap()

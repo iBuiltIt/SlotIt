@@ -33,6 +33,8 @@ consumes it once. The Simulator opened the same dated booking from Year
 through Month and Day, then retraced the date drill-down. It also opened
 Week and verified moving a dated visit, Undo, and Redo. The shared Week
 fixture covers overnight visits, blackouts, filtering and daylight saving.
+The Simulator skipped a projected weekly visit and restored the same
+occurrence through **Skipped Repeats** in the Day schedule menu.
 Rendered Day captures show the booked ellipsis and Available plus on the
 same centerline at standard and large text sizes.
 
