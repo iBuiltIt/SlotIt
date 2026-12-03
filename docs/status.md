@@ -49,12 +49,14 @@ It also saved a solo purchase, used one session for attendance, and returned
 the session by clearing attendance. In Purchase History it corrected the
 same receipt to three sessions, transferred two, and found the transfer in
 both clients’ histories. All 13 native Simulator regression walkthroughs
-passed, as did the receipt and transfer walkthrough. Receipt removal, other
-payment paths, and the full Files workflow still need native checks. The
-available iPhone Duo Simulator has no Files app and showed a blank system
-picker. Check export and empty-practice restore on hardware or a Simulator
-with Files installed. The iPhone icon uses the shared artwork with an iOS 17
-fallback and a dark rendition.
+passed, as did the receipt and transfer walkthrough. The Simulator kept an
+unused receipt after Cancel, removed it and its available session after
+confirmation, and preserved a second receipt after its sessions were
+transferred. Other payment paths and the full Files workflow still need
+native checks. The available iPhone Duo Simulator has no Files app and
+showed a blank system picker. Check export and empty-practice restore on
+hardware or a Simulator with Files installed. The iPhone icon uses the
+shared artwork with an iOS 17 fallback and a dark rendition.
 
 The first-publish and initial-download foundations have local coverage.
 The tests cover account and generation checks, a durable publication

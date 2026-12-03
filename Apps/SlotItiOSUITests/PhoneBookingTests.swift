@@ -57,22 +57,11 @@ final class PhoneBookingTests: XCTestCase {
     @MainActor
     func testCorrectedPurchaseKeepsItsReceiptAndTransfersToBothHistories() throws {
         let app = launchSamplePractice(priced: true)
-        labelled("Clients", in: app).tap()
-        let avery = labelled("Avery Example", in: app)
-        XCTAssertTrue(avery.waitForExistence(timeout: 8))
-        avery.tap()
-
-        let buy = element("buy-sessions", in: app)
-        XCTAssertTrue(buy.waitForExistence(timeout: 8))
-        buy.tap()
+        buyAveryReceipt(in: app)
         let savePurchase = element("save-purchase", in: app)
-        XCTAssertTrue(savePurchase.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
-        savePurchase.tap()
-        XCTAssertTrue(savePurchase.waitForNonExistence(timeout: 8))
 
         element("open-purchase-history", in: app).tap()
-        let receipts = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "purchase-receipt-"))
+        let receipts = purchaseReceipts(in: app)
         let original = receipts.firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 8), app.debugDescription)
         let receiptID = original.identifier
@@ -121,6 +110,21 @@ final class PhoneBookingTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "Transfer to Robin Example")).firstMatch
         XCTAssertTrue(sent.waitForExistence(timeout: 8), app.debugDescription)
 
+        let transferredReceipt = receipts.matching(identifier: receiptID).firstMatch
+        XCTAssertTrue(transferredReceipt.waitForExistence(timeout: 8), app.debugDescription)
+        transferredReceipt.tap()
+        let deletion = openPurchaseDeletion(in: app)
+        deletion.buttons["Delete Purchase"].tap()
+        let refusal = app.alerts["Couldn’t delete the purchase"]
+        XCTAssertTrue(refusal.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(refusal.staticTexts["Sessions from this purchase have already been used or transferred."].exists,
+                      app.debugDescription)
+        keepScreenshot(app, named: "Transferred purchase deletion refused")
+        refusal.buttons["OK"].tap()
+        goBack(from: "Purchase Details", to: "Purchases", in: app)
+        XCTAssertTrue(revised.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(sent.waitForExistence(timeout: 8), app.debugDescription)
+
         goBack(from: "Purchases", to: "Avery Example", in: app)
         goBack(from: "Avery Example", to: "Clients", in: app)
         XCTAssertTrue(robin.waitForExistence(timeout: 8))
@@ -130,6 +134,40 @@ final class PhoneBookingTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "Transfer from Avery Example")).firstMatch
         XCTAssertTrue(received.waitForExistence(timeout: 8), app.debugDescription)
         keepScreenshot(app, named: "Incoming session transfer in Purchase History")
+    }
+
+    @MainActor
+    func testDeletesUntouchedPurchaseAfterConfirmation() {
+        let app = launchSamplePractice(priced: true)
+        buyAveryReceipt(in: app)
+        element("open-purchase-history", in: app).tap()
+        let receipts = purchaseReceipts(in: app)
+        let original = receipts.firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 8), app.debugDescription)
+        let receipt = receipts.matching(identifier: original.identifier).firstMatch
+        receipt.tap()
+
+        let initialPrompt = openPurchaseDeletion(in: app)
+        let message = initialPrompt.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "purchase of 1 session")).firstMatch
+        XCTAssertTrue(message.exists, app.debugDescription)
+        keepScreenshot(app, named: "Untouched purchase deletion confirmation")
+        initialPrompt.buttons["Cancel"].tap()
+        XCTAssertTrue(initialPrompt.waitForNonExistence(timeout: 8))
+        goBack(from: "Purchase Details", to: "Purchases", in: app)
+        XCTAssertTrue(receipt.waitForExistence(timeout: 8), app.debugDescription)
+
+        receipt.tap()
+        let confirmation = openPurchaseDeletion(in: app)
+        confirmation.buttons["Delete Purchase"].tap()
+        XCTAssertTrue(app.navigationBars["Purchases"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(labelled("No purchases recorded", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(receipt.exists)
+        keepScreenshot(app, named: "Purchase history after deletion")
+
+        goBack(from: "Purchases", to: "Avery Example", in: app)
+        let balance = labelled("No available sessions", in: app)
+        for _ in 0..<3 where !balance.isHittable { app.swipeUp() }
+        XCTAssertTrue(balance.waitForExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor
@@ -535,6 +573,38 @@ final class PhoneBookingTests: XCTestCase {
         app.launch()
         XCTAssertTrue(element(bookedID, in: app).waitForExistence(timeout: 10))
         keepScreenshot(app, named: "Day accessibility text")
+    }
+
+    @MainActor
+    private func buyAveryReceipt(in app: XCUIApplication) {
+        labelled("Clients", in: app).tap()
+        let avery = labelled("Avery Example", in: app)
+        XCTAssertTrue(avery.waitForExistence(timeout: 8))
+        avery.tap()
+        let buy = element("buy-sessions", in: app)
+        XCTAssertTrue(buy.waitForExistence(timeout: 8))
+        buy.tap()
+        let save = element("save-purchase", in: app)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func purchaseReceipts(in app: XCUIApplication) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "purchase-receipt-"))
+    }
+
+    @MainActor
+    private func openPurchaseDeletion(in app: XCUIApplication) -> XCUIElement {
+        XCTAssertTrue(app.navigationBars["Purchase Details"].waitForExistence(timeout: 8), app.debugDescription)
+        let delete = element("delete-purchase", in: app)
+        for _ in 0..<3 where !delete.isHittable { app.swipeUp() }
+        XCTAssertTrue(delete.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        delete.tap()
+        let confirmation = app.alerts["Delete purchase?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8), app.debugDescription)
+        return confirmation
     }
 
     @MainActor
