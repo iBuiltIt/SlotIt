@@ -56,6 +56,7 @@ private enum BackupSchema {
         let allowed = required.union([
             "practice_sync_state", "local_practice_draft", "practice_sync_booking_outbox",
             "practice_sync_received", "practice_sync_engine", "practice_sync_profile_outbox",
+            PracticeObsoletePendingInventory.table,
         ])
         let actual = Set(names)
         guard required.isSubset(of: actual), actual.isSubset(of: allowed) else {

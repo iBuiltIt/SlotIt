@@ -123,6 +123,10 @@ Tests cover staged abort, lost acknowledgments, and recovery after losing
 the initiating Mac. A damaged target after cutover stays paused. Live
 restore still needs the authenticated retirement transport, a write fence
 on the open practice, atomic adoption, and backup-to-baseline conversion.
+The local replacement inventory preserves exact enrolled booking and profile
+operations and pending ledger rows, including same-ID variants with different
+bytes. It checks the accepted account before reading them, and an interrupted
+capture rolls back. Adoption still needs to retain the remaining pending streams.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can
