@@ -3,7 +3,8 @@ import GRDB
 
 extension PracticeStore {
     public func pendingPracticeSyncOperations(for binding: PracticeSyncBinding, includesClientProfiles: Bool,
-                                              includesDatedAbsences: Bool = false, includesSessionNotes: Bool = false)
+                                              includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false,
+                                              includesSessionNotes: Bool = false)
         throws -> [PracticeSyncStoredOperation] {
         try db.read { db in
             let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
@@ -14,8 +15,9 @@ extension PracticeStore {
             let profiles = includesClientProfiles ? try PracticeProfileSyncOutbox.pending(for: binding, in: db) : []
             let bookings = try PracticeBookingSync.pending(for: binding, in: db)
             let absences = includesDatedAbsences ? try PracticeClientAbsenceSync.pending(for: binding, zone: timeZone, in: db) : []
+            let blackouts = includesDatedBlackouts ? try PracticeBlackoutSync.pending(for: binding, zone: timeZone, in: db) : []
             let notes = includesSessionNotes ? try PracticeSessionNoteSyncOutbox.pendingIncludingResolutions(for: binding, in: db) : []
-            return profiles + bookings + absences + notes
+            return profiles + bookings + absences + blackouts + notes
         }
     }
 
@@ -32,6 +34,7 @@ extension PracticeStore {
 
     public func acknowledgeVerifiedPracticeSyncOperations(_ confirmed: [PracticeSyncStoredOperation],
                                                            for binding: PracticeSyncBinding, includesDatedAbsences: Bool = false,
+                                                           includesDatedBlackouts: Bool = false,
                                                            includesSessionNotes: Bool) throws {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -43,6 +46,10 @@ extension PracticeStore {
             if includesDatedAbsences {
                 let absences = confirmed.filter { $0.operation.recordType == PracticeClientAbsenceSyncWire.recordType }
                 try PracticeClientAbsenceSync.acknowledgeExact(absences, for: binding, zone: timeZone, in: db)
+            }
+            if includesDatedBlackouts {
+                let blackouts = confirmed.filter { $0.operation.recordType == PracticeBlackoutSyncWire.recordType }
+                if !blackouts.isEmpty { try PracticeBlackoutSync.acknowledgeExact(blackouts, for: binding, zone: timeZone, in: db) }
             }
             if includesSessionNotes {
                 let notes = confirmed.filter { PracticeSessionNoteReplayRevision.recordTypes.contains($0.operation.recordType) }

@@ -132,6 +132,40 @@ import Testing
         #expect(try receiver.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM ledger_op") } == ledgerBefore)
     }
 
+    @Test func mixedDeliveryRequiresAnOptInAndExactBlackoutReceipts() throws {
+        let fixture = try Fixture()
+        let author = try fixture.peer()
+        let receiver = try fixture.peer()
+        let saved = try author.saveTrainerBlock(civilDate: "2026-11-25", localMinutes: 750..<810)
+        try author.withdrawTrainerBlock(id: saved.id)
+        let entries = try author.pendingBlackoutSyncOperations(for: fixture.binding)
+        let addition = try #require(entries.first)
+        let withdrawal = try #require(entries.last)
+        #expect(addition.operation.id == saved.id && addition != withdrawal)
+        #expect(try author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+        #expect(try author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+                                                         includesDatedBlackouts: true) == entries)
+
+        try receiver.applyReceivedPracticeSyncOperations([withdrawal, addition], for: fixture.binding)
+        #expect(try receiver.trainerBlocks().isEmpty)
+        for entry in entries { #expect(try Fixture.variants(entry, in: receiver) == [entry]) }
+        try author.acknowledgeVerifiedPracticeSyncOperations(entries, for: fixture.binding, includesSessionNotes: true)
+        #expect(try Fixture.rawPending(author) == Set(entries.map(\.operation.id)))
+
+        let altered = PracticeSyncStoredOperation(operation: PracticeSyncOperation(id: withdrawal.operation.id,
+            recordType: withdrawal.operation.recordType, payloadJSON: withdrawal.operation.payloadJSON + "\n"),
+            address: withdrawal.address, isBaseline: false)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try author.acknowledgeVerifiedPracticeSyncOperations([addition, altered], for: fixture.binding,
+                                                               includesDatedBlackouts: true, includesSessionNotes: false)
+        }
+        #expect(try Fixture.rawPending(author) == Set(entries.map(\.operation.id)))
+        try author.acknowledgeVerifiedPracticeSyncOperations([withdrawal, addition, withdrawal], for: fixture.binding,
+                                                           includesDatedBlackouts: true, includesSessionNotes: false)
+        #expect(try Fixture.rawPending(author).isEmpty)
+        #expect(try author.trainerBlocks().isEmpty)
+    }
+
     @Test func localAndReceivedFailuresRollBackExactReceiptsAndProjectionTogether() throws {
         let fixture = try Fixture()
         let author = try fixture.peer()

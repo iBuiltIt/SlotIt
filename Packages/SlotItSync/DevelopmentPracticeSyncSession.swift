@@ -121,7 +121,7 @@ public final class DevelopmentPracticeSyncSession {
     /// access value opens the local copy without starting CloudKit operations.
     public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
                       includesClientProfiles: Bool = false, includesDatedAbsences: Bool = false,
-                      includesSessionNotes: Bool = false) async throws {
+                      includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
         let current = try verify(request)
@@ -132,7 +132,8 @@ public final class DevelopmentPracticeSyncSession {
         _ = try verify(request)
 
         let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles,
-            includesDatedAbsences: includesDatedAbsences, includesSessionNotes: includesSessionNotes,
+            includesDatedAbsences: includesDatedAbsences, includesDatedBlackouts: includesDatedBlackouts,
+            includesSessionNotes: includesSessionNotes,
             observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) }) { [weak self] in
             self?.mayUseStore(for: request.id) == true
         }

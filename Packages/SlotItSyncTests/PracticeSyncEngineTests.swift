@@ -166,7 +166,7 @@ import Testing
         #expect(pauses == [true, false])
     }
 
-    @Test @MainActor func developmentAdapterSendsAndAcknowledgesDatedAbsencesOnlyWhenEnabled() async throws {
+    @Test @MainActor func developmentAdapterSendsAndAcknowledgesDatedScheduleChangesOnlyWhenEnabled() async throws {
         let source = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
         let client = try source.addClient(name: "Avery Example")
         let captured = try source.captureInitialSyncSource()
@@ -180,13 +180,18 @@ import Testing
         let store = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
         try store.importInitialSyncBaseline(contents, for: accepted)
         let absence = try store.saveClientAbsence(clientID: client.id, firstDate: "2026-12-08", lastDate: "2026-12-09")
+        let blackout = try store.saveTrainerBlock(civilDate: "2026-12-10", localMinutes: 750..<810)
         let disabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, observedWriteAccess: { _ in }, hasAccess: { true })
+        let absencesOnly = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesDatedAbsences: true,
+                                                       observedWriteAccess: { _ in }, hasAccess: { true })
         var hasAccess = true
         let enabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesDatedAbsences: true,
+                                                  includesDatedBlackouts: true,
                                                   observedWriteAccess: { _ in }, hasAccess: { hasAccess })
         #expect(try await disabled.pendingOperations(for: accepted).isEmpty)
+        #expect(try await absencesOnly.pendingOperations(for: accepted).map(\.operation.id) == [absence.id])
         let pending = try await enabled.pendingOperations(for: accepted)
-        #expect(pending.map(\.operation.id) == [absence.id])
+        #expect(pending.map(\.operation.id) == [absence.id, blackout.id])
         try await disabled.acknowledgeOperations(pending, for: accepted)
         #expect(try await enabled.pendingOperations(for: accepted) == pending)
 
@@ -199,6 +204,7 @@ import Testing
         try await enabled.acknowledgeOperations(pending, for: accepted)
         #expect(try await enabled.pendingOperations(for: accepted).isEmpty)
         #expect(try store.clientAbsences(for: client.id) == [absence])
+        #expect(try store.trainerBlocks() == [blackout])
     }
 
     @Test func outboundAliasesSelectOneCanonicalSaveAndNeverRetargetForeignWork() throws {

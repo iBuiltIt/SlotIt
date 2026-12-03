@@ -7,18 +7,20 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let binding: PracticeSyncBinding
     private let includesClientProfiles: Bool
     private let includesDatedAbsences: Bool
+    private let includesDatedBlackouts: Bool
     private let includesSessionNotes: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
 
     init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
-         includesDatedAbsences: Bool = false, includesSessionNotes: Bool = false,
+         includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
          hasAccess: @escaping @MainActor () -> Bool) {
         self.store = store
         self.binding = binding
         self.includesClientProfiles = includesClientProfiles
         self.includesDatedAbsences = includesDatedAbsences
+        self.includesDatedBlackouts = includesDatedBlackouts
         self.includesSessionNotes = includesSessionNotes
         self.observedWriteAccess = observedWriteAccess
         self.hasAccess = hasAccess
@@ -80,6 +82,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {
         try currentStore(for: binding).pendingPracticeSyncOperations(for: binding, includesClientProfiles: includesClientProfiles,
                                                                      includesDatedAbsences: includesDatedAbsences,
+                                                                     includesDatedBlackouts: includesDatedBlackouts,
                                                                      includesSessionNotes: includesSessionNotes)
     }
 
@@ -90,6 +93,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     func acknowledgeOperations(_ confirmed: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
         try currentStore(for: binding).acknowledgeVerifiedPracticeSyncOperations(confirmed, for: binding,
                                                                                 includesDatedAbsences: includesDatedAbsences,
+                                                                                includesDatedBlackouts: includesDatedBlackouts,
                                                                                 includesSessionNotes: includesSessionNotes)
     }
 

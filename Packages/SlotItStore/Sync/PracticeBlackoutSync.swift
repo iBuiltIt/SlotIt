@@ -83,6 +83,19 @@ enum PracticeBlackoutSync {
         }
     }
 
+    static func acknowledgeExact(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone,
+                                 in db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        for receipt in receipts {
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            let id = receipt.operation.id
+            guard let row = try Row.fetchOne(db, sql: "SELECT op_id, envelope FROM \(table) WHERE op_id = ?", arguments: [id])
+            else { continue }
+            guard try decodeEnvelope(row, for: binding) == receipt else { throw PracticeSyncError.operationIdentityCollision }
+        }
+        try acknowledge(receipts.map(\.address), for: binding, zone: zone, in: db)
+    }
+
     static func remember(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone,
                          in db: Database) throws {
         for entry in entries {

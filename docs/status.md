@@ -184,7 +184,10 @@ Checks keep affected bookings visible, flag them for review, and retain the
 exact withdrawal and target when the target proves incompatible. The store
 keeps both withdrawal IDs if two devices remove the same blackout, and
 verified backups retain both. A backup with overlapping withdrawals needs
-the updated build. Recurring changes and live blackout delivery remain open.
+the updated build. The development adapter can opt in to sending standalone
+dated edits. It clears only exact receipts and keeps pending work on a
+payload mismatch. The apps leave sending disabled. Recurring changes and
+signed blackout delivery remain open.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a
