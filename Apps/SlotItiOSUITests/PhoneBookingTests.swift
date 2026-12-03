@@ -2,6 +2,59 @@ import XCTest
 
 final class PhoneBookingTests: XCTestCase {
     @MainActor
+    func testPurchaseFundsAttendanceAndClearingReturnsTheSession() {
+        let app = launchSamplePractice(priced: true)
+        labelled("Clients", in: app).tap()
+        labelled("Avery Example", in: app).tap()
+        let buy = element("buy-sessions", in: app)
+        XCTAssertTrue(buy.waitForExistence(timeout: 5))
+        buy.tap()
+        let purchase = element("save-purchase", in: app)
+        XCTAssertTrue(purchase.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        purchase.tap()
+        XCTAssertTrue(purchase.waitForNonExistence(timeout: 8))
+        element("open-purchase-history", in: app).tap()
+        let receipt = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "purchase-receipt-")).firstMatch
+        XCTAssertTrue(receipt.waitForExistence(timeout: 8), app.debugDescription)
+        labelled("Calendar", in: app).tap()
+
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let booked = visits(in: app).firstMatch
+        XCTAssertTrue(booked.waitForExistence(timeout: 8))
+        let id = String(booked.identifier.dropFirst("day.visit.".count))
+        let actions = element("visit-actions-\(id)", in: app)
+        let save = element("save-attendance", in: app)
+
+        actions.tap()
+        labelled("Attendance…", in: app).tap()
+        let outcome = element("attendance.outcome", in: app)
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8))
+        outcome.tap()
+        labelled("Attended", in: app).tap()
+        let effect = element("attendance-effect", in: app)
+        XCTAssertTrue(effect.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(effect.label.contains("Uses 1 session"), effect.label)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        actions.tap()
+        labelled("Attendance…", in: app).tap()
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8))
+        outcome.tap()
+        labelled("Clear attendance", in: app).tap()
+        XCTAssertTrue(effect.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(effect.label.contains("Returns 1 session"), effect.label)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(booked.exists)
+    }
+
+    @MainActor
     func testRestoresTheSameSkippedRepeat() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)

@@ -68,21 +68,14 @@ signed device evidence.
 
 ## Open issues and decisions
 
-### Confirm which tasks the phone can finish on its own
+### First connection and recovery roles
 
-The earlier companion contract kept standing-rule and blackout management,
-pricing, purchases, and most ledger work on the Mac. It assumed that an empty
-iPhone would download an existing practice, and limited iPhone export to
-recovery of pending edits at sign-out. The current parity assumption includes
-routine scheduling, administrative tasks, purchases, and the testable local
-recovery workflows above. Confirm whether a fresh iPhone can create a local
-practice before connecting to iCloud, whether the phone can start cloud
-Replace, and which conflicts it can resolve itself. Mac-led cloud Replace
-with phone adoption is the approved restore contract. If both devices can
-start locally, the first connection must check for an existing cloud practice
-and offer the approved export-and-open or explicit Replace choices. If a
-workflow needs a Mac, define what the phone shows and how the owner gets to
-the next action.
+The owner approved creating a local practice on iPhone and later publishing
+it so an empty Mac can open it. The first signed trial starts on Mac. First
+connection checks for an existing cloud practice and preserves both copies
+when they differ. The owner can choose to open the cloud practice or continue
+locally. Mac starts cloud Replace and iPhone adopts the verified replacement.
+The owner approved resolving every supported conflict on either device.
 [Earlier phone boundary](ADR-001-shared-engine-persistence-and-sync.md#ios-companion-boundary)
 · [Production restore contract](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24)
 
@@ -96,9 +89,9 @@ and drag workflow a visible touch route, including the reason behind a charge
 or warning. Keep explicit time editing alongside any drag gesture. Exercise
 VoiceOver, Dynamic Type, the software keyboard, and accessible alternatives
 to color for Calendar and attention indicators. A phone can be suspended or
-terminated without a Mac-style Quit prompt. Decide which unfinished drafts
-can be resumed after that, how to protect them, and how to revalidate a draft
-after a remote edit. Test interactive dismissal, double taps on Save, an
+terminated without a Mac-style Quit prompt. Resume unfinished profiles and
+visit notes in the same practice after termination. Revalidate the saved
+revision before applying a resumed draft. Test interactive dismissal, double taps on Save, an
 interruption during a save, and returning to a visit from History or Overview.
 [Mac controls and shortcuts](../manual/quick-reference.md)
 
@@ -124,9 +117,8 @@ An individually valid offline edit can disagree with work on the other
 device. Both apps need to show the competing effects and respect holds as
 soon as they are known. Keep schedule and ledger decisions independent and
 show when a newer edit has invalidated a review. Some cases already have
-store-level replay or resolution but lack an owner-facing Mac workflow, such
-as choosing between competing client profile or attendee-plan revisions.
-Check which booking, recurrence, attendance, refund, and other ledger
+store-level replay or resolution. Check which booking, profile, attendee-plan,
+recurrence, attendance, refund, and other ledger
 conflicts have an actionable path on either device. Include duplicate
 attendance, a move against a cancellation, and independent bookings claiming
 the same time. A visible hold blocks another booking, and repeated attendance
@@ -166,24 +158,19 @@ contract for supported product builds before asking owners to rely on it.
 [Recovery contract](ADR-001-shared-engine-persistence-and-sync.md#backup-restore-export-and-import)
 · [Signed checks D4–D5 and D7](Phase-B-design.md#signed-mac-and-iphone-cases)
 
-### Decide how client files work on iPhone
+### Client files on iPhone
 
-The approved model keeps device file grants and bookmarks local. The earlier
-iPhone design shows a labelled desktop reference and opens supported web
-links. If opening the same document on iPhone is needed, decide whether the
-owner should add a web link or explicitly pair the reference with a file in a
-phone-accessible provider. Mac accepts both `http` and `https` references and
-the earlier phone contract permits opening `https` only. Decide how to show
-or open existing `http` links. If local pairing is selected, test access
-after relaunch, removal, and provider changes. Backups inventory references.
-Linked document contents need their own backup.
+Device file grants and bookmarks stay local. iPhone shows a labelled Mac file
+reference, opens HTTPS links, and shows the address of an existing HTTP link.
+Opening or relinking the same document on iPhone needs a separate decision.
+Backups inventory references. Linked document contents need their own backup.
 [File boundary](ADR-001-shared-engine-persistence-and-sync.md#ios-companion-boundary)
 
 ### Choose supported builds and validate on hardware
 
-Decide the iPhone distribution channel, signing identity and bundle ID, and
-supported device range. Use dedicated development data and CloudKit settings
-on signed Mac and iPhone builds. Confirm sensitive fields land in encrypted
+Decide the iPhone distribution channel and supported device range. Use the
+approved development identity, bundle IDs, and CloudKit container for signed
+development builds. Confirm sensitive fields land in encrypted
 values in the deployed development schema. Check that normal launch, search,
 calendar jumps, attendance, and Year Overview remain responsive on a supported
 phone at representative practice size. Use the existing fake-practice

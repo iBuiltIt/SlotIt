@@ -117,6 +117,7 @@ struct PhoneSoloAttendanceEditor: View {
                     Text(outcome.rawValue).tag(Optional(outcome))
                 }
             }
+            .accessibilityIdentifier("attendance.outcome")
             if choice == .noShow && session.allowsNoShowCharge {
                 Toggle("Charge for the missed visit", isOn: $chargeMissedVisit)
             }

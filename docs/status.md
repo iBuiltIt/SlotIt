@@ -44,9 +44,10 @@ It created and booked a pair, recorded attendance and found its unpaid
 visit in payment review. It returned from a booked visit to its expanded
 Overview subtotal. It searched bundled Help, copied version information,
 opened and closed the full license, and reached the Files backup actions.
-The full purchase and Files workflows still need native checks. The
-iPhone icon uses the shared artwork with an iOS 17 fallback and a dark
-rendition.
+It also saved a solo purchase, used one session for attendance, and returned
+the session by clearing attendance. Receipt changes, transfers, other
+payment paths, and the full Files workflow still need native checks. The
+iPhone icon uses the shared artwork with an iOS 17 fallback and a dark rendition.
 
 The first-publish and initial-download foundations have local coverage.
 The tests cover account and generation checks, a durable publication
