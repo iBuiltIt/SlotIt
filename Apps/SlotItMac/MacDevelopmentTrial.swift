@@ -18,6 +18,7 @@ struct MacDevelopmentTrial: View {
     @State private var askingToPublish = false
     @State private var openedWorkspace: MacDevelopmentPracticeAdoption.Opened?
     @State private var attemptedReplacement: PracticeSyncBinding?
+    @State private var showingReplacementBackup = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -63,12 +64,21 @@ struct MacDevelopmentTrial: View {
                         Button("Open Restored Practice") { Task { await installReplacement(target) } }
                             .disabled(sync.session.isBusy || choosing)
                     } else {
+                        Button("Review Restore Backup…") { showingReplacementBackup = true }
+                            .disabled(openedWorkspace == nil || sync.editsPaused || choosing)
                         Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.session.isBusy)
                     }
                 }
             }
             .padding()
             .background(.regularMaterial)
+        }
+        .sheet(isPresented: $showingReplacementBackup) {
+            if let workspace = openedWorkspace, let access = sync.access {
+                MacPracticeReplacementPreview(store: workspace.store, binding: workspace.binding, verifyAccess: {
+                    try sync.session.verifyLocalAccess(access)
+                })
+            }
         }
         .confirmationDialog("Publish the sample practice to iCloud?", isPresented: $askingToPublish, titleVisibility: .visible) {
             Button("Publish Sample Practice") { Task { await connectOrPublish(allowPublish: true) } }
@@ -101,6 +111,7 @@ struct MacDevelopmentTrial: View {
                 practice = nil
                 openedWorkspace = nil
                 attemptedReplacement = nil
+                showingReplacementBackup = false
                 usesLegacyWorkspace = false
                 cloudChoice = nil
             }

@@ -168,6 +168,11 @@ checks covered switching selections and keeping the previous account's copy.
 Both signed apps reopened the existing iCloud sample after the upgrade and
 the iPhone retained Casey Example with an empty booking outbox. A signed
 account switch and live replacement still need checks.
+
+The isolated Mac development app opens a verified portable backup through
+**Review Restore Backup**. The native walkthrough picked the fake backup,
+confirmed its three clients and two bookings, and closed the preview. The
+sheet can also save a verified copy of the current practice.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,
