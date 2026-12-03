@@ -10,12 +10,13 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let includesDatedBlackouts: Bool
     private let includesSessionNotes: Bool
     private let includesSessionAttention: Bool
+    private let includesRecurringStopChoices: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
 
     init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
          includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
-         includesSessionAttention: Bool = false,
+         includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
          hasAccess: @escaping @MainActor () -> Bool) {
         self.store = store
@@ -25,6 +26,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         self.includesDatedBlackouts = includesDatedBlackouts
         self.includesSessionNotes = includesSessionNotes
         self.includesSessionAttention = includesSessionAttention
+        self.includesRecurringStopChoices = includesRecurringStopChoices
         self.observedWriteAccess = observedWriteAccess
         self.hasAccess = hasAccess
     }
@@ -87,7 +89,8 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
                                                                      includesDatedAbsences: includesDatedAbsences,
                                                                      includesDatedBlackouts: includesDatedBlackouts,
                                                                      includesSessionNotes: includesSessionNotes,
-                                                                     includesSessionAttention: includesSessionAttention)
+                                                                     includesSessionAttention: includesSessionAttention,
+                                                                     includesRecurringStopChoices: includesRecurringStopChoices)
     }
 
     func applyReceivedOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
@@ -99,7 +102,8 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
                                                                                 includesDatedAbsences: includesDatedAbsences,
                                                                                 includesDatedBlackouts: includesDatedBlackouts,
                                                                                 includesSessionNotes: includesSessionNotes,
-                                                                                includesSessionAttention: includesSessionAttention)
+                                                                                includesSessionAttention: includesSessionAttention,
+                                                                                includesRecurringStopChoices: includesRecurringStopChoices)
     }
 
     func quarantineCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,

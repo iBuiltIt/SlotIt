@@ -184,7 +184,10 @@ final class DevelopmentSyncHost {
             let store = try verifiedStore()
             _ = try store.resolveRecurringAttendeeStop(for: resolution.planID, keeping: resolution.selectedHead,
                 expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
-            if isAvailable() { self?.revision += 1 }
+            if isAvailable(), let self {
+                self.revision += 1
+                if Self.includesRecurringEndDateReview { self.localEditCommitted() }
+            }
         })
 
         return RecurringAttendeeStopInventoryAccess(review: review, load: {
@@ -255,7 +258,8 @@ final class DevelopmentSyncHost {
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
         try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles,
                                 includesDatedBlackouts: Self.includesDatedBlackouts,
-                                includesSessionNotes: Self.includesSessionNotes, includesSessionAttention: Self.includesSessionAttention)
+                                includesSessionNotes: Self.includesSessionNotes, includesSessionAttention: Self.includesSessionAttention,
+                                includesRecurringStopChoices: Self.includesRecurringEndDateReview)
     }
 
     func syncNow() async {
@@ -276,7 +280,8 @@ final class DevelopmentSyncHost {
                                          includesClientProfiles: Self.includesClientProfiles,
                                          includesDatedBlackouts: Self.includesDatedBlackouts,
                                          includesSessionNotes: Self.includesSessionNotes,
-                                         includesSessionAttention: Self.includesSessionAttention)
+                                         includesSessionAttention: Self.includesSessionAttention,
+                                         includesRecurringStopChoices: Self.includesRecurringEndDateReview)
             }
             throw error
         }

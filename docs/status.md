@@ -109,8 +109,10 @@ no inferred proof. Both signed development builds have a **Review End
 Dates** opt-in. The Mac reopened its accepted copy after the migration and
 showed an empty review. At the largest iPhone text size, a Simulator fixture
 showed duplicate dates once, kept the controls visible, and required a new
-selection when another head arrived. The choice still queues locally.
-Live recurring choice delivery remains open.
+selection when another head arrived. The development opt-in now connects
+eligible choices to the exact-receipt delivery path. Default sending stays
+off, and plans or initial stops have no ordinary sender yet. A signed trial
+with competing recurring dates remains open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
