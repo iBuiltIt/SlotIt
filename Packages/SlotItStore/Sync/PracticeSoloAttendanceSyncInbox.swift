@@ -118,7 +118,7 @@ enum PracticeSoloAttendanceSyncInbox {
         return visits
     }
 
-    private static func hasReadyBooking(for record: PracticeSoloAttendanceSyncWire.Record, state: BookingState?,
+    static func hasReadyBooking(for record: PracticeSoloAttendanceSyncWire.Record, state: BookingState?,
                                         binding: PracticeSyncBinding, in db: Database, allowsMovedBooking: Bool) throws -> Bool {
         let rootID = record.proof.bookingCreateID
         guard let receipt = try exactBookingReceipt(rootID, for: binding, in: db) else { return false }

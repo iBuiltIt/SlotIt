@@ -479,8 +479,13 @@ entry. It keeps the original ledger bytes through reopen and clears its
 pending entry only on the exact typed receipt. A local backup and restore keeps
 the unsent attendance without its previous cloud address. The closed receiver
 applies the unchanged booking case once without using a prepaid session.
-Existing no-show and older pending entries retain their previous format.
-A separate closed receiver for the first
+An eligible new uncharged no-show uses the same typed format. Older pending
+entries keep their original format. Closed Store checks gave each device the
+same unchanged solo booking. Both copies kept the exact no-charge and no-show
+outcomes and could select either through the shared attendance review without
+using prepaid credit. Duplicate delivery and a retry after reopen preserved
+both receipts. The receiver still needs to apply a choice delivered before
+its original outcomes. A separate closed receiver for the first
 zero-charge outcome waits for the original booking creation and checks
 its exact bytes, client and time in the accepted generation. Checks in
 both arrival orders kept a proven competing move and the recorded outcome

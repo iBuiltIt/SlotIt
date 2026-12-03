@@ -544,7 +544,7 @@ extension PracticeStore {
                 try requireAvailableForAttendance(time, in: db)
             }
             return try record(input, booking: booking, id: id, expectedDecision: expectedDecision, snapshot: snapshot,
-                              standaloneNoChargeAttendance: true, in: db)
+                              standaloneFirstAttendance: true, in: db)
         }
     }
 
@@ -652,6 +652,7 @@ extension PracticeStore {
                resolution.predecessors == expectedHeads, resolution.chosenOperationID == selectedID { return }
             guard let current, current.headIDs == expectedHeads else { throw AttendanceError.outcomeChanged }
             guard !snapshot.hasPendingOutcome(appointmentID),
+                  try !PracticeSoloAttendanceConflictSync.hasUnreviewedEvidence(for: appointmentID, heads: expectedHeads, in: db),
                   current.needsResolution, expectedHeads.contains(selectedID),
                   let selected = snapshot.byID[selectedID], case .outcome(let operation) = selected.fact
             else { throw AttendanceError.invalidEntry }
@@ -678,7 +679,7 @@ extension PracticeStore {
     @discardableResult
     private func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
                         expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot,
-                        standaloneNoChargeAttendance: Bool = false, in db: Database) throws -> AttendanceDecision {
+                        standaloneFirstAttendance: Bool = false, in db: Database) throws -> AttendanceDecision {
         if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
         let current = snapshot.outcomes[booking.id]
         if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
@@ -694,10 +695,10 @@ extension PracticeStore {
         let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [],
                                          refundContext: snapshot.debitContext(for: decision, clientID: booking.clientID),
                                          observedBookingHeads: observedBookingHeads(for: decision, booking: booking))
-        let enrollTyped = standaloneNoChargeAttendance && booking.phase == .scheduled && booking.overlappingBookingIDs.isEmpty
+        let enrollTyped = standaloneFirstAttendance && booking.phase == .scheduled && booking.overlappingBookingIDs.isEmpty
             && snapshot.groupAttendance.reviews[booking.id] == nil && current == nil
         try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)),
-                                 standaloneNoChargeAttendance: enrollTyped, in: db)
+                                 standaloneFirstAttendance: enrollTyped, in: db)
         return decision
     }
 

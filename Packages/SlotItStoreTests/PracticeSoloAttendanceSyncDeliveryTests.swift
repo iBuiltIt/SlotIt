@@ -53,7 +53,7 @@ import Testing
             try fixture.source.db.write { try LedgerRecords.append(entry, in: $0) }
         }
         let witnessedID = UUID()
-        try fixture.source.recordAttendance(.init(.noShow), appointmentID: witnessed.id, id: witnessedID)
+        try fixture.recordLegacyNoShow(for: witnessed, id: witnessedID)
 
         let pending = try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding)
         #expect(pending.map(\.operation.id) == [witnessedID])
@@ -66,7 +66,7 @@ import Testing
         let fixture = try Fixture()
         let visits = [try fixture.book(), try fixture.book(minute: 720)]
         try fixture.confirmBookings()
-        for visit in visits { try fixture.source.recordAttendance(.init(.noShow), appointmentID: visit.id) }
+        for visit in visits { try fixture.recordLegacyNoShow(for: visit) }
         let entries = try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding)
         let first = try #require(entries.first)
         let last = try #require(entries.last)
@@ -92,7 +92,7 @@ import Testing
         let fixture = try Fixture()
         let visit = try fixture.book()
         try fixture.confirmBookings()
-        try fixture.source.recordAttendance(.init(.noShow), appointmentID: visit.id)
+        try fixture.recordLegacyNoShow(for: visit)
         let outcome = try #require(try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding).first)
         _ = try fixture.peer.move(appointmentID: visit.id, to: Fixture.time(720))
         _ = try fixture.peer.move(appointmentID: visit.id, to: visit.time)
@@ -109,8 +109,8 @@ import Testing
         let marked = try fixture.book()
         let corrected = try fixture.book(minute: 720)
         try fixture.confirmBookings()
-        try fixture.source.recordAttendance(.init(.noShow), appointmentID: marked.id)
-        try fixture.source.recordAttendance(.init(.noShow), appointmentID: corrected.id)
+        try fixture.recordLegacyNoShow(for: marked)
+        try fixture.recordLegacyNoShow(for: corrected)
         let exact = try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding)
         #expect(exact.count == 2)
 
@@ -155,7 +155,7 @@ import Testing
         try fixture.confirmBookings()
         let unprovenID = UUID()
         try fixture.source.recordAttendance(.init(.attended), appointmentID: baselineVisit.id, id: unprovenID)
-        try fixture.source.recordAttendance(.init(.noShow), appointmentID: ordinary.id)
+        try fixture.recordLegacyNoShow(for: ordinary)
         let first = try #require(try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding).first)
         #expect(first.operation.id != unprovenID)
         #expect(try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding) == [first])
@@ -171,7 +171,7 @@ import Testing
         let fixture = try Fixture()
         let visit = try fixture.book()
         try fixture.confirmBookings()
-        try fixture.source.recordAttendance(.init(.noShow), appointmentID: visit.id)
+        try fixture.recordLegacyNoShow(for: visit)
         let outcome = try #require(try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding).first)
         let malformed = Fixture.entry(id: UUID(), recordType: outcome.operation.recordType, payload: "{}", binding: fixture.binding)
         #expect(throws: PracticeSyncImportError.unsupportedStream(outcome.operation.recordType)) {
@@ -249,6 +249,15 @@ import Testing
 
         func reopen() throws -> PracticeStore {
             try PracticeStore(url: directory.appending(path: "Practice.sqlite"), initialTimeZone: .gmt, now: Self.clock)
+        }
+
+        // An entry saved by a previous build stays on its original legacy address.
+        func recordLegacyNoShow(for visit: Appointment, id: UUID = UUID()) throws {
+            let impact = try source.previewAttendance(.init(.noShow), appointmentID: visit.id)
+            let booking = try #require(try source.bookingStates().first { $0.id == visit.id })
+            let outcome = OutcomeOperation(appointmentID: visit.id, decision: impact.proposed, observedBookingHeads: booking.headIDs)
+            let entry = LedgerEntry(id: id, clientID: client.id, recordedAt: Self.clock(), fact: .outcome(outcome))
+            try source.db.write { try LedgerRecords.append(entry, in: $0) }
         }
 
         func legacyIntent(_ id: UUID) throws -> PracticeSyncStoredOperation {

@@ -31,7 +31,7 @@ enum PracticeSoloAttendanceTypedOutbox {
     /// original row, and the legacy enrollment remains available for other saves.
     static func enroll(_ entry: LedgerEntry, payload: Data, in db: Database) throws -> Bool {
         guard case .outcome(let outcome) = entry.fact, let decision = outcome.decision,
-              decision.kind == .attended, decision.noCharge == true, decision.actual == nil,
+              decision.kind == .noShow || (decision.kind == .attended && decision.noCharge == true),
               let witnessed = outcome.observedBookingHeads, witnessed.count == 1, let rootID = witnessed.first,
               let clientID = entry.clientID,
               let state = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
@@ -69,7 +69,6 @@ enum PracticeSoloAttendanceTypedOutbox {
         for receipt in receipts {
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             let record = try PracticeSoloAttendanceSyncWire.decode(receipt)
-            guard record.decision.kind == .attended, record.decision.noCharge == true else { throw PracticeSyncImportError.unsupportedPayload }
             guard let original = queued[record.id] else {
                 let known = try PracticeBookingSync.variants(for: record.id, in: db)
                 guard known.isEmpty || known.contains(receipt) else { throw PracticeSyncError.operationIdentityCollision }
@@ -93,8 +92,7 @@ enum PracticeSoloAttendanceTypedOutbox {
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             let decoded = try PracticeSoloAttendanceSyncWire.decode(receipt)
             guard decoded.id == (try row.decode(forColumn: "op_id") as UUID),
-                  decoded.ledger.payload == (try row.decode(forColumn: "payload") as Data),
-                  decoded.decision.kind == .attended, decoded.decision.noCharge == true
+                  decoded.ledger.payload == (try row.decode(forColumn: "payload") as Data)
             else { throw PracticeSyncError.operationIdentityCollision }
             return receipt
         }
@@ -107,20 +105,29 @@ enum PracticeSoloAttendanceTypedOutbox {
         let bookings = Dictionary(uniqueKeysWithValues: try store.bookingStates(in: db).map { ($0.id, $0) })
         let attendance = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
         let pendingChanges = try pendingBookingChanges(for: binding, in: db)
+        let witnesses = attendance.values.contains { $0.count > 1 }
+            ? try PracticeSoloAttendanceConflictSync.witnesses(for: binding, in: db) : [:]
         return try receipts.filter { receipt in
             let record = try PracticeSoloAttendanceSyncWire.decode(receipt)
             let visit = record.appointmentID
             guard let booking = bookings[visit], booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty,
-                  let outcome = snapshot.outcomes[visit], !outcome.needsResolution,
-                  outcome.headIDs == [record.id], outcome.decision == record.decision,
+                  let outcome = snapshot.outcomes[visit],
                   !snapshot.hasPendingOutcome(visit), snapshot.groupAttendance.reviews[visit] == nil,
-                  !pendingChanges.contains(visit), attendance[visit] == [record.id],
+                  !pendingChanges.contains(visit),
                   try !PracticeBookingSync.isQuarantined(record.id, in: db),
                   try PracticeBookingSync.variants(for: record.id, in: db) == [receipt],
                   let create = try unchangedBookingReceipt(appointmentID: visit, clientID: record.clientID,
                       time: record.decision.scheduled, rootID: record.proof.bookingCreateID, binding: binding, in: db)
             else { return false }
-            return PracticeSoloAttendanceSyncWire.bookingCreateDigest(create) == record.proof.bookingCreateDigest
+            guard PracticeSoloAttendanceSyncWire.bookingCreateDigest(create) == record.proof.bookingCreateDigest
+            else { return false }
+            let observed = attendance[visit, default: []]
+            if observed == [record.id], outcome.headIDs == [record.id], !outcome.needsResolution {
+                return outcome.decision == record.decision
+            }
+            return try PracticeSoloAttendanceConflictSync.permitsDelivery(of: receipt, with: witnesses[visit, default: []],
+                observed: observed, history: PracticeSoloAttendanceConflictSync.outcomeHistory(for: visit, in: snapshot.entries),
+                outcome: outcome, booking: booking, binding: binding, in: db)
         }
     }
 
