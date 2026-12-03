@@ -34,6 +34,9 @@ import Testing
         let snooze = try #require(pending.first)
         let wake = try #require(pending.last)
         #expect(pending.count == 2)
+        #expect(try store.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding).isEmpty)
+        try store.acknowledgeExactOrdinarySessionAttentionSyncOperations(pending, for: fixture.binding)
+        #expect(try Fixture.intents(in: store) == [snooze.operation.id, wake.operation.id])
         let encoded = try PracticeSessionAttentionSyncWire.decode(snooze, zone: .gmt)
         #expect(encoded.wakeDate == date.civilDate)
         #expect(try encoded.key == marker.key)
@@ -48,6 +51,105 @@ import Testing
         try store.acknowledgeSessionAttentionSyncOperations([snooze.address, snooze.address], for: fixture.binding)
         #expect(try store.pendingSessionAttentionSyncOperations(for: fixture.binding) == [wake])
         #expect(try Fixture.variants(snooze, in: store) == [snooze])
+    }
+
+    @Test func ordinarySnoozeAndWakeWaitForTheBookingAndOnlyClearOnExactReceipts() throws {
+        let fixture = try Fixture(booked: false)
+        let source = try fixture.peer()
+        let receiver = try fixture.peer()
+        let visit = try source.book(clientID: fixture.client.id, at: Fixture.time("2026-12-14"))
+        let booking = try #require(try source.pendingBookingSyncOperations(for: fixture.binding).first)
+        let (row, marker) = try fixture.attention(for: visit.id, in: source)
+        try source.setSessionAttention(marker, for: fixture.client.id, on: row, sleepUntil: Fixture.time("2026-12-17").start)
+        let (sleepingRow, sleeping) = try fixture.attention(for: visit.id, in: source)
+        try source.setSessionAttention(sleeping, for: fixture.client.id, on: sleepingRow, sleepUntil: nil)
+        #expect(try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding).isEmpty)
+        try receiver.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+        try source.acknowledgeVerifiedPracticeSyncOperations([booking], for: fixture.binding, includesSessionNotes: false)
+
+        let pending = try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding)
+        let snooze = try #require(pending.first)
+        let wake = try #require(pending.last)
+        #expect(pending.count == 2)
+        #expect(try PracticeSessionAttentionSyncWire.decode(wake, zone: .gmt).predecessorID == snooze.operation.id)
+        #expect(try source.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+
+        let variant = Fixture.replacingPayload(in: wake, with: wake.operation.payloadJSON + "\n")
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try source.acknowledgeExactOrdinarySessionAttentionSyncOperations([snooze, variant], for: fixture.binding)
+        }
+        let stale = PracticeSyncStoredOperation(operation: wake.operation,
+            address: fixture.anotherBinding().address(for: wake.operation.id), isBaseline: false)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try source.acknowledgeExactOrdinarySessionAttentionSyncOperations([snooze, stale], for: fixture.binding)
+        }
+        #expect(try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding) == pending)
+
+        try receiver.applyReceivedPracticeSyncOperations([wake, snooze, wake], for: fixture.binding)
+        #expect(try fixture.attention(for: visit.id, in: receiver).1.revisionID == wake.operation.id)
+        #expect(try fixture.attention(for: visit.id, in: receiver).1.sleepUntil == nil)
+        #expect(try Fixture.intents(in: receiver).isEmpty)
+        try source.acknowledgeExactOrdinarySessionAttentionSyncOperations([snooze, wake, snooze], for: fixture.binding)
+        try source.acknowledgeExactOrdinarySessionAttentionSyncOperations(pending, for: fixture.binding)
+        #expect(try Fixture.intents(in: source).isEmpty)
+        for peer in [source, receiver] {
+            #expect(try Fixture.variants(snooze, in: peer) == [snooze])
+            #expect(try Fixture.variants(wake, in: peer) == [wake])
+        }
+    }
+
+    @Test func aLocallyReplayedLedgerHeadDoesNotMakeAnAttentionMarkerEligibleForOrdinaryDelivery() throws {
+        let fixture = try Fixture(booked: false)
+        let source = try fixture.peer()
+        let receiver = try fixture.peer()
+        let visit = try source.book(clientID: fixture.client.id, at: Fixture.time("2026-12-14"))
+        let acceptedBooking = try #require(try source.pendingBookingSyncOperations(for: fixture.binding).first)
+        try source.acknowledgeVerifiedPracticeSyncOperations([acceptedBooking], for: fixture.binding, includesSessionNotes: false)
+        try receiver.applyReceivedPracticeSyncOperations([acceptedBooking], for: fixture.binding)
+        let ledgerFixture = try fixture.peer()
+        try ledgerFixture.applyReceivedPracticeSyncOperations([acceptedBooking], for: fixture.binding)
+        try ledgerFixture.recordAttendance(.init(.noShow), appointmentID: visit.id)
+        let review = try ledgerFixture.attendanceReview(appointmentID: visit.id)
+        let cleared = UUID()
+        try ledgerFixture.correctAttendance(appointmentID: visit.id, expectedHeads: review.headIDs,
+            replacement: nil, note: "Fake correction", id: cleared)
+        try source.replayLedgerEntries(ledgerFixture.ledgerHistory())
+        #expect(try source.db.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM ledger_outbox") }.isEmpty)
+
+        let (row, _) = try fixture.attention(for: visit.id, in: source)
+        let marker = try #require(row.attentionIssues(at: Fixture.clock()).first { $0.kind == .needsAttendance })
+        #expect(marker.key.context.hasSuffix(cleared.uuidString))
+        try source.setSessionAttention(marker, for: fixture.client.id, on: row, sleepUntil: Fixture.time("2026-12-17").start)
+        let exact = try #require(try source.pendingSessionAttentionSyncOperations(for: fixture.binding).first)
+        #expect(try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding).isEmpty)
+        try source.acknowledgeExactOrdinarySessionAttentionSyncOperations([exact], for: fixture.binding)
+        #expect(try Fixture.intents(in: source) == [exact.operation.id])
+
+        try receiver.applyReceivedPracticeSyncOperations([exact], for: fixture.binding)
+        #expect(try Fixture.materializedIDs(in: receiver).isEmpty)
+        #expect(try Fixture.variants(exact, in: receiver) == [exact])
+    }
+
+    @Test func anOrdinaryAttentionCollisionHoldsItsExactReceiptAndItsDependentWake() throws {
+        let fixture = try Fixture(booked: false)
+        let source = try fixture.peer()
+        let visit = try source.book(clientID: fixture.client.id, at: Fixture.time("2026-12-14"))
+        let booking = try #require(try source.pendingBookingSyncOperations(for: fixture.binding).first)
+        try source.acknowledgeVerifiedPracticeSyncOperations([booking], for: fixture.binding, includesSessionNotes: false)
+        let (row, marker) = try fixture.attention(for: visit.id, in: source)
+        try source.setSessionAttention(marker, for: fixture.client.id, on: row, sleepUntil: Fixture.time("2026-12-17").start)
+        let (sleepingRow, sleeping) = try fixture.attention(for: visit.id, in: source)
+        try source.setSessionAttention(sleeping, for: fixture.client.id, on: sleepingRow, sleepUntil: nil)
+        let pending = try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding)
+        #expect(pending.count == 2)
+        let snooze = try #require(pending.first)
+        let variant = Fixture.replacingPayload(in: snooze, with: snooze.operation.payloadJSON + "\n")
+        try source.applyReceivedPracticeSyncOperations([variant], for: fixture.binding)
+        #expect(try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding).isEmpty)
+        try source.acknowledgeExactOrdinarySessionAttentionSyncOperations(pending, for: fixture.binding)
+        #expect(try Fixture.intents(in: source) == Set(pending.map(\.operation.id)))
+        let receipts = try Fixture.variants(snooze, in: source)
+        #expect(receipts.count == 2 && receipts.contains(snooze) && receipts.contains(variant))
     }
 
     @Test func anEarlyWakeWaitsForTheBookingHeadAndItsSnoozeAcrossReopen() throws {
@@ -217,6 +319,9 @@ import Testing
         try source.setSessionAttention(marker, for: fixture.client.id, on: row, sleepUntil: Fixture.time("2026-12-18").start)
         #expect(try source.pendingSessionAttentionSyncOperations(for: fixture.binding).isEmpty)
         let exact = try Fixture.enrolled(in: source)
+        #expect(try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding).isEmpty)
+        try source.acknowledgeExactOrdinarySessionAttentionSyncOperations([exact], for: fixture.binding)
+        #expect(try Fixture.intents(in: source) == [exact.operation.id])
         try receiver.applyReceivedSessionAttentionSyncOperations([exact], for: fixture.binding)
         #expect(try Fixture.materializedIDs(in: receiver).isEmpty)
         // Simulate receipt of the existing standing slot independently.

@@ -108,6 +108,39 @@ struct PracticeSessionAttentionSyncDependencies {
         return true
     }
 
+    /// Other markers can refer to standing or ledger facts with no ordinary
+    /// receive path. A local row alone is also insufficient proof of a booking.
+    func hasOrdinaryDeliveryEvidence(for kind: SessionAttention.Kind, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        guard kind == .needsAttendance, case .booked = anchor, attendanceHeads.isEmpty else { return false }
+        let hasReadyClient = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(
+                SELECT 1 FROM appointment_op booking JOIN client_profile_op profile ON profile.client_id = booking.client_id
+                WHERE booking.appointment_id = ? AND booking.kind = 'create' AND profile.predecessor_id IS NULL
+                  AND NOT EXISTS(SELECT 1 FROM practice_data_outbox WHERE client_op_id = profile.id)
+                  AND NOT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id = profile.id AND quarantined)
+            )
+            """, arguments: [visit])
+        guard hasReadyClient == true else { return false }
+
+        let history = try Row.fetchAll(db, sql: """
+            SELECT id, group_roster IS NULL AND standing_id IS NULL AS standalone
+            FROM appointment_op WHERE appointment_id = ?
+            """, arguments: [visit])
+        for row in history {
+            let id: UUID = try row.decode(forColumn: "id")
+            let standalone: Bool = try row.decode(forColumn: "standalone")
+            guard standalone, try !Self.isHeld(id, outbox: "appointment_outbox", forSend: true, db: db)
+            else { return false }
+            let receipts = try PracticeBookingSync.variants(for: id, in: db)
+            guard receipts.count == 1, let receipt = receipts.first,
+                  receipt.operation.recordType == PracticeBookingSyncWire.recordType else { return false }
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            let booking = try PracticeBookingSyncWire.booking(receipt)
+            guard booking.appointmentID == visit, booking.standingSlotID == nil else { return false }
+        }
+        return true
+    }
+
     private static func ids(_ text: String) throws -> [UUID] {
         if text.isEmpty { return [] }
         let parts = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)

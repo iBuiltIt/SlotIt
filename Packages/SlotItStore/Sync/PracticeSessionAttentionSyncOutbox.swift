@@ -46,8 +46,13 @@ enum PracticeSessionAttentionSyncOutbox {
         )
         """
 
-    static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
+    static func pending(for binding: PracticeSyncBinding, ordinaryDelivery: Bool = false,
+                        in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        if ordinaryDelivery {
+            let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
+            guard (state?["replay_block"] as Data?) == nil else { return [] }
+        }
         let conflicts = try PracticeSessionAttentionSyncInbox.conflictedKeys(for: binding, zone: store.timeZone, in: db)
         let rows = try Row.fetchAll(db, sql: """
             \(blockedHistory)
@@ -60,6 +65,10 @@ enum PracticeSessionAttentionSyncOutbox {
             let (entry, key) = try decode(row, for: binding, zone: store.timeZone)
             if conflicts.contains(key) { return nil }
             let dependencies = try PracticeSessionAttentionSyncDependencies(key, zone: store.timeZone)
+            if ordinaryDelivery {
+                guard try dependencies.hasOrdinaryDeliveryEvidence(for: key.kind, binding: binding, in: db) else { return nil }
+                try requireExactEnrollment(entry, for: binding, in: db)
+            }
             return try dependencies.isReady(in: store, forSend: true, db: db) ? entry : nil
         }
     }
@@ -82,6 +91,36 @@ enum PracticeSessionAttentionSyncOutbox {
         }
     }
 
+    static func acknowledgeExact(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                 in store: PracticeStore, db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        let eligible = try Set(pending(for: binding, ordinaryDelivery: true, in: store, db: db).map(\.operation.id))
+        for receipt in receipts {
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            guard receipt.operation.recordType == PracticeSessionAttentionSyncWire.recordType else {
+                throw PracticeSyncImportError.unsupportedStream(receipt.operation.recordType)
+            }
+            let id = receipt.operation.id
+            guard let row = try Row.fetchOne(db, sql: "SELECT op_id AS id, envelope FROM \(table) WHERE op_id = ?",
+                                             arguments: [id]) else { continue }
+            let (entry, _) = try decode(row, for: binding, zone: store.timeZone)
+            guard entry == receipt else { throw PracticeSyncError.operationIdentityCollision }
+            try requireExactEnrollment(entry, for: binding, in: db)
+            if eligible.contains(id) {
+                try db.execute(sql: "DELETE FROM session_attention_outbox WHERE op_id = ?", arguments: [id])
+            }
+        }
+    }
+
+    private static func requireExactEnrollment(_ entry: PracticeSyncStoredOperation, for binding: PracticeSyncBinding,
+                                               in db: Database) throws {
+        let id = entry.operation.id
+        guard let marker = try PracticeSessionAttentionSyncWire.stored(id, in: db),
+              try marker.entry(id: id, binding: binding) == entry,
+              try PracticeBookingSync.variants(for: id, in: db).contains(entry)
+        else { throw PracticeSyncImportError.unsupportedPayload }
+    }
+
     private static func decode(_ row: Row, for binding: PracticeSyncBinding, zone: TimeZone) throws
         -> (PracticeSyncStoredOperation, SessionAttention.Key) {
         let bytes: Data = try row.decode(forColumn: "envelope")
@@ -102,5 +141,15 @@ extension PracticeStore {
     public func acknowledgeSessionAttentionSyncOperations(_ addresses: [PracticeSyncRecordAddress],
                                                            for binding: PracticeSyncBinding) throws {
         try db.write { try PracticeSessionAttentionSyncOutbox.acknowledge(addresses, for: binding, zone: timeZone, in: $0) }
+    }
+
+    /// The booked solo subset whose dependencies the ordinary receiver can obtain.
+    public func pendingOrdinarySessionAttentionSyncOperations(for binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
+        try db.read { try PracticeSessionAttentionSyncOutbox.pending(for: binding, ordinaryDelivery: true, in: self, db: $0) }
+    }
+
+    public func acknowledgeExactOrdinarySessionAttentionSyncOperations(_ receipts: [PracticeSyncStoredOperation],
+                                                                       for binding: PracticeSyncBinding) throws {
+        try db.write { try PracticeSessionAttentionSyncOutbox.acknowledgeExact(receipts, for: binding, in: self, db: $0) }
     }
 }

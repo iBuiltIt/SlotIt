@@ -166,7 +166,11 @@ The shared receiver and verified first download now replay Snooze and Wake
 alongside booking changes. Tests preserve the exact edit while it waits for
 its booking, attendance, standing occurrence, or prior snooze. Competing
 changes stay available for review. An incompatible dependency preserves the
-last checkpoint and both pieces of evidence. Live sending remains open.
+last checkpoint and both pieces of evidence. A closed send queue accepts
+only attendance reminders for dated solo bookings with confirmed ordinary
+history and no ledger outcome dependency. Its exact acknowledgements leave
+baseline-only, standing, and ledger-dependent markers pending locally.
+Live sending remains open.
 Weekly availability and practice hours save their exact revisions for
 local replay. Checks preserve the prior revision, stage missing dependencies,
 and hold competing changes for one weekday while applying independent
