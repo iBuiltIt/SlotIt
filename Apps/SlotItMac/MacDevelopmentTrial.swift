@@ -181,10 +181,9 @@ struct MacDevelopmentTrial: View {
     }
 
     private func checkCloudOnActivation() {
-        guard sync.access != nil else { return }
-        if sync.cachedBinding != nil {
+        if sync.access != nil, sync.cachedBinding != nil {
             Task { await sync.syncNow() }
-        } else if !usesLegacyWorkspace, practice == nil {
+        } else if initialized, !usesLegacyWorkspace, practice == nil {
             Task { await verify() }
         }
     }

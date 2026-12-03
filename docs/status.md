@@ -138,9 +138,13 @@ Casey Example and the open iPhone received the profile without **Sync Now**.
 The Mac pending message cleared. The signed iPhone saved Taylor Example,
 retained the exact profile receipt, and cleared both profile queues. The
 hidden Mac showed no receipt within ten minutes and asked to verify its
-account after activation. A manual sync and a signed relaunch still showed
-the previous client list. Reverse profile delivery and competing profile
-resolution still need checks.
+account after activation. A signed diagnostic found the exact operation in
+iCloud while the Mac SDK fetch completed without visiting its data zone.
+On reopening, the signed fix fetched the verified active practice and
+displayed Taylor without **Sync Now**. Repeating sync kept one profile.
+The fallback reads the verified baseline and later operations. Measure it
+with a representative cloud practice. Passive delivery and signed competing
+profile resolution still need checks.
 An unsupported sync record now preserves the rejected record and the last
 accepted checkpoint. The development apps ask for an update. Checks cover
 pausing sends across relaunch, continuing to check for a restore, and

@@ -101,10 +101,13 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             guard let engine else { return }
             try await requireActiveHead(on: engine)
             show(.syncing)
+            let previousFetch = lastFetch
             let fetchZones = PracticeSyncEngineScope.fetchZones(in: .all, allowed: [controlZone, dataZone])
             try await engine.fetchChanges(.init(scope: .zoneIDs(fetchZones)))
             try requireCurrent(engine)
-            guard !needsReplay, !latestFetchFailed, !requiresCompatibleFetch else { return }
+            guard !needsReplay, !latestFetchFailed else { return }
+            if lastFetch == previousFetch { try await applyVerifiedTail(on: engine) }
+            guard !needsReplay, !requiresCompatibleFetch else { return }
             try await enqueuePending(on: engine)
             let sendZone = PracticeSyncEngineScope.sendZone(for: dataZone, tracking: engine.state.pendingRecordZoneChanges)
             try await engine.sendChanges(.init(scope: .zoneIDs([sendZone])))
@@ -124,6 +127,29 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     public func disconnect() async {
         closed = true
         await cancelCurrentEngine()
+    }
+
+    /// A scoped SDK fetch can finish without visiting the data zone. Recover
+    /// through the verified active zone without moving the SDK checkpoint.
+    private func applyVerifiedTail(on engine: CKSyncEngine) async throws {
+        let download = try await PracticeSyncDownloader(transport: transport).download(
+            account: binding.account, expectedPracticeID: binding.practiceID)
+        try await requireActiveHead(on: engine)
+        guard download.binding == binding else { throw PracticeSyncError.headChanged }
+        if !download.laterOperations.isEmpty {
+            try await store.applyReceivedOperations(download.laterOperations, for: binding)
+            try requireCurrent(engine)
+            onEvent(.received(download.laterOperations.count))
+        }
+        let blocked = try await store.isReplayBlocked(for: binding)
+        try requireCurrent(engine)
+        requiresCompatibleFetch = blocked
+        if blocked {
+            show(.updateRequired)
+        } else {
+            lastFetch = Date()
+            try await showPendingOrCaughtUp(on: engine)
+        }
     }
 
     public func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext,
@@ -191,9 +217,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             case .stateUpdate(let update):
                 if fetch != nil {
                     fetch?.checkpoint = update.stateSerialization
-                } else if !needsReplay, !requiresCompatibleFetch, cloudLoss == nil {
+                } else if !needsReplay, !latestFetchFailed, !requiresCompatibleFetch, cloudLoss == nil {
                     try await requireAccount(on: syncEngine)
-                    guard fetch == nil, !needsReplay, !requiresCompatibleFetch, cloudLoss == nil else { return }
+                    guard fetch == nil, !needsReplay, !latestFetchFailed, !requiresCompatibleFetch, cloudLoss == nil else { return }
                     try await persist(update.stateSerialization, on: syncEngine)
                 }
             case .accountChange(let change):
