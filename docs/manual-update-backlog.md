@@ -38,7 +38,8 @@ and pictures have been checked in bundled Help. Follow the
 - When note comparison enters the product build, add the **Compare Note
   Versions** route to [Attendance and notes](../manual/attendance.md).
   Show how to save a reviewed version or clear. Capture
-  `ios-note-comparison.png` with a fake edit and a cleared note.
+  `ios-note-comparison.png` with a fake edit and a cleared note. For a large
+  text example, capture the scrolled choices with **Done** and **Save** visible.
 - Add iPhone steps to [Groups](../manual/groups.md), [Purchases](../manual/purchases.md),
   and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
   for the group and purchase actions, `ios-group-attendance.png` for

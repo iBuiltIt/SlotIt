@@ -79,16 +79,25 @@ struct SessionNoteConflictComparison: View {
         return selection.expectedHeads == heads(in: snapshot)
     }
 
+    private var pinsComparisonActions: Bool {
+        #if os(iOS)
+        dynamicTypeSize.isAccessibilitySize
+        #else
+        false
+        #endif
+    }
+
+    private var titleScrollsWithVersions: Bool {
+        guard pinsComparisonActions, canShowNotes, let snapshot, case .choices = snapshot.status else { return false }
+        return true
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    Text("Compare Note Versions")
-                        .font(.title2.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding([.horizontal, .top])
-                        .accessibilityAddTraits(.isHeader)
+                if pinsComparisonActions { pinnedComparisonActions }
+                if dynamicTypeSize.isAccessibilitySize && !titleScrollsWithVersions {
+                    comparisonTitle.padding([.horizontal, .top])
                 }
                 Group {
                     if !canShowNotes {
@@ -113,17 +122,12 @@ struct SessionNoteConflictComparison: View {
             .navigationTitle(dynamicTypeSize.isAccessibilitySize ? "" : "Compare Note Versions")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(pinsComparisonActions ? .hidden : .automatic, for: .navigationBar)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                        .disabled(saving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
-                        .keyboardShortcut(.defaultAction)
-                        .accessibilityIdentifier("save-note-resolution")
-                        .disabled(!canSave)
+                if !pinsComparisonActions {
+                    ToolbarItem(placement: .cancellationAction) { doneButton }
+                    ToolbarItem(placement: .confirmationAction) { saveButton }
                 }
             }
         }
@@ -134,11 +138,57 @@ struct SessionNoteConflictComparison: View {
         .task(id: canShowNotes ? reloadID : nil) { await load() }
     }
 
+    private var doneButton: some View {
+        Button("Done") { dismiss() }
+            .keyboardShortcut(.cancelAction)
+            .disabled(saving)
+    }
+
+    private var saveButton: some View {
+        Button("Save", action: save)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("save-note-resolution")
+            .disabled(!canSave)
+    }
+
+    private var comparisonTitle: some View {
+        Text("Compare Note Versions")
+            .font(.title2.bold())
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var pinnedComparisonActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                doneButton.buttonStyle(.bordered).fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 12)
+                saveButton.buttonStyle(.borderedProminent).fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                doneButton.buttonStyle(.bordered)
+                saveButton.buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
     @ViewBuilder
     private func comparison(_ snapshot: SessionNoteConflictReviewState) -> some View {
         switch snapshot.status {
         case .choices(let versions):
             List {
+                if pinsComparisonActions {
+                    Section {
+                        comparisonTitle
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                }
                 if let visible = snapshot.visibleNote, !versions.contains(where: { $0.revisionID == visible.revisionID }) {
                     Section("Currently Shown") { noteText(visible.text) }
                 }

@@ -13,9 +13,8 @@ and irreversible actions. Production CloudKit schema promotion and public
 release require separate approval. There are no Mac client records to
 carry forward. Email templates are future work.
 
-The signed build is installed and open to a fresh iPhone setup workspace on
-the owner’s iPhone 13. In the independent **Sample practice** trial,
-choose **Available** or **Add**, select a fake
+The signed development build has launched on the owner’s iPhone 13. In the
+independent **Sample practice** trial, choose **Available** or **Add**, select a fake
 client, and save a dated solo visit. The Simulator walkthrough verified
 date navigation, cancelling a draft, repeated Save, and reopening the
 same booking. The shared store checks verified overlap rejection, civil
@@ -101,10 +100,11 @@ when a choice would be unsafe. Both signed builds include **Compare Note
 Versions** in the booked visit’s Day menu for the verified development
 practice. The signed Mac opened the sheet from an existing fake booking.
 The Simulator showed an edited note and a clear on the same leading edge.
-At Accessibility Medium, the title and long note wrapped,
-both buttons remained visible, and Save still applied the chosen note.
-The largest-text run opened the comparison, then the walkthrough failed to
-reach the clear choice after scrolling. That size still needs verification.
+At Accessibility Medium and the largest accessibility text size, the title
+scrolls with the versions and **Done** and **Save** stay visible. Both
+walkthroughs selected a long note, scrolled to the cleared version, and
+saved and reopened the clear. The accessibility layout still needs a
+physical iPhone walkthrough.
 The store saves a choice against every reviewed branch and refuses a changed
 review. Checks preserve drafts, all parents, and exact source payloads
 through backup and restore. A backup with a settled note needs the updated
