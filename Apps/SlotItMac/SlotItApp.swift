@@ -915,7 +915,7 @@ final class CalendarPractice {
         let disputed = Set(clients.lazy.filter(\.hasProfileConflict).map(\.id))
         for snapshot in profiles where clientProfileRevisions[snapshot.client.id] != snapshot.revisionID
             || disputed.contains(snapshot.client.id) != snapshot.client.hasProfileConflict {
-            if let current = try? store.clientProfile(id: snapshot.client.id) { updateClient(current) }
+            if let current = try? store.clientProfileForDisplay(id: snapshot.client.id) { updateClient(current) }
         }
     }
     #endif

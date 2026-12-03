@@ -670,6 +670,7 @@ private struct ClientProfileView: View {
         }
         .task { load() }
         .onChange(of: practice.clientProfileRevisions[client.id]) { load() }
+        .onChange(of: client.hasProfileConflict) { load() }
         .onChange(of: pricing?.defaultPlanID) {
             if profile?.details.soloPricingPlanID == nil { load() }
         }
@@ -892,7 +893,7 @@ private struct ClientProfileView: View {
     }
 
     private func load() {
-        profile = try? practice.store.clientProfile(id: client.id)
+        profile = try? practice.store.clientProfileForDisplay(id: client.id)
         loadFailed = profile == nil
     }
 

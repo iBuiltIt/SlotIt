@@ -28,9 +28,14 @@ struct ClientProfileConflictReview: View {
     }
 
     private struct Field: Identifiable {
-        let label: String
+        struct ID: Hashable {
+            let revisionID: UUID
+            let label: String
+        }
+
+        let id: ID
         let value: String
-        var id: String { label }
+        var label: String { id.label }
     }
 
     private var canAct: Bool { !saving && !refreshing && !loadFailed }
@@ -161,7 +166,8 @@ struct ClientProfileConflictReview: View {
             ("Notes", details.notes), ("File and web references", references)
         ]
         return fields.map { label, value in
-            Field(label: label, value: value.flatMap { $0.isEmpty ? nil : $0 } ?? "—")
+            Field(id: .init(revisionID: profile.revisionID, label: label),
+                  value: value.flatMap { $0.isEmpty ? nil : $0 } ?? "—")
         }
     }
 

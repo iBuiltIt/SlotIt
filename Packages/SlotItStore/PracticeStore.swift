@@ -286,6 +286,11 @@ public final class PracticeStore {
         try db.read { try PracticeDataRecords.profile(for: id, in: $0) }
     }
 
+    /// Displays the saved fallback profile and its conflict flag when revisions disagree.
+    public func clientProfileForDisplay(id: UUID) throws -> ClientProfile {
+        try db.read { try PracticeDataRecords.profileForDisplay(for: id, in: $0) }
+    }
+
     public func clientProfiles() throws -> [ClientProfile] {
         try db.read { try clientProfiles(in: $0) }
     }

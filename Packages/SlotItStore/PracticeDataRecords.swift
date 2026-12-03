@@ -54,10 +54,19 @@ enum PracticeDataRecords {
     }
 
     static func profile(for clientID: UUID, in db: Database) throws -> ClientProfile {
-        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM current_client WHERE client_id = ?", arguments: [clientID])
-        else { throw ScheduleError.clientUnavailable }
+        let row = try currentProfileRow(for: clientID, in: db)
         guard row["has_profile_conflict"] as Bool == false else { throw PracticeRevisionConflict.client(clientID) }
         return try profile(row)
+    }
+
+    static func profileForDisplay(for clientID: UUID, in db: Database) throws -> ClientProfile {
+        try profile(currentProfileRow(for: clientID, in: db))
+    }
+
+    private static func currentProfileRow(for clientID: UUID, in db: Database) throws -> Row {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM current_client WHERE client_id = ?", arguments: [clientID])
+        else { throw ScheduleError.clientUnavailable }
+        return row
     }
 
     static func profile(_ row: Row) throws -> ClientProfile {

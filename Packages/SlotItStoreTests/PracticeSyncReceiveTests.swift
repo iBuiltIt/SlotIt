@@ -185,6 +185,76 @@ import Testing
         #expect(try Fixture.variants(for: delivery.booking, in: receiver).isEmpty)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func anOpenProfileUsesItsReadOnlyFallbackAndKeepsBothAlternatives(readFirst: Bool, reverse: Bool) async throws {
+        let details = ClientDetails(nickname: "Original nickname", email: "taylor@example.invalid", phone: "555-0103",
+                                    notes: "Fake saved profile notes")
+        let fixture = try Fixture(knownDetails: details)
+        let id = fixture.knownClientID
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "Profile.sqlite")
+        let detailStore = try fixture.peer(at: file)
+        let detailReader = try PracticeReader(url: file, now: Fixture.today)
+        let original = try detailStore.clientProfileForDisplay(id: id)
+        #expect(try await detailReader.read { try $0.clientProfileForDisplay(id: id) } == original)
+        #expect(!original.client.hasProfileConflict)
+
+        let left = try fixture.peer()
+        let right = try fixture.peer()
+        for (author, nickname) in [(left, "Left nickname"), (right, "Right nickname")] {
+            var edited = original.details
+            edited.nickname = nickname
+            _ = try author.updateClientProfile(clientID: id, expectedRevisionID: original.revisionID,
+                                               name: original.client.name, details: edited)
+        }
+        let first = try #require(try left.pendingProfileSyncOperations(for: fixture.binding).first)
+        let second = try #require(try right.pendingProfileSyncOperations(for: fixture.binding).first)
+        let ordered = reverse ? [second, first] : [first, second]
+        if readFirst {
+            try detailStore.applyReceivedPracticeSyncOperations([ordered[0]], for: fixture.binding)
+            let previous = try await detailReader.read { try $0.clientProfileForDisplay(id: id) }
+            #expect(previous.revisionID == ordered[0].operation.id)
+            #expect(previous.details.nickname == (reverse ? "Right nickname" : "Left nickname"))
+            #expect(!previous.client.hasProfileConflict)
+            try detailStore.applyReceivedPracticeSyncOperations([ordered[1]], for: fixture.binding)
+        } else {
+            try detailStore.applyReceivedPracticeSyncOperations(ordered, for: fixture.binding)
+        }
+
+        let saved = try detailStore.captureInitialSyncSource().baseline
+        let macDisplay = try detailStore.clientProfileForDisplay(id: id)
+        let phoneDisplay = try await detailReader.read { try $0.clientProfileForDisplay(id: id) }
+        #expect(try detailStore.clientProfiles() == [macDisplay])
+        #expect(macDisplay == phoneDisplay)
+        #expect(macDisplay.revisionID == original.revisionID)
+        #expect(macDisplay.client.hasProfileConflict && phoneDisplay.client.hasProfileConflict)
+        #expect(macDisplay.details == original.details)
+        let alternatives = try detailStore.clientProfileHeads(for: id)
+        let headIDs = Set(alternatives.map(\.revisionID))
+        #expect(headIDs == [first.operation.id, second.operation.id])
+        #expect(Set(alternatives.compactMap(\.details.nickname)) == ["Left nickname", "Right nickname"])
+
+        #expect(throws: PracticeRevisionConflict.client(id)) { try detailStore.clientProfile(id: id) }
+        #expect(throws: PracticeRevisionConflict.client(id)) {
+            try detailStore.updateClientProfile(clientID: id, expectedRevisionID: macDisplay.revisionID,
+                                                name: macDisplay.client.name, details: macDisplay.details)
+        }
+        #expect(try detailStore.captureInitialSyncSource().baseline == saved)
+        #expect(try detailStore.pendingProfileSyncOperations(for: fixture.binding).isEmpty)
+
+        let backup = directory.appending(path: "Backup.json")
+        _ = try detailStore.exportBackup(to: backup)
+        let restored = try PracticeStore(inMemoryWith: .gmt, now: Fixture.today)
+        try restored.restoreBackup(restored.previewRestore(from: backup))
+        #expect(try restored.clientProfileForDisplay(id: id) == macDisplay)
+        #expect(try restored.clientProfileHeads(for: id) == alternatives)
+
+        try detailStore.resolveClientProfile(id, choosing: second.operation.id, observedHeads: headIDs)
+        let resolved = try await detailReader.read { try $0.clientProfileForDisplay(id: id) }
+        #expect(!resolved.client.hasProfileConflict && resolved.details.nickname == "Right nickname")
+    }
+
     @Test func aBaselineRoundTripPreservesTheAdditionalParentOfAResolvedProfile() throws {
         let fixture = try Fixture()
         let first = try fixture.peer()
@@ -214,9 +284,9 @@ import Testing
         let binding: PracticeSyncBinding
         let baseline: PracticeSyncZoneContents
 
-        init() throws {
+        init(knownDetails: ClientDetails = ClientDetails()) throws {
             let initial = try PracticeStore(inMemoryWith: .gmt, now: Self.today)
-            knownClientID = try initial.addClientProfile(name: "Taylor Example").client.id
+            knownClientID = try initial.addClientProfile(name: "Taylor Example", details: knownDetails).client.id
             let source = try initial.captureInitialSyncSource()
             let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test", environment: .development,
                                               userRecordName: "FakeOwner")

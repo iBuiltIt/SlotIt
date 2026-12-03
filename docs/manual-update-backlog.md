@@ -96,6 +96,9 @@ and pictures have been checked in bundled Help. Follow the
   with their settled examples. Capture `mac-booking-conflict.png` and
   `ios-booking-conflict.png` to show where held times are reviewed. Include
   the complete iPhone title and both actions in the large-text capture.
+  Capture `mac-profile-conflict.png` and `ios-profile-conflict.png` with
+  two distinct fake profile values. Show how **Review Profile Conflict**
+  opens from the client card and return to the settled profile.
 - Add **Review Refund Conflict** to [Purchases](../manual/purchases.md).
   Show how to keep a recorded refund within the available sessions and find
   refunds already applied. Capture `mac-refund-conflict.png` and

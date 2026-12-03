@@ -467,7 +467,7 @@ private struct PhoneClientDetailView: View {
         let id = profile.client.id
         let request = refresh
         do {
-            let latest = try await practice.reader.read { try $0.clientProfile(id: id) }
+            let latest = try await practice.reader.read { try $0.clientProfileForDisplay(id: id) }
             guard !Task.isCancelled, request == refresh else { return }
             profile = latest
             loadFailed = false

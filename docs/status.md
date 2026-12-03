@@ -411,11 +411,14 @@ distinguish an unreadable change from a record that needs an updated build.
 Malformed envelopes rejected before Store replay, representative cloud
 timing, and passive delivery still need checks. In a signed sequential
 profile trial, the Mac and iPhone saved different nicknames from the same
-fake profile. The iPhone retained both exact revisions and showed both in
-**Review Profile Conflict** after reopening the client card. A card that
-was already open showed a refresh error and stale data. The Mac client
-card showed a load error and no review action. The dispute remains in
-the fake practice for signed verification of the fix.
+fake profile. The client card now shows the common saved profile with
+**Review Profile Conflict**. Both signed apps displayed the two distinct
+nicknames. The iPhone saved the choice locally and the Mac showed it
+after **Sync Now**. Both databases retained the same resolution, both
+exact parent revisions, and no pending profile edits. Store checks cover
+both arrival orders, an already-open card, and backup and restore of an
+unresolved profile. The Mac choice and passive profile settlement still
+need signed checks.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.
