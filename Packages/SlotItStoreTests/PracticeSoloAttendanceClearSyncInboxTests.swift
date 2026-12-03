@@ -65,7 +65,7 @@ import Testing
     }
 
     @Test(arguments: [false, true], [false, true])
-    func theMoveWitnessDeterminesWhetherTheClearCanApply(sawClear: Bool, moveFirst: Bool) throws {
+    func theMoveWitnessDeterminesWhetherAReplayedClearNeedsReview(sawClear: Bool, moveFirst: Bool) throws {
         let fixture = try Fixture()
         let clear = try fixture.clear()
         let sender = try fixture.peerWithFirst()
@@ -81,23 +81,157 @@ import Testing
         let result = try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
         if !moveFirst { try fixture.deliver(move, to: peer) }
         #expect(try peer.appointments().first?.time == fixture.moved)
-        if moveFirst && !sawClear {
-            #expect(result == [clear.operation.id: .needsReview])
-            #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).decision?.kind == .noShow)
-            #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([], for: fixture.binding) == result)
-            #expect(try peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) } == [clear])
-        } else {
-            #expect(result == [clear.operation.id: .applied])
-            #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).decision == nil)
-            let review = try peer.terminalAttendanceClearReview(appointmentID: fixture.visit.id)
-            #expect(review?.clears[clear.operation.id]?.recordedAttendance.kind == (sawClear ? nil : .noShow))
-            if !sawClear {
-                #expect(throws: AttendanceError.outcomeNeedsReview) {
-                    try peer.recordAttendance(.init(.attended), appointmentID: fixture.visit.id)
-                }
+        #expect(result == [clear.operation.id: .applied])
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).decision == nil)
+        let review = try peer.terminalAttendanceClearReview(appointmentID: fixture.visit.id)
+        #expect(review?.clears[clear.operation.id]?.recordedAttendance.kind == (sawClear ? nil : .noShow))
+        if !sawClear {
+            #expect(throws: AttendanceError.outcomeNeedsReview) {
+                try peer.recordAttendance(.init(.attended), appointmentID: fixture.visit.id)
             }
         }
         #expect(try peer.sessionBalance(for: fixture.visit.client.id).usedQuarterUnits == 0)
+    }
+
+    @Test(arguments: [AttendanceKind.noShow, .attended])
+    func aCompetingMoveAndTypedClearConvergeAcrossReopen(kind: AttendanceKind) throws {
+        let fixture = try Fixture(firstKind: kind)
+        let mover = try fixture.peerWithFirst()
+        let move = try fixture.move(in: mover)
+        let clear = try fixture.clear()
+        let movesFirstFile = fixture.directory.appending(path: "MovesFirst.sqlite")
+        let clearsFirstFile = fixture.directory.appending(path: "ClearsFirst.sqlite")
+
+        do {
+            let movesFirst = try fixture.peerWithFirst(at: movesFirstFile)
+            let clearsFirst = try fixture.peerWithFirst(at: clearsFirstFile)
+            try fixture.deliver(move, to: movesFirst)
+            try movesFirst.applyReceivedSequentialAttendanceClearSyncOperations([clear, clear], for: fixture.binding)
+            try clearsFirst.applyReceivedSequentialAttendanceClearSyncOperations([clear, clear], for: fixture.binding)
+            try fixture.deliver(move, to: clearsFirst)
+        }
+        // This origin's exact move is still in its local booking outbox.
+        #expect(try mover.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .applied])
+        #expect(try mover.pendingBookingSyncOperations(for: fixture.binding).isEmpty)
+
+        let movesFirst = try PracticeStore(url: movesFirstFile, initialTimeZone: .gmt, now: Fixture.clock)
+        let clearsFirst = try PracticeStore(url: clearsFirstFile, initialTimeZone: .gmt, now: Fixture.clock)
+        #expect(try movesFirst.ledgerHistory() == clearsFirst.ledgerHistory())
+        #expect(try movesFirst.appointments() == clearsFirst.appointments())
+        let review = try #require(try movesFirst.terminalAttendanceClearReview(appointmentID: fixture.visit.id))
+        #expect(try clearsFirst.terminalAttendanceClearReview(appointmentID: fixture.visit.id) == review)
+        #expect(try mover.terminalAttendanceClearReview(appointmentID: fixture.visit.id) == review)
+        #expect(review.bookingHeads == [move.operation.id] && review.bookingTime == fixture.moved)
+        #expect(review.outcomeHeads == [clear.operation.id])
+        #expect(review.clears[clear.operation.id]?.recordedAttendance.kind == kind)
+        #expect(review.clears[clear.operation.id]?.reviewedBookingTime == fixture.visit.time)
+        #expect(review.clears[clear.operation.id]?.competingMoveIDs == [move.operation.id])
+        let raw = try PracticeSoloAttendanceClearSyncWire.decode(clear).ledger.payload
+        let evidence = try movesFirst.db.read { try AttendanceSequentialClearRecords.evidence(for: clear.operation.id, in: $0) }
+        for store in [movesFirst, clearsFirst] {
+            #expect(try store.applyReceivedSequentialAttendanceClearSyncOperations([clear, clear], for: fixture.binding)
+                    == [clear.operation.id: .applied])
+            #expect(try store.db.read { try PracticeLedgerSyncWire.stored(clear.operation.id, in: $0)?.payload } == raw)
+            #expect(try store.db.read { try AttendanceSequentialClearRecords.evidence(for: clear.operation.id, in: $0) } == evidence)
+            #expect(try store.db.read { try PracticeBookingSync.variants(for: move.operation.id, in: $0) } == [move])
+            #expect(try store.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) } == [clear])
+            #expect(throws: AttendanceError.outcomeNeedsReview) {
+                try store.recordAttendance(.init(.attended), appointmentID: fixture.visit.id)
+            }
+            #expect(try store.sessionBalance(for: fixture.visit.client.id).usedQuarterUnits == 0)
+            _ = try store.prepareBackupExport()
+        }
+        #expect(try movesFirst.captureInitialSyncSource().baseline == clearsFirst.captureInitialSyncSource().baseline)
+    }
+
+    @Test func anUnprovenMoveAndAPlannedRosterCannotAdmitACompetingClear() throws {
+        let fixture = try Fixture()
+        let clear = try fixture.clear()
+        let move = try fixture.move(in: fixture.peerWithFirst())
+        let unproven = try fixture.peerWithFirst()
+        try unproven.replayBookingOperations([PracticeBookingSyncWire.booking(move)])
+        #expect(try unproven.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .needsReview])
+        #expect(try unproven.db.read { try AttendanceSequentialClearRecords.evidence(for: clear.operation.id, in: $0) } == nil)
+
+        let disputed = try fixture.peerWithFirst()
+        try fixture.deliver(move, to: disputed)
+        let variant = Fixture.replacingPayload(of: move, with: move.operation.payloadJSON + "\n")
+        try fixture.deliver(variant, to: disputed)
+        #expect(try disputed.db.read { try PracticeBookingSync.isQuarantined(move.operation.id, in: $0) })
+        #expect(try disputed.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .needsReview])
+
+        let hadNoAttendance = try fixture.peer()
+        try fixture.deliver(fixture.root, to: hadNoAttendance)
+        let weakWitness = try fixture.move(in: hadNoAttendance)
+        #expect(try PracticeBookingSyncWire.booking(weakWitness).observedOutcomeHeads == [])
+        let unobserved = try fixture.peerWithFirst()
+        try fixture.deliver(weakWitness, to: unobserved)
+        #expect(try unobserved.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .needsReview])
+
+        let roster = try fixture.peerWithFirst()
+        try fixture.deliver(move, to: roster)
+        try roster.db.write { db in
+            try PlannedAttendeeRecords.append(id: UUID(), visitID: fixture.visit.id, after: nil,
+                                              away: [.client(fixture.visit.client.id)], dropIns: [], removed: [], in: db)
+        }
+        #expect(try roster.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .needsReview])
+        #expect(try roster.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+    }
+
+    @Test func aSecondMoveKeepsTheRacingClearInTheInbox() throws {
+        let fixture = try Fixture()
+        let mover = try fixture.peerWithFirst()
+        let firstMove = try fixture.move(in: mover)
+        let later = try Fixture.time("2026-12-17")
+        _ = try mover.move(appointmentID: fixture.visit.id, to: later)
+        let last = try #require(try mover.bookingHistory(appointmentID: fixture.visit.id).first { $0.time == later })
+        let otherMove = try #require(try mover.db.read { try PracticeBookingSync.pendingEntry(last.id, in: $0) })
+        let peer = try fixture.peerWithFirst()
+        try fixture.deliver(firstMove, to: peer)
+        try fixture.deliver(otherMove, to: peer)
+        let clear = try fixture.clear()
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .needsReview])
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+        #expect(try peer.appointments().first?.time == later)
+    }
+
+    @Test func anEvidenceWriteFailureRollsBackTheFirstOutcomeMoveAndRacingClear() throws {
+        let fixture = try Fixture()
+        let peer = try fixture.peer()
+        let move = try fixture.move(in: fixture.peerWithFirst())
+        let clear = try fixture.clear()
+        try fixture.deliver(fixture.root, to: peer)
+        try fixture.deliver(move, to: peer)
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .waitingForEvidence])
+        try peer.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_sequential_clear BEFORE INSERT ON \(AttendanceSequentialClearRecords.table)
+                BEGIN SELECT RAISE(ABORT, 'Fake interrupted Clear evidence'); END;
+                """)
+        }
+
+        #expect(throws: DatabaseError.self) {
+            try fixture.deliverFirst(to: peer)
+        }
+        #expect(try peer.appointments().first?.time == fixture.visit.time)
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs.isEmpty)
+        #expect(try peer.db.read { try PracticeBookingSync.variants(for: move.operation.id, in: $0) } == [move])
+        #expect(try peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) } == [clear])
+        #expect(try peer.db.read { try PracticeLedgerSyncWire.stored(clear.operation.id, in: $0) } == nil)
+        #expect(try peer.db.read { try AttendanceSequentialClearRecords.evidence(for: clear.operation.id, in: $0) } == nil)
+        try peer.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_sequential_clear") }
+        try fixture.deliverFirst(to: peer)
+        #expect(try peer.appointments().first?.time == fixture.moved)
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [clear.operation.id])
+        #expect(try peer.terminalAttendanceClearReview(appointmentID: fixture.visit.id)?.clears[clear.operation.id]?.competingMoveIDs
+                == [move.operation.id])
     }
 
     @Test func anEarlierStagedBookingDescendantKeepsTheClearHeld() throws {
@@ -261,10 +395,10 @@ import Testing
         let first: PracticeSyncStoredOperation
         let moved: AppointmentTime
 
-        init() throws {
+        init(firstKind: AttendanceKind = .noShow) throws {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let seed = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
-            let client = try seed.addClient(name: "Taylor Example")
+            let client = try seed.addClientProfile(name: "Taylor Example", details: .init(noCharge: firstKind == .attended ? true : nil)).client
             try seed.recordPurchase(.init(date: "2026-12-01", sessions: 2, amount: 15_000), clientID: client.id)
             let captured = try seed.captureInitialSyncSource()
             baseline = captured.baseline
@@ -276,16 +410,18 @@ import Testing
             try author.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
             visit = try author.book(clientID: client.id, at: Self.time("2026-12-03"))
             moved = try Self.time("2026-12-10")
-            root = try #require(try author.pendingBookingSyncOperations(for: binding).first)
-            let id = UUID()
-            try author.recordAttendance(.init(.noShow), appointmentID: visit.id, id: id)
-            let raw = try #require(try author.db.read { try PracticeLedgerSyncWire.stored(id, in: $0)?.payload })
-            let proof = PracticeSoloAttendanceSyncWire.Payload(bookingCreateID: root.operation.id,
-                bookingCreateDigest: PracticeSoloAttendanceSyncWire.bookingCreateDigest(root),
-                ledgerPayload: String(decoding: raw, as: UTF8.self))
-            let operation = PracticeSyncOperation(id: id, recordType: PracticeSoloAttendanceSyncWire.recordType,
-                payloadJSON: String(decoding: try JSONEncoder().encode(proof), as: UTF8.self))
-            first = .init(operation: operation, address: binding.address(for: id), isBaseline: false)
+            let booking = try #require(try author.pendingBookingSyncOperations(for: binding).first)
+            root = booking
+            try author.acknowledgeVerifiedPracticeSyncOperations([booking], for: binding, includesSessionNotes: false)
+            try author.recordAttendance(.init(firstKind), appointmentID: visit.id, expectedBookingHeads: [booking.operation.id],
+                                        soloAttendanceTrialBinding: binding)
+            let exact = try #require(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                                               includesSoloAttendanceChoices: true).first)
+            first = exact
+            try author.acknowledgeVerifiedPracticeSyncOperations([exact], for: binding, includesSessionNotes: false,
+                                                                 includesSoloAttendanceChoices: true)
+            #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+                                                            includesSoloAttendanceChoices: true).isEmpty)
         }
 
         deinit { try? FileManager.default.removeItem(at: directory) }
@@ -303,8 +439,8 @@ import Testing
             return store
         }
 
-        func peerWithFirst() throws -> PracticeStore {
-            let store = try peer()
+        func peerWithFirst(at file: URL? = nil) throws -> PracticeStore {
+            let store = try peer(at: file)
             try deliver(root, to: store)
             try deliverFirst(to: store)
             return store

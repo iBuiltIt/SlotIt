@@ -518,12 +518,14 @@ controls visible while scrolling, and saved after scrolling the confirmation.
 A separate closed receiver for the first zero-charge outcome waits for the
 original booking creation and checks its exact bytes, client and time in the
 accepted generation. Checks in both arrival orders kept a proven competing
-move and the recorded outcome visible together, without a debit. Existing outcome
-rivals stay held. A closed test of clearing one synced outcome found that a
-competing move still produces different review states depending on arrival
-order. Different Clear records for the same outcome also depend on arrival
-order. Clear stays outside ordinary sync until both copies can show the same
-review and hold new attendance.
+move and the recorded outcome visible together, without a debit. Existing
+outcome rivals stay held. Closed tests for one exact Clear and one proven
+standalone move now converge in either arrival order. Both copies preserve
+the moved booking and exact ledger bytes, show the same terminal review, and
+hold new attendance after reopening. The local Clear installer still
+requires the unchanged booking. Different Clear records for the same
+outcome still depend on arrival order. Ordinary Clear delivery and the
+native terminal review remain open.
 The apps and ordinary sync dispatcher still leave this stream closed. Offline
 probes found that an old no-show can block attendance after a concurrent move,
 and that a later clear can remain on one peer. A separate local dispatch check

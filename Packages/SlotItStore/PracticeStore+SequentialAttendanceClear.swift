@@ -68,8 +68,7 @@ extension PracticeStore {
         let booking = try ledgerBooking(recorded.appointmentID, in: db)
         let snapshot = try ledgerSnapshot(db)
         let outcome = snapshot.outcomes[booking.id]
-        guard booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty, booking.headIDs == [root.id],
-              history == [root],
+        guard booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty,
               outcome?.headIDs == [firstOutcomeID], outcome?.decision == recorded.decision,
               outcome?.needsResolution == false, !snapshot.hasPendingOutcome(booking.id),
               snapshot.groupAttendance.reviews[booking.id] == nil,
@@ -84,13 +83,40 @@ extension PracticeStore {
         }
 
         let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db).filter { $0.appointmentID == booking.id }
-        guard staged.allSatisfy({ $0.kind == .move && $0.predecessors == [root.id] && $0.observedOutcomeHeads == [clear.id] })
-        else { throw AttendanceError.outcomeChanged }
+        if history == [root], booking.headIDs == [root.id] {
+            guard staged.allSatisfy({ $0.kind == .move && $0.predecessors == [root.id] && $0.observedOutcomeHeads == [clear.id] })
+            else { throw AttendanceError.outcomeChanged }
+        } else {
+            // Only the typed inbox can install a racing Clear. A staged move
+            // must first pass ordinary booking projection with its first
+            // outcome present, so this comparison uses an actual booked time.
+            guard stagedReceipt != nil, staged.isEmpty,
+                  try hasExactMoveCompetingWithSequentialClear(booking, history: history, root: root,
+                    firstOutcomeID: firstOutcomeID, binding: binding, in: db)
+            else { throw AttendanceError.outcomeChanged }
+        }
 
         try validateLedgerEntry(clear.entry, in: db)
         try PracticeLedgerSyncWire.insert(clear, in: db)
         try AttendanceSequentialClearRecords.record(evidence, for: clear.id, in: db)
         if stagedReceipt == nil { try applyStagedBookingSyncOperations(for: binding, in: db) }
+    }
+
+    private func hasExactMoveCompetingWithSequentialClear(_ booking: BookingState, history: [BookingOperation],
+                                                           root: BookingOperation, firstOutcomeID: UUID,
+                                                           binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        guard history.count == 2, let move = history.first(where: { $0.id != root.id }),
+              booking.headIDs == [move.id], booking.time == move.time, move.time != root.time,
+              move.kind == .move, move.predecessors == [root.id], move.observedOutcomeHeads == [firstOutcomeID],
+              move.clientID == root.clientID, move.appointmentID == root.appointmentID,
+              move.group == nil, move.standingSlotID == nil, move.occurrenceDate == nil,
+              let receipt = try PracticeSoloAttendanceSyncInbox.exactBookingReceipt(move.id, for: binding, in: db),
+              try PracticeBookingSyncWire.booking(receipt) == move
+        else { return false }
+        // A dated roster edit belongs to a wider attendance context.
+        return try Bool.fetchOne(db, sql: """
+            SELECT NOT EXISTS(SELECT 1 FROM planned_attendees_revision WHERE visit_id = ?)
+            """, arguments: [booking.id]) == true
     }
 }
 
