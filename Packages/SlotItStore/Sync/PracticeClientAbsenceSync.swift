@@ -70,6 +70,11 @@ enum PracticeClientAbsenceSync {
 
     static func apply(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        try remember(entries, for: binding, zone: zone, in: db)
+        try applyReady(for: binding, zone: zone, in: db)
+    }
+
+    static func remember(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {
         for entry in entries {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             _ = try PracticeClientAbsenceSyncWire.decode(entry, zone: zone)
@@ -91,10 +96,9 @@ enum PracticeClientAbsenceSync {
             }
             try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
         }
-        try applyReady(for: binding, zone: zone, in: db)
     }
 
-    private static func applyReady(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {
+    static func applyReady(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {
         let rows = try Row.fetchAll(db, sql: """
             SELECT op_id, envelope FROM practice_sync_received received
             WHERE quarantined = 0 AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?

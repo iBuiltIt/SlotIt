@@ -201,6 +201,168 @@ import Testing
         #expect(try Fixture.rawPending(store).count == 2)
         #expect(try store.clientAbsences(for: fixture.client.id).isEmpty)
     }
+
+    @Test func mixedReplayProjectsPreviouslyStagedAbsenceAndBookingAfterTheProfile() throws {
+        let fixture = try Fixture()
+        let delivery = try fixture.mixedDelivery()
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedPracticeSyncOperations([delivery.absence, delivery.booking], for: fixture.binding)
+        #expect(try Fixture.variants(delivery.absence, in: receiver) == [delivery.absence])
+        #expect(try Fixture.stored(delivery.absence.operation.id, in: receiver) == nil)
+        #expect(try receiver.appointments().isEmpty)
+
+        try receiver.applyReceivedPracticeSyncOperations([delivery.profile], for: fixture.binding)
+        #expect(try receiver.clientAbsences(for: delivery.visit.client.id) == [delivery.savedAbsence])
+        #expect(try receiver.appointments() == [delivery.visit])
+        #expect(try receiver.appointmentsNeedingAbsenceReview() == [delivery.visit])
+        try receiver.applyReceivedPracticeSyncOperations([delivery.absence, delivery.booking, delivery.profile], for: fixture.binding)
+        #expect(try receiver.clientAbsences(for: delivery.visit.client.id) == [delivery.savedAbsence])
+        #expect(try Fixture.variants(delivery.absence, in: receiver) == [delivery.absence])
+        #expect(try Fixture.rawPending(receiver).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func sameIDAcrossStreamsHoldsBothExactReceiptsBeforeProjection(collisionWithProfile: Bool) throws {
+        let fixture = try Fixture()
+        let delivery = try fixture.mixedDelivery()
+        let other = collisionWithProfile ? delivery.profile : delivery.booking
+        let collision = PracticeSyncOperation(id: other.operation.id, recordType: delivery.absence.operation.recordType,
+                                              payloadJSON: delivery.absence.operation.payloadJSON)
+        let absence = PracticeSyncStoredOperation(operation: collision, address: other.address, isBaseline: false)
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedPracticeSyncOperations([absence, delivery.booking, delivery.profile], for: fixture.binding)
+        let variants = try Fixture.variants(other, in: receiver)
+        #expect(variants.count == 2 && variants.contains(absence) && variants.contains(other))
+        #expect(try receiver.bookingSyncCollisionCount(for: fixture.binding) == 1)
+        #expect(try Fixture.stored(collision.id, in: receiver) == nil)
+        #expect(try receiver.clientAbsences(for: delivery.visit.client.id).isEmpty)
+        #expect(try receiver.clients().map(\.id).contains(delivery.visit.client.id) == !collisionWithProfile)
+        #expect(try receiver.db.read { try BookingRecords.operations(in: $0).isEmpty })
+        #expect(try receiver.appointments().isEmpty)
+    }
+
+    @Test func aMaterializedCrossStreamIDWithoutOrdinaryEvidenceIsRejected() throws {
+        let fixture = try Fixture()
+        let receiver = try fixture.peer()
+        let oldProfile = try receiver.clientProfile(id: fixture.client.id)
+        let absence = try fixture.entry(fixture.client.id, change: .addAbsence(firstDate: "2026-03-09", lastDate: "2026-03-09"),
+                                        id: oldProfile.revisionID)
+        let other = try fixture.entry(fixture.client.id, change: .addAbsence(firstDate: "2026-03-10", lastDate: "2026-03-10"))
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try receiver.applyReceivedPracticeSyncOperations([other, absence], for: fixture.binding)
+        }
+        #expect(try receiver.clientProfile(id: fixture.client.id) == oldProfile)
+        #expect(try receiver.clientAbsences(for: fixture.client.id).isEmpty)
+        #expect(try Fixture.variants(absence, in: receiver).isEmpty)
+        #expect(try Fixture.variants(other, in: receiver).isEmpty)
+    }
+
+    @Test func aMaterializedBookingKeepsItsOriginalHistoryWhenAnAbsenceReusesItsID() throws {
+        let fixture = try Fixture()
+        let delivery = try fixture.mixedDelivery()
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedPracticeSyncOperations([delivery.booking, delivery.profile], for: fixture.binding)
+        let original = try receiver.db.read { try BookingRecords.operations(in: $0) }
+        #expect(original.count == 1)
+        let absence = try fixture.entry(delivery.visit.client.id,
+            change: .addAbsence(firstDate: "2026-03-09", lastDate: "2026-03-09"), id: delivery.booking.operation.id)
+        try receiver.applyReceivedPracticeSyncOperations([absence], for: fixture.binding)
+        let variants = try Fixture.variants(absence, in: receiver)
+        #expect(variants.count == 2 && variants.contains(absence) && variants.contains(delivery.booking))
+        #expect(try receiver.bookingSyncCollisionCount(for: fixture.binding) == 1)
+        #expect(try receiver.db.read { try BookingRecords.operations(in: $0) } == original)
+        #expect(try receiver.clientAbsences(for: delivery.visit.client.id).isEmpty)
+    }
+
+    @Test func anInvalidWithdrawalRollsBackProfilesBookingsAndAbsencesTogether() throws {
+        let fixture = try Fixture()
+        let delivery = try fixture.mixedDelivery()
+        let receiver = try fixture.peer()
+        let removal = try fixture.entry(delivery.visit.client.id, change: .withdrawAbsence(delivery.booking.operation.id))
+        let entries = [removal, delivery.absence, delivery.booking, delivery.profile]
+        try receiver.saveBookingSyncCheckpoint(Data([1]), for: fixture.binding)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try receiver.applyReceivedPracticeSyncOperations(entries, for: fixture.binding)
+        }
+        for entry in entries { #expect(try Fixture.variants(entry, in: receiver).isEmpty) }
+        #expect(try receiver.appointments().isEmpty)
+        #expect(try receiver.clients().map(\.id).contains(delivery.visit.client.id) == false)
+        #expect(try receiver.clientAbsences(for: delivery.visit.client.id).isEmpty)
+        #expect(try !receiver.isPracticeSyncReplayBlocked(for: fixture.binding))
+        #expect(try receiver.bookingSyncCheckpoint(for: fixture.binding) == Data([1]))
+    }
+
+    @Test func datedAbsenceReceiveIsAlwaysOnWhileSendAndAcknowledgmentRequireOptIn() throws {
+        let fixture = try Fixture()
+        let author = try fixture.peer()
+        let receiver = try fixture.peer()
+        let saved = try author.saveClientAbsence(clientID: fixture.client.id, firstDate: "2026-03-09", lastDate: "2026-03-09")
+        let pending = try #require(try author.pendingClientAbsenceSyncOperations(for: fixture.binding).first)
+        #expect(try author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+        #expect(try author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true, includesDatedAbsences: true) == [pending])
+        try author.acknowledgePracticeSyncOperations([pending.address], for: fixture.binding)
+        #expect(try author.pendingClientAbsenceSyncOperations(for: fixture.binding) == [pending])
+
+        let foreignBinding = fixture.alternateBinding(otherAccount: true)
+        let oldBinding = fixture.alternateBinding()
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try receiver.applyReceivedPracticeSyncOperations([pending], for: foreignBinding)
+        }
+        #expect(throws: PracticeSyncError.headChanged) {
+            try receiver.applyReceivedPracticeSyncOperations([pending], for: oldBinding)
+        }
+        let wrongAddress = PracticeSyncStoredOperation(operation: pending.operation,
+            address: oldBinding.address(for: pending.operation.id), isBaseline: false)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try receiver.applyReceivedPracticeSyncOperations([pending, wrongAddress], for: fixture.binding)
+        }
+        #expect(try Fixture.variants(pending, in: receiver).isEmpty)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try author.acknowledgePracticeSyncOperations([pending.address, wrongAddress.address], for: fixture.binding, includesDatedAbsences: true)
+        }
+        #expect(try author.pendingClientAbsenceSyncOperations(for: fixture.binding) == [pending])
+
+        try receiver.applyReceivedPracticeSyncOperations([pending], for: fixture.binding)
+        try author.acknowledgePracticeSyncOperations([pending.address, pending.address], for: fixture.binding, includesDatedAbsences: true)
+        #expect(try author.pendingClientAbsenceSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try receiver.clientAbsences(for: fixture.client.id) == [saved])
+        #expect(try Fixture.rawPending(receiver).isEmpty)
+    }
+
+    @Test func verifiedInitialDownloadAppliesTheMixedTailAndKeepsTheExactAbsenceReceipt() throws {
+        let fixture = try Fixture()
+        let delivery = try fixture.mixedDelivery()
+        let receiver = try PracticeStore(inMemoryWith: .gmt, now: Fixture.now)
+        let download = PracticeSyncZoneContents(manifest: fixture.contents.manifest,
+            operations: fixture.contents.operations + [delivery.absence, delivery.booking, delivery.profile])
+        try receiver.importInitialSyncBaseline(download, for: fixture.binding)
+
+        #expect(receiver.timeZone == Fixture.zone)
+        #expect(try receiver.appointments() == [delivery.visit])
+        #expect(try receiver.clientAbsences(for: delivery.visit.client.id) == [delivery.savedAbsence])
+        #expect(try receiver.appointmentsNeedingAbsenceReview() == [delivery.visit])
+        #expect(try Fixture.variants(delivery.absence, in: receiver) == [delivery.absence])
+        #expect(try receiver.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true, includesDatedAbsences: true).isEmpty)
+    }
+
+    @Test func theExactDatedAbsenceCanClearAnOlderBuildsCompatibilityBlock() throws {
+        let fixture = try Fixture()
+        let receiver = try fixture.peer()
+        let exact = try fixture.entry(fixture.client.id, change: .addAbsence(firstDate: "2026-03-09", lastDate: "2026-03-09"))
+        let unrelated = try fixture.entry(fixture.client.id, change: .addAbsence(firstDate: "2026-03-10", lastDate: "2026-03-10"))
+        try receiver.saveBookingSyncCheckpoint(Data([1]), for: fixture.binding)
+        try receiver.db.write { db in
+            try PracticeBookingSyncEngineState.recordRejectedReplay([exact], stream: exact.operation.recordType, for: fixture.binding, in: db)
+        }
+        try receiver.applyReceivedPracticeSyncOperations([unrelated], for: fixture.binding)
+        #expect(try receiver.isPracticeSyncReplayBlocked(for: fixture.binding))
+
+        try receiver.applyReceivedPracticeSyncOperations([exact], for: fixture.binding)
+        #expect(try !receiver.isPracticeSyncReplayBlocked(for: fixture.binding))
+        #expect(try receiver.bookingSyncCheckpoint(for: fixture.binding) == Data([1]))
+        #expect(try Fixture.variants(exact, in: receiver) == [exact])
+        #expect(try receiver.clientAbsences(for: fixture.client.id).count == 2)
+    }
 }
 
 private struct Fixture {
@@ -238,8 +400,22 @@ private struct Fixture {
         return store
     }
 
-    func entry(_ clientID: UUID, change: ClientScheduleRecords.Change) throws -> PracticeSyncStoredOperation {
-        try #require(PracticeClientAbsenceSyncWire(clientID: clientID, change: change)).entry(id: UUID(), binding: binding)
+    func entry(_ clientID: UUID, change: ClientScheduleRecords.Change, id: UUID = UUID()) throws -> PracticeSyncStoredOperation {
+        try #require(PracticeClientAbsenceSyncWire(clientID: clientID, change: change)).entry(id: id, binding: binding)
+    }
+
+    func mixedDelivery() throws -> (profile: PracticeSyncStoredOperation, booking: PracticeSyncStoredOperation,
+                                     absence: PracticeSyncStoredOperation, visit: Appointment, savedAbsence: ClientAbsenceRecord) {
+        let author = try peer()
+        let newClient = try author.addClient(name: "Robin Example")
+        let profile = try #require(try author.pendingProfileSyncOperations(for: binding).first)
+        try author.acknowledgeProfileSyncOperations([profile.address], for: binding)
+        let time = try AppointmentTime(civilDate: "2026-03-09", minuteOfDay: 660, zone: Self.zone, duration: 60)
+        let visit = try author.book(clientID: newClient.id, at: time)
+        let booking = try #require(try author.pendingBookingSyncOperations(for: binding).first)
+        let saved = try author.saveClientAbsence(clientID: newClient.id, firstDate: time.civilDate, lastDate: time.civilDate)
+        let absence = try #require(try author.pendingClientAbsenceSyncOperations(for: binding).first)
+        return (profile, booking, absence, visit, saved)
     }
 
     func alternateBinding(otherAccount: Bool = false) -> PracticeSyncBinding {

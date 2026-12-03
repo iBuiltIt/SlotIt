@@ -90,8 +90,10 @@ delivery and a supported review route.
 Dated client absences and withdrawals save exact pending records. Local
 replay waits for the client and the absence named by a withdrawal, keeps
 concurrent withdrawals, and leaves affected bookings available for review.
-The recovery summary counts each pending absence edit once. Live delivery
-remains open.
+Mixed batches and verified initial downloads can also replay dated absences
+with bookings and profiles. The store holds a reused operation ID before
+projecting either new record. The recovery summary counts each pending
+absence edit once. Live delivery remains open.
 Dated practice blackouts now preserve the author’s recorded time during
 local replay so elapsed booking review stays consistent. The updated store
 keeps both withdrawal IDs if two devices remove the same blackout, and
