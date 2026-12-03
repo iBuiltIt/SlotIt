@@ -257,8 +257,12 @@ iPhone cleared the pending count. A later note exercise verified passive
 Mac delivery. A separate Mac note appeared on the signed iPhone when SlotIt
 returned to the foreground, without **Sync Now**. The exact note was absent
 while SlotIt stayed in the background for roughly four minutes. Passive
-iPhone delivery, cellular, VoiceOver, and signed account-switch checks remain
-open.
+iPhone delivery, VoiceOver, and signed account-switch checks remain open.
+With Wi-Fi off in Settings and 5G visible, the signed iPhone booked Casey
+on December 4 at 9 a.m. The exact booking was acknowledged and both iPhone
+booking queues were empty before Wi-Fi was restored. The Mac then showed
+Casey once at 9 a.m. without **Sync Now**. Standing rules and the ledger
+were unchanged. The iPhone rejoined its original Wi-Fi.
 The signed iPhone 13 opened the same sample with Airplane Mode on and Wi-Fi
 off. Through Device Hub, the native **Move Visit** editor moved Casey’s
 fake December 10 booking from 10:30 a.m. to noon. A full iPhone app restart
