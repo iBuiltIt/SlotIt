@@ -40,6 +40,9 @@ and pictures have been checked in bundled Help. Follow the
   [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
   creating a local practice and `ios-files-restore-preview.png` for choosing
   a backup and reviewing it before restoring to the empty practice.
+- Explain the update required sync message in [Practice setup](../manual/practice-setup.md)
+  when iCloud sync enters the product build. Show how to resume syncing
+  after updating while previously saved edits remain on the device.
 - When iCloud replacement enters the product build, add the Mac review
   and verified current-practice export steps to [Backup](../manual/backup.md).
   Capture `mac-icloud-replacement-preview.png` with a fake selected backup

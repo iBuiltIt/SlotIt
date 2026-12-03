@@ -2,6 +2,12 @@ import Foundation
 import GRDB
 
 enum PracticeBookingSyncEngineState {
+    static let replayBlockMigration = "practice-engine-replay-block"
+
+    static func migrateReplayBlock(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE practice_sync_engine ADD COLUMN replay_block BLOB")
+    }
+
     static func read(for binding: PracticeSyncBinding, in db: Database) throws -> Row? {
         try PracticeBookingSync.requireBinding(binding, in: db)
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM practice_sync_engine WHERE id = 1") else { return nil }
@@ -11,11 +17,68 @@ enum PracticeBookingSyncEngineState {
     }
 
     static func save(checkpoint: Data?, for binding: PracticeSyncBinding, in db: Database) throws {
-        _ = try read(for: binding, in: db)
+        if let blocked = try readReplayBlock(for: binding, in: db).first {
+            throw PracticeSyncImportError.unsupportedStream(blocked.operation.recordType)
+        }
         try db.execute(sql: """
             INSERT INTO practice_sync_engine (id, binding, checkpoint) VALUES (1, ?, ?)
             ON CONFLICT(id) DO UPDATE SET checkpoint = excluded.checkpoint
             """, arguments: [try JSONEncoder().encode(binding), checkpoint])
+    }
+
+    static func readReplayBlock(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
+        guard let data: Data = try read(for: binding, in: db)?["replay_block"] else { return [] }
+        let entries = try JSONDecoder().decode([PracticeSyncStoredOperation].self, from: data)
+        guard !entries.isEmpty else { throw PracticeSyncImportError.unsupportedPayload }
+        for entry in entries { try PracticeBookingSync.requireAddress(entry, for: binding) }
+        return entries
+    }
+
+    static func recordRejectedReplay(_ entries: [PracticeSyncStoredOperation], stream: String,
+                                     for binding: PracticeSyncBinding, in db: Database) throws {
+        let streamBytes = Data(stream.utf8)
+        let matching = entries.filter { Data($0.operation.recordType.utf8) == streamBytes }
+        // A nested reader can reject a version that differs from the envelope's
+        // outer stream name. In that case retain the actual batch as evidence.
+        let rejected = matching.isEmpty ? entries : matching
+        guard !rejected.isEmpty else { throw PracticeSyncImportError.unsupportedStream(stream) }
+        let previous = try readReplayBlock(for: binding, in: db)
+        var known = Set(previous.map(ReplayIdentity.init))
+        let added = try rejected.filter { entry in
+            try PracticeBookingSync.requireAddress(entry, for: binding)
+            return known.insert(ReplayIdentity(entry)).inserted
+        }
+        if !added.isEmpty { try saveReplayBlock(previous + added, for: binding, in: db) }
+    }
+
+    static func recordProcessedReplay(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                      in db: Database) throws {
+        let previous = try readReplayBlock(for: binding, in: db)
+        guard !previous.isEmpty, !entries.isEmpty else { return }
+        let processed = Set(entries.map(ReplayIdentity.init))
+        let remaining = previous.filter { !processed.contains(ReplayIdentity($0)) }
+        if remaining.count != previous.count { try saveReplayBlock(remaining, for: binding, in: db) }
+    }
+
+    private struct ReplayIdentity: Hashable {
+        let address: PracticeSyncRecordAddress
+        let recordType: Data
+        let payload: Data
+
+        init(_ entry: PracticeSyncStoredOperation) {
+            address = entry.address
+            recordType = Data(entry.operation.recordType.utf8)
+            payload = Data(entry.operation.payloadJSON.utf8)
+        }
+    }
+
+    private static func saveReplayBlock(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                        in db: Database) throws {
+        let data = entries.isEmpty ? nil : try JSONEncoder().encode(entries)
+        try db.execute(sql: """
+            INSERT INTO practice_sync_engine (id, binding, replay_block) VALUES (1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET replay_block = excluded.replay_block
+            """, arguments: [try JSONEncoder().encode(binding), data])
     }
 
     static func readFence(for binding: PracticeSyncBinding, in db: Database) throws -> PracticeSyncWriteFence? {
@@ -64,6 +127,10 @@ enum PracticeBookingSyncEngineState {
 }
 
 extension PracticeStore {
+    public func isPracticeSyncReplayBlocked(for binding: PracticeSyncBinding) throws -> Bool {
+        try db.read { try !PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: $0).isEmpty }
+    }
+
     public func bookingSyncCheckpoint(for binding: PracticeSyncBinding) throws -> Data? {
         try db.read { try PracticeBookingSyncEngineState.read(for: binding, in: $0)?["checkpoint"] }
     }

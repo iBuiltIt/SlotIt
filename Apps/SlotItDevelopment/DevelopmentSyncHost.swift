@@ -9,6 +9,7 @@ import SlotItSync
 @Observable
 final class DevelopmentSyncHost {
     private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Trial")
+    private static let updateRequiredMessage = "Update SlotIt to sync this practice. Your edits are saved here."
     nonisolated static var runsDevelopmentTrial: Bool {
         #if os(macOS)
         guard Bundle.main.bundleIdentifier == "dev.slotit.KeyboardVerification" else { return false }
@@ -67,6 +68,7 @@ final class DevelopmentSyncHost {
         case .storageFull: return "iCloud storage is full."
         case .restoring: return "Restoring the practice. Edits are paused."
         case .recoveryRequired: return "The iCloud practice needs review."
+        case .updateRequired: return Self.updateRequiredMessage
         case .operationCollision: return "Conflicting sync records need review."
         case .failed: return "Couldn’t sync. Try again."
         }
@@ -166,6 +168,8 @@ final class DevelopmentSyncHost {
             failure = "That replacement action is unavailable. Check the current iCloud practice."
         case PracticeSyncRestoreError.stagedBaselineUnavailable:
             failure = "SlotIt needs the complete verified backup to continue replacement."
+        case PracticeSyncImportError.unsupportedStream:
+            failure = Self.updateRequiredMessage
         case is PracticeSyncImportError:
             failure = "This build can’t open one of the practice records."
         case DevelopmentPracticeSyncSessionError.entitlementUnavailable:

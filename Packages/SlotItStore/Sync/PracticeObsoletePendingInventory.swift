@@ -99,6 +99,13 @@ enum PracticeObsoletePendingInventory {
             }
         }
 
+        for entry in try PracticeBookingSyncEngineState.readReplayBlock(for: source, in: db) {
+            guard operationsByID[entry.operation.id] != [entry.operation] else { continue }
+            let bytes = try encode(entry)
+            try insert(Item(id: entry.operation.id, record: .receivedEnvelope(bytes, quarantined: false)),
+                       sourceKey: sourceKey, in: db)
+        }
+
         let rows = try Row.fetchAll(db, sql: """
             SELECT entry.id, entry.client_id, entry.created_at, entry.payload
             FROM ledger_outbox pending JOIN ledger_op entry ON entry.id = pending.op_id

@@ -6,6 +6,7 @@ import SlotItStore
 public protocol PracticeSyncEngineStore: Sendable {
     func engineCheckpoint(for binding: PracticeSyncBinding) async throws -> Data?
     func saveEngineCheckpoint(_ checkpoint: Data?, for binding: PracticeSyncBinding) async throws
+    func isReplayBlocked(for binding: PracticeSyncBinding) async throws -> Bool
     func writeFence(for binding: PracticeSyncBinding) async throws -> PracticeSyncWriteFence?
     func observeHead(_ revision: PracticeSyncHeadRevision?, for binding: PracticeSyncBinding,
                      verifiedAccount: PracticeSyncAccount) async throws -> PracticeSyncWriteFence.Observation
@@ -24,6 +25,7 @@ public enum PracticeSyncEngineStatus: Equatable, Sendable {
     case idle, pending(Int), syncing, caughtUp(Date)
     case offline, accountUnavailable, accountChanged, storageFull, restoring
     case recoveryRequired(PracticeSyncError)
+    case updateRequired
     case operationCollision
     case failed(code: Int?)
 }

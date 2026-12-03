@@ -29,6 +29,10 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         try currentStore(for: binding).saveBookingSyncCheckpoint(checkpoint, for: binding)
     }
 
+    func isReplayBlocked(for binding: PracticeSyncBinding) async throws -> Bool {
+        try currentStore(for: binding).isPracticeSyncReplayBlocked(for: binding)
+    }
+
     func writeFence(for binding: PracticeSyncBinding) async throws -> PracticeSyncWriteFence? {
         try currentStore(for: binding).bookingSyncWriteFence(for: binding)
     }

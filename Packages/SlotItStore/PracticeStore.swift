@@ -240,6 +240,8 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeInitiatingReplacementHoldRecords.migration, migrate: PracticeInitiatingReplacementHoldRecords.migrate)
         migrator.registerMigration(PracticeLedgerSyncOutbox.migration, migrate: PracticeLedgerSyncOutbox.migrate)
         migrator.registerMigration(PracticeClientAbsenceSync.migration, migrate: PracticeClientAbsenceSync.migrate)
+        migrator.registerMigration(PracticeBookingSyncEngineState.replayBlockMigration,
+                                    migrate: PracticeBookingSyncEngineState.migrateReplayBlock)
         return migrator
     }()
 

@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 
 extension PracticeStore {
@@ -7,6 +8,7 @@ extension PracticeStore {
             let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
             // Keep the pending work while the engine checks the restore head.
             guard (state?["restore_pending"] as Bool?) != true,
+                  (state?["replay_block"] as Data?) == nil,
                   try !PracticeInitiatingReplacementHoldRecords.isHeld(in: db) else { return [] }
             let bookings = try PracticeBookingSync.pending(for: binding, in: db)
             return includesClientProfiles ? try PracticeProfileSyncOutbox.pending(for: binding, in: db) + bookings : bookings
@@ -23,11 +25,26 @@ extension PracticeStore {
 
     /// Applies a complete ordinary fetch under its accepted binding. A booking
     /// whose client root is missing or quarantined stays in the exact receipt
-    /// journal until that dependency is ready. A rejected batch throws before
-    /// its caller can advance the fetch checkpoint.
+    /// journal until that dependency is ready. Unsupported streams retain
+    /// exact replay evidence without applying any of the rejected batch.
     public func applyReceivedPracticeSyncOperations(_ operations: [PracticeSyncStoredOperation],
                                                     for binding: PracticeSyncBinding) throws {
-        try db.write { try applyReceivedPracticeSyncOperations(operations, for: binding, in: $0) }
+        let unsupportedStream: String? = try db.write { db in
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
+            for operation in operations { try PracticeBookingSync.requireAddress(operation, for: binding) }
+            do {
+                try db.inSavepoint {
+                    try applyReceivedPracticeSyncOperations(operations, for: binding, in: db)
+                    try PracticeBookingSyncEngineState.recordProcessedReplay(operations, for: binding, in: db)
+                    return .commit
+                }
+                return nil
+            } catch PracticeSyncImportError.unsupportedStream(let stream) {
+                try PracticeBookingSyncEngineState.recordRejectedReplay(operations, stream: stream, for: binding, in: db)
+                return stream
+            }
+        }
+        if let unsupportedStream { throw PracticeSyncImportError.unsupportedStream(unsupportedStream) }
     }
 
     func applyReceivedPracticeSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,

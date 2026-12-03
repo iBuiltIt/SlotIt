@@ -119,9 +119,13 @@ import Testing
         #expect(try receiver.clients().map(\.id) == [fixture.knownClientID])
 
         // A single mixed batch can supply the booking first and its profile second.
-        try receive([delivery.booking, delivery.profile])
+        try receiver.applyReceivedPracticeSyncOperations([delivery.booking, delivery.profile], for: fixture.binding)
         #expect(try receiver.appointments() == [delivery.visit])
-        #expect(try receiver.bookingSyncCheckpoint(for: fixture.binding) == Data([2]))
+        #expect(try receiver.isPracticeSyncReplayBlocked(for: fixture.binding))
+        #expect(throws: PracticeSyncImportError.unsupportedStream(unknown.recordType)) {
+            try receiver.saveBookingSyncCheckpoint(Data([2]), for: fixture.binding)
+        }
+        #expect(try receiver.bookingSyncCheckpoint(for: fixture.binding) == oldCheckpoint)
     }
 
     @Test func divergentStagedBookingsStayQuarantinedAfterTheirClientArrives() throws {

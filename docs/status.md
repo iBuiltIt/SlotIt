@@ -119,6 +119,11 @@ interrupted replay. In the opt-in signed profile trial, the Mac created
 Casey Example and the open iPhone received the profile without **Sync Now**.
 The Mac pending message cleared. Signed iPhone-to-Mac profile edits and
 competing profile resolution still need checks.
+An unsupported sync record now preserves the rejected record and the last
+accepted checkpoint. The development apps ask for an update. Checks cover
+pausing sends across relaunch, continuing to check for a restore, and
+archiving the rejected record if a verified replacement supersedes its
+generation. The signed mixed-build check remains open.
 The refund review checks funding across all receipts on the client’s
 account and keeps previously applied refunds. The store refuses a changed
 selection or funding snapshot before saving the resolution. Purchase History
