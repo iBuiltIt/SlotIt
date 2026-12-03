@@ -168,10 +168,10 @@ iPhone. Reconnect, see both choices and the time holds, and settle the
 schedule. In a separate run, record different attendance on each device and
 follow the ledger review without changing the booked time.
 
-**Decide first.** Agree which conflicts can be resolved on iPhone. A dated
-schedule choice on the phone is a useful starting point. Assign an explicit
-route for profile, recurrence, roster, and financial disputes, including the
-Mac controls needed where only store resolution exists today.
+**Decision.** The owner wants every supported conflict to be resolvable on
+either device. Provide a review for dated schedule, profile, recurrence,
+roster, and ledger disputes wherever the shared store supports settlement.
+Both apps need a route where settlement currently exists only in the store.
 
 **Check.** Finish the read and write transport for all streams in the
 agreed parity scope. As each stream is added, replay out-of-order deliveries,
@@ -194,12 +194,12 @@ check that it shows the restored practice, with the old pending changes kept
 apart for recovery. Sign out, switch to a second test Apple ID, and return to
 the original account to try the pending-work recovery choices.
 
-**Decide first.** Confirm whether a fresh iPhone may start a local practice
-before it connects to iCloud, and whether it may initiate cloud Replace. The
-proposed release path supports verified export and empty local restore on
-iPhone and uses the approved Mac-led cloud Replace with phone adoption. Agree
-on which Mac and iPhone builds must exchange backup files and what the owner
-can export or discard after re-verifying the original account.
+**Decision.** The owner approved starting a practice on iPhone and later
+publishing it so an empty Mac can open the same practice. Keep the first
+two-device trial Mac-led. If a different iCloud practice exists, preserve
+both copies and ask which to open. Use the Mac-led cloud Replace protocol
+with phone adoption. Confirm the supported backup exchange versions and
+pending-work recovery choices when those checks run.
 
 **Check.** Test local backup and restore across the agreed builds, including
 a cancelled or failed export, damaged data, and a destination that gained

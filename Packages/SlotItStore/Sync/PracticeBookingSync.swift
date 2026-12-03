@@ -1,0 +1,214 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+enum PracticeBookingSync {
+    static let migration = "practice-booking-sync"
+
+    static func migrate(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE practice_sync_booking_outbox (
+                op_id TEXT PRIMARY KEY NOT NULL REFERENCES appointment_outbox(op_id) ON DELETE CASCADE,
+                envelope BLOB NOT NULL
+            );
+            CREATE TABLE practice_sync_received (
+                op_id TEXT NOT NULL,
+                envelope BLOB NOT NULL,
+                quarantined INTEGER NOT NULL CHECK(quarantined IN (0, 1)),
+                PRIMARY KEY (op_id, envelope)
+            );
+            CREATE TABLE practice_sync_engine (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                binding BLOB NOT NULL,
+                checkpoint BLOB,
+                write_fence BLOB,
+                restore_pending INTEGER NOT NULL DEFAULT 0 CHECK(restore_pending IN (0, 1))
+            );
+            """)
+        let outboxes = try String.fetchAll(db, sql: """
+            SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB '*_outbox' AND name NOT GLOB 'practice_sync_*'
+            """)
+        for table in outboxes {
+            let quotedTable = table.replacingOccurrences(of: "\"", with: "\"\"")
+            try db.execute(sql: """
+                CREATE TRIGGER "sync_restore_pause_\(quotedTable)" BEFORE INSERT ON "\(quotedTable)"
+                WHEN (SELECT restore_pending FROM practice_sync_engine WHERE id = 1) = 1
+                BEGIN
+                    SELECT RAISE(ABORT, 'SlotIt is waiting for the restored practice.');
+                END;
+                """)
+        }
+    }
+
+    static func requireBinding(_ binding: PracticeSyncBinding, in db: Database) throws {
+        guard try PracticeSyncLocalStore.acceptedBinding(for: binding.account, in: db) == binding
+        else { throw PracticeSyncError.headChanged }
+    }
+
+    static func requireActiveBinding(_ binding: PracticeSyncBinding, in db: Database) throws {
+        try requireBinding(binding, in: db)
+        guard try Bool.fetchOne(db, sql: "SELECT restore_pending FROM practice_sync_engine WHERE id = 1") != true
+        else { throw PracticeSyncError.headChanged }
+    }
+
+    static func enqueue(_ operation: BookingOperation, in db: Database) throws {
+        guard operation.group == nil,
+              let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
+              let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: data).acceptedBinding
+        else { return }
+        try requireBinding(binding, in: db)
+        let entry = try PracticeBookingSyncWire.entry(for: operation, binding: binding)
+        let dataToSend = try encode(entry)
+        try db.execute(sql: "INSERT INTO practice_sync_booking_outbox VALUES (?, ?)", arguments: [operation.id, dataToSend])
+        try remember(entry, asQuarantined: false, in: db)
+    }
+
+    static func pending(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
+        try requireBinding(binding, in: db)
+        let data = try Data.fetchAll(db, sql: """
+            WITH RECURSIVE disputed(id) AS (
+                SELECT op_id FROM practice_sync_received WHERE quarantined
+                UNION
+                SELECT relation.child_id FROM appointment_parent relation JOIN disputed ON relation.parent_id = disputed.id
+            )
+            SELECT pending.envelope
+            FROM practice_sync_booking_outbox pending JOIN appointment_op visit ON pending.op_id = visit.id
+            WHERE pending.op_id NOT IN (SELECT id FROM disputed) AND NOT EXISTS (
+                SELECT 1 FROM appointment_parent relation
+                JOIN appointment_outbox unsent_parent ON unsent_parent.op_id = relation.parent_id
+                LEFT JOIN practice_sync_booking_outbox available ON available.op_id = relation.parent_id
+                WHERE relation.child_id = visit.id AND available.op_id IS NULL
+            ) AND NOT EXISTS (
+                SELECT 1 FROM client_profile_op profile JOIN practice_data_outbox pending_profile ON pending_profile.client_op_id = profile.id
+                WHERE profile.client_id = visit.client_id AND profile.predecessor_id IS NULL
+            ) AND NOT EXISTS (
+                SELECT 1 FROM personal_standing_slot_outbox pending_slot WHERE pending_slot.standing_id = visit.standing_id
+            )
+            ORDER BY visit.created_at, visit.id
+            """)
+        return try data.map { data in
+            let entry = try decode(data)
+            try requireAddress(entry, for: binding)
+            return entry
+        }
+    }
+
+    static func acknowledge(_ addresses: [PracticeSyncRecordAddress], for binding: PracticeSyncBinding, in db: Database) throws {
+        try requireActiveBinding(binding, in: db)
+        for address in addresses {
+            guard let id = UUID(uuidString: address.recordName), binding.address(for: id) == address
+            else { throw PracticeSyncError.headChanged }
+            guard let data = try Data.fetchOne(db, sql: "SELECT envelope FROM practice_sync_booking_outbox WHERE op_id = ?", arguments: [id])
+            else { continue }
+            guard try decode(data).address == address else { throw PracticeSyncError.headChanged }
+            if try !isQuarantined(id, in: db) {
+                try db.execute(sql: "DELETE FROM appointment_outbox WHERE op_id = ?", arguments: [id])
+            }
+        }
+    }
+
+    static func variants(for id: UUID, in db: Database) throws -> [PracticeSyncStoredOperation] {
+        try Data.fetchAll(db, sql: "SELECT envelope FROM practice_sync_received WHERE op_id = ?", arguments: [id]).map(decode)
+    }
+
+    static func quarantine(_ local: PracticeSyncStoredOperation, and remote: PracticeSyncStoredOperation,
+                           for binding: PracticeSyncBinding, in db: Database) throws {
+        try requireAddress(local, for: binding)
+        try requireAddress(remote, for: binding, allowBaseline: true)
+        guard local.address == remote.address else { throw PracticeSyncError.headChanged }
+        guard local.operation != remote.operation else { return }
+        try remember(local, asQuarantined: true, in: db)
+        try remember(remote, asQuarantined: true, in: db)
+        try db.execute(sql: "UPDATE practice_sync_received SET quarantined = 1 WHERE op_id = ?", arguments: [local.operation.id])
+    }
+
+    static func requireAddress(_ entry: PracticeSyncStoredOperation, for binding: PracticeSyncBinding,
+                               allowBaseline: Bool = false) throws {
+        guard (allowBaseline || !entry.isBaseline), entry.address == binding.address(for: entry.operation.id)
+        else { throw PracticeSyncError.headChanged }
+    }
+
+    static func remember(_ entry: PracticeSyncStoredOperation, asQuarantined: Bool, in db: Database) throws {
+        try db.execute(sql: """
+            INSERT INTO practice_sync_received VALUES (?, ?, ?) ON CONFLICT (op_id, envelope) DO NOTHING
+            """, arguments: [entry.operation.id, try encode(entry), asQuarantined])
+    }
+
+    static func isQuarantined(_ id: UUID, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id = ? AND quarantined)",
+                          arguments: [id]) ?? false
+    }
+
+    static func heldOperations(in db: Database) throws -> [BookingOperation] {
+        let data = try Data.fetchAll(db, sql: "SELECT envelope FROM practice_sync_received WHERE quarantined")
+        return try data.map(decode).compactMap { try? PracticeBookingSyncWire.booking($0) }
+    }
+
+    private static func encode(_ entry: PracticeSyncStoredOperation) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(entry)
+    }
+
+    private static func decode(_ data: Data) throws -> PracticeSyncStoredOperation {
+        try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: data)
+    }
+}
+
+extension PracticeStore {
+    public func pendingBookingSyncOperations(for binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
+        try db.read { try PracticeBookingSync.pending(for: binding, in: $0) }
+    }
+
+    public func acknowledgeBookingSyncOperations(_ addresses: [PracticeSyncRecordAddress], for binding: PracticeSyncBinding) throws {
+        try db.write { try PracticeBookingSync.acknowledge(addresses, for: binding, in: $0) }
+    }
+
+    public func applyReceivedBookingSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) throws {
+        try db.write { try applyReceivedBookingSyncOperations(operations, for: binding, in: $0) }
+    }
+
+    func applyReceivedBookingSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                            in db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        let existing = try BookingRecords.operations(in: db)
+        let stored = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        var replay: [BookingOperation] = []
+        for operation in operations {
+            try PracticeBookingSync.requireAddress(operation, for: binding)
+            let variants = try PracticeBookingSync.variants(for: operation.operation.id, in: db)
+            if variants.contains(operation) { continue }
+            if let conflict = variants.first {
+                try PracticeBookingSync.quarantine(conflict, and: operation, for: binding, in: db)
+            } else if let storedOperation = stored[operation.operation.id] {
+                let known = try PracticeBookingSyncWire.entry(for: storedOperation, binding: binding)
+                if known == operation { try PracticeBookingSync.remember(operation, asQuarantined: false, in: db) }
+                else { try PracticeBookingSync.quarantine(known, and: operation, for: binding, in: db) }
+            } else {
+                replay.append(try PracticeBookingSyncWire.booking(operation))
+                try PracticeBookingSync.remember(operation, asQuarantined: false, in: db)
+            }
+        }
+        // Keep divergent envelopes and project neither when both arrive in the same batch.
+        let accepted = try replay.filter { try !PracticeBookingSync.isQuarantined($0.id, in: db) }
+        if !accepted.isEmpty { try replayBookingOperations(accepted, in: db) }
+    }
+
+    public func quarantineBookingSyncCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,
+                                               for binding: PracticeSyncBinding) throws {
+        try db.write { db in
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
+            guard local.address == remote.address,
+                  try PracticeBookingSync.variants(for: local.operation.id, in: db).contains(local)
+            else { throw PracticeSyncError.headChanged }
+            try PracticeBookingSync.quarantine(local, and: remote, for: binding, in: db)
+        }
+    }
+
+    public func bookingSyncCollisionCount(for binding: PracticeSyncBinding) throws -> Int {
+        try db.read { db in
+            try PracticeBookingSync.requireBinding(binding, in: db)
+            return try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT op_id) FROM practice_sync_received WHERE quarantined") ?? 0
+        }
+    }
+}

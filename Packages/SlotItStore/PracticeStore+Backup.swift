@@ -53,7 +53,10 @@ private enum BackupSchema {
     static func check(_ db: Database) throws {
         let names = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")
         let required = Set(tables + ["practice", "backup_state", "client_file_location", "grdb_migrations"])
-        let allowed = required.union(["practice_sync_state", "local_practice_draft"])
+        let allowed = required.union([
+            "practice_sync_state", "local_practice_draft", "practice_sync_booking_outbox",
+            "practice_sync_received", "practice_sync_engine",
+        ])
         let actual = Set(names)
         guard required.isSubset(of: actual), actual.isSubset(of: allowed) else {
             throw PracticeBackupError.unsupported
@@ -161,7 +164,6 @@ public struct PracticeSyncSource: Sendable {
 public enum PracticeSyncImportError: Error, Equatable, Sendable {
     case unsupportedStream(String)
     case unsupportedPayload
-    case downloadContainsLaterEdits
 }
 
 private enum InitialSyncRecords {
@@ -415,12 +417,15 @@ extension PracticeStore {
 
     public func importInitialSyncBaseline(_ contents: PracticeSyncZoneContents, for binding: PracticeSyncBinding) throws {
         let baseline = try contents.verifiedBaseline(for: binding)
-        guard contents.operations.allSatisfy(\.isBaseline) else {
-            throw PracticeSyncImportError.downloadContainsLaterEdits
-        }
+        try importInitialSyncDownload(PracticeSyncDownload(binding: binding, baseline: baseline,
+            laterOperations: contents.operations.filter { !$0.isBaseline }))
+    }
+
+    public func importInitialSyncDownload(_ download: PracticeSyncDownload) throws {
+        let binding = download.binding
         let content = try db.read { db in
             try requireEmptyForRestore(db)
-            return try InitialSyncRecords.content(from: baseline, practiceID: binding.practiceID, in: db)
+            return try InitialSyncRecords.content(from: download.baseline, practiceID: binding.practiceID, in: db)
         }
         guard let zone = TimeZone(identifier: content.timeZone) else {
             throw PracticeSyncImportError.unsupportedPayload
@@ -435,6 +440,9 @@ extension PracticeStore {
             try requireEmptyForRestore(db)
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
+            if !download.laterOperations.isEmpty {
+                try staging.applyReceivedBookingSyncOperations(download.laterOperations, for: binding, in: db)
+            }
         }
         timeZone = zone
     }

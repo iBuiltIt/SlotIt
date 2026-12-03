@@ -43,9 +43,14 @@ import of a verified baseline into an empty store. The import preserves
 the booking ID and standing schedule. The owner approved the dedicated
 `iCloud.dev.slotit.SlotItDevelopment` container and the iCloud account
 already signed in on both devices. Xcode registered the container and
-associated it with the iPhone and isolated Mac identifiers. Signed profile
-verification, app setup, ordinary delivery, and signed iCloud checks remain
-open.
+associated it with the iPhone and isolated Mac identifiers. The local delivery
+tests cover exact acknowledgments, replay in both orders, retained competing
+payloads and time holds, a paused restore, and an initial download carrying
+a later move. Signed profile verification, app setup, and the signed iCloud
+checks remain open.
+
+The owner approved iPhone-first practice setup and resolving all supported
+conflicts on either device. The first signed sync trial remains Mac-led.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can

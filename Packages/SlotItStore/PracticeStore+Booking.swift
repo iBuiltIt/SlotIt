@@ -728,45 +728,47 @@ extension PracticeStore {
 
     /// Replays accepted operation fixtures through the product store without adding local outbox work.
     public func replayBookingOperations(_ operations: [BookingOperation]) throws {
-        try db.write { db in
-            let existing = try BookingRecords.operations(in: db)
-            var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
-            var identities = Dictionary(grouping: existing, by: \.appointmentID).compactMapValues(\.first)
-            var incoming: [BookingOperation] = []
-            for operation in operations {
-                if let saved = byID[operation.id] {
-                    guard saved == operation else { throw BookingError.invalidOperation }
-                    continue
-                }
-                try validateIdentity(operation, matching: identities[operation.appointmentID], in: db)
-                byID[operation.id] = operation
-                identities[operation.appointmentID] = operation
-                incoming.append(operation)
+        try db.write { try replayBookingOperations(operations, in: $0) }
+    }
+
+    func replayBookingOperations(_ operations: [BookingOperation], in db: Database) throws {
+        let existing = try BookingRecords.operations(in: db)
+        var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        var identities = Dictionary(grouping: existing, by: \.appointmentID).compactMapValues(\.first)
+        var incoming: [BookingOperation] = []
+        for operation in operations {
+            if let saved = byID[operation.id] {
+                guard saved == operation else { throw BookingError.invalidOperation }
+                continue
             }
-            let children = Dictionary(grouping: byID.values.flatMap { operation in
-                operation.predecessors.map { (id: $0, child: operation) }
-            }, by: \.id)
-            for operation in incoming {
-                let parents = operation.predecessors.compactMap { byID[$0] }
-                guard parents.allSatisfy({ acceptsParent($0, for: operation) }),
-                      children[operation.id, default: []].allSatisfy({
-                          acceptsParent(operation, for: $0.child)
-                      })
-                else { throw BookingError.invalidOperation }
-                var seen: Set<UUID> = []
-                var remaining = Array(operation.predecessors)
-                while let predecessor = remaining.popLast() {
-                    guard predecessor != operation.id else { throw BookingError.invalidOperation }
-                    if seen.insert(predecessor).inserted, let parent = byID[predecessor] {
-                        remaining.append(contentsOf: parent.predecessors)
-                    }
+            try validateIdentity(operation, matching: identities[operation.appointmentID], in: db)
+            byID[operation.id] = operation
+            identities[operation.appointmentID] = operation
+            incoming.append(operation)
+        }
+        let children = Dictionary(grouping: byID.values.flatMap { operation in
+            operation.predecessors.map { (id: $0, child: operation) }
+        }, by: \.id)
+        for operation in incoming {
+            let parents = operation.predecessors.compactMap { byID[$0] }
+            guard parents.allSatisfy({ acceptsParent($0, for: operation) }),
+                  children[operation.id, default: []].allSatisfy({
+                      acceptsParent(operation, for: $0.child)
+                  })
+            else { throw BookingError.invalidOperation }
+            var seen: Set<UUID> = []
+            var remaining = Array(operation.predecessors)
+            while let predecessor = remaining.popLast() {
+                guard predecessor != operation.id else { throw BookingError.invalidOperation }
+                if seen.insert(predecessor).inserted, let parent = byID[predecessor] {
+                    remaining.append(contentsOf: parent.predecessors)
                 }
-                try validateEffect(operation, parents: parents)
-                for child in children[operation.id, default: []] {
-                    try validateEffect(child.child, parents: child.child.predecessors.compactMap { byID[$0] })
-                }
-                try BookingRecords.append(operation, pendingUpload: false, in: db)
             }
+            try validateEffect(operation, parents: parents)
+            for child in children[operation.id, default: []] {
+                try validateEffect(child.child, parents: child.child.predecessors.compactMap { byID[$0] })
+            }
+            try BookingRecords.append(operation, pendingUpload: false, in: db)
         }
     }
 
@@ -890,6 +892,8 @@ extension PracticeStore {
     func appendBooking(_ appointment: Appointment, kind: BookingOperation.Kind, after predecessors: Set<UUID> = [],
                        occurrence: StandingVisit? = nil, inheriting parent: BookingOperation? = nil,
                        reason: String? = nil, chosenOperationID: UUID? = nil, in db: Database) throws {
+        guard try !PracticeBookingSync.heldOperations(in: db).contains(where: { $0.appointmentID == appointment.id })
+        else { throw BookingError.unresolvedConflict }
         let followsWithdrawal = (kind == .create || kind == .cancel) && predecessors.isEmpty &&
             (occurrence != nil || parent != nil)
         let parents = followsWithdrawal
@@ -904,12 +908,14 @@ extension PracticeStore {
             group: parent?.group ?? appointment.group
         )
         try BookingRecords.append(operation, pendingUpload: true, in: db)
+        try PracticeBookingSync.enqueue(operation, in: db)
     }
 
     struct BookingValidation {
         let slots: [StandingSlot]
         let states: [UUID: BookingState]
         var occupied: [(clientID: UUID, group: GroupRoster?, appointmentID: UUID, time: AppointmentTime)]
+        let syncConflictTimes: [AppointmentTime]
         let blocks: [TrainerBlock]
         let hours: PracticeHours
         let disputedProfiles: Set<UUID>
@@ -932,6 +938,7 @@ extension PracticeStore {
         return BookingValidation(
             slots: slots, states: Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) }),
             occupied: states.flatMap { state in state.occupiedTimes.map { (state.clientID, state.group, state.id, $0) } },
+            syncConflictTimes: try PracticeBookingSync.heldOperations(in: db).map(\.time),
             blocks: blocks, hours: hours,
             disputedProfiles: try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM client_profile_dispute")),
             availability: records.availability, absences: absences, schedule: schedule,
@@ -1024,6 +1031,7 @@ extension PracticeStore {
                                      replacing: Set<UUID> = [], in db: Database) throws {
         let time = appointment.time
         guard time.zone == timeZone else { throw ScheduleError.invalidTime }
+        guard !validation.syncConflictTimes.contains(where: { $0.overlaps(time) }) else { throw BookingError.unresolvedConflict }
         if let group = appointment.group, time.start >= now(), try GroupRecords.isDisbanded(group.id, in: db) {
             throw ScheduleError.standingVisitUnavailable
         }

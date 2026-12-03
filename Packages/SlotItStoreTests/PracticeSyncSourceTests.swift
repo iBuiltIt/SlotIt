@@ -45,7 +45,7 @@ import Testing
         )
     }
     let later = PracticeSyncOperation(id: UUID(), recordType: "future-v1", payloadJSON: "{}")
-    #expect(throws: PracticeSyncImportError.downloadContainsLaterEdits) {
+    #expect(throws: PracticeSyncImportError.unsupportedStream("future-v1")) {
         try destination.importInitialSyncBaseline(
             PracticeSyncZoneContents(manifest: complete.manifest, operations: complete.operations + [
                 PracticeSyncStoredOperation(operation: later, address: binding.address(for: later.id), isBaseline: false)
@@ -59,6 +59,29 @@ import Testing
         try destination.importInitialSyncBaseline(complete, for: binding)
     }
     #expect(try destination.clients() == [existing])
+}
+
+@Test func initialSyncInstallsALaterMoveWithItsBaselineInOneTransaction() throws {
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    let first = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 540, zone: zone, duration: 60)
+    let moved = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 660, zone: zone, duration: 60)
+    let source = try PracticeStore(inMemoryWith: zone, now: { first.start })
+    let client = try source.addClient(name: "Avery Example")
+    let slot = try source.addStandingSlot(clientID: client.id, startingAt: first)
+    let booked = try source.bookStandingVisit(slotID: slot.id, on: first.start)
+    let snapshot = try source.captureInitialSyncSource()
+    let binding = initialSyncBinding(for: snapshot)
+    let beforeMove = contents(for: snapshot, binding: binding)
+    _ = try source.move(appointmentID: booked.id, to: moved)
+    let operation = try #require(source.bookingHistory(appointmentID: booked.id).first { $0.kind == .move })
+    let entry = try PracticeBookingSyncWire.entry(for: operation, binding: binding)
+    let download = PracticeSyncZoneContents(manifest: beforeMove.manifest, operations: beforeMove.operations + [entry])
+    let destination = try PracticeStore(inMemoryWith: .gmt, now: { first.start })
+
+    try destination.importInitialSyncBaseline(download, for: binding)
+    #expect(try destination.appointments().map(\.id) == [booked.id])
+    #expect(try destination.appointments().map(\.time) == [moved])
+    #expect(try destination.pendingBookingSyncOperations(for: binding).isEmpty)
 }
 
 private func initialSyncBinding(for source: PracticeSyncSource) -> PracticeSyncBinding {
