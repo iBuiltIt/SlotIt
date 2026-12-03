@@ -469,7 +469,13 @@ After a replacement, the iPhone can show **Preserved Work** for the verified
 practice. Local checks covered move, attendance, draft and other edit counts,
 duplicate records and account isolation. The signed iPhone build includes
 the view and reopened the same three-client fake practice after installation.
-Its on-device walkthrough and the post-replacement export format remain open.
+An isolated Simulator fixture with transport disabled resumed a local fake
+replacement while its saved selection still named the prior generation.
+**Preserved Work** showed one move, one attendance change and one unfinished
+draft before and after relaunch. Checks kept both original booking IDs and
+times, the exact archived changes and the draft text. The app saved the new
+selection and its active queues were empty. The signed live walkthrough
+and the post-replacement export format remain open.
 
 The isolated Mac development app opens a verified portable backup through
 **Review Restore Backup**. The native walkthrough picked the fake backup,
