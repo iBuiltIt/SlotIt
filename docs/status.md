@@ -356,7 +356,12 @@ no-charge solo attendance or uncharged no-show uses an unchanged dated booking
 with an exact receipt in the current generation. The saved outcome must name
 that same booking creation. Older or mismatched evidence leaves the pending
 entry intact. Paid outcomes, standing and group bookings, disputed changes,
-and restore-held work stay local. Offline
+and restore-held work stay local. A closed receiver for the first
+zero-charge outcome waits for the original booking creation and checks
+its exact bytes, client and time in the accepted generation. Checks in
+both arrival orders kept a proven competing move and the recorded outcome
+visible together, without a debit. Existing outcome rivals stay held.
+The apps and ordinary sync dispatcher still leave this stream closed. Offline
 probes found that an old no-show can block attendance after a concurrent move,
 and that a later clear can remain on one peer. The owner chose to review the
 move and the recorded outcome on either device, and keep existing attendance

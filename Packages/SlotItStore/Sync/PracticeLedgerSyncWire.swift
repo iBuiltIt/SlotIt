@@ -126,7 +126,7 @@ enum PracticeLedgerSyncWire {
         return result
     }
 
-    private static func record(id: UUID, payload: Data) throws -> Record {
+    static func record(id: UUID, payload: Data) throws -> Record {
         guard String(data: payload, encoding: .utf8) != nil,
               let entry = try? JSONDecoder().decode(TypedPayload.self, from: payload).entry,
               entry.id == id, entry.recordedAt.timeIntervalSince1970.isFinite
