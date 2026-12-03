@@ -560,8 +560,15 @@ The regular Mac and iPhone Release builds compiled locally again on
 December 3 after the Day accessibility and sync footer changes.
 The Mac verification build includes arm64 and x86_64 and targets macOS 14.
 The iPhone build includes arm64 and targets iOS 17. Both bundle the same
-13 Help topics, 15 illustrations, and license notices. The signed phone’s
-responsiveness and the oldest iOS runtime still need checks. The only locally
+13 Help topics, 15 illustrations, and license notices. A signed iPhone 13
+walkthrough opened a local fake practice with 30 clients, 36 standing
+rules and 576 historical visits. It searched for a client, jumped from
+History to the selected booking, opened Week and Month, and cleared the
+recorded attendance. History showed one returned session. The saved copy
+kept all bookings and added exactly one correction. Year Overview showed
+532 worked hours and returned to the expanded subtotal after opening an
+August booking. This was a functional walkthrough. Instrumented timing
+and the oldest supported iOS runtime still need checks. The only locally
 installed Simulator runtime is iOS 27.2.
 
 ## Mac capabilities and verification
