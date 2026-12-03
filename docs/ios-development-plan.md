@@ -163,10 +163,12 @@ Overview periods, including separate currencies and per-visit rounding.
 
 ## 7. Settle competing edits
 
-**Try.** Disconnect both devices. Move a booking on Mac and cancel it on
-iPhone. Reconnect, see both choices and the time holds, and settle the
-schedule. In a separate run, record different attendance on each device and
-follow the ledger review without changing the booked time.
+**Try.** Move a booking on the offline iPhone and put it aside. On the Mac,
+cancel that booking from the last synced copy. Reconnect the iPhone, see
+both choices and the time holds, and settle the schedule on the iPhone.
+Repeat with the Mac as the final device. In a separate run, record different
+attendance on each device and follow the ledger review while keeping the
+booked time. Check that a separate edit syncs without review.
 
 **Decision.** The owner wants every supported conflict to be resolvable on
 either device. Provide a review for dated schedule, profile, recurrence,

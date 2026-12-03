@@ -230,6 +230,11 @@ Store sensitive payload fields, including personal information, scheduling detai
 
 ## 5. Offline conflicts and sync visibility
 
+One owner switches between one Mac and one iPhone on the same Apple ID.
+An offline edit can remain on the first device while the owner continues
+on the other. Merge independent edits automatically. Make every supported
+conflict reviewable and resolvable on either device after reconnecting.
+
 - Commands use the local projection and save offline. Write the causal predecessors the authoring device has seen. Both devices reduce the same facts to the same result, independent of wall-clock timestamps and arrival order. Concurrent incompatible moves and move-versus-cancel produce one appointment with holds on both candidate intervals, including the interval the cancelling device observed. Identical schedule effects coalesce. Distinct appointment IDs that overlap remain visible and blocked for further booking. A hold occupies time while displaying the underlying intent instead of two confirmed appointments.
 - Show side-by-side changes with the prior slot, each device's intent, and related confirmation and outcome history. Pick a schedule intent or first settle it and then move to another free slot. Resolve against all known maximal predecessors. Recheck validation and surface a newly arrived competing intent. Schedule resolution never writes the ledger. Ledger resolution never clears a schedule conflict. Concurrent different client or pattern revisions require a whole-revision choice and suspend affected expansion. Preserve booked rows and history.
 - Display **Saved on this device** as soon as the transaction commits. Show pending count until server acknowledgement, last successful fetch, and conflict count. Distinguish Offline, Sync off, Unavailable (with reason), iCloud storage full, Sync stopped, and Restoring. An up-to-date indicator describes this device's last successful exchange. Offer Sync Now via the ADR adapter on each device. Recommend a foreground catch-up trigger on activation when sync is enabled. Test it separately from passive delivery. Coalesce fetches and let the engine schedule transient retries.
