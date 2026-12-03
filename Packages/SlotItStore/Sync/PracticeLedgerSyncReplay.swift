@@ -65,8 +65,8 @@ extension PracticeStore {
     }
 }
 
-private enum PracticeLedgerSyncReplay {
-    static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
+enum PracticeLedgerSyncReplay {
+    fileprivate static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
         for envelope in operations {
             try PracticeBookingSync.requireAddress(envelope, for: binding)
             let record = try PracticeLedgerSyncWire.decode(envelope)
@@ -92,7 +92,7 @@ private enum PracticeLedgerSyncReplay {
         }
     }
 
-    static func staged(for binding: PracticeSyncBinding, in db: Database) throws -> [UUID: PracticeLedgerSyncWire.Record] {
+    fileprivate static func staged(for binding: PracticeSyncBinding, in db: Database) throws -> [UUID: PracticeLedgerSyncWire.Record] {
         let rows = try Data.fetchAll(db, sql: """
             SELECT envelope FROM practice_sync_received received
             WHERE quarantined = 0

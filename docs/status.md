@@ -123,9 +123,12 @@ verified saving choices across receipts. The native review and delivery of
 competing refund operations still need checks.
 
 Local ledger replay tests preserved exact payloads while staging out-of-order
-dependencies for solo attendance, legacy purchases, and refunds. Replaying
-the same attendance delivery kept a single debit. The signed trial exchanges
-dated solo bookings and the opt-in client profiles.
+dependencies for solo attendance, legacy purchases, and refunds. Saving these
+edits in a connected practice enrolls the exact pending envelope with the
+ledger entry. Local checks cover rollback, dependency holds, exact receipts,
+and preservation of pending envelopes and raw ledger history after restore.
+Replaying attendance kept a single debit. The signed trial exchanges dated
+solo bookings and the opt-in client profiles. Live ledger delivery remains open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
@@ -180,8 +183,8 @@ account switch and live replacement still need checks.
 After a replacement, the iPhone can show **Preserved Work** for the verified
 practice. Local checks covered move, attendance, draft and other edit counts,
 duplicate records and account isolation. The signed iPhone build includes
-the view. Its on-device walkthrough and the post-replacement export format
-remain open.
+the view and reopened the same three-client fake practice after installation.
+Its on-device walkthrough and the post-replacement export format remain open.
 
 The isolated Mac development app opens a verified portable backup through
 **Review Restore Backup**. The native walkthrough picked the fake backup,

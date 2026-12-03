@@ -22,10 +22,12 @@ import Testing
             }
         }
 
-        #expect(try fixture.items().count == 3)
+        #expect(try fixture.items().count == 4)
         #expect(try fixture.items().contains(.init(id: booking.operation.id, record: .bookingEnvelope(fixture.booking))))
         #expect(try fixture.items().contains(.init(id: booking.operation.id, record: .receivedEnvelope(fixture.booking, quarantined: true))))
         #expect(try fixture.items().contains(.init(id: fixture.ledger.id, record: .ledgerRow(fixture.ledger))))
+        #expect(try fixture.items().contains(.init(id: fixture.ledger.id,
+            record: .enrolledEnvelope(table: PracticeLedgerSyncOutbox.table, bytes: fixture.ledgerEnvelope))))
         #expect(try fixture.store.pendingProfileSyncOperations(for: fixture.source) == [profile])
         #expect(try fixture.store.pendingBookingSyncOperations(for: fixture.source).isEmpty)
     }
@@ -34,9 +36,10 @@ import Testing
         let fixture = try Fixture()
         let booking = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: fixture.booking)
         let profile = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: fixture.profile)
+        let ledger = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: fixture.ledgerEnvelope)
         try fixture.store.db.write { db in
             try Inventory.capture(from: fixture.source, replacingWith: fixture.next,
-                                  replacementOperations: [booking.operation, profile.operation],
+                                  replacementOperations: [booking.operation, profile.operation, ledger.operation],
                                   replacementLedgerRows: [fixture.ledger], in: db)
         }
         #expect(try fixture.items().isEmpty)
@@ -47,7 +50,7 @@ import Testing
         let fixture = try Fixture()
         try fixture.capture()
         let original = try fixture.items()
-        #expect(original.count == 3)
+        #expect(original.count == 4)
 
         let anotherAccount = PracticeSyncAccount(containerIdentifier: fixture.source.account.containerIdentifier,
                                                  environment: .development, userRecordName: "AnotherFakeAccount")
@@ -87,14 +90,14 @@ import Testing
             try fixture.store.db.write { db in
                 try Inventory.capture(from: fixture.source, replacingWith: fixture.next, in: db)
                 try db.execute(sql: "DELETE FROM ledger_outbox")
-                #expect(try Inventory.items(from: fixture.source, accessedFrom: fixture.source, in: db).count == 3)
+                #expect(try Inventory.items(from: fixture.source, accessedFrom: fixture.source, in: db).count == 4)
                 throw Interrupted.beforeReplacement
             }
         }
         #expect(try fixture.items().isEmpty)
         #expect(try fixture.store.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM ledger_outbox") } == 1)
         try fixture.capture()
-        #expect(try fixture.items().count == 3)
+        #expect(try fixture.items().count == 4)
     }
 
     @Test func unenrolledIntentsKeepRawOperationRowsAndTheirRelations() throws {
@@ -199,6 +202,7 @@ import Testing
         let baseline: PracticeSyncBaseline
         let booking: Data
         let profile: Data
+        let ledgerEnvelope: Data
         let ledger: Inventory.LedgerRow
         let visit: Appointment
 
@@ -229,6 +233,9 @@ import Testing
             }
             profile = try store.db.read { db in
                 try #require(try Data.fetchOne(db, sql: "SELECT envelope FROM practice_sync_profile_outbox"))
+            }
+            ledgerEnvelope = try store.db.read { db in
+                try #require(try Data.fetchOne(db, sql: "SELECT envelope FROM \(PracticeLedgerSyncOutbox.table) WHERE op_id = ?", arguments: [receipt]))
             }
             ledger = try store.db.write { db in
                 let row = try #require(try Row.fetchOne(db, sql: "SELECT created_at, payload FROM ledger_op WHERE id = ?", arguments: [receipt]))
