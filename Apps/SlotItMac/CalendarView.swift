@@ -906,6 +906,7 @@ private struct DayTimeline: View {
     @State private var scroll = TimelineScroll()
     @State private var noteComparison: SessionNoteComparisonRequest?
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
+    @Environment(\.requiresVerifiedSessionNoteEditing) private var requiresVerifiedNoteEditing
     @FocusState private var selectedID: UUID?
     private let hourHeight: CGFloat = 76
     private let labelWidth: CGFloat = 77
@@ -1372,7 +1373,16 @@ private struct DayTimeline: View {
 
     private func noteRequest(for card: Card) -> SessionNoteRequest {
         SessionNoteRequest(target: card.proposal.map(SessionNoteRequest.Target.proposal) ?? .booking(card.id),
-                           name: card.name, time: card.time, note: sessionNotes?.current[card.id])
+                           name: card.name, time: card.time, note: sessionNotes?.current[card.id],
+                           verifiedAccess: requiresVerifiedNoteEditing ? noteComparisonAccess : nil)
+    }
+
+    private func canEditNote(for card: Card) -> Bool {
+        if requiresVerifiedNoteEditing {
+            guard card.appointment != nil, card.proposal == nil, let access = noteComparisonAccess else { return false }
+            return access.allowsEdits && access.isAvailable()
+        }
+        return card.proposal == nil || (card.proposalIssue == nil && !card.isBumped)
     }
 
     @ViewBuilder
@@ -1384,9 +1394,12 @@ private struct DayTimeline: View {
             }
             .accessibilityIdentifier("compare-note-versions")
         }
-        if sessionNotes != nil && (card.proposal == nil || (card.proposalIssue == nil && !card.isBumped)) {
+        if sessionNotes != nil && canEditNote(for: card) {
             let request = noteRequest(for: card)
-            Button(request.title) { openNote(request) }
+            Button(request.title) {
+                guard canEditNote(for: card) else { return }
+                openNote(request)
+            }
         }
     }
 
@@ -1397,7 +1410,10 @@ private struct DayTimeline: View {
         if current != nil || previous != nil {
             HStack(spacing: 1) {
                 if let current {
-                    SessionNoteButton(text: current) { openNote(noteRequest(for: card)) }
+                    SessionNoteButton(text: current, edit: canEditNote(for: card) ? {
+                        guard canEditNote(for: card) else { return }
+                        openNote(noteRequest(for: card))
+                    } : nil)
                 }
                 if let previous {
                     SessionNoteButton(text: previous.text, previousTime: previous.time)

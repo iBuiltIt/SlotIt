@@ -6,15 +6,17 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private var store: PracticeStore?
     private let binding: PracticeSyncBinding
     private let includesClientProfiles: Bool
+    private let includesSessionNotes: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
 
-    init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
+    init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false, includesSessionNotes: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
          hasAccess: @escaping @MainActor () -> Bool) {
         self.store = store
         self.binding = binding
         self.includesClientProfiles = includesClientProfiles
+        self.includesSessionNotes = includesSessionNotes
         self.observedWriteAccess = observedWriteAccess
         self.hasAccess = hasAccess
     }
@@ -33,8 +35,8 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         try currentStore(for: binding).saveBookingSyncCheckpoint(checkpoint, for: binding)
     }
 
-    func isReplayBlocked(for binding: PracticeSyncBinding) async throws -> Bool {
-        try currentStore(for: binding).isPracticeSyncReplayBlocked(for: binding)
+    func replayBlockReason(for binding: PracticeSyncBinding) async throws -> PracticeSyncReplayBlockReason? {
+        try currentStore(for: binding).practiceSyncReplayBlockReason(for: binding)
     }
 
     func writeFence(for binding: PracticeSyncBinding) async throws -> PracticeSyncWriteFence? {
@@ -73,15 +75,17 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     #endif
 
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {
-        try currentStore(for: binding).pendingPracticeSyncOperations(for: binding, includesClientProfiles: includesClientProfiles)
+        try currentStore(for: binding).pendingPracticeSyncOperations(for: binding, includesClientProfiles: includesClientProfiles,
+                                                                     includesSessionNotes: includesSessionNotes)
     }
 
     func applyReceivedOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
         try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding)
     }
 
-    func acknowledgeOperations(_ addresses: [PracticeSyncRecordAddress], for binding: PracticeSyncBinding) async throws {
-        try currentStore(for: binding).acknowledgePracticeSyncOperations(addresses, for: binding)
+    func acknowledgeOperations(_ confirmed: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
+        try currentStore(for: binding).acknowledgeVerifiedPracticeSyncOperations(confirmed, for: binding,
+                                                                                includesSessionNotes: includesSessionNotes)
     }
 
     func quarantineCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,

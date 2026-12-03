@@ -120,7 +120,7 @@ public final class DevelopmentPracticeSyncSession {
     /// The store must already contain the exact accepted binding. An offline
     /// access value opens the local copy without starting CloudKit operations.
     public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
-                      includesClientProfiles: Bool = false) async throws {
+                      includesClientProfiles: Bool = false, includesSessionNotes: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
         let current = try verify(request)
@@ -131,6 +131,7 @@ public final class DevelopmentPracticeSyncSession {
         _ = try verify(request)
 
         let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles,
+            includesSessionNotes: includesSessionNotes,
             observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) }) { [weak self] in
             self?.mayUseStore(for: request.id) == true
         }

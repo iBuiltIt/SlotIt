@@ -1404,6 +1404,13 @@ final class CalendarPractice {
     }
 
     func saveSessionNote(_ text: String, for request: SessionNoteRequest) throws {
+        if let access = request.verifiedAccess {
+            guard access.isAvailable(), let save = access.saveEdit, case .booking(let id) = request.target
+            else { throw PracticeSyncError.headChanged }
+            try save(.init(visitID: id, expectedRevisionID: request.note?.revisionID, draftID: nil, text: text))
+            sessionNotesRevision += 1
+            return
+        }
         switch request.target {
         case .booking(let id):
             try store.saveSessionNote(text, for: id, expectedRevisionID: request.note?.revisionID)

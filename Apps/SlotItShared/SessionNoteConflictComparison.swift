@@ -3,6 +3,13 @@ import SlotItStore
 import SwiftUI
 
 struct SessionNoteComparisonAccess: Sendable {
+    struct Edit: Sendable {
+        let visitID: UUID
+        let expectedRevisionID: UUID?
+        let draftID: UUID?
+        let text: String
+    }
+
     struct Resolution: Sendable {
         let visitID: UUID
         let selectedHead: UUID
@@ -10,19 +17,41 @@ struct SessionNoteComparisonAccess: Sendable {
         let attemptID: UUID
     }
 
+    let allowsEdits: Bool
     let isAvailable: @MainActor @Sendable () -> Bool
     let load: @MainActor @Sendable (UUID) async throws -> SessionNoteConflictReviewState
     let resolve: @MainActor @Sendable (Resolution) throws -> Void
+    let saveEdit: (@MainActor @Sendable (Edit) throws -> Void)?
+
+    init(allowsEdits: Bool = false, isAvailable: @escaping @MainActor @Sendable () -> Bool,
+         load: @escaping @MainActor @Sendable (UUID) async throws -> SessionNoteConflictReviewState,
+         resolve: @escaping @MainActor @Sendable (Resolution) throws -> Void,
+         saveEdit: (@MainActor @Sendable (Edit) throws -> Void)? = nil) {
+        self.allowsEdits = allowsEdits
+        self.isAvailable = isAvailable
+        self.load = load
+        self.resolve = resolve
+        self.saveEdit = saveEdit
+    }
 }
 
 private struct SessionNoteComparisonAccessKey: EnvironmentKey {
     static let defaultValue: SessionNoteComparisonAccess? = nil
 }
 
+private struct VerifiedSessionNoteEditingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var sessionNoteComparisonAccess: SessionNoteComparisonAccess? {
         get { self[SessionNoteComparisonAccessKey.self] }
         set { self[SessionNoteComparisonAccessKey.self] = newValue }
+    }
+
+    var requiresVerifiedSessionNoteEditing: Bool {
+        get { self[VerifiedSessionNoteEditingKey.self] }
+        set { self[VerifiedSessionNoteEditingKey.self] = newValue }
     }
 }
 

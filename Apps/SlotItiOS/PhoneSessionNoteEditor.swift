@@ -62,8 +62,9 @@ struct PhoneNoteDraftRecovery: Codable, Sendable {
     }
 
     @MainActor
-    func resolve(id: UUID, in practice: PhonePractice) async throws -> PhoneSessionNoteRequest? {
+    func resolve(id: UUID, in practice: PhonePractice, bookedOnly: Bool = false) async throws -> PhoneSessionNoteRequest? {
         if let slotID {
+            guard !bookedOnly else { return nil }
             let day = try await practice.day(on: start)
             for entry in day.entries {
                 if case .standing(let visit, false) = entry.kind, visit.id == visitID, visit.slot.id == slotID,
@@ -74,8 +75,13 @@ struct PhoneNoteDraftRecovery: Codable, Sendable {
             }
             return nil
         }
-        let appointment = try await practice.reader.read { store in
-            try store.appointments().first { $0.id == visitID }
+        let appointment: Appointment? = try await practice.reader.read { store in
+            if bookedOnly {
+                guard try store.bookingStates().contains(where: {
+                    $0.id == visitID && $0.canEdit && $0.overlappingBookingIDs.isEmpty
+                }) else { return nil }
+            }
+            return try store.appointments().first { $0.id == visitID }
         }
         guard let appointment else { return nil }
         return PhoneSessionNoteRequest(id: id, target: .booking(visitID), name: appointment.displayName,
@@ -87,9 +93,11 @@ struct PhoneNoteDraftRecovery: Codable, Sendable {
 struct PhoneSessionNoteEditor: View {
     let practice: PhonePractice
     let request: PhoneSessionNoteRequest
+    let developmentAccess: SessionNoteComparisonAccess?
     let didSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var text: String
     @State private var saving = false
     @State private var confirmingDiscard = false
@@ -97,54 +105,41 @@ struct PhoneSessionNoteEditor: View {
     @State private var draftWriteFailed = false
 
     init(practice: PhonePractice, request: PhoneSessionNoteRequest, recoveredText: String? = nil,
+         developmentAccess: SessionNoteComparisonAccess? = nil,
          didSave: @escaping () -> Void) {
         self.practice = practice
         self.request = request
+        self.developmentAccess = developmentAccess
         self.didSave = didSave
         _text = State(initialValue: recoveredText ?? request.originalText ?? "")
     }
 
     private var hasChanges: Bool { SessionNote.content(text) != request.originalText }
 
+    private var canEdit: Bool {
+        guard let developmentAccess else { return true }
+        return scenePhase == .active && !request.booksVisit && developmentAccess.allowsEdits
+            && developmentAccess.saveEdit != nil && developmentAccess.isAvailable()
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Text(request.name)
-                        .font(.headline)
-                    Text(request.time.start.formatted(
-                        Date.FormatStyle(calendar: practice.calendar, timeZone: practice.calendar.timeZone)
-                            .weekday(.wide).month().day().year().hour().minute()
-                    ))
-                    .foregroundStyle(.secondary)
-                }
-                Section {
-                    TextEditor(text: $text)
-                        .frame(minHeight: 180)
-                        .accessibilityLabel("Visit note")
-                        .accessibilityIdentifier("visit-note-text")
-                } footer: {
-                    if draftWriteFailed {
-                        Text("Couldn’t keep this draft for reopening. You can save the note here.")
-                    } else if request.originalText != nil && SessionNote.content(text) == nil {
-                        Text("Saving an empty note removes it from this visit.")
-                    } else if request.booksVisit {
-                        Text("Save to book this standing visit and keep its note.")
-                    }
-                }
+            Group {
+                if canEdit { noteForm }
+                else { ContentUnavailableView("Practice unavailable", systemImage: "lock") }
             }
             .navigationTitle("Visit Note")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: cancel)
+                    Button(canEdit ? "Cancel" : "Close", action: cancel)
                         .keyboardShortcut(.cancelAction)
                         .disabled(saving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(request.booksVisit ? "Book & Save Note" : "Save", action: save)
                         .keyboardShortcut("s", modifiers: .command)
-                        .disabled(!hasChanges || saving)
+                        .disabled(!canEdit || !hasChanges || saving)
                         .accessibilityIdentifier("save-visit-note")
                 }
             }
@@ -164,7 +159,39 @@ struct PhoneSessionNoteEditor: View {
         }
     }
 
+    private var noteForm: some View {
+        Form {
+            Section {
+                Text(request.name)
+                    .font(.headline)
+                Text(request.time.start.formatted(
+                    Date.FormatStyle(calendar: practice.calendar, timeZone: practice.calendar.timeZone)
+                        .weekday(.wide).month().day().year().hour().minute()
+                ))
+                .foregroundStyle(.secondary)
+            }
+            Section {
+                TextEditor(text: $text)
+                    .frame(minHeight: 180)
+                    .accessibilityLabel("Visit note")
+                    .accessibilityIdentifier("visit-note-text")
+            } footer: {
+                if draftWriteFailed {
+                    Text("Couldn’t keep this draft for reopening. You can save the note here.")
+                } else if request.originalText != nil && SessionNote.content(text) == nil {
+                    Text("Saving an empty note removes it from this visit.")
+                } else if request.booksVisit {
+                    Text("Save to book this standing visit and keep its note.")
+                }
+            }
+        }
+    }
+
     private func cancel() {
+        guard canEdit else {
+            dismiss()
+            return
+        }
         if hasChanges { confirmingDiscard = true }
         else { discard() }
     }
@@ -175,6 +202,7 @@ struct PhoneSessionNoteEditor: View {
     }
 
     private func keepDraft() {
+        guard canEdit else { return }
         do {
             if hasChanges { try practice.store.saveLocalDraft(draftRecord()) }
             else { try practice.store.discardLocalDraft(id: request.id) }
@@ -185,6 +213,10 @@ struct PhoneSessionNoteEditor: View {
     }
 
     private func discard() {
+        guard canEdit else {
+            dismiss()
+            return
+        }
         do {
             try practice.store.discardLocalDraft(id: request.id)
             dismiss()
@@ -194,14 +226,24 @@ struct PhoneSessionNoteEditor: View {
     }
 
     private func save() {
-        guard hasChanges, !saving else { return }
+        guard canEdit, hasChanges, !saving else { return }
         saving = true
         do {
             try practice.store.saveLocalDraft(draftRecord())
+            guard canEdit else {
+                saving = false
+                return
+            }
             switch request.target {
             case .booking(let id):
-                try practice.store.saveSessionNote(text, for: id, expectedRevisionID: request.expectedRevisionID,
-                                                   completingDraft: request.id)
+                if let developmentAccess {
+                    guard let saveEdit = developmentAccess.saveEdit else { throw PracticeSyncError.headChanged }
+                    try saveEdit(.init(visitID: id, expectedRevisionID: request.expectedRevisionID,
+                                       draftID: request.id, text: text))
+                } else {
+                    try practice.store.saveSessionNote(text, for: id, expectedRevisionID: request.expectedRevisionID,
+                                                       completingDraft: request.id)
+                }
             case .proposal(let occurrence):
                 _ = try practice.store.bookStandingVisit(occurrence, withSessionNote: text,
                                                          expectedRevisionID: request.expectedRevisionID,

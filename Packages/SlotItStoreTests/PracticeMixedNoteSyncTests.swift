@@ -103,7 +103,7 @@ import Testing
         #expect(try installed.clientAbsences(for: fixture.visit.client.id).isEmpty)
     }
 
-    @Test func aVerifiedInitialTailIncludesNotesAndKeepsSendingDisabled() throws {
+    @Test func aVerifiedInitialTailIncludesNotesAndKeepsSendingOffByDefault() throws {
         let fixture = try MixedNoteFixture()
         let receiver = try fixture.peer(tail: Array(fixture.entries.reversed()))
         try fixture.checkProjected(in: receiver)
@@ -115,6 +115,21 @@ import Testing
         #expect(try author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true, includesDatedAbsences: true).isEmpty)
         try author.acknowledgePracticeSyncOperations([pending.address], for: fixture.binding, includesDatedAbsences: true)
         #expect(try author.pendingSessionNoteSyncOperations(for: fixture.binding) == [pending])
+
+        #expect(try author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+                                                         includesSessionNotes: true) == [pending])
+        try author.acknowledgeVerifiedPracticeSyncOperations([pending], for: fixture.binding, includesSessionNotes: false)
+        #expect(try author.pendingSessionNoteSyncOperations(for: fixture.binding) == [pending])
+        let changed = PracticeSyncStoredOperation(operation: PracticeSyncOperation(id: pending.operation.id,
+            recordType: pending.operation.recordType, payloadJSON: pending.operation.payloadJSON + "\n"),
+            address: pending.address, isBaseline: false)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try author.acknowledgeVerifiedPracticeSyncOperations([changed], for: fixture.binding, includesSessionNotes: true)
+        }
+        #expect(try author.pendingSessionNoteSyncOperations(for: fixture.binding) == [pending])
+        try author.acknowledgeVerifiedPracticeSyncOperations([pending], for: fixture.binding, includesSessionNotes: true)
+        #expect(try author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+                                                         includesSessionNotes: true).isEmpty)
     }
 
     @Test func aMalformedStagedSettlementRollsBackTheMixedBatchAndKeepsItsCheckpoint() throws {
@@ -146,6 +161,25 @@ import Testing
         #expect(try fixture.variants(for: malformed, in: fresh).isEmpty)
         try fresh.importInitialSyncBaseline(fixture.contents(tail: fixture.entries), for: fixture.binding)
         try fixture.checkProjected(in: fresh)
+    }
+
+    @Test func connectedNoteSaveRechecksBindingAndBookedStateBeforeConsumingTheDraft() throws {
+        let fixture = try MixedNoteFixture()
+        let store = try fixture.peer(tail: [fixture.profile, fixture.booking, fixture.original])
+        let draft = LocalPracticeDraft(id: UUID(), kind: .sessionNote, payload: Data("Fake note draft".utf8))
+        try store.saveLocalDraft(draft)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try store.saveSessionNote("Fake note draft", for: fixture.visit.id, expectedRevisionID: fixture.original.operation.id,
+                completingDraft: draft.id, inBoundPractice: fixture.nextBinding(for: fixture.baseline))
+        }
+        try store.cancel(appointmentID: fixture.visit.id, reason: "Fake cancellation")
+        #expect(throws: BookingError.appointmentChanged) {
+            try store.saveSessionNote("Fake note draft", for: fixture.visit.id, expectedRevisionID: fixture.original.operation.id,
+                completingDraft: draft.id, inBoundPractice: fixture.binding)
+        }
+        #expect(try store.localDraft() == draft)
+        #expect(try fixture.note(in: store)?.revisionID == fixture.original.operation.id)
+        #expect(try store.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding).isEmpty)
     }
 }
 

@@ -13,6 +13,7 @@ struct SessionNoteRequest: Identifiable {
     let name: String
     let time: AppointmentTime
     var note: SessionNote?
+    var verifiedAccess: SessionNoteComparisonAccess? = nil
 
     var title: String { note?.text == nil ? "Add Note…" : "Edit Note…" }
     var dateLabel: String {
@@ -29,6 +30,7 @@ struct SessionNoteEditor: View {
     let practice: CalendarPractice
     let request: SessionNoteRequest
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.requiresVerifiedSessionNoteEditing) private var requiresVerifiedNoteEditing
     @FocusState private var editorFocused: Bool
     @State private var text: String
     @State private var error: String?
@@ -41,7 +43,27 @@ struct SessionNoteEditor: View {
 
     private var hasChanges: Bool { SessionNote.content(text) != request.note?.text }
 
+    private var canReadNote: Bool {
+        if let access = request.verifiedAccess { return access.isAvailable() }
+        return !requiresVerifiedNoteEditing
+    }
+
     var body: some View {
+        Group {
+            if canReadNote {
+                editor
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Practice unavailable").font(.headline)
+                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+                .padding(22)
+                .frame(width: 450)
+            }
+        }
+    }
+
+    private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Session Note").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 3) {
@@ -77,6 +99,7 @@ struct SessionNoteEditor: View {
     }
 
     private func save() {
+        guard canReadNote else { return }
         do {
             try practice.saveSessionNote(text, for: request)
             dismiss()

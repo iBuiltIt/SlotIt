@@ -10,6 +10,7 @@ import SlotItSync
 final class DevelopmentSyncHost {
     private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Trial")
     private static let updateRequiredMessage = "Update SlotIt to sync this practice. Your edits are saved here."
+    private static let unreadableChangeMessage = "Couldn’t read an iCloud change. Your edits are saved here."
     nonisolated static var runsDevelopmentTrial: Bool {
         #if os(macOS)
         guard Bundle.main.bundleIdentifier == "dev.slotit.KeyboardVerification" else { return false }
@@ -19,6 +20,10 @@ final class DevelopmentSyncHost {
 
     nonisolated static var includesClientProfiles: Bool {
         ProcessInfo.processInfo.arguments.contains("--sync-development-client-profiles")
+    }
+
+    nonisolated static var includesSessionNotes: Bool {
+        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-notes")
     }
 
     nonisolated static var directory: URL {
@@ -72,6 +77,7 @@ final class DevelopmentSyncHost {
         case .restoring: return "Restoring the practice. Edits are paused."
         case .recoveryRequired: return "The iCloud practice needs review."
         case .updateRequired: return Self.updateRequiredMessage
+        case .unreadableChange: return Self.unreadableChangeMessage
         case .operationCollision: return "Conflicting sync records need review."
         case .failed: return "Couldn’t sync. Try again."
         }
@@ -87,7 +93,20 @@ final class DevelopmentSyncHost {
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
         guard isAvailable() else { return nil }
-        return SessionNoteComparisonAccess(isAvailable: isAvailable, load: { [weak self, weak store] visitID in
+        let saveEdit: (@MainActor @Sendable (SessionNoteComparisonAccess.Edit) throws -> Void)?
+        if Self.includesSessionNotes {
+            saveEdit = { [weak self, weak store] edit in
+                guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
+                try self.session.verifyLocalAccess(access)
+                try store.saveSessionNote(edit.text, for: edit.visitID, expectedRevisionID: edit.expectedRevisionID,
+                                          completingDraft: edit.draftID, inBoundPractice: binding)
+                self.revision += 1
+                self.localEditCommitted()
+            }
+        } else {
+            saveEdit = nil
+        }
+        return SessionNoteComparisonAccess(allowsEdits: saveEdit != nil, isAvailable: isAvailable, load: { [weak self, weak store] visitID in
             guard let self, let store else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
             guard isAvailable() else { throw PracticeSyncError.headChanged }
@@ -108,8 +127,11 @@ final class DevelopmentSyncHost {
                   try store.initiatingReplacementHold(for: binding) == nil else { throw PracticeSyncError.headChanged }
             _ = try store.resolveSessionNoteConflict(for: resolution.visitID, keeping: resolution.selectedHead,
                                                      expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
-            if isAvailable() { self.revision += 1 }
-        })
+            if isAvailable() {
+                self.revision += 1
+                if Self.includesSessionNotes { self.localEditCommitted() }
+            }
+        }, saveEdit: saveEdit)
     }
 
     func verifyAccount() async throws {
@@ -148,7 +170,8 @@ final class DevelopmentSyncHost {
         cachedBinding = binding
         cachedLocation = locator
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
-        try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles)
+        try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles,
+                                includesSessionNotes: Self.includesSessionNotes)
     }
 
     func syncNow() async {
@@ -166,7 +189,8 @@ final class DevelopmentSyncHost {
             if session.binding == nil, self.access?.account == access.account,
                (try? store.syncInitializationStore.initializationState(for: access.account).acceptedBinding) == binding {
                 try? await session.start(store: store, binding: binding, access: access,
-                                         includesClientProfiles: Self.includesClientProfiles)
+                                         includesClientProfiles: Self.includesClientProfiles,
+                                         includesSessionNotes: Self.includesSessionNotes)
             }
             throw error
         }
@@ -206,6 +230,8 @@ final class DevelopmentSyncHost {
             failure = "SlotIt needs the complete verified backup to continue replacement."
         case PracticeSyncImportError.unsupportedStream:
             failure = Self.updateRequiredMessage
+        case PracticeSyncImportError.unsupportedPayload where session.binding != nil:
+            failure = Self.unreadableChangeMessage
         case is PracticeSyncImportError:
             failure = "This build can’t open one of the practice records."
         case DevelopmentPracticeSyncSessionError.entitlementUnavailable:

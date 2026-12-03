@@ -66,10 +66,10 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         starting = true
         defer { starting = false }
         let stored = try await store.engineCheckpoint(for: binding)
-        let blocked = try await store.isReplayBlocked(for: binding)
+        let blocked = try await store.replayBlockReason(for: binding)
         guard !closed else { return }
-        requiresCompatibleFetch = blocked
-        if blocked { show(.updateRequired) }
+        requiresCompatibleFetch = blocked != nil
+        if let blocked { showReplayBlock(blocked) }
         let serialization = stored.flatMap { PracticeSyncEngineCheckpoint.decode($0, for: binding) }
         let configuration = CKSyncEngine.Configuration(database: database, stateSerialization: serialization, delegate: self)
         let current = CKSyncEngine(configuration)
@@ -137,11 +137,10 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         try await requireActiveHead(on: engine)
         guard download.binding == binding else { throw PracticeSyncError.headChanged }
         try await applyOrdinaryOperations(download.laterOperations, on: engine)
-        let blocked = try await store.isReplayBlocked(for: binding)
+        let blocked = try await store.replayBlockReason(for: binding)
         try requireCurrent(engine)
-        if blocked {
-            requiresCompatibleFetch = true
-            show(.updateRequired)
+        if let blocked {
+            showReplayBlock(blocked)
         } else if replay.canPersistCheckpoint {
             requiresCompatibleFetch = false
             lastFetch = Date()
@@ -159,8 +158,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             replay.finishOrdinaryApply(attempt, failed: true)
             // Set the version fence before releasing this actor, so a send or
             // checkpoint cannot slip in while the caller reports the error.
-            if self.engine === engine, case PracticeSyncImportError.unsupportedStream = error {
-                requiresCompatibleFetch = true
+            if self.engine === engine {
+                if case PracticeSyncImportError.unsupportedStream = error { requiresCompatibleFetch = true }
+                if case PracticeSyncImportError.unsupportedPayload = error { requiresCompatibleFetch = true }
             }
             throw error
         }
@@ -204,11 +204,10 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             syncEngine.state.remove(pendingRecordZoneChanges: selection.stale)
             guard !selection.ids.isEmpty else { return nil }
             try await requireActiveHead(on: syncEngine)
-            let blocked = try await store.isReplayBlocked(for: binding)
+            let blocked = try await store.replayBlockReason(for: binding)
             try requireCurrent(syncEngine)
-            if blocked {
-                requiresCompatibleFetch = true
-                show(.updateRequired)
+            if let blocked {
+                showReplayBlock(blocked)
                 return nil
             }
             let records = try selection.ids.prefix(250).map { id in
@@ -331,11 +330,10 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         }
         try await applyOrdinaryOperations(completed.operations, on: engine)
         let wasBlocked = requiresCompatibleFetch
-        let blocked = try await store.isReplayBlocked(for: binding)
+        let blocked = try await store.replayBlockReason(for: binding)
         try requireCurrent(engine)
-        if blocked {
-            requiresCompatibleFetch = true
-            show(.updateRequired)
+        if let blocked {
+            showReplayBlock(blocked)
             return
         }
         guard replay.canPersistCheckpoint else { return }
@@ -361,12 +359,12 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if failed.contains(where: { $0.error.code == .zoneNotFound }) { mustVerifyZone = true }
         try await requireActiveHead(on: engine)
 
-        var acknowledgments: [PracticeSyncRecordAddress] = []
+        var acknowledgments: [PracticeSyncStoredOperation] = []
         for record in confirmed {
             guard let pending = submitted[canonicalReceiptID(record.recordID)] else { continue }
             let remote = try ordinaryEntry(from: record)
             if try await resolveReceipt(local: pending, remote: remote, on: engine) {
-                acknowledgments.append(pending.address)
+                acknowledgments.append(pending)
             }
         }
         for failure in failed {
@@ -389,13 +387,13 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 remote = try ordinaryEntry(from: server)
             }
             if try await resolveReceipt(local: pending, remote: remote, on: engine) {
-                acknowledgments.append(pending.address)
+                acknowledgments.append(pending)
             }
         }
         if !acknowledgments.isEmpty {
             try await store.acknowledgeOperations(acknowledgments, for: binding)
             try requireCurrent(engine)
-            removeTrackedSaves(for: acknowledgments, on: engine)
+            removeTrackedSaves(for: acknowledgments.map(\.address), on: engine)
         }
     }
 
@@ -416,7 +414,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         guard !ids.isEmpty else { return }
         let results = try await database.records(for: ids)
         try await requireActiveHead(on: engine)
-        var acknowledgments: [PracticeSyncRecordAddress] = []
+        var acknowledgments: [PracticeSyncStoredOperation] = []
         for (reportedID, result) in results {
             let id = canonicalReceiptID(reportedID)
             guard let local = pending[id] else { continue }
@@ -426,7 +424,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                     throw PracticeSyncError.invalidBaseline
                 }
                 if try await resolveReceipt(local: local, remote: ordinaryEntry(from: record), on: engine) {
-                    acknowledgments.append(local.address)
+                    acknowledgments.append(local)
                 }
             case .failure(let error):
                 guard (error as? CKError)?.code == .unknownItem else { throw error }
@@ -435,7 +433,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if !acknowledgments.isEmpty {
             try await store.acknowledgeOperations(acknowledgments, for: binding)
             try requireCurrent(engine)
-            removeTrackedSaves(for: acknowledgments, on: engine)
+            removeTrackedSaves(for: acknowledgments.map(\.address), on: engine)
         }
     }
 
@@ -555,18 +553,28 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         onEvent(.status(next))
     }
 
+    private func showReplayBlock(_ reason: PracticeSyncReplayBlockReason) {
+        requiresCompatibleFetch = true
+        switch reason {
+        case .unsupportedStream: show(.updateRequired)
+        case .malformedPayload: show(.unreadableChange)
+        }
+    }
+
     private func report(_ error: any Error) {
         if error is CancellationError { return }
         if let error = error as? SessionError {
             if case .restoring = error { show(.restoring) }
             return
         }
-        if case PracticeSyncImportError.unsupportedStream = error {
+        if case PracticeSyncImportError.unsupportedStream(let stream) = error {
             // Keep the last accepted checkpoint and leave the outbox intact.
             // The newer build can read the rejected batch again.
             replay.requireReplay()
-            requiresCompatibleFetch = true
-            show(.updateRequired)
+            showReplayBlock(.unsupportedStream(stream))
+        } else if case PracticeSyncImportError.unsupportedPayload = error {
+            replay.requireReplay()
+            showReplayBlock(.malformedPayload)
         } else if let error = error as? CloudKitPracticeSyncError, case .accountUnavailable(let accountStatus) = error {
             if accountStatus == .noAccount { retireAccount() }
             else { show(.accountUnavailable) }

@@ -94,6 +94,7 @@ struct MacDevelopmentTrial: View {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
                                practice: $practice, openAttempt: $openAttempt)
                     .environment(\.sessionNoteComparisonAccess, noteComparisonAccess)
+                    .environment(\.requiresVerifiedSessionNoteEditing, DevelopmentSyncHost.includesSessionNotes)
                     .id(sync.cachedBinding?.generation.zone.zoneName)
                     .disabled(sync.editsPaused)
             } else {

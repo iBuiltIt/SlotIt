@@ -55,11 +55,17 @@ extension PracticeStore {
     }
 
     public func saveSessionNote(_ text: String, for bookingID: UUID, expectedRevisionID: UUID?,
-                                completingDraft draftID: UUID? = nil) throws {
+                                completingDraft draftID: UUID? = nil, inBoundPractice binding: PracticeSyncBinding? = nil) throws {
         try db.write { db in
+            if let binding { try PracticeBookingSync.requireActiveBinding(binding, in: db) }
             let current = try SessionNoteRecords.current(for: bookingID, in: db)[bookingID]
             guard let booking = try bookingStates(in: db).first(where: { $0.id == bookingID }),
                   booking.time != nil || current?.text != nil else { throw BookingError.appointmentChanged }
+            if binding != nil {
+                guard booking.canEdit, booking.overlappingBookingIDs.isEmpty,
+                      try PracticeSessionNoteSyncInbox.hasReadyBooking(for: bookingID, in: db)
+                else { throw BookingError.appointmentChanged }
+            }
             try SessionNoteRecords.save(SessionNote.content(text), visitID: bookingID,
                                         current: current, expectedRevisionID: expectedRevisionID, in: db)
             try LocalPracticeDrafts.finish(draftID, kind: .sessionNote, in: db)

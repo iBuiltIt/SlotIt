@@ -2,7 +2,8 @@ import Foundation
 import GRDB
 
 extension PracticeStore {
-    public func pendingPracticeSyncOperations(for binding: PracticeSyncBinding, includesClientProfiles: Bool, includesDatedAbsences: Bool = false)
+    public func pendingPracticeSyncOperations(for binding: PracticeSyncBinding, includesClientProfiles: Bool,
+                                              includesDatedAbsences: Bool = false, includesSessionNotes: Bool = false)
         throws -> [PracticeSyncStoredOperation] {
         try db.read { db in
             let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
@@ -13,7 +14,8 @@ extension PracticeStore {
             let profiles = includesClientProfiles ? try PracticeProfileSyncOutbox.pending(for: binding, in: db) : []
             let bookings = try PracticeBookingSync.pending(for: binding, in: db)
             let absences = includesDatedAbsences ? try PracticeClientAbsenceSync.pending(for: binding, zone: timeZone, in: db) : []
-            return profiles + bookings + absences
+            let notes = includesSessionNotes ? try PracticeSessionNoteSyncOutbox.pendingIncludingResolutions(for: binding, in: db) : []
+            return profiles + bookings + absences + notes
         }
     }
 
@@ -24,6 +26,22 @@ extension PracticeStore {
             try PracticeProfileSyncOutbox.acknowledge(addresses, for: binding, in: db)
             if includesDatedAbsences {
                 try PracticeClientAbsenceSync.acknowledge(addresses, for: binding, zone: timeZone, in: db)
+            }
+        }
+    }
+
+    public func acknowledgeVerifiedPracticeSyncOperations(_ confirmed: [PracticeSyncStoredOperation],
+                                                           for binding: PracticeSyncBinding, includesSessionNotes: Bool) throws {
+        try db.write { db in
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
+            for entry in confirmed { try PracticeBookingSync.requireAddress(entry, for: binding) }
+            let bookings = confirmed.filter { $0.operation.recordType == PracticeBookingSyncWire.recordType }
+            try PracticeBookingSync.acknowledge(bookings.map(\.address), for: binding, in: db)
+            let profiles = confirmed.filter { $0.operation.recordType == PracticeProfileSyncWire.recordType }
+            try PracticeProfileSyncOutbox.acknowledge(profiles.map(\.address), for: binding, in: db)
+            if includesSessionNotes {
+                let notes = confirmed.filter { PracticeSessionNoteReplayRevision.recordTypes.contains($0.operation.recordType) }
+                if !notes.isEmpty { try PracticeSessionNoteSyncOutbox.acknowledgeExact(notes, for: binding, in: db) }
             }
         }
     }

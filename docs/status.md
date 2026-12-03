@@ -80,8 +80,7 @@ group identities, memberships and ownership changes, schedule handovers,
 and historical booked rosters in the baseline. Recurring attendee edits
 keep their original order, Undo and Redo history, and both parents of a
 resolved plan. Drafts and local file locations stay on their device.
-Ordinary note, attention, group, and attendee delivery still needs
-transport work.
+Ordinary attention, group, and attendee delivery still needs transport work.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
@@ -107,7 +106,12 @@ in a verified first download. It keeps the previous checkpoint if a newly
 completed branch proves invalid. The closed delivery queue keeps edits,
 choices, and later notes in parent order. A missing local parent holds
 dependent work, and an exact receipt clears only its matching intent.
-Live note delivery remains open.
+Both signed apps have an explicit development trial for notes on existing
+bookings. The iPhone Simulator restored a draft after termination, saved it,
+and refused a late Save after access was withdrawn. The signed Mac saved a
+fake note from Day and cleared its pending change. The signed iPhone received
+that note once on the same booking without **Sync Now**. Reverse delivery
+and signed competing note edits remain open.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention
@@ -177,10 +181,10 @@ paths pause sends and checkpoint writes during replay. A failed apply holds
 them until replay is attempted again. The Store retains a malformed ordinary
 batch and its earlier staged evidence across relaunch. Checks preserved the
 checkpoint and pending edits, required the full accepted retry to clear the
-hold, and archived the evidence after a verified replacement. The distinct
-app message, malformed envelopes rejected before Store replay, representative
-cloud timing, passive delivery, and signed competing profile resolution
-still need checks.
+hold, and archived the evidence after a verified replacement. Both apps
+distinguish an unreadable change from a record that needs an updated build.
+Malformed envelopes rejected before Store replay, representative cloud timing,
+passive delivery, and signed competing profile resolution still need checks.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.

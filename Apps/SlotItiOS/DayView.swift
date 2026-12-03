@@ -16,7 +16,8 @@ struct DayView: View {
     @State private var dayFailed = false
     @State private var reload = 0
     @State private var draft: Draft?
-    @State private var note: PhoneSessionNoteRequest?
+    @State private var note: NoteSheet?
+    @State private var checkedDevelopmentNoteDraft = false
     @State private var previousNote: PreviousNoteSheet?
     @State private var noteComparison: SessionNoteComparisonRequest?
     @State private var visitSheet: VisitSheet?
@@ -43,6 +44,20 @@ struct DayView: View {
     }
 
     private var writesEnabled: Bool { canWrite() }
+
+    private var developmentNoteAccess: SessionNoteComparisonAccess? {
+        guard developmentSync, scenePhase == .active, writesEnabled, let access = noteComparisonAccess,
+              access.allowsEdits, access.saveEdit != nil, access.isAvailable() else { return nil }
+        return access
+    }
+
+    private struct NoteSheet: Identifiable {
+        let request: PhoneSessionNoteRequest
+        var access: SessionNoteComparisonAccess? = nil
+        var recoveredText: String? = nil
+
+        var id: UUID { request.id }
+    }
 
     private struct VisitSheet: Identifiable {
         enum Kind {
@@ -127,6 +142,7 @@ struct DayView: View {
             }
         }
         .task(id: Load(date: date, reload: reload, dataRevision: dataRevision)) { await loadDay(for: date) }
+        .task(id: developmentNoteAccess != nil) { await restoreDevelopmentNoteDraft() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload += 1 }
         }
@@ -139,8 +155,9 @@ struct DayView: View {
                 didEdit()
             }
         }
-        .sheet(item: $note) {
-            PhoneSessionNoteEditor(practice: practice, request: $0, didSave: didEdit)
+        .sheet(item: $note) { sheet in
+            PhoneSessionNoteEditor(practice: practice, request: sheet.request, recoveredText: sheet.recoveredText,
+                                   developmentAccess: sheet.access, didSave: didEdit)
         }
         .sheet(item: $previousNote) { PhonePreviousSessionNoteView(note: $0.note) }
         .sheet(item: $noteComparison) { SessionNoteConflictComparison(request: $0) }
@@ -310,11 +327,12 @@ struct DayView: View {
             .disabled(!writesEnabled)
         case .booked(let booking, let state):
             let hasOverlap = state?.overlappingBookingIDs.isEmpty == false
+            let offersNoteEdit = !hasOverlap && (!developmentSync || (state?.canEdit == true && developmentNoteAccess != nil))
             let roster = attendeeRoster(for: booking.id)
             let status = hasOverlap ? "Time needs review" : (state?.phase == .confirmed ? "Time locked" : "Booked")
             visitRow(entry, name: booking.displayName, status: status,
-                     noteRequest: developmentSync || hasOverlap ? nil : PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
-                                     time: booking.time, note: currentDay?.notes.current[booking.id]),
+                     noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
+                                     time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
                      visitID: booking.id, roster: roster, group: booking.group) {
                 if let access = noteComparisonAccess, access.isAvailable() {
                     Button("Compare Note Versions…") {
@@ -448,7 +466,7 @@ struct DayView: View {
                 Menu {
                     if writesEnabled { actions() }
                     if writesEnabled, let noteRequest {
-                        Button(current == nil ? "Add Note…" : "Edit Note…") { note = noteRequest }
+                        Button(current == nil ? "Add Note…" : "Edit Note…") { openNote(noteRequest) }
                     }
                     if let previous {
                         Button("Previous Visit Note") { previousNote = PreviousNoteSheet(id: visitID, note: previous) }
@@ -540,6 +558,48 @@ struct DayView: View {
     private func openEditor(at opening: AppointmentTime?) {
         guard writesEnabled, let day = currentDay else { return }
         draft = Draft(day: day.date, opening: opening, clients: day.clients, groups: developmentSync ? [] : day.groups)
+    }
+
+    private func openNote(_ request: PhoneSessionNoteRequest) {
+        guard writesEnabled else { return }
+        guard developmentSync else {
+            note = NoteSheet(request: request)
+            return
+        }
+        guard let access = developmentNoteAccess, case .booking(let visitID) = request.target else { return }
+        if let (draft, recovery) = try? developmentNoteDraft(), recovery.visitID == visitID {
+            let restored = PhoneSessionNoteRequest(id: draft.id, target: request.target, name: request.name, time: request.time,
+                                                   originalText: recovery.originalText, expectedRevisionID: recovery.expectedRevisionID)
+            guard access.isAvailable() else { return }
+            note = NoteSheet(request: restored, access: access, recoveredText: recovery.text)
+        } else if access.isAvailable() {
+            note = NoteSheet(request: request, access: access)
+        }
+    }
+
+    private func developmentNoteDraft() throws -> (LocalPracticeDraft, PhoneNoteDraftRecovery)? {
+        guard let draft = try practice.store.localDraft(), draft.kind == .sessionNote else { return nil }
+        let recovery = try JSONDecoder().decode(PhoneNoteDraftRecovery.self, from: draft.payload)
+        guard recovery.slotID == nil else { return nil }
+        return (draft, recovery)
+    }
+
+    private func restoreDevelopmentNoteDraft() async {
+        guard !checkedDevelopmentNoteDraft, note == nil, let access = developmentNoteAccess else { return }
+        do {
+            guard let (draft, recovery) = try developmentNoteDraft() else {
+                checkedDevelopmentNoteDraft = true
+                return
+            }
+            let request = try await recovery.resolve(id: draft.id, in: practice, bookedOnly: true)
+            try Task.checkCancellation()
+            guard access.isAvailable(), writesEnabled else { return }
+            checkedDevelopmentNoteDraft = true
+            guard let request, note == nil else { return }
+            note = NoteSheet(request: request, access: access, recoveredText: recovery.text)
+        } catch {
+            // Keep the stored draft for a later verified read.
+        }
     }
 
     private func loadDay(for requestedDate: Date) async {
