@@ -72,19 +72,64 @@ import Testing
         let url = directory.appending(path: "attention.sqlite")
         do {
             let receiver = try fixture.peer(at: url)
-            try receiver.applyReceivedSessionAttentionSyncOperations([exactWake, exactWake], for: fixture.binding)
+            try receiver.applyReceivedPracticeSyncOperations([exactWake, exactWake], for: fixture.binding)
             #expect(try Fixture.variants(exactWake, in: receiver) == [exactWake])
         }
         let reopened = try PracticeStore(url: url, now: Fixture.clock)
-        try reopened.applyReceivedSessionAttentionSyncOperations([snooze], for: fixture.binding)
+        try reopened.applyReceivedPracticeSyncOperations([snooze], for: fixture.binding)
         #expect(try Fixture.materializedIDs(in: reopened).isEmpty)
-        try reopened.applyReceivedBookingSyncOperations([booking], for: fixture.binding)
-        try reopened.applyReceivedSessionAttentionSyncOperations([], for: fixture.binding)
+        try reopened.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
         let (_, settled) = try fixture.attention(for: booked.id, in: reopened)
         #expect(settled.revisionID == wake.operation.id && settled.sleepUntil == nil)
         #expect(try Fixture.materializedIDs(in: reopened) == [snooze.operation.id, wake.operation.id])
         #expect(try Fixture.variants(exactWake, in: reopened) == [exactWake])
         #expect(try Fixture.intents(in: reopened).isEmpty)
+
+        let firstDownload = try PracticeStore(inMemoryWith: .gmt, now: Fixture.clock)
+        try firstDownload.importInitialSyncDownload(.init(binding: fixture.binding, baseline: fixture.baseline,
+            laterOperations: [exactWake, snooze, booking]))
+        #expect(try fixture.attention(for: booked.id, in: firstDownload).1 == settled)
+        #expect(try Fixture.variants(exactWake, in: firstDownload) == [exactWake])
+        #expect(try source.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aMixedFetchHoldsBothVariantsOfAReusedBookingIdentity(reverse: Bool) throws {
+        let fixture = try Fixture(booked: false)
+        let source = try fixture.peer()
+        let visit = try source.book(clientID: fixture.client.id, at: Fixture.time("2026-12-14"))
+        let booking = try #require(try source.pendingBookingSyncOperations(for: fixture.binding).first)
+        let (_, marker) = try fixture.attention(for: visit.id, in: source)
+        let wire = PracticeSessionAttentionSyncWire(marker.key, predecessorID: nil, wakeDate: "2026-12-17")
+        let snooze = try wire.entry(id: booking.operation.id, binding: fixture.binding)
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedPracticeSyncOperations(reverse ? [snooze, booking] : [booking, snooze], for: fixture.binding)
+        let variants = try Fixture.variants(booking, in: receiver)
+        #expect(variants.count == 2 && variants.contains(booking) && variants.contains(snooze))
+        #expect(try receiver.appointments().isEmpty)
+        #expect(try Fixture.materializedIDs(in: receiver).isEmpty)
+        #expect(try receiver.sessionAttentionSyncConflictVisitIDs(for: fixture.binding) == [visit.id])
+    }
+
+    @Test func anImpossibleStagedPredecessorHoldsTheMixedFetchAndItsExactEvidence() throws {
+        let fixture = try Fixture(booked: false)
+        let source = try fixture.peer()
+        let visit = try source.book(clientID: fixture.client.id, at: Fixture.time("2026-12-14"))
+        let booking = try #require(try source.pendingBookingSyncOperations(for: fixture.binding).first)
+        let (_, marker) = try fixture.attention(for: visit.id, in: source)
+        let wire = PracticeSessionAttentionSyncWire(marker.key, predecessorID: booking.operation.id, wakeDate: nil)
+        let wake = try wire.entry(id: UUID(), binding: fixture.binding)
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedPracticeSyncOperations([wake], for: fixture.binding)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try receiver.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+        }
+        #expect(try receiver.appointments().isEmpty)
+        #expect(try Fixture.variants(booking, in: receiver).isEmpty)
+        #expect(try Fixture.variants(wake, in: receiver) == [wake])
+        #expect(try receiver.practiceSyncReplayBlockReason(for: fixture.binding) == .malformedPayload)
+        let evidence = try receiver.db.read { try PracticeBookingSyncEngineState.readReplayBlock(for: fixture.binding, in: $0) }
+        #expect(evidence.count == 2 && evidence.contains(booking) && evidence.contains(wake))
     }
 
     @Test func aLateSnoozeKeepsItsOriginalDayAndDoesNotHideAnExpiredIssue() throws {

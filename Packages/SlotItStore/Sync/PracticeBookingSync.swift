@@ -149,6 +149,17 @@ enum PracticeBookingSync {
                           arguments: [id]) ?? false
     }
 
+    static func hasReadyBooking(for visit: UUID, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(
+                SELECT 1 FROM appointment_op booking
+                JOIN client_revision profile ON profile.client_id = booking.client_id
+                WHERE booking.appointment_id = ? AND booking.kind = 'create'
+                  AND NOT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id IN (booking.id, profile.id) AND quarantined = 1)
+            )
+            """, arguments: [visit]) == true
+    }
+
     static func heldOperations(in db: Database) throws -> [BookingOperation] {
         let data = try Data.fetchAll(db, sql: "SELECT envelope FROM practice_sync_received WHERE quarantined")
         return try data.map(decode).compactMap { try? PracticeBookingSyncWire.booking($0) }

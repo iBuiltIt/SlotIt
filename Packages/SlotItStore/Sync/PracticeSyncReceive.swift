@@ -80,6 +80,7 @@ extension PracticeStore {
         var bookings: [PracticeSyncStoredOperation] = []
         var absences: [PracticeSyncStoredOperation] = []
         var notes: [PracticeSyncStoredOperation] = []
+        var attention: [PracticeSyncStoredOperation] = []
         for entry in operations {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             switch entry.operation.recordType {
@@ -87,6 +88,7 @@ extension PracticeStore {
             case PracticeBookingSyncWire.recordType: bookings.append(entry)
             case PracticeClientAbsenceSyncWire.recordType: absences.append(entry)
             case PracticeSessionNoteSyncWire.recordType, PracticeSessionNoteResolutionRecords.recordType: notes.append(entry)
+            case PracticeSessionAttentionSyncWire.recordType: attention.append(entry)
             default: throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType)
             }
         }
@@ -97,11 +99,13 @@ extension PracticeStore {
         let (_, confirmed) = try rememberReceivedBookingSyncOperations(bookings, for: binding, in: db)
         try PracticeClientAbsenceSync.remember(absences, for: binding, zone: timeZone, in: db)
         try PracticeSessionNoteSyncInbox.remember(notes, for: binding, in: db)
+        try PracticeSessionAttentionSyncInbox.remember(attention, for: binding, zone: timeZone, in: db)
         try applyReceivedProfileSyncOperations(profiles, for: binding, in: db)
         let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db)
         if !staged.isEmpty { try replayBookingOperations(staged, deferringUnreadyClients: true, in: db) }
         try PracticeClientAbsenceSync.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeSessionNoteSyncInbox.applyReady(for: binding, in: db)
+        try PracticeSessionAttentionSyncInbox.applyReady(for: binding, in: self, db: db)
         try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
     }
 
@@ -112,7 +116,10 @@ extension PracticeStore {
             SELECT ? WHERE EXISTS(SELECT 1 FROM appointment_op WHERE id = ?)
             UNION ALL
             SELECT ? WHERE EXISTS(SELECT 1 FROM client_profile_op WHERE id = ?)
-            """, arguments: [PracticeBookingSyncWire.recordType, id, PracticeProfileSyncWire.recordType, id])
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM session_attention_op WHERE id = ?)
+            """, arguments: [PracticeBookingSyncWire.recordType, id, PracticeProfileSyncWire.recordType, id,
+                              PracticeSessionAttentionSyncWire.recordType, id])
         if let stored = try ClientScheduleRecords.storedOperation(id, in: db) {
             let absence = PracticeClientAbsenceSyncWire(clientID: stored.clientID, change: stored.change)
             types.append(absence == nil ? PracticeWeeklyScheduleSyncRevision.availabilityType : PracticeClientAbsenceSyncWire.recordType)

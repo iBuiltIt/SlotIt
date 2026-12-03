@@ -124,10 +124,11 @@ was closed. The exact iPhone revision was acknowledged and the Mac showed
 its text on the same booking on launch without **Sync Now**. The ordinary
 iPhone build was restored. Passive Mac delivery and signed competing note
 edits remain open.
-Local attention checks preserve the Snooze or Wake edit and the practice
-date when a booking, attendance record, or standing occurrence arrives
-later. Competing changes stay available for review. Ordinary attention
-delivery remains open.
+The shared receiver and verified first download now replay Snooze and Wake
+alongside booking changes. Tests preserve the exact edit while it waits for
+its booking, attendance, standing occurrence, or prior snooze. Competing
+changes stay available for review. An incompatible dependency preserves the
+last checkpoint and both pieces of evidence. Live sending remains open.
 Weekly availability and practice hours save their exact revisions for
 local replay. Checks preserve the prior revision, stage missing dependencies,
 and hold competing changes for one weekday while applying independent

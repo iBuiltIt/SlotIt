@@ -88,17 +88,6 @@ enum PracticeSessionNoteSyncInbox {
         return retained
     }
 
-    static func hasReadyBooking(for visit: UUID, in db: Database) throws -> Bool {
-        try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(
-                SELECT 1 FROM appointment_op booking
-                JOIN client_revision profile ON profile.client_id = booking.client_id
-                WHERE booking.appointment_id = ? AND booking.kind = 'create'
-                  AND NOT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id IN (booking.id, profile.id) AND quarantined = 1)
-            )
-            """, arguments: [visit]) == true
-    }
-
     static func applyReady(for binding: PracticeSyncBinding, in db: Database) throws {
         let state = try history(for: binding, in: db)
         let missing = try PracticeSessionNoteReplayRevision.missingParents(in: state.revisions)
@@ -110,7 +99,7 @@ enum PracticeSessionNoteSyncInbox {
         }
 
         for (visit, candidates) in state.waiting where !state.quarantined.contains(visit) {
-            guard try hasReadyBooking(for: visit, in: db) else { continue }
+            guard try PracticeBookingSync.hasReadyBooking(for: visit, in: db) else { continue }
             try apply(candidates, after: state.heads[visit], in: state.revisions, binding: binding, in: db)
         }
     }

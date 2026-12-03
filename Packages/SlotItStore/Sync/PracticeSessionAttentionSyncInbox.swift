@@ -42,21 +42,28 @@ enum PracticeSessionAttentionSyncInbox {
             let wire = try PracticeSessionAttentionSyncWire.decode(entry, zone: zone)
             _ = try PracticeSessionAttentionSyncDependencies(wire.key, zone: zone)
             let id = entry.operation.id
+            guard id != binding.practiceID else { throw PracticeSyncError.operationIdentityCollision }
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             if variants.contains(entry) { continue }
             if let rival = variants.first {
                 try PracticeBookingSync.quarantine(rival, and: entry, for: binding, in: db)
-            } else if let local = try PracticeSessionAttentionSyncWire.stored(id, in: db)?.entry(id: id, binding: binding), local != entry {
-                try PracticeBookingSync.quarantine(local, and: entry, for: binding, in: db)
-            } else {
-                try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
+                continue
             }
+            if let local = try PracticeSessionAttentionSyncWire.stored(id, in: db)?.entry(id: id, binding: binding) {
+                if local != entry {
+                    try PracticeBookingSync.quarantine(local, and: entry, for: binding, in: db)
+                    continue
+                }
+            } else if try PracticeStore.containsBaselineOperationID(id, in: db) {
+                throw PracticeSyncError.operationIdentityCollision
+            }
+            try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
         }
     }
 
     static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws {
         var state = try history(for: binding, zone: store.timeZone, in: db)
-        try validateAncestry(state)
+        try validateAncestry(state, in: db)
         for (key, candidates) in state.waiting where !state.quarantined.contains(key) {
             let dependencies = try PracticeSessionAttentionSyncDependencies(key, zone: store.timeZone)
             guard try dependencies.isReady(in: store, forSend: false, db: db) else { continue }
@@ -114,7 +121,7 @@ enum PracticeSessionAttentionSyncInbox {
         return result
     }
 
-    private static func validateAncestry(_ history: History) throws {
+    private static func validateAncestry(_ history: History, in db: Database) throws {
         var staged: [UUID: Marker] = [:]
         for marker in history.waiting.values.joined() {
             guard staged.updateValue(marker, forKey: marker.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
@@ -129,6 +136,10 @@ enum PracticeSessionAttentionSyncInbox {
                 if let parent = history.projected[previous] ?? staged[previous] {
                     guard parent.key == marker.key else { throw PracticeSyncImportError.unsupportedPayload }
                     try validateChange(from: parent.wire.wakeDate, to: node.wire.wakeDate)
+                } else if try !PracticeBookingSync.isQuarantined(previous, in: db) {
+                    guard try PracticeBookingSync.variants(for: previous, in: db).isEmpty,
+                          try !PracticeStore.containsBaselineOperationID(previous, in: db)
+                    else { throw PracticeSyncImportError.unsupportedPayload }
                 }
                 current = staged[previous]
             }

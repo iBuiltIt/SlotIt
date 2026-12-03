@@ -26,9 +26,10 @@ struct PracticeSessionAttentionSyncDependencies {
             else { throw PracticeSyncImportError.unsupportedPayload }
             let time = primary.split(separator: ":", omittingEmptySubsequences: false)
             guard time.count == 3, let minute = Int(time[1]), let duration = Int(time[2]),
-                  String(minute) == time[1], String(duration) == time[2]
+                  String(minute) == time[1], String(duration) == time[2],
+                  let occurrence = try? AppointmentTime(civilDate: String(time[0]), minuteOfDay: minute, zone: zone, duration: duration)
             else { throw PracticeSyncImportError.unsupportedPayload }
-            anchor = .proposed(try AppointmentTime(civilDate: String(time[0]), minuteOfDay: minute, zone: zone, duration: duration))
+            anchor = .proposed(occurrence)
         } else {
             let heads = try Self.ids(primary)
             guard !heads.isEmpty else { throw PracticeSyncImportError.unsupportedPayload }
@@ -67,6 +68,7 @@ struct PracticeSessionAttentionSyncDependencies {
                 guard owner == visit else { throw PracticeSyncImportError.unsupportedPayload }
                 if try Self.isHeld(id, outbox: "appointment_outbox", forSend: forSend, db: db) { return false }
             }
+            guard try PracticeBookingSync.hasReadyBooking(for: visit, in: db) else { return false }
         case .proposed(let time):
             let matching = try store.standingSlots(in: db).filter { slot in
                 let occurrence = slot.visit(on: time.start, includingEnded: true)

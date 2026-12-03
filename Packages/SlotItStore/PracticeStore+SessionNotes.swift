@@ -63,7 +63,7 @@ extension PracticeStore {
                   booking.time != nil || current?.text != nil else { throw BookingError.appointmentChanged }
             if binding != nil {
                 guard booking.canEdit, booking.overlappingBookingIDs.isEmpty,
-                      try PracticeSessionNoteSyncInbox.hasReadyBooking(for: bookingID, in: db)
+                      try PracticeBookingSync.hasReadyBooking(for: bookingID, in: db)
                 else { throw BookingError.appointmentChanged }
             }
             try SessionNoteRecords.save(SessionNote.content(text), visitID: bookingID,

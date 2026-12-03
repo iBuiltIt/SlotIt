@@ -75,8 +75,9 @@ struct PracticeSessionAttentionSyncWire: Codable {
               marker.predecessorID != operation.id, marker.wakeDate != nil || marker.predecessorID != nil
         else { throw PracticeSyncImportError.unsupportedPayload }
         _ = try marker.key
-        if let date = marker.wakeDate {
-            _ = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: zone, duration: 1)
+        if let date = marker.wakeDate,
+           (try? AppointmentTime(civilDate: date, minuteOfDay: 720, zone: zone, duration: 1)) == nil {
+            throw PracticeSyncImportError.unsupportedPayload
         }
         return marker
     }
