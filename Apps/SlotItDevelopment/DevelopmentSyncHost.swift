@@ -87,7 +87,7 @@ final class DevelopmentSyncHost {
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
         guard isAvailable() else { return nil }
-        return SessionNoteComparisonAccess(isAvailable: isAvailable) { [weak self, weak store] visitID in
+        return SessionNoteComparisonAccess(isAvailable: isAvailable, load: { [weak self, weak store] visitID in
             guard let self, let store else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
             guard isAvailable() else { throw PracticeSyncError.headChanged }
@@ -101,7 +101,15 @@ final class DevelopmentSyncHost {
             guard isAvailable(), try store.bookingSyncWriteFence(for: binding)?.isRestorePending != true,
                   try store.initiatingReplacementHold(for: binding) == nil else { throw PracticeSyncError.headChanged }
             return snapshot
-        }
+        }, resolve: { [weak self, weak store] resolution in
+            guard let self, let store else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+            guard isAvailable(), try store.bookingSyncWriteFence(for: binding)?.isRestorePending != true,
+                  try store.initiatingReplacementHold(for: binding) == nil else { throw PracticeSyncError.headChanged }
+            _ = try store.resolveSessionNoteConflict(for: resolution.visitID, keeping: resolution.selectedHead,
+                                                     expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
+            if isAvailable() { self.revision += 1 }
+        })
     }
 
     func verifyAccount() async throws {

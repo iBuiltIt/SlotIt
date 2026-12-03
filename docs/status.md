@@ -90,7 +90,8 @@ The Simulator showed an edited note and a clear on the same leading edge.
 The store saves a choice against every reviewed branch and refuses a changed
 review. Checks preserve drafts, all parents, and exact source payloads
 through backup and restore. A backup with a settled note needs the updated
-build. The in-app Save action and live delivery remain open.
+build. The Simulator chose a clear in the Day menu, saved it, and reopened
+the review with no competing versions. Live delivery remains open.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention

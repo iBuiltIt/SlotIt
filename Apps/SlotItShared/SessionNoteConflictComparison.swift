@@ -1,9 +1,18 @@
+import SlotItDomain
 import SlotItStore
 import SwiftUI
 
 struct SessionNoteComparisonAccess: Sendable {
+    struct Resolution: Sendable {
+        let visitID: UUID
+        let selectedHead: UUID
+        let expectedHeads: Set<UUID>
+        let attemptID: UUID
+    }
+
     let isAvailable: @MainActor @Sendable () -> Bool
     let load: @MainActor @Sendable (UUID) async throws -> SessionNoteConflictReviewState
+    let resolve: @MainActor @Sendable (Resolution) throws -> Void
 }
 
 private struct SessionNoteComparisonAccessKey: EnvironmentKey {
@@ -28,8 +37,17 @@ struct SessionNoteConflictComparison: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var snapshot: SessionNoteConflictReviewState?
     @State private var loadFailed = false
+    @State private var selection: SessionNoteComparisonAccess.Resolution?
+    @State private var saving = false
+    @State private var statusMessage: String?
+    @State private var reloadID = UUID()
 
     private var canShowNotes: Bool { scenePhase == .active && request.access.isAvailable() }
+
+    private var canSave: Bool {
+        guard canShowNotes, !saving, let selection else { return false }
+        return selection.expectedHeads == heads(in: snapshot)
+    }
 
     var body: some View {
         NavigationStack {
@@ -37,7 +55,15 @@ struct SessionNoteConflictComparison: View {
                 if !canShowNotes {
                     ContentUnavailableView("Practice unavailable", systemImage: "lock")
                 } else if let snapshot {
-                    comparison(snapshot)
+                    VStack(spacing: 0) {
+                        if let statusMessage {
+                            Text(statusMessage)
+                                .foregroundStyle(.secondary)
+                                .padding()
+                                .accessibilityAddTraits(.updatesFrequently)
+                        }
+                        comparison(snapshot)
+                    }
                 } else if loadFailed {
                     ContentUnavailableView("Couldn’t load note versions", systemImage: "note.text")
                 } else {
@@ -48,13 +74,21 @@ struct SessionNoteConflictComparison: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                        .disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("save-note-resolution")
+                        .disabled(!canSave)
                 }
             }
         }
         .conflictSheetSize()
         .privacySensitive()
+        .interactiveDismissDisabled(saving)
         .transaction { if !canShowNotes { $0.disablesAnimations = true } }
-        .task(id: canShowNotes) { await load() }
+        .task(id: canShowNotes ? reloadID : nil) { await load() }
     }
 
     @ViewBuilder
@@ -67,13 +101,7 @@ struct SessionNoteConflictComparison: View {
                 }
                 Section("Competing Versions") {
                     ForEach(versions, id: \.revisionID) { version in
-                        VStack(alignment: .leading, spacing: 4) {
-                            if version.revisionID == snapshot.visibleNote?.revisionID {
-                                Text("Currently shown").font(.caption).foregroundStyle(.secondary)
-                            }
-                            noteText(version.text)
-                        }
-                        .accessibilityElement(children: .combine)
+                        versionChoice(version, shown: snapshot.visibleNote, versions: versions)
                     }
                 }
             }
@@ -82,6 +110,33 @@ struct SessionNoteConflictComparison: View {
         case .unavailable(let reason):
             ContentUnavailableView("Note versions unavailable", systemImage: "note.text", description: Text(message(for: reason)))
         }
+    }
+
+    private func versionChoice(_ version: SessionNote, shown: SessionNote?, versions: [SessionNote]) -> some View {
+        let selected = version.revisionID == selection?.selectedHead
+        return Button {
+            guard canShowNotes, !saving, !selected else { return }
+            selection = .init(visitID: request.id, selectedHead: version.revisionID,
+                              expectedHeads: Set(versions.map(\.revisionID)), attemptID: UUID())
+            statusMessage = nil
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    if version.revisionID == shown?.revisionID {
+                        Text("Currently shown").font(.caption).foregroundStyle(.secondary)
+                    }
+                    noteText(version.text)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .disabled(saving)
     }
 
     @ViewBuilder
@@ -99,6 +154,11 @@ struct SessionNoteConflictComparison: View {
         }
     }
 
+    private func heads(in review: SessionNoteConflictReviewState?) -> Set<UUID>? {
+        guard let review, case .choices(let versions) = review.status else { return nil }
+        return Set(versions.map(\.revisionID))
+    }
+
     private func load() async {
         snapshot = nil
         loadFailed = false
@@ -107,11 +167,29 @@ struct SessionNoteConflictComparison: View {
             let result = try await request.access.load(request.id)
             try Task.checkCancellation()
             guard canShowNotes else { return }
+            if let selection, selection.expectedHeads != heads(in: result) { self.selection = nil }
             snapshot = result
         } catch is CancellationError {
             return
         } catch {
             if canShowNotes { loadFailed = true }
+        }
+    }
+
+    private func save() {
+        guard canSave, let selection else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            try request.access.resolve(selection)
+            dismiss()
+        } catch SessionNoteError.changed {
+            self.selection = nil
+            snapshot = nil
+            statusMessage = "The note versions changed. Review the latest versions before saving."
+            reloadID = UUID()
+        } catch {
+            if canShowNotes { statusMessage = "Couldn’t save the note version. Try again." }
         }
     }
 }
