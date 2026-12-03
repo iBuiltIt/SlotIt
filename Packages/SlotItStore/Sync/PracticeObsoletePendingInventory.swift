@@ -29,6 +29,9 @@ enum PracticeObsoletePendingInventory {
         case bookingEnvelope(Data)
         case profileEnvelope(Data)
         case ledgerRow(LedgerRow)
+        case enrolledEnvelope(table: String, bytes: Data)
+        case receivedEnvelope(Data, quarantined: Bool)
+        case localPending(PracticeObsoleteRawPendingRows.Pending)
     }
 
     struct Item: Equatable {
@@ -59,20 +62,37 @@ enum PracticeObsoletePendingInventory {
         let sourceKey = try encode(source)
         let operationsByID = Dictionary(grouping: replacementOperations, by: \.id)
         let ledgerByID = Dictionary(grouping: replacementLedgerRows, by: \.id)
+        var savedEnvelopes: Set<Data> = []
 
-        for stream in EnvelopeStream.allCases {
+        for stream in try EnvelopeStream.all(in: db) {
             // Include blocked and disputed pending entries. The send queries
             // hide them, but their original envelopes still belong to the owner.
-            let rows = try Row.fetchAll(db, sql: "SELECT op_id, envelope FROM \(stream.table)")
+            let rows = try Row.fetchAll(db, sql: "SELECT op_id, envelope FROM \(PracticeObsoleteRawPendingRows.quoted(stream.table))")
             for row in rows {
                 let id: UUID = row["op_id"]
                 let bytes: Data = row["envelope"]
                 let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
-                guard entry.operation.id == id, entry.operation.recordType == stream.recordType
-                else { throw PracticeSyncImportError.unsupportedPayload }
+                guard entry.operation.id == id else { throw PracticeSyncImportError.unsupportedPayload }
+                if let type = stream.recordType, entry.operation.recordType != type {
+                    throw PracticeSyncImportError.unsupportedPayload
+                }
                 try PracticeBookingSync.requireAddress(entry, for: source)
                 guard operationsByID[id] != [entry.operation] else { continue }
                 try insert(Item(id: id, record: stream.record(bytes)), sourceKey: sourceKey, in: db)
+                savedEnvelopes.insert(bytes)
+            }
+        }
+
+        let received = try Row.fetchAll(db, sql: "SELECT op_id, envelope, quarantined FROM practice_sync_received")
+        for row in received {
+            let id: UUID = row["op_id"]
+            let bytes: Data = row["envelope"]
+            let quarantined: Bool = row["quarantined"]
+            let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
+            guard entry.operation.id == id else { throw PracticeSyncImportError.unsupportedPayload }
+            try PracticeBookingSync.requireAddress(entry, for: source, allowBaseline: true)
+            if quarantined || (operationsByID[id] != [entry.operation] && !savedEnvelopes.contains(bytes)) {
+                try insert(Item(id: id, record: .receivedEnvelope(bytes, quarantined: quarantined)), sourceKey: sourceKey, in: db)
             }
         }
 
@@ -84,6 +104,11 @@ enum PracticeObsoletePendingInventory {
             let entry = LedgerRow(row: row)
             guard ledgerByID[entry.id] != [entry] else { continue }
             try insert(Item(id: entry.id, record: .ledgerRow(entry)), sourceKey: sourceKey, in: db)
+        }
+
+        // Keep the underlying rows when an exact portable match is unavailable.
+        for (id, pending) in try PracticeObsoleteRawPendingRows.capture(in: db) {
+            try insert(Item(id: id, record: .localPending(pending)), sourceKey: sourceKey, in: db)
         }
     }
 
@@ -124,20 +149,34 @@ enum PracticeObsoletePendingInventory {
         return try encoder.encode(value)
     }
 
-    private enum EnvelopeStream: CaseIterable {
-        case booking, profile
+    private enum EnvelopeStream {
+        case booking, profile, other(String)
+
+        static func all(in db: Database) throws -> [Self] {
+            try String.fetchAll(db, sql: """
+                SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'practice_sync_*_outbox' ORDER BY name
+                """).map { name in
+                switch name {
+                case "practice_sync_booking_outbox": .booking
+                case "practice_sync_profile_outbox": .profile
+                default: .other(name)
+                }
+            }
+        }
 
         var table: String {
             switch self {
             case .booking: "practice_sync_booking_outbox"
             case .profile: "practice_sync_profile_outbox"
+            case .other(let table): table
             }
         }
 
-        var recordType: String {
+        var recordType: String? {
             switch self {
             case .booking: PracticeBookingSyncWire.recordType
             case .profile: PracticeProfileSyncWire.recordType
+            case .other: nil
             }
         }
 
@@ -145,6 +184,7 @@ enum PracticeObsoletePendingInventory {
             switch self {
             case .booking: .bookingEnvelope(bytes)
             case .profile: .profileEnvelope(bytes)
+            case .other(let table): .enrolledEnvelope(table: table, bytes: bytes)
             }
         }
     }

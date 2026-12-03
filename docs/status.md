@@ -135,10 +135,11 @@ The focused checks rejected malformed or stale control records and verified
 that a confirmed abort resumes the same pending work. The development
 transport checks the exact confirmed cutover before it can retire a zone.
 Live retirement and atomic adoption remain unverified.
-The local replacement inventory preserves exact enrolled booking and profile
-operations and pending ledger rows, including same-ID variants with different
-bytes. It checks the accepted account before reading them, and an interrupted
-capture rolls back. Adoption still needs to retain the remaining pending streams.
+The local replacement inventory preserves enrolled operations, received
+variants, and raw pending rows and relations from the original generation.
+The tests cover unenrolled booking and profile edits, group rosters, a note,
+same-ID collisions, account isolation, and rollback after interrupted capture.
+The recovered records remain in the local inventory for later review.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can
