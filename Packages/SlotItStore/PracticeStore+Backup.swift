@@ -290,6 +290,13 @@ private enum InitialSyncRecords {
         return data.rows.map { Dictionary(uniqueKeysWithValues: zip(data.columns, $0)) }
     }
 
+    static func record(_ table: String, id: UUID, in db: Database) throws -> [String: BackupValue]? {
+        guard let row = try Table(table).filter(Column("id") == id).fetchOne(db) else { return nil }
+        return try Dictionary(uniqueKeysWithValues: db.columns(in: table).map { column in
+            (column.name, try BackupValue(row[column.name], column: column))
+        })
+    }
+
     static func capture(practiceID: UUID, timeZone: TimeZone, in db: Database) throws -> PracticeSyncBaseline {
         try PracticeRecurringAttendeeReplay.requirePortableProjection(zone: timeZone, in: db)
         let supported = Set(streams.keys).union(relationOwners.keys)
@@ -558,6 +565,21 @@ extension PracticeStore {
             scopes[operation.id] = .init(ownerClientID: owner, ownerRootID: root.operation.id, digest: exactScope.digest)
         }
         return scopes
+    }
+
+    static func currentRecurringSoloStandingDigest(for slotID: UUID, ownerRootID: UUID, in db: Database) throws -> String? {
+        guard let slot = try InitialSyncRecords.record("standing_slot", id: slotID, in: db),
+              let root = try InitialSyncRecords.record("client_profile_op", id: ownerRootID, in: db),
+              let client = try InitialSyncRecords.record("client_revision", id: ownerRootID, in: db),
+              let slotType = InitialSyncRecords.streams["standing_slot"],
+              let profileType = InitialSyncRecords.streams["client_profile_op"]
+        else { return nil }
+        let standing = InitialSyncRecords.Payload(record: slot, relations: [:], arrivalOrder: nil)
+        let owner = InitialSyncRecords.Payload(record: root, relations: ["client_revision": [client]], arrivalOrder: nil)
+        return try PracticeSyncBaseline(operations: [
+            .init(id: slotID, recordType: slotType, payloadJSON: InitialSyncRecords.encode(standing)),
+            .init(id: ownerRootID, recordType: profileType, payloadJSON: InitialSyncRecords.encode(owner)),
+        ]).digest
     }
 
     static func containsBaselineOperationID(_ id: UUID, in db: Database) throws -> Bool {

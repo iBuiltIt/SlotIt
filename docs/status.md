@@ -174,8 +174,12 @@ initialization, download and replacement now retain device-only proof of
 the original solo standing slot and its owner, even with zero recurring
 plans. An authenticated same-generation refresh adds proof to an upgraded
 copy and preserves an update-required hold and its checkpoint. Plain
-portable restore confers no current-generation proof. Receiver validation,
-plan-root sending and the signed competing dates trial remain open.
+portable restore confers no current-generation proof. A read-only receiver
+check now verifies the exact slot and owner for an anonymous solo plan. It
+holds when the standing rule, owner or a linked booking needs review. It
+can inspect the exact held envelope without advancing the checkpoint.
+Accepting and sending these plans and the signed competing dates trial
+remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
