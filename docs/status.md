@@ -246,9 +246,12 @@ account loss. App Switcher snapshots and an open editor during a real pause
 still need device checks.
 
 The iPhone applies Data Protection after opening the database and during
-creation of migration recovery copies. The signed upgrade reopened the
-fake practice. Checking the file classes and first-unlock access on hardware
-remains open.
+creation of migration recovery copies. A signed fake-workspace check on the
+iPhone 13 confirmed the practice directory, database, WAL, and SHM used
+protection until first user authentication at creation and after reopening.
+The migration recovery copy used the same class. The normal signed build
+was reinstalled and launched after the check. Access before the first
+unlock after a restart remains unverified.
 
 Both development apps can reopen the original SQLite file after an in-place
 replacement, even if the app stopped before saving the new selection. The
