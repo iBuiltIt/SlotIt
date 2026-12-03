@@ -48,6 +48,10 @@ and pictures have been checked in bundled Help. Follow the
   reviewing payer and credit, and `ios-overview-visit.png` for opening a
   visit from the selected subtotal and returning to it. Include a large-text
   Overview example with the full range and totals visible.
+- In [Purchases](../manual/purchases.md), show how to undo a standalone
+  purchase recorded from **Review Payment** in iPhone History or Needs
+  Attention. Capture `ios-undo-payment-purchase.png` with **Undo Purchase**
+  in the Day schedule actions and a fake receipt.
 - When recurring end-date review enters the product build, add its route to
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from

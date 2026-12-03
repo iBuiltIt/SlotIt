@@ -77,7 +77,11 @@ both clients’ histories. All 13 native Simulator regression walkthroughs
 passed, as did the receipt and transfer walkthrough. The Simulator kept an
 unused receipt after Cancel, removed it and its available session after
 confirmation, and preserved a second receipt after its sessions were
-transferred. Other payment paths still need native checks. The signed
+transferred. A purchase entered from **Review Payment** in History or
+Needs Attention goes into the same undo history as a purchase entered
+from Day. Both Simulator paths verified that the visit still needed
+payment, **Undo Purchase** removed the single receipt, and **Redo Purchase**
+restored its original ID. Other payment paths still need native checks. The signed
 iPhone 13 saved and verified a fake backup through **On My iPhone** in
 Files, then chose it from **Restore Backup** in an empty verification
 workspace. After relaunch, the four client operations, three booking

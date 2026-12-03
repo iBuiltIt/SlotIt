@@ -55,6 +55,90 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testCanUndoAStandalonePurchaseFromHistoryPaymentReview() {
+        checkUndoingPurchaseFromHistoryPaymentReview(needsAttention: false)
+    }
+
+    @MainActor
+    func testCanUndoAStandalonePurchaseFromNeedsAttentionPaymentReview() {
+        checkUndoingPurchaseFromHistoryPaymentReview(needsAttention: true)
+    }
+
+    @MainActor
+    private func checkUndoingPurchaseFromHistoryPaymentReview(needsAttention: Bool) {
+        let app = launchSamplePractice(priced: true)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8))
+        let id = String(visit.identifier.dropFirst("day.visit.".count))
+        element("visit-actions-\(id)", in: app).tap()
+        labelled("Attendance…", in: app).tap()
+        let outcome = element("attendance.outcome", in: app)
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8))
+        outcome.tap()
+        labelled("Attended", in: app).tap()
+        let saveAttendance = element("save-attendance", in: app)
+        XCTAssertTrue(saveAttendance.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        saveAttendance.tap()
+        XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 8))
+
+        labelled("Clients", in: app).tap()
+        labelled("Avery Example", in: app).tap()
+        element("open-client-history", in: app).tap()
+        if needsAttention {
+            element("session-log-filter", in: app).tap()
+            labelled("Needs Attention", in: app).tap()
+        }
+        XCTAssertTrue(element("history-visit-\(id)", in: app).waitForExistence(timeout: 8))
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for ")).firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
+        actions.tap()
+        labelled("Review Payment", in: app).tap()
+        let record = labelled("Record Purchase for Avery Example", in: app)
+        XCTAssertTrue(record.waitForExistence(timeout: 8), app.debugDescription)
+        record.tap()
+        let savePurchase = element("save-payment-purchase", in: app)
+        XCTAssertTrue(savePurchase.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        savePurchase.tap()
+        XCTAssertTrue(savePurchase.waitForNonExistence(timeout: 8))
+        let apply = labelled("Apply Prepaid Session for Avery Example", in: app)
+        XCTAssertTrue(apply.waitForExistence(timeout: 8), app.debugDescription)
+        app.navigationBars["Review Payment"].buttons["Done"].tap()
+
+        goBack(from: "History", to: "Avery Example", in: app)
+        element("open-purchase-history", in: app).tap()
+        let receipts = purchaseReceipts(in: app)
+        XCTAssertTrue(receipts.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(receipts.count, 1)
+        let receiptID = receipts.firstMatch.identifier
+
+        labelled("Calendar", in: app).tap()
+        let schedule = element("day.schedule-actions", in: app)
+        schedule.tap()
+        let undo = labelled("Undo Purchase", in: app)
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), app.debugDescription)
+        undo.tap()
+        XCTAssertTrue(element("day.visit.\(id)", in: app).exists)
+
+        labelled("Clients", in: app).tap()
+        XCTAssertTrue(app.navigationBars["Purchases"].waitForExistence(timeout: 8))
+        XCTAssertTrue(element(receiptID, in: app).waitForNonExistence(timeout: 8))
+
+        labelled("Calendar", in: app).tap()
+        schedule.tap()
+        XCTAssertFalse(undo.exists, app.debugDescription)
+        labelled("Redo Purchase", in: app).tap()
+
+        labelled("Clients", in: app).tap()
+        XCTAssertTrue(element(receiptID, in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(receipts.count, 1)
+    }
+
+    @MainActor
     func testCorrectedPurchaseKeepsItsReceiptAndTransfersToBothHistories() throws {
         let app = launchSamplePractice(priced: true)
         buyAveryReceipt(in: app)

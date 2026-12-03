@@ -6,6 +6,7 @@ struct PhoneClientHistoryView: View {
     let practice: PhonePractice
     let client: Client
     let onOpenVisit: (UUID, Date) -> Void
+    let onPurchaseEdit: (PhonePurchaseEditReceipt) -> Void
     let didChangeAttention: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -303,7 +304,7 @@ struct PhoneClientHistoryView: View {
     private func reviewSheet(_ review: VisitReview) -> some View {
         switch review {
         case .payment(let appointment):
-            PhonePaymentReview(practice: practice, appointment: appointment, onPurchaseEdit: { _ in }, didSave: reviewSaved)
+            PhonePaymentReview(practice: practice, appointment: appointment, onPurchaseEdit: onPurchaseEdit, didSave: reviewSaved)
         case .booking(let id):
             BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: id, onResolved: reviewSaved)
         case .attendeePlan(let target):

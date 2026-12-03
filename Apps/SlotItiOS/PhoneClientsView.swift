@@ -283,7 +283,8 @@ private struct PhoneClientDetailView: View {
                 }
                 if !profilesOnly {
                     NavigationLink {
-                        PhoneClientHistoryView(practice: practice, client: profile.client, onOpenVisit: onOpenVisit) {
+                        PhoneClientHistoryView(practice: practice, client: profile.client, onOpenVisit: onOpenVisit,
+                                               onPurchaseEdit: { history?.record($0) }) {
                             refresh += 1
                             didChangeRelatedData()
                         }
