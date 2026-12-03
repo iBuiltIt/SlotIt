@@ -64,6 +64,7 @@
 		DD00000000000000000001C3 /* SlotItSync in Frameworks */ = {isa = PBXBuildFile; productRef = FF00000000000000000001C3 /* SlotItSync */; };
 		DD00000000000000000001C4 /* SlotItSync in Frameworks */ = {isa = PBXBuildFile; productRef = FF00000000000000000001C4 /* SlotItSync */; };
 		DD00000000000000000001B5 /* PhoneDevelopmentTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001B5 /* PhoneDevelopmentTrial.swift */; };
+		DD0000000000000000000255 /* PhonePreservedWorkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000255 /* PhonePreservedWorkView.swift */; };
 		DD00000000000000000001B4 /* PhoneScheduleHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001B4 /* PhoneScheduleHistory.swift */; };
 		DD00000000000000000001B3 /* PhoneBlackoutEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001B3 /* PhoneBlackoutEditor.swift */; };
 		DD00000000000000000001B2 /* PhoneStandingReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001B2 /* PhoneStandingReview.swift */; };
@@ -167,6 +168,7 @@
 		AA00000000000000000001C0 /* DevelopmentSyncHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DevelopmentSyncHost.swift; path = Apps/SlotItDevelopment/DevelopmentSyncHost.swift; sourceTree = SOURCE_ROOT; };
 		AA00000000000000000001C2 /* MacDevelopmentTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDevelopmentTrial.swift; sourceTree = "<group>"; };
 		AA00000000000000000001B5 /* PhoneDevelopmentTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDevelopmentTrial.swift; sourceTree = "<group>"; };
+		AA0000000000000000000255 /* PhonePreservedWorkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePreservedWorkView.swift; sourceTree = "<group>"; };
 		AA00000000000000000001B4 /* PhoneScheduleHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneScheduleHistory.swift; sourceTree = "<group>"; };
 		AA00000000000000000001B3 /* PhoneBlackoutEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneBlackoutEditor.swift; sourceTree = "<group>"; };
 		AA00000000000000000001B2 /* PhoneStandingReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneStandingReview.swift; sourceTree = "<group>"; };
@@ -294,6 +296,7 @@
 				AA000000000000000000010A /* PhoneSessionNoteEditor.swift */,
 				AA000000000000000000010B /* PhoneSoloAttendanceEditor.swift */,
 				AA00000000000000000001B5 /* PhoneDevelopmentTrial.swift */,
+				AA0000000000000000000255 /* PhonePreservedWorkView.swift */,
 				AA00000000000000000001B4 /* PhoneScheduleHistory.swift */,
 				AA00000000000000000001B3 /* PhoneBlackoutEditor.swift */,
 				AA00000000000000000001B2 /* PhoneStandingReview.swift */,
@@ -589,6 +592,7 @@
 				DD000000000000000000010A /* PhoneSessionNoteEditor.swift in Sources */,
 				DD000000000000000000010B /* PhoneSoloAttendanceEditor.swift in Sources */,
 				DD00000000000000000001B5 /* PhoneDevelopmentTrial.swift */,
+				DD0000000000000000000255 /* PhonePreservedWorkView.swift in Sources */,
 				DD00000000000000000001B4 /* PhoneScheduleHistory.swift */,
 				DD00000000000000000001B3 /* PhoneBlackoutEditor.swift */,
 				DD00000000000000000001B2 /* PhoneStandingReview.swift */,

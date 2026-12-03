@@ -42,7 +42,8 @@ and pictures have been checked in bundled Help. Follow the
   a backup and reviewing it before restoring to the empty practice.
 - When iCloud replacement enters the product build, add the Mac review
   and verified current-practice export steps to [Backup](../manual/backup.md).
-  Capture `mac-icloud-replacement-preview.png` with a fake selected backup.
+  Capture `mac-icloud-replacement-preview.png` with a fake selected backup
+  and `ios-preserved-work.png` with the recovery counts after replacement.
 - Add the booking, profile, attendee-plan, and solo attendance review
   routes to [Day Calendar](../manual/day-calendar.md),
   [Clients and History](../manual/client-history.md),

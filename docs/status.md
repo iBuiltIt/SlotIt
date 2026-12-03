@@ -177,6 +177,11 @@ checks covered switching selections and keeping the previous account's copy.
 Both signed apps reopened the existing iCloud sample after the upgrade and
 the iPhone retained Casey Example with an empty booking outbox. A signed
 account switch and live replacement still need checks.
+After a replacement, the iPhone can show **Preserved Work** for the verified
+practice. Local checks covered move, attendance, draft and other edit counts,
+duplicate records and account isolation. The signed iPhone build includes
+the view. Its on-device walkthrough and the post-replacement export format
+remain open.
 
 The isolated Mac development app opens a verified portable backup through
 **Review Restore Backup**. The native walkthrough picked the fake backup,
@@ -195,6 +200,13 @@ The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can
 use with real records. The owner has yet to declare Release 1. Use fake
 clients in development.
+
+The iPhone Release target compiled locally for arm64 with iOS 17 as its
+minimum deployment version. The Release Store benchmark recovered 30 fake
+clients, 36 standing slots, and 576 historical visits. The 95th percentile
+for warm calendar reads was 36 ms in Day and 41 ms in Week on this Mac.
+Signed phone responsiveness and the oldest supported iOS runtime still
+need checks.
 
 ## Mac capabilities and verification
 

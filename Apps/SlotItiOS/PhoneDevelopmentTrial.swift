@@ -18,6 +18,8 @@ struct PhoneDevelopmentTrial: View {
     @State private var verifyingForeground = false
     @State private var foregroundVerificationFailed = false
     @State private var attemptedReplacement: PracticeSyncBinding?
+    @State private var preservedWork: PracticePreservedWorkSummary?
+    @State private var showingPreservedWork = false
     @Environment(\.scenePhase) private var scenePhase
 
     static let isSelected: Bool = {
@@ -74,6 +76,9 @@ struct PhoneDevelopmentTrial: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        .sheet(isPresented: $showingPreservedWork) {
+            if let preservedWork { PhonePreservedWorkView(summary: preservedWork) }
+        }
         .confirmationDialog("Publish this sample to iCloud?", isPresented: $showingPublish, titleVisibility: .visible) {
             Button("Publish Sample Practice") { Task { await publishSample() } }
             Button("Cancel", role: .cancel) {}
@@ -93,6 +98,7 @@ struct PhoneDevelopmentTrial: View {
             checked = true
             await open(download: ProcessInfo.processInfo.arguments.contains("--open-development-practice"))
         }
+        .task(id: practice.map(ObjectIdentifier.init)) { await refreshPreservedWork() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { resumeForeground() }
             else if foregroundRequest == nil { suspendForeground() }
@@ -163,6 +169,8 @@ struct PhoneDevelopmentTrial: View {
             localSample = nil
             cloudChoice = nil
             showingPublish = false
+            preservedWork = nil
+            showingPreservedWork = false
         }
     }
 
@@ -208,6 +216,10 @@ struct PhoneDevelopmentTrial: View {
     private var controls: some View {
         if sync.access != nil, practice != nil {
             if sync.cachedBinding != nil {
+                if (preservedWork?.total ?? 0) > 0 {
+                    Button("Preserved Work…") { Task { await refreshPreservedWork(show: true) } }
+                        .disabled(loading || foregroundRequest != nil)
+                }
                 if let target = sync.session.replacementRequired {
                     Button("Open Restored Practice") { Task { await installReplacement(target) } }
                         .disabled(loading || sync.session.isBusy)
@@ -219,6 +231,20 @@ struct PhoneDevelopmentTrial: View {
                     .disabled(loading)
                 if sync.failure != nil { Button("Open iCloud Sample") { Task { await inspectCloud() } }.disabled(loading) }
             }
+        }
+    }
+
+    private func refreshPreservedWork(show: Bool = false) async {
+        guard let practice, let access = sync.access, let binding = sync.cachedBinding else { return }
+        do {
+            try sync.session.verifyLocalAccess(access)
+            let summary = try await practice.reader.read { try $0.preservedWorkSummary(for: binding) }
+            guard !Task.isCancelled, self.practice === practice, sync.cachedBinding == binding else { return }
+            try sync.session.verifyLocalAccess(access)
+            preservedWork = summary
+            if show, summary.total > 0, foregroundRequest == nil { showingPreservedWork = true }
+        } catch {
+            if show { sync.display(error) }
         }
     }
 
