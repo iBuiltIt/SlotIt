@@ -171,7 +171,10 @@ only attendance reminders for dated solo bookings with confirmed ordinary
 history and no ledger outcome dependency. Its exact acknowledgements leave
 baseline-only, standing, and ledger-dependent markers pending locally.
 The signed development flag connects that subset to the engine. Sending
-stays off by default. The signed walkthrough remains open.
+stays off by default. In the signed Mac Session Log, **Sleep Until** hid
+Robin’s attendance reminder and **Wake Now** brought it back. The signed
+iPhone received the exact snooze and its linked wake. The appointment
+history and ledger were unchanged.
 Weekly availability and practice hours save their exact revisions for
 local replay. Checks preserve the prior revision, stage missing dependencies,
 and hold competing changes for one weekday while applying independent

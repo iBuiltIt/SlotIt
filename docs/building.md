@@ -132,6 +132,13 @@ stays on the calendar and the iPhone receives the same blackout. Remove it
 on the Mac and check that the phone receives the withdrawal. The iPhone
 can receive both changes in the ordinary signed development sample.
 
+For the attendance reminder trial, launch the Mac verification build with
+`--development-sync --sync-development-attention`. Use the Session Log for
+a completed fake dated solo visit that already synced and has no saved
+outcome. Choose **Sleep Until** from **Needs Attention**, then **Wake Now**
+from **All Sessions**. Verify both records reach the signed iPhone and the
+visit stays in the same attendance state.
+
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking
