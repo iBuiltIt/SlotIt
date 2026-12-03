@@ -134,7 +134,8 @@ different cloud practice exists, opening it keeps the local copy in a
 separate workspace. Local checks cover retry after interrupted Create,
 restoring a backup with the same practice ID, and reopening a publication
 only under the verified owner account. The Simulator created and reopened
-an empty practice, then reached its iCloud connection choices from Settings.
+an empty practice, including an ordinary relaunch without launch arguments,
+then reached its iCloud connection choices from Settings.
 The Mac can verify and open a separately stored iCloud sample. An empty Mac
 checks again on activation and offers **Check iCloud Again**. The signed
 Mac reopened its original accepted practice after an update. First

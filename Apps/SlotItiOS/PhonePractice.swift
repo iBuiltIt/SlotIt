@@ -109,16 +109,36 @@ final class PhonePractice {
     }
 
     #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
-    static var requestsDevelopmentSetup: Bool { ProcessInfo.processInfo.arguments.contains("--development-setup-workspace") }
+    private static let developmentSetupDefaultsKey = "opensDevelopmentSetupWorkspace"
+
+    private static let developmentSetupSelection: Result<PhoneSetupDevelopmentWorkspace?, any Error> = Result {
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "--development-setup-workspace") {
+            let argument = arguments.index(after: index)
+            guard arguments.indices.contains(argument), let id = UUID(uuidString: arguments[argument]) else {
+                throw ScheduleError.invalidReference
+            }
+            return PhoneSetupDevelopmentWorkspace(id: id)
+        }
+        if arguments.contains("--development-sync") || arguments.contains("--fake-practice") {
+            UserDefaults.standard.removeObject(forKey: developmentSetupDefaultsKey)
+            return nil
+        }
+        guard !arguments.contains("--local-verification-workspace"),
+              let saved = UserDefaults.standard.string(forKey: developmentSetupDefaultsKey), let id = UUID(uuidString: saved)
+        else { return nil }
+        return PhoneSetupDevelopmentWorkspace(id: id)
+    }
+
+    static var requestsDevelopmentSetup: Bool {
+        switch developmentSetupSelection {
+        case .success(let workspace): workspace != nil
+        case .failure: true
+        }
+    }
 
     static func selectedDevelopmentSetupWorkspace() throws -> PhoneSetupDevelopmentWorkspace? {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "--development-setup-workspace") else { return nil }
-        let argument = arguments.index(after: index)
-        guard arguments.indices.contains(argument), let id = UUID(uuidString: arguments[argument]) else {
-            throw ScheduleError.invalidReference
-        }
-        return PhoneSetupDevelopmentWorkspace(id: id)
+        try developmentSetupSelection.get()
     }
 
     static func openDevelopmentSetupLocal(_ workspace: PhoneSetupDevelopmentWorkspace) throws -> PhonePractice {
@@ -127,8 +147,10 @@ final class PhonePractice {
         _ = try developmentDatabaseExists(in: directory)
         let selection = PhonePracticeWorkspaceSelection(file: workspace.directory.appending(path: "Selection.json"),
             allowedDevelopmentContainer: DevelopmentPracticeSyncSession.containerIdentifier)
-        return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
-                        workspaceSelection: selection, developmentLocation: .setupLocal(workspace.id))
+        let practice = try open(in: directory, zone: .current, isFake: true, clock: Date.init,
+                                workspaceSelection: selection, developmentLocation: .setupLocal(workspace.id))
+        UserDefaults.standard.set(workspace.id.uuidString, forKey: developmentSetupDefaultsKey)
+        return practice
     }
 
     static func openDevelopmentCopy(binding: PracticeSyncBinding, download: PracticeSyncDownload? = nil,

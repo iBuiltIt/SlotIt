@@ -105,7 +105,9 @@ Both samples stay in their own local directories.
 
 To try iPhone-first setup, launch the signed iPhone development build with
 `--development-setup-workspace WORKSPACE_UUID` and a fresh UUID. Choose
-**Create Practice**, add fake records, and reuse the UUID to reopen it.
+**Create Practice** and add fake records. Opening the same development
+build again returns to this workspace. Launch with `--development-sync`
+to return to the separate signed sample.
 In **Settings**, choose **Connect to iCloud**. First publication requires
 a development account with no existing cloud practice. If iCloud already
 contains a practice, check that choosing to keep the iPhone practice leaves
