@@ -138,8 +138,8 @@ its text on the same booking on launch without **Sync Now**. The ordinary
 iPhone build was restored. In a separate passive run, the iPhone’s next
 fake note was acknowledged and the same revision appeared in the signed Mac
 store while SlotIt stayed open and inactive, without **Sync Now**. Both
-regular signed development builds were restored. Signed competing note
-edits and cellular delivery remain open.
+regular signed development builds were restored. Cellular delivery remains
+open.
 When two ordinary note edits compete, an exact, already-saved local edit
 can now send after the receiver validates the rival. On the previous build,
 fetching the first edit could leave the second edit held on one device.
@@ -147,6 +147,14 @@ Local checks let both peers see both alternatives and settle from either
 device. A previously published choice can also be compared with a late
 ordinary edit once its reviewed parents are verified. New edits, stale
 choices, and missing or quarantined evidence stay held during review.
+In a signed competing-note trial, the apps paused their business sync while
+each saved an alternative to the same fake note. The Mac uploaded first.
+The iPhone fetched that edit, sent its own clear, and cleared its queue.
+After **Sync Now** on Mac, its comparison showed both alternatives. Saving
+the Mac text produced one choice that the iPhone received with both parents
+and no pending note. Both regular signed development builds were restored.
+Choosing on the signed phone and repeating the trial with radios off remain
+open.
 The shared receiver and verified first download now replay Snooze and Wake
 alongside booking changes. Tests preserve the exact edit while it waits for
 its booking, attendance, standing occurrence, or prior snooze. Competing
