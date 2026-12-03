@@ -105,6 +105,7 @@ public final class PracticeStore {
         guard let zoneID, let zone = TimeZone(identifier: zoneID) else { throw ScheduleError.invalidTime }
         timeZone = zone
         try db.write { db in
+            guard try !PracticeBookingSync.areWritesPaused(in: db) else { return }
             do {
                 try PracticeDataRecords.assignUnassignedPricePlans(to: sessionPricing(in: db).settings.defaultPlanID, in: db)
             } catch AttendanceError.billingTermsNeedReview {
@@ -236,6 +237,7 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeObsoletePendingInventory.migration, migrate: PracticeObsoletePendingInventory.migrate)
         migrator.registerMigration(PracticeReplacementWriters.migration, migrate: PracticeReplacementWriters.migrate)
         migrator.registerMigration(PracticeWeeklyScheduleSyncOutbox.migration, migrate: PracticeWeeklyScheduleSyncOutbox.migrate)
+        migrator.registerMigration(PracticeInitiatingReplacementHoldRecords.migration, migrate: PracticeInitiatingReplacementHoldRecords.migrate)
         return migrator
     }()
 

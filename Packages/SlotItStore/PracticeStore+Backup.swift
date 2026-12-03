@@ -62,6 +62,7 @@ private enum BackupSchema {
             PracticeWeeklyScheduleSyncOutbox.hoursTable,
             PracticeObsoletePendingInventory.table,
             PracticeReplacementWriters.table,
+            PracticeInitiatingReplacementHoldRecords.table,
         ])
         let actual = Set(names)
         guard required.isSubset(of: actual), actual.isSubset(of: allowed) else {
@@ -530,6 +531,7 @@ extension PracticeStore {
                 replacementOperations: download.baseline.operations + download.laterOperations.map(\.operation), in: db)
             let localFiles = try Row.fetchAll(db, sql: "SELECT client_id, reference_id, url, bookmark FROM client_file_location")
             let previousHistory = try (BackupSchema.tables.filter { !$0.hasSuffix("_outbox") }).map { ($0, try BackupTable($0, in: db)) }
+            try PracticeInitiatingReplacementHoldRecords.clearForAdoption(from: source, replacingWith: replacement, in: db)
             try clearReplacedProjection(in: db)
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptReplacementBinding(replacement, from: source, in: db)

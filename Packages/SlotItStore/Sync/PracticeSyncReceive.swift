@@ -6,7 +6,8 @@ extension PracticeStore {
         try db.read { db in
             let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
             // Keep the pending work while the engine checks the restore head.
-            guard (state?["restore_pending"] as Bool?) != true else { return [] }
+            guard (state?["restore_pending"] as Bool?) != true,
+                  try !PracticeInitiatingReplacementHoldRecords.isHeld(in: db) else { return [] }
             let bookings = try PracticeBookingSync.pending(for: binding, in: db)
             return includesClientProfiles ? try PracticeProfileSyncOutbox.pending(for: binding, in: db) + bookings : bookings
         }

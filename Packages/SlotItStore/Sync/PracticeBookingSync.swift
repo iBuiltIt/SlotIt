@@ -47,8 +47,12 @@ enum PracticeBookingSync {
 
     static func requireActiveBinding(_ binding: PracticeSyncBinding, in db: Database) throws {
         try requireBinding(binding, in: db)
-        guard try Bool.fetchOne(db, sql: "SELECT restore_pending FROM practice_sync_engine WHERE id = 1") != true
-        else { throw PracticeSyncError.headChanged }
+        guard try !areWritesPaused(in: db) else { throw PracticeSyncError.headChanged }
+    }
+
+    static func areWritesPaused(in db: Database) throws -> Bool {
+        try PracticeInitiatingReplacementHoldRecords.isHeld(in: db)
+            || Bool.fetchOne(db, sql: "SELECT restore_pending FROM practice_sync_engine WHERE id = 1") == true
     }
 
     static func enqueue(_ operation: BookingOperation, in db: Database) throws {
@@ -65,6 +69,7 @@ enum PracticeBookingSync {
 
     static func pending(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
         try requireBinding(binding, in: db)
+        guard try !PracticeInitiatingReplacementHoldRecords.isHeld(in: db) else { return [] }
         let data = try Data.fetchAll(db, sql: """
             WITH RECURSIVE disputed(id) AS (
                 SELECT op_id FROM practice_sync_received WHERE quarantined

@@ -149,6 +149,10 @@ an unfinished draft, and earlier history for recovery. Old writers and
 receipts could no longer change the replacement. Failed installation kept
 the original copy, pending work, and restore pause. Live retirement still
 needs a signed trial.
+The initiating Mac can hold edits and ordinary delivery before submitting
+the approved claim. The local hold survives offline reopening. Tests covered
+interrupted authorization, release after the exact abort, and clearing the
+hold in the replacement transaction.
 
 The iPhone development trial covers the practice while backgrounded and
 while rechecking the account. Its open booking, move, and conflict editors
