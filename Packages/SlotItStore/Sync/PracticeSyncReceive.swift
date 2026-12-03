@@ -185,11 +185,11 @@ extension PracticeStore {
         for variant in variants { try PracticeBookingSync.requireAddress(variant, for: binding, allowBaseline: true) }
         let recordedTypes = Set(variants.map(\.operation.recordType))
         for missing in otherTypes.subtracting(recordedTypes) {
-            // Portable history can retain the exact ordinary payload independently
-            // of this generation's journal. Normalized rows alone cannot attest to those bytes.
+            // Portable history or local enrollment can retain the exact ordinary payload
+            // independently of the journal. Normalized rows alone cannot attest to those bytes.
             if noteTypes.contains(missing), try PracticeSessionNoteSyncInbox.reservePortableEvidence(for: id,
                 recordType: missing, binding: binding, in: db) { continue }
-            if try PracticeRecurringAttendeeReplay.reservePortableEvidence(for: id, recordType: missing,
+            if try PracticeRecurringAttendeeReplay.reserveMaterializedEvidence(for: id, recordType: missing,
                 binding: binding, in: db) { continue }
             throw PracticeSyncError.operationIdentityCollision
         }

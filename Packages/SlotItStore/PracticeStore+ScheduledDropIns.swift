@@ -320,10 +320,14 @@ extension PracticeStore {
             }
             let client: UUID?
             if case .client(let id) = schedule.person { client = id } else { client = nil }
-            try db.execute(sql: "INSERT INTO scheduled_drop_in VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                           arguments: [schedule.id, schedule.seriesID, schedule.soloHostID == nil ? schedule.groupID : nil,
-                                       client, schedule.startDate, count, end, schedule.usesOwnSessions, schedule.soloHostID])
+            let root = PracticeRecurringAttendeeWire.Plan(seriesID: schedule.seriesID,
+                groupID: schedule.soloHostID == nil ? schedule.groupID : nil, soloHostID: schedule.soloHostID,
+                clientID: client, startDate: schedule.startDate, visitCount: count, endDate: end,
+                usesOwnSessions: schedule.usesOwnSessions)
+            let enrollment = try PracticeRecurringAttendeeOutbox.prepare(.plan(root), id: schedule.id, zone: timeZone, in: db)
+            try root.insert(id: schedule.id, in: db)
             try db.execute(sql: "INSERT INTO scheduled_drop_in_outbox VALUES (?)", arguments: [schedule.id])
+            try enrollment?.save(in: db)
         }
     }
 
@@ -432,7 +436,10 @@ extension PracticeStore {
             try ScheduledDropIns.appendHistory(scheduleID: saved.id, subject: "stop".databaseValue,
                                                effectiveDate: today, in: db)
         } else {
+            let stop = PracticeRecurringAttendeeWire.Stop(planID: saved.id, effectiveDate: today)
+            let enrollment = try PracticeRecurringAttendeeOutbox.prepare(.stop(stop), id: stop.id, zone: timeZone, in: db)
             try ScheduledDropIns.insertInitialStop(scheduleID: saved.id, date: today, pending: true, in: db)
+            try enrollment?.save(in: db)
         }
     }
 

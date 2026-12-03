@@ -67,6 +67,10 @@ enum PracticeRecurringAttendeeReplay {
             let wire = try PracticeRecurringAttendeeWire.decode(entry, in: zone)
             let id = entry.operation.id
             guard id != binding.practiceID else { throw PracticeSyncError.operationIdentityCollision }
+            if let enrolled = try PracticeRecurringAttendeeOutbox.enrolled(id, for: binding, in: db), enrolled != entry {
+                try PracticeBookingSync.quarantine(enrolled, and: entry, for: binding, in: db)
+                continue
+            }
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             if variants.contains(entry) { continue }
             if let rival = variants.first {
@@ -316,12 +320,18 @@ enum PracticeRecurringAttendeeReplay {
         return unsettled
     }
 
-    static func reservePortableEvidence(for id: UUID, recordType: String, binding: PracticeSyncBinding,
-                                        in db: Database) throws -> Bool {
-        guard let wire = try PracticeRecurringAttendeeWire.installed(id, in: db), wire.recordType == recordType,
-              let operation = try retainedOperation(id: id, wire: wire, in: db) else { return false }
-        let entry = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
-        if let rival = try PracticeBookingSync.variants(for: id, in: db).first(where: { $0.operation != operation }) {
+    static func reserveMaterializedEvidence(for id: UUID, recordType: String, binding: PracticeSyncBinding,
+                                            in db: Database) throws -> Bool {
+        let entry: PracticeSyncStoredOperation
+        if let enrolled = try PracticeRecurringAttendeeOutbox.enrolled(id, for: binding, in: db),
+           enrolled.operation.recordType == recordType {
+            entry = enrolled
+        } else {
+            guard let wire = try PracticeRecurringAttendeeWire.installed(id, in: db), wire.recordType == recordType,
+                  let operation = try retainedOperation(id: id, wire: wire, in: db) else { return false }
+            entry = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
+        }
+        if let rival = try PracticeBookingSync.variants(for: id, in: db).first(where: { $0.operation != entry.operation }) {
             try PracticeBookingSync.quarantine(entry, and: rival, for: binding, in: db)
         } else {
             try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)

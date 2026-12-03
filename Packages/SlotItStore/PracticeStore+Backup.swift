@@ -65,6 +65,8 @@ private enum BackupSchema {
             PracticeSessionNoteSyncOutbox.table,
             PracticeSessionNoteResolutionRecords.outboxTable,
             "practice_sync_recurring_stop_choice_outbox",
+            PracticeRecurringAttendeeOutbox.planTable,
+            PracticeRecurringAttendeeOutbox.stopTable,
             PracticeSessionAttentionSyncOutbox.table,
             PracticeWeeklyScheduleSyncOutbox.availabilityTable,
             PracticeWeeklyScheduleSyncOutbox.hoursTable,

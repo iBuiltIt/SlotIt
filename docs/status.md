@@ -19,9 +19,10 @@ client, and save a dated solo visit. The Simulator walkthrough verified
 date navigation, cancelling a draft, repeated Save, and reopening the
 same booking. The shared store checks verified overlap rejection, civil
 time, and rollback and retry between the booking and outbox writes.
-The isolated Mac verification build passed. The signed phone launch
-passed. On-device booking, offline reopen, keyboard and VoiceOver checks
-remain open. [iPhone build guide](building.md#slotit-for-iphone)
+The isolated Mac verification build and signed phone launch passed. The
+signed iPhone moved a synced booking. A native on-device booking walkthrough,
+offline reopen, keyboard and VoiceOver checks remain open.
+[iPhone build guide](building.md#slotit-for-iphone)
 
 In the iPhone sample workspace, **Clients** opens Active and Archived
 profiles and each client's History. The Simulator followed a History
@@ -111,9 +112,11 @@ Dates** opt-in. The Mac reopened its accepted copy after the migration and
 showed an empty review. At the largest iPhone text size, a Simulator fixture
 showed duplicate dates once, kept the controls visible, and required a new
 selection when another head arrived. The development opt-in now connects
-eligible choices to the exact-receipt delivery path. Default sending stays
-off, and plans or initial stops have no ordinary sender yet. A signed trial
-with competing recurring dates remains open.
+eligible choices to the exact-receipt delivery path. New plans and first
+stops save exact envelopes with their local pending changes. Reopened copies
+keep the same bytes. Older raw pending rows, edits, Undo and Redo do not
+create envelopes. Ordinary dispatch for plans and first stops and the signed
+trial with competing recurring dates remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
@@ -404,14 +407,12 @@ are complete. Release 1 will be the local Mac app that practice owners can
 use with real records. The owner has yet to declare Release 1. Use fake
 clients in development.
 
-The isolated Mac Release target compiled as a universal arm64 and x86_64
-app. The iPhone Release target compiled locally for arm64 with iOS 17 as
-its minimum deployment version and includes the bundled Help. The Release
-Store benchmark recovered 30 fake
-clients, 36 standing slots, and 576 historical visits. The 95th percentile
-for warm calendar reads was 36 ms in Day and 41 ms in Week on this Mac.
-Signed phone responsiveness and the oldest supported iOS runtime still
-need checks.
+The regular Mac and iPhone Release builds compiled locally on December 3.
+The Mac verification build includes arm64 and x86_64 and targets macOS 14.
+The iPhone build includes arm64 and targets iOS 17. Both bundle the same
+13 Help topics, 15 illustrations, and license notices. The signed phone’s
+responsiveness and the oldest iOS runtime still need checks. The only locally
+installed Simulator runtime is iOS 27.2.
 
 ## Mac capabilities and verification
 
