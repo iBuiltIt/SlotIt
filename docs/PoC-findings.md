@@ -1,7 +1,14 @@
 # Sync prototype findings
 
 Use these results to plan [signed product verification](Phase-B-design.md#signed-mac-and-iphone-cases).
-The prototype uses fake clients and its own development container.
+The prototype used fake clients and its own development container.
+
+## Archive
+
+Git tag `archive/slotit-sync-poc` points to commit `50ff044`, which
+preserves the prototype code, Mac and iPhone projects, tests, and build
+instructions. To rebuild it, open that revision in a separate worktree and
+follow its build guide.
 
 ## Two-device live sync test (2026-11-24)
 
@@ -21,7 +28,7 @@ offline steps, so rerun these cases with verified network isolation.
 
 ## Recovery and transport limits
 
-The current prototype keeps a separate database, export directory and engine
+The archived prototype keeps a separate database, export directory and engine
 state per verified CloudKit account. Signing out closes the old handle,
 including access to unsent operations. Fake-account tests cover an A → B → A
 switch, relaunch, failed account opening, and late callbacks. A cold offline

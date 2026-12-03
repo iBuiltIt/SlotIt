@@ -94,7 +94,6 @@ account to sync and each works from a local copy.
   contracts, build guidance, and evidence that informs future work. Use
   relative links.
 - `SlotIt.xcodeproj` builds the product Mac app in `Apps/SlotItMac/`.
-  `Packages/` holds its shared Swift domain, store, and tests. The
-  `SlotItPoC` projects and targets hold the sync prototype.
+  `Packages/` holds its shared Swift domain, store, and tests.
   See the [build and test guide](docs/building.md) for entry points.
 - `manual/` contains the shared Help source. The Mac app bundles it at build time.

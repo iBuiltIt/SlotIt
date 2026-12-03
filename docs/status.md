@@ -606,12 +606,6 @@ drop-in ready to try in the isolated Mac build.
   all 1,200 delivery orders of five local refund histories. It compares session
   balances, cash, applied refund IDs, pending and disputed states, and owner
   choices after each delivery. It also checks relaunch and duplicate replay.
-  In local prototype checks, both preview and upload paused edits on observing
-  a restore. An initial abort preserved the last verified practice identity
-  and generation. After a lost acknowledgement and relaunch, Discard removed
-  unsubmitted edits and kept the operations that could already be in iCloud.
-  Upgrade also preserves ambiguous pending edits from fixed-zone accounts.
-  Signed multi-device verification remains open.
 - At eight attended visits a day for 50 weeks, measured prepaid practices
   used 2.59 MiB for a five-day week and 3.34 MiB for a seven-day week before
   visit notes. Day notes, correction choices, Session Log, Overview, attention,
@@ -622,9 +616,9 @@ drop-in ready to try in the isolated Mac build.
   card despite a failed balance read.
   Day and balance views identify failed refreshes and offer retry while keeping
   the last information read successfully.
-- The universal Mac Release verification build and all 234 product and
-  77 prototype tests passed on December 2, including the opt-in
-  representative practice check. Recovery checks cover original IDs, unknown fields, mixed pending
+- The universal Mac Release verification build and all 234 product tests
+  passed on December 2, including the opt-in representative practice check.
+  Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and
@@ -635,12 +629,10 @@ drop-in ready to try in the isolated Mac build.
   fake clients. Use both to verify future upgrades and restore compatibility.
   No Release 1 fixture is due yet.
 - iPhone design, development, and signed product sync are deferred until
-  Mac acceptance. The signed prototype verified delivery in both
-  directions to already-running apps after Mac foregrounding or iPhone
-  Wi-Fi return in the earlier fixed-zone build. The revised prototype
-  passed local restore, account isolation, and encrypted-payload tests.
-  Its Mac and iPhone targets compile. Live rotating-zone recovery,
-  background Mac delivery, and cellular-only iPhone delivery remain open. [Prototype evidence](PoC-findings.md)
+  Mac acceptance. The sync prototype is archived at `archive/slotit-sync-poc`.
+  Use its findings to plan product checks for live rotating-zone recovery,
+  background Mac delivery, and cellular-only iPhone delivery.
+  [Sync findings and archive](PoC-findings.md)
 - Release 1 needs a Developer ID-signed, notarized package and a clean
   install and replacement check. Use the tested local backup and restore.
   Before enabling iCloud sync for real practices, verify signed account

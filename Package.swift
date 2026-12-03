@@ -9,10 +9,6 @@ let package = Package(
     ],
     products: [
         .library(name: "SlotItStore", targets: ["SlotItStore", "SlotItDomain"]),
-        .library(name: "SlotItPoCDomain", targets: ["SlotItPoCDomain"]),
-        .library(name: "SlotItPoCStore", targets: ["SlotItPoCStore"]),
-        .library(name: "SlotItPoCSync", targets: ["SlotItPoCSync"]),
-        .library(name: "SlotItPoCHarness", targets: ["SlotItPoCHarness"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
@@ -28,50 +24,6 @@ let package = Package(
             name: "SlotItStoreTests",
             dependencies: ["SlotItStore", "SlotItDomain", .product(name: "GRDB", package: "GRDB.swift")],
             path: "Packages/SlotItStoreTests"
-        ),
-        .target(name: "SlotItPoCDomain", dependencies: ["SlotItDomain"], path: "Packages/SlotItPoCDomain"),
-        .target(
-            name: "SlotItPoCStore",
-            dependencies: [
-                "SlotItPoCDomain",
-                .product(name: "GRDB", package: "GRDB.swift"),
-            ],
-            path: "Packages/SlotItPoCStore"
-        ),
-        .target(
-            name: "SlotItPoCSync",
-            dependencies: ["SlotItPoCDomain", "SlotItPoCStore"],
-            path: "Packages/SlotItPoCSync"
-        ),
-        .target(
-            name: "SlotItPoCHarness",
-            dependencies: ["SlotItPoCDomain", "SlotItPoCStore", "SlotItPoCSync"],
-            path: "Packages/SlotItPoCHarness"
-        ),
-        .executableTarget(
-            name: "SlotItPoCMac",
-            dependencies: ["SlotItPoCHarness"],
-            path: "Apps/SlotItPoCMac"
-        ),
-        .executableTarget(
-            name: "SlotItPoCIOS",
-            dependencies: ["SlotItPoCHarness"],
-            path: "Apps/SlotItPoCIOS"
-        ),
-        .testTarget(
-            name: "SlotItPoCDomainTests",
-            dependencies: ["SlotItPoCDomain"],
-            path: "Packages/SlotItPoCDomainTests"
-        ),
-        .testTarget(
-            name: "SlotItPoCStoreTests",
-            dependencies: ["SlotItPoCStore"],
-            path: "Packages/SlotItPoCStoreTests"
-        ),
-        .testTarget(
-            name: "SlotItPoCSyncTests",
-            dependencies: ["SlotItPoCSync", "SlotItPoCHarness"],
-            path: "Packages/SlotItPoCSyncTests"
         ),
     ]
 )

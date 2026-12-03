@@ -408,8 +408,8 @@ The domain tests do not need logs. A failing reducer test is the alert during de
 
 ## Rollout plan
 
-- Keep the completed proof of concept in its dedicated development container
-  with fake data.
+- The archived prototype used a dedicated development container with fake
+  data. See the [sync findings and archive](PoC-findings.md).
 - Build usable slices on the approved stack after the owner says Go. See
   [status](status.md) for the current slice.
 - Use a separate production app container with a dedicated development

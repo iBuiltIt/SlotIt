@@ -29,9 +29,9 @@ generates the light icon fallback for older macOS versions.
 `python3 tools/validate_manual.py` before bundling the source. Run it from
 the workspace root to check manual edits on their own.
 
-Run `swift test` for the calendar and proof-of-concept packages. The calendar
-tests use temporary SQLite stores and fake clients. The Mac slice is local
-and uses an independent app container.
+Run `swift test` for the shared domain and store tests. The tests use
+temporary SQLite stores and fake clients. The Mac app uses a separate
+local container.
 
 ### Isolated Mac walkthroughs
 
@@ -72,17 +72,3 @@ SLOTIT_VERIFY_PRACTICE=1 swift test -c release --filter verifyRepresentativePrac
 Run without `--filter` to include the full package suite. Keep Release and
 Debug timings separate. The benchmark prints warm read times, record counts,
 and the size of the recovered SQLite file.
-
-## Sync proof of concept
-
-The disposable prototype declares macOS 14 and iOS 17 as minimum targets.
-
-- Open `SlotItPoCMac.xcodeproj` with scheme `SlotItPoCMac` or
-  `SlotItPoCIOS.xcodeproj` with scheme `SlotItPoCIOS` in Xcode. For CloudKit
-  checks, use signed development builds on a Mac and physical iPhone with the
-  appropriate iCloud and push capabilities and the same test account.
-- Use the current destination and development signing team. Ensure both
-  signed apps have the development push entitlement before testing
-  automatic delivery. Follow the [signed acceptance cases](Phase-B-design.md#signed-mac-and-iphone-cases)
-  for product work and consult the [prototype findings](PoC-findings.md)
-  for the delivery conditions already observed.
