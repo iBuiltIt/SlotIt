@@ -53,7 +53,7 @@ struct PracticeSessionNoteConflictReader {
         let bookings = try UUID.fetchAll(db, sql: "SELECT id FROM appointment_op WHERE appointment_id = ? AND kind = 'create'",
                                          arguments: [visitID])
         guard !bookings.isEmpty else { return result(.unavailable(.missingBooking)) }
-        guard try bookings.contains(where: { try !PracticeBookingSync.isQuarantined($0, in: db) })
+        guard try PracticeSessionNoteSyncInbox.hasReadyBooking(for: visitID, in: db)
         else { return result(.unavailable(.quarantined)) }
 
         let visible: SessionNote?

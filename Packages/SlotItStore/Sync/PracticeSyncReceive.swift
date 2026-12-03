@@ -58,12 +58,14 @@ extension PracticeStore {
         var profiles: [PracticeSyncStoredOperation] = []
         var bookings: [PracticeSyncStoredOperation] = []
         var absences: [PracticeSyncStoredOperation] = []
+        var notes: [PracticeSyncStoredOperation] = []
         for entry in operations {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             switch entry.operation.recordType {
             case PracticeProfileSyncWire.recordType: profiles.append(entry)
             case PracticeBookingSyncWire.recordType: bookings.append(entry)
             case PracticeClientAbsenceSyncWire.recordType: absences.append(entry)
+            case PracticeSessionNoteSyncWire.recordType, PracticeSessionNoteResolutionRecords.recordType: notes.append(entry)
             default: throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType)
             }
         }
@@ -73,10 +75,12 @@ extension PracticeStore {
         // Stage the other streams first so same-ID conflicts cannot project a winner.
         let (_, confirmed) = try rememberReceivedBookingSyncOperations(bookings, for: binding, in: db)
         try PracticeClientAbsenceSync.remember(absences, for: binding, zone: timeZone, in: db)
+        try PracticeSessionNoteSyncInbox.remember(notes, for: binding, in: db)
         try applyReceivedProfileSyncOperations(profiles, for: binding, in: db)
         let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db)
         if !staged.isEmpty { try replayBookingOperations(staged, deferringUnreadyClients: true, in: db) }
         try PracticeClientAbsenceSync.applyReady(for: binding, zone: timeZone, in: db)
+        try PracticeSessionNoteSyncInbox.applyReady(for: binding, in: db)
         try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
     }
 
@@ -92,13 +96,22 @@ extension PracticeStore {
             let absence = PracticeClientAbsenceSyncWire(clientID: stored.clientID, change: stored.change)
             types.append(absence == nil ? PracticeWeeklyScheduleSyncRevision.availabilityType : PracticeClientAbsenceSyncWire.recordType)
         }
-        let otherTypes = Set(types).subtracting([entry.operation.recordType])
+        if let noteType = try PracticeSessionNoteSyncInbox.materializedRecordType(for: id, in: db) {
+            types.append(noteType)
+        }
+        let noteTypes = PracticeSessionNoteReplayRevision.recordTypes
+        let incomingTypes = noteTypes.contains(entry.operation.recordType) ? noteTypes : [entry.operation.recordType]
+        let otherTypes = Set(types).subtracting(incomingTypes)
         guard !otherTypes.isEmpty else { return }
-        // Baseline and older local rows may have no ordinary wire evidence.
-        // Refuse a cross-stream alias rather than replace or invent that evidence.
         let variants = try PracticeBookingSync.variants(for: id, in: db)
         for variant in variants { try PracticeBookingSync.requireAddress(variant, for: binding, allowBaseline: true) }
         let recordedTypes = Set(variants.map(\.operation.recordType))
-        guard otherTypes.isSubset(of: recordedTypes) else { throw PracticeSyncError.operationIdentityCollision }
+        for missing in otherTypes.subtracting(recordedTypes) {
+            // A verified note baseline can retain the actual ordinary payload
+            // independently of this generation's receipt journal.
+            guard noteTypes.contains(missing), try PracticeSessionNoteSyncInbox.reservePortableEvidence(for: id,
+                recordType: missing, binding: binding, in: db)
+            else { throw PracticeSyncError.operationIdentityCollision }
+        }
     }
 }

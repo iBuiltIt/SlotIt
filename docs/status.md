@@ -95,8 +95,10 @@ through backup and restore. A backup with a settled note needs the updated
 build. The Simulator chose a clear in the Day menu, saved it, and reopened
 the review with no competing versions. Local receive checks wait for a
 choice’s full branch history, retain exact received variants, and keep the
-current note visible when competing choices or a third edit arrive. Live
-delivery remains open.
+current note visible when competing choices or a third edit arrive. The
+shared receiver now replays notes alongside profiles and bookings, including
+in a verified first download. It keeps the previous checkpoint if a newly
+completed branch proves invalid. Live note delivery remains open.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention

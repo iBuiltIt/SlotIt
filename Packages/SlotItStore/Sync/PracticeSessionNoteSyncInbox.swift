@@ -57,6 +57,21 @@ enum PracticeSessionNoteSyncInbox {
         }
     }
 
+    static func materializedRecordType(for id: UUID, in db: Database) throws -> String? {
+        try String.fetchOne(db, sql: """
+            SELECT CASE WHEN EXISTS(SELECT 1 FROM session_note_resolution_parent WHERE revision_id = note.id)
+                THEN ? ELSE ? END FROM session_note_op note WHERE note.id = ?
+            """, arguments: [PracticeSessionNoteResolutionRecords.recordType, PracticeSessionNoteSyncWire.recordType, id])
+    }
+
+    static func reservePortableEvidence(for id: UUID, recordType: String, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        guard try PracticeSessionNoteResolutionRecords.evidence(for: id, in: db) != nil,
+              let original = try materializedEntry(for: id, binding: binding, in: db), original.operation.recordType == recordType
+        else { return false }
+        try PracticeBookingSync.remember(original, asQuarantined: false, in: db)
+        return true
+    }
+
     private static func materializedEntry(for id: UUID, binding: PracticeSyncBinding,
                                           in db: Database) throws -> PracticeSyncStoredOperation? {
         let projected = try PracticeSessionNoteResolutionRecords.storedEntry(for: id, binding: binding, in: db) ??
@@ -66,8 +81,22 @@ enum PracticeSessionNoteSyncInbox {
             return nil
         }
         guard let payload = try PracticeSessionNoteResolutionRecords.evidence(for: id, in: db) else { return projected }
-        return PracticeSyncStoredOperation(operation: PracticeSyncOperation(id: id, recordType: projected.operation.recordType,
+        let retained = PracticeSyncStoredOperation(operation: PracticeSyncOperation(id: id, recordType: projected.operation.recordType,
             payloadJSON: payload), address: projected.address, isBaseline: false)
+        guard try PracticeSessionNoteReplayRevision.decode(projected).matches(PracticeSessionNoteReplayRevision.decode(retained))
+        else { throw PracticeSyncImportError.unsupportedPayload }
+        return retained
+    }
+
+    static func hasReadyBooking(for visit: UUID, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(
+                SELECT 1 FROM appointment_op booking
+                JOIN client_revision profile ON profile.client_id = booking.client_id
+                WHERE booking.appointment_id = ? AND booking.kind = 'create'
+                  AND NOT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id IN (booking.id, profile.id) AND quarantined = 1)
+            )
+            """, arguments: [visit]) == true
     }
 
     static func applyReady(for binding: PracticeSyncBinding, in db: Database) throws {
@@ -81,14 +110,7 @@ enum PracticeSessionNoteSyncInbox {
         }
 
         for (visit, candidates) in state.waiting where !state.quarantined.contains(visit) {
-            let booked = try Bool.fetchOne(db, sql: """
-                SELECT EXISTS(
-                    SELECT 1 FROM appointment_op booking
-                    WHERE booking.appointment_id = ? AND booking.kind = 'create'
-                      AND NOT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id = booking.id AND quarantined = 1)
-                )
-                """, arguments: [visit])
-            guard booked == true else { continue }
+            guard try hasReadyBooking(for: visit, in: db) else { continue }
             try apply(candidates, after: state.heads[visit], in: state.revisions, binding: binding, in: db)
         }
     }
