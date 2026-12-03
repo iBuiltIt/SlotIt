@@ -45,7 +45,10 @@ visit in payment review. It returned from a booked visit to its expanded
 Overview subtotal. It searched bundled Help, copied version information,
 opened and closed the full license, and reached the Files backup actions.
 It also saved a solo purchase, used one session for attendance, and returned
-the session by clearing attendance. Receipt changes, transfers, other
+the session by clearing attendance. In Purchase History it corrected the
+same receipt to three sessions, transferred two, and found the transfer in
+both clients’ histories. All 13 native Simulator regression walkthroughs
+passed, as did the receipt and transfer walkthrough. Receipt removal, other
 payment paths, and the full Files workflow still need native checks. The
 available iPhone Duo Simulator has no Files app and showed a blank system
 picker. Check export and empty-practice restore on hardware or a Simulator

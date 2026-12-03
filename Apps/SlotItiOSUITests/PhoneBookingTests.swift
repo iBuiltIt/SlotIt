@@ -55,6 +55,84 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testCorrectedPurchaseKeepsItsReceiptAndTransfersToBothHistories() throws {
+        let app = launchSamplePractice(priced: true)
+        labelled("Clients", in: app).tap()
+        let avery = labelled("Avery Example", in: app)
+        XCTAssertTrue(avery.waitForExistence(timeout: 8))
+        avery.tap()
+
+        let buy = element("buy-sessions", in: app)
+        XCTAssertTrue(buy.waitForExistence(timeout: 8))
+        buy.tap()
+        let savePurchase = element("save-purchase", in: app)
+        XCTAssertTrue(savePurchase.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        savePurchase.tap()
+        XCTAssertTrue(savePurchase.waitForNonExistence(timeout: 8))
+
+        element("open-purchase-history", in: app).tap()
+        let receipts = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "purchase-receipt-"))
+        let original = receipts.firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 8), app.debugDescription)
+        let receiptID = original.identifier
+        original.tap()
+        let edit = element("edit-purchase", in: app)
+        XCTAssertTrue(app.navigationBars["Purchase Details"].waitForExistence(timeout: 8), app.debugDescription)
+        for _ in 0..<3 where !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(edit.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        edit.tap()
+        let purchaseCount = app.textFields["purchase-session-count"]
+        XCTAssertTrue(purchaseCount.waitForExistence(timeout: 8))
+        let previousCount = try XCTUnwrap(purchaseCount.value as? String)
+        purchaseCount.tap()
+        purchaseCount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previousCount.count) + "3")
+        XCTAssertTrue(savePurchase.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        savePurchase.tap()
+        XCTAssertTrue(savePurchase.waitForNonExistence(timeout: 8))
+        goBack(from: "Purchase Details", to: "Purchases", in: app)
+        let revised = receipts.matching(identifier: receiptID)
+            .matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
+        XCTAssertTrue(revised.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(receipts.count, 1)
+
+        goBack(from: "Purchases", to: "Avery Example", in: app)
+        let transfer = element("transfer-sessions", in: app)
+        for _ in 0..<3 where !transfer.isHittable { app.swipeUp() }
+        XCTAssertTrue(transfer.waitForExistence(timeout: 8), app.debugDescription)
+        transfer.tap()
+        labelled("Transfer to", in: app).tap()
+        let robin = labelled("Robin Example", in: app)
+        XCTAssertTrue(robin.waitForExistence(timeout: 8), app.debugDescription)
+        robin.tap()
+        let transferCount = app.textFields["transfer-session-count"]
+        XCTAssertTrue(transferCount.waitForExistence(timeout: 8))
+        transferCount.tap()
+        transferCount.typeText("2")
+        let confirm = element("confirm-transfer-sessions", in: app)
+        XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 8))
+        let history = element("open-purchase-history", in: app)
+        if !history.isHittable { app.swipeDown() }
+        history.tap()
+        let sent = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Transfer to Robin Example")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 8), app.debugDescription)
+
+        goBack(from: "Purchases", to: "Avery Example", in: app)
+        goBack(from: "Avery Example", to: "Clients", in: app)
+        XCTAssertTrue(robin.waitForExistence(timeout: 8))
+        robin.tap()
+        element("open-purchase-history", in: app).tap()
+        let received = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Transfer from Avery Example")).firstMatch
+        XCTAssertTrue(received.waitForExistence(timeout: 8), app.debugDescription)
+        keepScreenshot(app, named: "Incoming session transfer in Purchase History")
+    }
+
+    @MainActor
     func testRestoresTheSameSkippedRepeat() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)
@@ -485,6 +563,15 @@ final class PhoneBookingTests: XCTestCase {
     @MainActor
     private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor
+    private func goBack(from current: String, to previous: String, in app: XCUIApplication) {
+        let destination = app.navigationBars[current].buttons[previous]
+        let back = destination.isHittable ? destination : app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.navigationBars[previous].waitForExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor
