@@ -1034,3 +1034,119 @@ extension PhoneBookingTests {
         return control
     }
 }
+
+extension PhoneBookingTests {
+    @MainActor
+    func testPrepaidConflictChoiceInDayAtStandardText() {
+        checkPrepaidConflictChoice(largest: false)
+    }
+
+    @MainActor
+    func testPrepaidConflictChoiceInDayAtLargestText() {
+        checkPrepaidConflictChoice(largest: true)
+    }
+
+    @MainActor
+    private func checkPrepaidConflictChoice(largest: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let workspace = UUID().uuidString
+        let size = largest ? "Accessibility XXXL" : "Standard"
+        let chosenName = largest ? "Robin Example" : "Morgan Example"
+        let releasedName = largest ? "Morgan Example" : "Robin Example"
+        print("FAKE_PREPAID_REVIEW_WORKSPACE \(workspace) KEEP \(chosenName)")
+        app.launchArguments = [
+            "--review-development-prepaid-session", workspace,
+            "-UIPreferredContentSizeCategoryName",
+            largest ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
+            "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        let day = app.collectionViews.firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 12), app.debugDescription)
+        let chosenAction = prepaidFixtureDayAction(chosenName, in: app, day: day)
+        chosenAction.tap()
+        let review = app.buttons["review-prepaid-session"]
+        XCTAssertTrue(review.waitForExistence(timeout: 8), app.debugDescription)
+        review.tap()
+
+        let title = app.staticTexts["Review Prepaid Session"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
+        let sheet = app.scrollViews["prepaid-session-choices"]
+        let close = app.buttons["close-prepaid-session-choice"]
+        let save = app.buttons["save-prepaid-session-choice"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(close.isHittable && save.isHittable, app.debugDescription)
+        XCTAssertFalse(save.isEnabled, app.debugDescription)
+
+        let morgan = prepaidFixtureChoice("Morgan Example", in: app)
+        let robin = prepaidFixtureChoice("Robin Example", in: app)
+        for (choice, details) in [(morgan, ["9:00", "10:00", "Recorded as booked"]),
+                                  (robin, ["11:00", "12:00", "11:15", "12:05", "Actual visit"])] {
+            XCTAssertTrue(choice.waitForExistence(timeout: 8), app.debugDescription)
+            let label = choice.label
+            for part in ["Booked", "Attended"] + details {
+                XCTAssertTrue(label.contains(part), label)
+            }
+        }
+
+        let winner = largest ? robin : morgan
+        let released = largest ? morgan : robin
+        revealPrepaidFixtureControl(winner, in: sheet, app: app)
+        winner.tap()
+        XCTAssertTrue(winner.isSelected, app.debugDescription)
+        XCTAssertTrue(winner.label.contains("Keeps the prepaid session"), winner.label)
+        XCTAssertTrue(released.label.contains("Needs separate payment"), released.label)
+        XCTAssertTrue(close.isHittable && save.isHittable && save.isEnabled, app.debugDescription)
+        XCTAssertLessThanOrEqual(sheet.frame.maxY, save.frame.minY + 1)
+        keepScreenshot(app, named: "\(size) Prepaid session with selected visit")
+        save.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        let otherAction = prepaidFixtureDayAction(releasedName, in: app, day: day, towardStart: largest)
+        otherAction.tap()
+        let payment = labelled("Review Payment…", in: app)
+        XCTAssertTrue(payment.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(review.exists, app.debugDescription)
+        payment.tap()
+        XCTAssertTrue(app.navigationBars["Review Payment"].waitForExistence(timeout: 8), app.debugDescription)
+        let record = labelled("Record Purchase for \(releasedName)", in: app)
+        revealPrepaidFixtureControl(record, in: app.collectionViews.firstMatch, app: app)
+        XCTAssertTrue(record.isHittable, app.debugDescription)
+        keepScreenshot(app, named: "\(size) Released visit payment review")
+    }
+
+    @MainActor
+    private func prepaidFixtureDayAction(_ name: String, in app: XCUIApplication, day: XCUIElement,
+                                         towardStart: Bool = false) -> XCUIElement {
+        let button = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                       "visit-actions-", name)).firstMatch
+        let headerBottom = app.buttons["day.next"].frame.maxY
+        revealPrepaidFixtureControl(button, in: day, app: app, towardStart: towardStart, below: headerBottom)
+        return button
+    }
+
+    @MainActor
+    private func prepaidFixtureChoice(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "prepaid-session-choice-", name)).firstMatch
+    }
+
+    @MainActor
+    private func revealPrepaidFixtureControl(_ target: XCUIElement, in viewport: XCUIElement, app: XCUIApplication,
+                                             towardStart: Bool = false, below headerBottom: CGFloat = 0) {
+        func isReachable() -> Bool {
+            target.exists && target.isHittable && target.frame.midY > headerBottom
+        }
+        for _ in 0..<10 {
+            if isReachable() { return }
+            let frame = viewport.frame
+            let top = max(0, (headerBottom - frame.minY) / frame.height)
+            let lower = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: top + (1 - top) * 0.85))
+            let upper = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: top + (1 - top) * 0.24))
+            (towardStart ? upper : lower).press(forDuration: 0.1, thenDragTo: towardStart ? lower : upper,
+                                               withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(isReachable(), app.debugDescription)
+    }
+}

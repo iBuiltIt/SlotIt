@@ -54,6 +54,19 @@ struct SlotItApp: App {
 
     @ViewBuilder
     private var mainWindow: some View {
+        #if DEBUG
+        if MacPrepaidReviewTrial.isRequested {
+            calendarWindow
+        } else {
+            standardWindow
+        }
+        #else
+        standardWindow
+        #endif
+    }
+
+    @ViewBuilder
+    private var standardWindow: some View {
         #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
         if DevelopmentSyncHost.runsDevelopmentTrial {
             MacDevelopmentTrial(profileDraftGuard: profileUndoMenu.profileDraftGuard,
@@ -343,16 +356,27 @@ private var macPracticeURL: URL {
 }
 
 func openMacPracticeStore() throws -> PracticeStore {
-    try PracticeStore(url: macPracticeURL)
+    try openMacPractice().store
+}
+
+private func openMacPractice() throws -> (store: PracticeStore, url: URL) {
+    #if DEBUG
+    if MacPrepaidReviewTrial.isRequested {
+        guard let trial = MacPrepaidReviewTrial.current else { throw PracticeSyncError.invalidHead }
+        return try trial.open()
+    }
+    #endif
+    let url = macPracticeURL
+    return (try PracticeStore(url: url), url)
 }
 
 private actor MacPracticeLoader {
     func open() async throws -> sending (PracticeStore, PracticeReader, PracticeWorkspaceSnapshot) {
-        let store = try openMacPracticeStore()
+        let (store, url) = try openMacPractice()
         #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
         if DevelopmentSyncHost.runsDevelopmentTrial { try MacDevelopmentTrial.prepareSample(store) }
         #endif
-        let reader = try PracticeReader(url: macPracticeURL)
+        let reader = try PracticeReader(url: url)
         let snapshot = try await reader.read { try $0.workspaceSnapshot() }
         return (store, reader, snapshot)
     }
@@ -411,6 +435,17 @@ struct WorkspaceView: View {
     @State private var clientSearch = ""
     @State private var clientSearchRequest = 0
     @State private var planningHistory: [UUID: WorkspacePlanning] = [:]
+
+    init(practice: CalendarPractice, profileDraftGuard: ProfileDraftGuard) {
+        self.practice = practice
+        self.profileDraftGuard = profileDraftGuard
+        #if DEBUG
+        if MacPrepaidReviewTrial.current != nil, let first = practice.appointments.min(by: { $0.time.start < $1.time.start }) {
+            _day = State(initialValue: first.time.start)
+            _dayJump = State(initialValue: .visit(first.id))
+        }
+        #endif
+    }
 
     private struct AttentionRefresh: Equatable {
         let visits: Int

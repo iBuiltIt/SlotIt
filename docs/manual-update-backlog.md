@@ -100,6 +100,12 @@ and pictures have been checked in bundled Help. Follow the
   Show how to keep a recorded refund within the available sessions and find
   refunds already applied. Capture `mac-refund-conflict.png` and
   `ios-refund-conflict.png` showing the review with fake receipts.
+- When the shared prepaid-session review enters the product build, show
+  **Review Prepaid Session…** from either visit and how to open payment
+  review for the released visit in [Purchases](../manual/purchases.md).
+  Capture `mac-prepaid-session-review.png` and
+  `ios-prepaid-session-review.png` with both fake visits and the payment
+  outcome for each. Include the distinct recorded visit time.
 - In [Quick reference](../manual/quick-reference.md#get-to-the-right-place),
   add **SlotIt > About SlotIt** as the route to copying version information
   and reading the terms, full Unlicense, and third-party notices. The existing

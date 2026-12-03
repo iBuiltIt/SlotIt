@@ -29,6 +29,10 @@ struct DayView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
+    #if DEBUG
+    @Environment(\.phonePrepaidReviewScope) private var prepaidReviewScope
+    @State private var prepaidReviews: Set<UUID> = []
+    #endif
 
     init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
          scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
@@ -72,6 +76,9 @@ struct DayView: View {
             case rosterConflict(PlannedAttendeesTarget)
             case attendanceConflict(UUID)
             case attendanceMove(Appointment, AttendanceMoveTrialAccess)
+            #if DEBUG
+            case prepaidSession(PhonePrepaidReviewScope.Candidate, PhonePrepaidReviewScope)
+            #endif
         }
 
         let id = UUID()
@@ -219,6 +226,11 @@ struct DayView: View {
             AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
                 reload += 1
             }
+        #if DEBUG
+        case .prepaidSession(let candidate, let scope):
+            PhonePrepaidSessionReview(practice: practice, candidate: candidate, scope: scope,
+                                      writesEnabled: canWrite, onSaved: didEdit)
+        #endif
         }
     }
 
@@ -349,8 +361,10 @@ struct DayView: View {
             let offersNoteEdit = !hasOverlap && (!developmentSync || (state?.canEdit == true && developmentNoteAccess != nil))
             let roster = attendeeRoster(for: booking.id)
             let moveNeedsReview = offersAttendanceMoveReview && attendanceMoveReviews.contains(booking.id)
+            let prepaidNeedsReview = hasPrepaidReview(for: booking.id)
             let status = if hasOverlap { "Time needs review" }
                 else if moveNeedsReview { "Moved visit needs review" }
+                else if prepaidNeedsReview { "Prepaid session needs review" }
                 else { state?.phase == .confirmed ? "Time locked" : "Booked" }
             visitRow(entry, name: booking.displayName, status: status,
                      noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
@@ -379,7 +393,18 @@ struct DayView: View {
                     Button("Cancel Visit…", role: .destructive) {
                         cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
                     }
-                    if !developmentSync { bookedVisitActions(booking, roster: roster, moveNeedsReview: moveNeedsReview) }
+                    #if DEBUG
+                    if prepaidNeedsReview, let scope = prepaidReviewScope {
+                        Button("Review Prepaid Session…") {
+                            guard canWrite() else { return }
+                            visitSheet = VisitSheet(kind: .prepaidSession(prepaidCandidate(booking, state: state), scope))
+                        }
+                        .accessibilityIdentifier("review-prepaid-session")
+                    }
+                    #endif
+                    if !developmentSync, !prepaidNeedsReview {
+                        bookedVisitActions(booking, roster: roster, moveNeedsReview: moveNeedsReview)
+                    }
                 }
             }
         case .standing(let visit, let needsNewTime):
@@ -636,8 +661,14 @@ struct DayView: View {
         do {
             let loaded = try await practice.day(on: requestedDate, includesVisitDetails: !developmentSync)
             let moveReviews = await loadAttendanceMoveReviews(in: loaded)
+            #if DEBUG
+            let paymentReviews = await loadPrepaidReviews(in: loaded)
+            #endif
             try Task.checkCancellation()
             attendanceMoveReviews = moveReviews
+            #if DEBUG
+            prepaidReviews = paymentReviews
+            #endif
             if let plans = loaded.attendeePlans { lastAttendeePlans = plans }
             day = loaded
         } catch is CancellationError {
@@ -646,6 +677,30 @@ struct DayView: View {
             if !Task.isCancelled { dayFailed = true }
         }
     }
+
+    private func hasPrepaidReview(for id: UUID) -> Bool {
+        #if DEBUG
+        prepaidReviewScope != nil && prepaidReviews.contains(id)
+        #else
+        false
+        #endif
+    }
+
+    #if DEBUG
+    private func prepaidCandidate(_ booking: Appointment, state: BookingState) -> PhonePrepaidReviewScope.Candidate {
+        PhonePrepaidReviewScope.Candidate(booking: booking, bookingHeads: state.headIDs.union(state.confirmationIDs))
+    }
+
+    private func loadPrepaidReviews(in day: PhoneDay) async -> Set<UUID> {
+        guard let scope = prepaidReviewScope else { return [] }
+        let candidates = day.entries.compactMap { entry -> PhonePrepaidReviewScope.Candidate? in
+            guard case .booked(let booking, let state?) = entry.kind, booking.group == nil, state.canEdit,
+                  state.overlappingBookingIDs.isEmpty else { return nil }
+            return prepaidCandidate(booking, state: state)
+        }
+        return (try? await practice.reader.read { try scope.affectedVisits(candidates, in: $0) }) ?? []
+    }
+    #endif
 
     private func loadAttendanceMoveReviews(in day: PhoneDay) async -> Set<UUID> {
         guard offersAttendanceMoveReview else { return [] }

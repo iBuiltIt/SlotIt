@@ -8,16 +8,29 @@ import SlotItSync
 struct SlotItiOSApp: App {
     var body: some Scene {
         WindowGroup {
-            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
-            if !PhonePractice.requestsDevelopmentSetup, PhoneDevelopmentTrial.isSelected {
-                PhoneDevelopmentTrial()
+            #if DEBUG
+            if PhonePrepaidReviewLaunch.isRequested {
+                PhonePrepaidReviewWorkspace()
             } else {
-                PhoneWorkspace()
+                regularWorkspace
             }
             #else
-            PhoneWorkspace()
+            regularWorkspace
             #endif
         }
+    }
+
+    @ViewBuilder
+    private var regularWorkspace: some View {
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        if !PhonePractice.requestsDevelopmentSetup, PhoneDevelopmentTrial.isSelected {
+            PhoneDevelopmentTrial()
+        } else {
+            PhoneWorkspace()
+        }
+        #else
+        PhoneWorkspace()
+        #endif
     }
 }
 

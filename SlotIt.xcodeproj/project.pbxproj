@@ -23,6 +23,7 @@
 		DD000000000000000000024B /* PhonePurchaseEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000024B /* PhonePurchaseEditor.swift */; };
 		DD000000000000000000024A /* PhonePlannedAttendeesEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000024A /* PhonePlannedAttendeesEditor.swift */; };
 		DD0000000000000000000249 /* PhonePaymentReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000249 /* PhonePaymentReview.swift */; };
+		DD000000000000000002B8 /* PhonePrepaidSessionReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000002B8 /* PhonePrepaidSessionReview.swift */; };
 		DD0000000000000000000248 /* PhonePaymentPurchaseEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000248 /* PhonePaymentPurchaseEditor.swift */; };
 		DD0000000000000000000247 /* PhonePaymentChoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000247 /* PhonePaymentChoices.swift */; };
 		DD0000000000000000000246 /* PhoneGroupSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000246 /* PhoneGroupSections.swift */; };
@@ -67,6 +68,7 @@
 		DD00000000000000000001C0 /* DevelopmentSyncHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001C0 /* DevelopmentSyncHost.swift */; };
 		DD00000000000000000001C1 /* DevelopmentSyncHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001C0 /* DevelopmentSyncHost.swift */; };
 		DD00000000000000000001C2 /* MacDevelopmentTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001C2 /* MacDevelopmentTrial.swift */; };
+		DD0000000000000000000317 /* MacPrepaidSessionReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000317 /* MacPrepaidSessionReview.swift */; };
 		DD00000000000000000001C3 /* SlotItSync in Frameworks */ = {isa = PBXBuildFile; productRef = FF00000000000000000001C3 /* SlotItSync */; };
 		DD00000000000000000001C4 /* SlotItSync in Frameworks */ = {isa = PBXBuildFile; productRef = FF00000000000000000001C4 /* SlotItSync */; };
 		DD00000000000000000001B5 /* PhoneDevelopmentTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000001B5 /* PhoneDevelopmentTrial.swift */; };
@@ -143,6 +145,7 @@
 		AA000000000000000000024B /* PhonePurchaseEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePurchaseEditor.swift; sourceTree = "<group>"; };
 		AA000000000000000000024A /* PhonePlannedAttendeesEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlannedAttendeesEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000249 /* PhonePaymentReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePaymentReview.swift; sourceTree = "<group>"; };
+		AA000000000000000002B8 /* PhonePrepaidSessionReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePrepaidSessionReview.swift; sourceTree = "<group>"; };
 		AA0000000000000000000248 /* PhonePaymentPurchaseEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePaymentPurchaseEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000247 /* PhonePaymentChoices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePaymentChoices.swift; sourceTree = "<group>"; };
 		AA0000000000000000000246 /* PhoneGroupSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneGroupSections.swift; sourceTree = "<group>"; };
@@ -176,6 +179,7 @@
 		AA000000000000000000020B /* PhoneHelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHelpView.swift; sourceTree = "<group>"; };
 		AA00000000000000000001C0 /* DevelopmentSyncHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DevelopmentSyncHost.swift; path = Apps/SlotItDevelopment/DevelopmentSyncHost.swift; sourceTree = SOURCE_ROOT; };
 		AA00000000000000000001C2 /* MacDevelopmentTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDevelopmentTrial.swift; sourceTree = "<group>"; };
+		AA0000000000000000000317 /* MacPrepaidSessionReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPrepaidSessionReview.swift; sourceTree = "<group>"; };
 		AA00000000000000000001B5 /* PhoneDevelopmentTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDevelopmentTrial.swift; sourceTree = "<group>"; };
 		AA0000000000000000000255 /* PhonePreservedWorkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePreservedWorkView.swift; sourceTree = "<group>"; };
 		AA00000000000000000001B4 /* PhoneScheduleHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneScheduleHistory.swift; sourceTree = "<group>"; };
@@ -271,6 +275,7 @@
 				AA000000000000000000024B /* PhonePurchaseEditor.swift */,
 				AA000000000000000000024A /* PhonePlannedAttendeesEditor.swift */,
 				AA0000000000000000000249 /* PhonePaymentReview.swift */,
+				AA000000000000000002B8 /* PhonePrepaidSessionReview.swift */,
 				AA0000000000000000000248 /* PhonePaymentPurchaseEditor.swift */,
 				AA0000000000000000000247 /* PhonePaymentChoices.swift */,
 				AA0000000000000000000246 /* PhoneGroupSections.swift */,
@@ -332,6 +337,7 @@
 				AA0000000000000000000254 /* MacPracticeReplacementPreview.swift */,
 				AA0000000000000000000023 /* AboutView.swift */,
 				AA00000000000000000001C2 /* MacDevelopmentTrial.swift */,
+				AA0000000000000000000317 /* MacPrepaidSessionReview.swift */,
 				AA0000000000000000000003 /* CalendarView.swift */,
 				AA00000000000000000000B1 /* PracticeBackupCommands.swift */,
 				AA0000000000000000000021 /* PracticeOverviewView.swift */,
@@ -567,6 +573,7 @@
 				DD000000000000000000024B /* PhonePurchaseEditor.swift in Sources */,
 				DD000000000000000000024A /* PhonePlannedAttendeesEditor.swift in Sources */,
 				DD0000000000000000000249 /* PhonePaymentReview.swift in Sources */,
+				DD000000000000000002B8 /* PhonePrepaidSessionReview.swift in Sources */,
 				DD0000000000000000000248 /* PhonePaymentPurchaseEditor.swift in Sources */,
 				DD0000000000000000000247 /* PhonePaymentChoices.swift in Sources */,
 				DD0000000000000000000246 /* PhoneGroupSections.swift in Sources */,
@@ -638,6 +645,7 @@
 				DD0000000000000000000230 /* BookingConflictReview.swift in Sources */,
 				DD00000000000000000001C0 /* DevelopmentSyncHost.swift in Sources */,
 				DD00000000000000000001C2 /* MacDevelopmentTrial.swift in Sources */,
+				DD0000000000000000000317 /* MacPrepaidSessionReview.swift in Sources */,
 				DD0000000000000000000033 /* AboutView.swift in Sources */,
 				DD0000000000000000000013 /* CalendarView.swift in Sources */,
 				DD00000000000000000000B1 /* PracticeBackupCommands.swift in Sources */,

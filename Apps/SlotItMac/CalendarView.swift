@@ -121,6 +121,9 @@ enum MacVisitConflictReview: Identifiable {
     case attendees(PlannedAttendeesTarget)
     case attendance(UUID)
     case attendanceMove(Appointment, AttendanceMoveTrialAccess)
+    #if DEBUG
+    case prepaidSession(Appointment)
+    #endif
 
     var id: String {
         switch self {
@@ -128,6 +131,9 @@ enum MacVisitConflictReview: Identifiable {
         case .attendees(let target): "attendees-\(target.id)"
         case .attendance(let id): "attendance-\(id)"
         case .attendanceMove(let visit, _): "attendance-move-\(visit.id)"
+        #if DEBUG
+        case .prepaidSession(let visit): "prepaid-session-\(visit.id)"
+        #endif
         }
     }
 
@@ -150,6 +156,14 @@ enum MacVisitConflictReview: Identifiable {
             AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
                 practice.refreshPackageBalances()
             }
+        #if DEBUG
+        case .prepaidSession(let visit):
+            if let trial = MacPrepaidReviewTrial.current {
+                MacPrepaidSessionReview(appointment: visit, trial: trial, store: practice.store, reader: practice.reader) {
+                    practice.refreshPackageBalances()
+                }
+            }
+        #endif
         }
     }
 }
@@ -208,6 +222,7 @@ struct CalendarView: View {
     @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
     @State private var soloAttendanceReviews: Set<UUID> = []
     @State private var attendanceMoveReviews: Set<UUID> = []
+    @State private var prepaidSessionReviews: Set<UUID> = []
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
@@ -308,11 +323,18 @@ struct CalendarView: View {
                     guard let review = reviews[id] else { return false }
                     return review.hasLedgerConflict || review.hasPendingOutcome
                 }
-                return (try store.attendanceCorrectionMenus(for: ids), disputed)
+                var prepaid: Set<UUID> = []
+                #if DEBUG
+                if let trial = MacPrepaidReviewTrial.current {
+                    prepaid = Set(dayAppointments.filter { (try? trial.comparison(for: $0, in: store)) != nil }.map(\.id))
+                }
+                #endif
+                return (try store.attendanceCorrectionMenus(for: ids), disputed, prepaid)
             }
             guard !Task.isCancelled else { return }
             corrections = review?.0 ?? [:]
             soloAttendanceReviews = review?.1 ?? []
+            prepaidSessionReviews = review?.2 ?? []
         }
         .task(id: CorrectionQuery(appointments: reviewsAttendanceMoves ? dayAppointments : [],
                                   revision: practice.ledgerRevision, planning: practice.visitPlanningRevision)) {
@@ -498,6 +520,7 @@ struct CalendarView: View {
                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs, soloAttendanceReviews: soloAttendanceReviews,
                            attendanceMoveReviews: attendanceMoveTrialAccess?.isAvailable() == true ? attendanceMoveReviews : [],
                            attendanceMoveTrialAccess: attendanceMoveTrialAccess,
+                           prepaidSessionReviews: prepaidSessionReviews,
                            plannedVisitIDs: Set((attendeePlans?.dropIns ?? [:]).keys).union((attendeePlans?.away ?? [:]).keys),
                            conflictedPlans: attendeePlans?.conflicts ?? [],
                            attendeePlansUnavailable: practice.attendeePlansFailed || attendeePlans == nil,
@@ -884,6 +907,7 @@ private struct DayTimeline: View {
     let soloAttendanceReviews: Set<UUID>
     let attendanceMoveReviews: Set<UUID>
     let attendanceMoveTrialAccess: AttendanceMoveTrialAccess?
+    let prepaidSessionReviews: Set<UUID>
     let plannedVisitIDs: Set<UUID>
     let conflictedPlans: Set<UUID>
     let attendeePlansUnavailable: Bool
@@ -1481,6 +1505,7 @@ private struct DayTimeline: View {
         } else {
             let soloReview = soloAttendanceReviews.contains(appointment.id) && !sharedAttendanceIDs.contains(appointment.id)
             let moveReview = attendanceMoveReviews.contains(appointment.id)
+            let prepaidReview = prepaidSessionReviews.contains(appointment.id)
             if moveReview, let access = attendanceMoveTrialAccess {
                 Button("Review Moved Visit…") {
                     guard access.isAvailable() else { return }
@@ -1488,14 +1513,20 @@ private struct DayTimeline: View {
                 }
                 .accessibilityIdentifier("review-attendance-move")
             }
-            if soloReview {
+            #if DEBUG
+            if prepaidReview {
+                Button("Review Prepaid Session…") { reviewConflict(.prepaidSession(appointment)) }
+                    .accessibilityIdentifier("review-prepaid-session")
+            }
+            #endif
+            if soloReview && !prepaidReview {
                 Button("Review Attendance Conflict…") { reviewConflict(.attendance(appointment.id)) }
             }
             if attendeeConflict {
                 Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.booking(appointment))) }
             }
             let ordinaryAttendance = !card.isBumped && !scheduleConflict && !soloReview &&
-                !moveReview && !attendeeConflict && !attendeePlansUnavailable
+                !moveReview && !prepaidReview && !attendeeConflict && !attendeePlansUnavailable
             if ordinaryAttendance {
                 attendanceActions(for: appointment)
             } else if !card.isBumped && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {

@@ -539,8 +539,13 @@ The Store can now compare and settle against the same accepted iCloud
 generation. It refuses a stale choice when a relevant booking or ledger
 change is held, and checks account, restore, replay and identity fences.
 Tests kept both attendances, charged only one session and reopened
-payment for the other visit. Live settlement transport and a connected
-choice screen remain open.
+payment for the other visit. The local fake **Review Prepaid Session…**
+screen now opens from either Day booking on Mac and iPhone. It shows both
+attended visits, their booked times and a distinct actual time. The native
+Mac check kept Robin prepaid and opened Morgan's payment review. The
+iPhone Simulator chose opposite visits at standard and largest text and
+opened payment review for the other visit each time. Signed transport
+for the selection and the connected route remain open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

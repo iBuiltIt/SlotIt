@@ -40,6 +40,9 @@ final class PhonePractice {
     }
 
     static func open() throws -> PhonePractice {
+        #if DEBUG
+        guard !PhonePrepaidReviewLaunch.isRequested else { throw PracticeSyncError.invalidHead }
+        #endif
         #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
         if let workspace = try selectedDevelopmentSetupWorkspace() { return try openDevelopmentSetupLocal(workspace) }
         #endif
@@ -67,6 +70,30 @@ final class PhonePractice {
         #endif
         return try openLocal(in: root.appending(path: "Practice", directoryHint: .isDirectory))
     }
+
+    #if DEBUG
+    static func openPrepaidReview(_ launch: PhonePrepaidReviewLaunch,
+                                  clock: @escaping @Sendable () -> Date = Date.init) throws
+        -> (PhonePractice, PhonePrepaidReviewScope) {
+        let url = try launch.storeURL()
+        let store = try PracticePrepaidReviewVerification.open(at: url, workspaceID: launch.workspaceID, now: clock) {
+            let files = FileManager.default
+            let directory = url.deletingLastPathComponent()
+            let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: protection)
+            try files.setAttributes(protection, ofItemAtPath: directory.path)
+            for suffix in ["", "-wal", "-shm", "-journal"] where files.fileExists(atPath: url.path + suffix) {
+                try files.setAttributes(protection, ofItemAtPath: url.path + suffix)
+            }
+        }
+        guard let binding = try store.syncInitializationStore.initializationState(for: launch.account).acceptedBinding,
+              binding.account == launch.account else { throw PracticeSyncError.wrongAccount }
+        let reader = try PracticeReader(url: url, now: clock)
+        let practice = PhonePractice(store: store, reader: reader, isFake: true, clock: clock,
+                                     workspaceSelection: nil, developmentLocation: nil)
+        return (practice, PhonePrepaidReviewScope(binding: binding))
+    }
+    #endif
 
     func day(on date: Date, includesVisitDetails: Bool = true) async throws -> PhoneDay {
         let calendar = calendar
