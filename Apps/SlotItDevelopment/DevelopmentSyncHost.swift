@@ -69,6 +69,8 @@ final class DevelopmentSyncHost {
         guard let self else { return }
         switch event {
         case .received: self.revision += 1
+        case .status(.offline):
+            if self.access != nil && self.cachedBinding != nil { self.failure = nil }
         case .status(.accountChanged):
             self.access = nil
             self.cachedBinding = nil
@@ -89,10 +91,12 @@ final class DevelopmentSyncHost {
         if let failure { return failure }
         switch session.status {
         case .idle: return access == nil ? "Verify your iCloud account." : "Development practice"
-        case .pending(let count): return "Saved here. \(count) change\(count == 1 ? "" : "s") waiting to sync."
+        case .pending(let count): return "Saved here. \(pendingChanges(count))"
         case .syncing: return "Syncing…"
         case .caughtUp(let date): return "Last synced at \(date.formatted(date: .omitted, time: .shortened))."
-        case .offline: return "Offline. Changes stay on this device."
+        case .offline:
+            let count = session.pendingCount
+            return count == 0 ? "Offline. Changes stay on this device." : "Offline. \(pendingChanges(count))"
         case .accountUnavailable, .accountChanged: return "iCloud account needs verification."
         case .storageFull: return "iCloud storage is full."
         case .restoring: return "Restoring the practice. Edits are paused."
@@ -102,6 +106,10 @@ final class DevelopmentSyncHost {
         case .operationCollision: return "Conflicting sync records need review."
         case .failed: return "Couldn’t sync. Try again."
         }
+    }
+
+    private func pendingChanges(_ count: Int) -> String {
+        "\(count) change\(count == 1 ? "" : "s") waiting to sync."
     }
 
     var editsPaused: Bool { session.editsPaused }
@@ -265,7 +273,9 @@ final class DevelopmentSyncHost {
     func syncNow() async {
         failure = nil
         do { try await session.syncNow() }
-        catch { if !session.editsPaused { display(error) } }
+        catch {
+            if !session.editsPaused, session.status != .offline || access == nil { display(error) }
+        }
     }
 
     func adoptRequiredReplacement(in store: PracticeStore) async throws -> PracticeSyncBinding {

@@ -79,7 +79,8 @@ group identities, memberships and ownership changes, schedule handovers,
 and historical booked rosters in the baseline. Recurring attendee edits
 keep their original order, Undo and Redo history, and both parents of a
 resolved plan. Drafts and local file locations stay on their device.
-Ordinary attention, group, and attendee delivery still needs transport work.
+Group changes, recurring attendee authoring, and ledger-linked attention
+still need ordinary delivery.
 The closed recurring attendee receiver stages initial stops that arrive
 before their plan and exposes competing dates without choosing one. A local
 choice checks every reviewed date again and keeps its exact pending change.
@@ -230,6 +231,8 @@ The radio-off fixture is a booked fake visit for Casey on December 10. The
 signed iPhone received it at 10:30 a.m. with an empty booking queue, and
 the Mac sees the same booking. The prepared check moves it to noon and
 reopens it while offline. The owner’s radio change is pending.
+An accepted offline workspace now keeps its pending change count visible
+if a network retry fails.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
@@ -292,8 +295,7 @@ dependencies for solo attendance, legacy purchases, and refunds. Saving these
 edits in a connected practice enrolls the exact pending envelope with the
 ledger entry. Local checks cover rollback, dependency holds, exact receipts,
 and preservation of pending envelopes and raw ledger history after restore.
-Replaying attendance kept a single debit. The signed trial exchanges dated
-solo bookings and the opt-in client profiles. Live ledger delivery remains open.
+Replaying attendance kept a single debit. Live ledger delivery remains open.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used
