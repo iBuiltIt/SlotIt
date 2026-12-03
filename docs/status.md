@@ -370,7 +370,16 @@ checks again on activation and offers **Check iCloud Again**. The signed
 Mac reopened its original accepted practice after an update.
 The shared store can now review connected bookings that overlap after
 delivery, recheck every visible hold and the new time before saving, and
-move or cancel an eligible booking. Profile edits save their exact pending
+move or cancel an eligible booking. A signed handoff staged a fake move
+with SlotIt's phone transport paused, closed the iPhone app, then cancelled
+the original time on Mac. The iPhone reopened and held both times. Both
+apps displayed the same choices. After the iPhone kept the cancellation,
+the Mac caught up on launch without a manual sync of the choice. Both
+copies had the same exact operation payloads, one resolution naming both
+parents, zero pending changes for the visit, and no ledger entry. The Mac
+used manual catch-up to show the comparison before settlement. The reverse
+handoff and a conflict run with the phone radios off remain open.
+Profile edits save their exact pending
 envelope with the edit. Local mixed-batch replay preserves competing
 profiles and unknown optional fields, and keeps a booking pending until
 its client profile arrives. These checks passed across relaunch and
