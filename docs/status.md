@@ -144,8 +144,9 @@ When two ordinary note edits compete, an exact, already-saved local edit
 can now send after the receiver validates the rival. On the previous build,
 fetching the first edit could leave the second edit held on one device.
 Local checks let both peers see both alternatives and settle from either
-device. New edits, stale choices, and missing or quarantined evidence stay
-held during review.
+device. A previously published choice can also be compared with a late
+ordinary edit once its reviewed parents are verified. New edits, stale
+choices, and missing or quarantined evidence stay held during review.
 The shared receiver and verified first download now replay Snooze and Wake
 alongside booking changes. Tests preserve the exact edit while it waits for
 its booking, attendance, standing occurrence, or prior snooze. Competing

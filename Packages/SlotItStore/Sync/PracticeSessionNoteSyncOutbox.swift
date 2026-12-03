@@ -146,7 +146,7 @@ enum PracticeSessionNoteSyncOutbox {
         let review = try PracticeSessionNoteConflictReader(visitID: visitID, binding: binding).read(in: db, sources: &sources)
         guard case .choices(let choices) = review.status, let visible = review.visibleNote,
               choices.contains(visible),
-              choices.contains(where: { sources.staged[$0.revisionID]?.isResolution == false })
+              choices.contains(where: { sources.staged[$0.revisionID] != nil })
         else { return [] }
 
         // Publish already-saved alternatives so the other device can review them.
