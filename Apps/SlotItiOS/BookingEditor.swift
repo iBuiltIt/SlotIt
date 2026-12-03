@@ -9,6 +9,7 @@ struct BookingEditor: View {
     let recording: ((BookingEditReceipt) -> Void)?
     let recordingStanding: ((StandingEditReceipt) -> Void)?
     let allowsRepeats: Bool
+    let writesEnabled: () -> Bool
     let onSave: (Appointment) -> Void
 
     @State private var date: Date
@@ -20,6 +21,7 @@ struct BookingEditor: View {
     @State private var saveError: String?
     @State private var saving = false
     @State private var saved = false
+    @FocusState private var durationFocused: Bool
     @AccessibilityFocusState private var errorFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -39,6 +41,7 @@ struct BookingEditor: View {
     init(practice: PhonePractice, clients: [Client], groups: [ClientGroup] = [], date: Date, opening: AppointmentTime?,
          recording: ((BookingEditReceipt) -> Void)? = nil,
          recordingStanding: ((StandingEditReceipt) -> Void)? = nil, allowsRepeats: Bool = true,
+         writesEnabled: @escaping () -> Bool = { true },
          onSave: @escaping (Appointment) -> Void) {
         self.practice = practice
         self.clients = clients
@@ -46,6 +49,7 @@ struct BookingEditor: View {
         self.recording = recording
         self.recordingStanding = recordingStanding
         self.allowsRepeats = allowsRepeats
+        self.writesEnabled = writesEnabled
         self.onSave = onSave
         _date = State(initialValue: date)
         _clockTime = State(initialValue: Date(timeIntervalSince1970: TimeInterval((opening?.minuteOfDay ?? 540) * 60)))
@@ -55,6 +59,10 @@ struct BookingEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !writesEnabled() {
+                    Text("Edits are paused while SlotIt checks this practice.")
+                        .accessibilityIdentifier("booking.writes-paused")
+                }
                 Section {
                     Picker(activeGroups.isEmpty ? "Client" : "Client or Group", selection: $subject) {
                         Text(activeGroups.isEmpty ? "Choose a client" : "Choose a client or group").tag(nil as Subject?)
@@ -70,11 +78,13 @@ struct BookingEditor: View {
                 } footer: {
                     if activeClients.isEmpty { Text("There are no active clients on this date.") }
                 }
+                .disabled(!writesEnabled())
 
                 if allowsRepeats {
                     Section {
                         PhoneStandingRepeatFields(recurrence: $recurrence, date: date, calendar: practice.calendar, allowsNever: true)
                     }
+                    .disabled(!writesEnabled())
                 }
 
                 Section {
@@ -90,10 +100,12 @@ struct BookingEditor: View {
                         TextField("Duration in minutes", text: $duration)
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
+                            .focused($durationFocused)
                             .accessibilityIdentifier("booking.duration")
                         Text("min").foregroundStyle(.secondary).accessibilityHidden(true)
                     }
                 }
+                .disabled(!writesEnabled())
 
                 if let saveError {
                     Section {
@@ -115,7 +127,7 @@ struct BookingEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(subject == nil || saving || saved)
+                        .disabled(!writesEnabled() || subject == nil || saving || saved)
                         .accessibilityIdentifier("booking.save")
                 }
             }
@@ -137,6 +149,9 @@ struct BookingEditor: View {
         .onChange(of: clockTime) { saveError = nil }
         .onChange(of: duration) { saveError = nil }
         .onChange(of: recurrence) { saveError = nil }
+        .onChange(of: writesEnabled()) {
+            if !writesEnabled() { durationFocused = false }
+        }
     }
 
     private var activeClients: [Client] {
@@ -160,7 +175,7 @@ struct BookingEditor: View {
     }
 
     private func save() {
-        guard !saving, !saved, let subject else { return }
+        guard writesEnabled(), !saving, !saved, let subject else { return }
         saving = true
         defer { saving = false }
         do {

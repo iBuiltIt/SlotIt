@@ -135,6 +135,12 @@ The focused checks rejected malformed or stale control records and verified
 that a confirmed abort resumes the same pending work. The development
 transport checks the exact confirmed cutover before it can retire a zone.
 Live retirement and atomic adoption remain unverified.
+
+The iPhone development trial covers the practice while backgrounded and
+while rechecking the account. Its open booking, move, and conflict editors
+recheck the restore pause at Save. Focused checks covered busy rechecks and
+account loss. App Switcher snapshots and an open editor during a real pause
+still need device checks.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,

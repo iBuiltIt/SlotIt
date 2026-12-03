@@ -33,10 +33,12 @@ struct PhoneStandingTimeEditor: View {
 
     let practice: PhonePractice
     let purpose: Purpose
+    let writesEnabled: () -> Bool
     let onSave: (PhoneStandingChange) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AccessibilityFocusState private var errorFocused: Bool
+    @FocusState private var durationFocused: Bool
     @State private var clientID: UUID?
     @State private var date: Date
     @State private var minute: Int
@@ -49,9 +51,11 @@ struct PhoneStandingTimeEditor: View {
     @State private var submitting = false
     @State private var finished = false
 
-    init(practice: PhonePractice, purpose: Purpose, onSave: @escaping (PhoneStandingChange) -> Void) {
+    init(practice: PhonePractice, purpose: Purpose, writesEnabled: @escaping () -> Bool = { true },
+         onSave: @escaping (PhoneStandingChange) -> Void) {
         self.practice = practice
         self.purpose = purpose
+        self.writesEnabled = writesEnabled
         self.onSave = onSave
 
         let time = purpose.originalTime
@@ -79,13 +83,17 @@ struct PhoneStandingTimeEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !writesEnabled() {
+                    Text("Edits are paused while SlotIt checks this practice.")
+                        .accessibilityIdentifier("standing.writes-paused")
+                }
                 if let review {
                     switch review {
                     case .revision(let preview): revisionReview(preview)
                     case .move(let preview): moveReview(preview)
                     }
                 } else {
-                    fields
+                    fields.disabled(!writesEnabled())
                 }
                 if let error {
                     Section {
@@ -110,7 +118,7 @@ struct PhoneStandingTimeEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(actionTitle) { perform(submit) }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(submitting || finished || (review == nil && !canSubmitFields))
+                        .disabled(!writesEnabled() || submitting || finished || (review == nil && !canSubmitFields))
                         .accessibilityIdentifier("standing.save")
                 }
             }
@@ -128,6 +136,9 @@ struct PhoneStandingTimeEditor: View {
         .onChange(of: recurrence) { error = nil }
         .onChange(of: movesBookedVisits) { error = nil }
         .onChange(of: clientID) { error = nil }
+        .onChange(of: writesEnabled()) {
+            if !writesEnabled() { durationFocused = false }
+        }
     }
 
     @ViewBuilder
@@ -156,6 +167,7 @@ struct PhoneStandingTimeEditor: View {
                     TextField("Duration in minutes", text: $duration)
                         .multilineTextAlignment(.trailing)
                         .keyboardType(.numberPad)
+                        .focused($durationFocused)
                         .accessibilityIdentifier("standing.duration")
                     Text("min").foregroundStyle(.secondary).accessibilityHidden(true)
                 }
@@ -361,7 +373,7 @@ struct PhoneStandingTimeEditor: View {
     }
 
     private func perform(_ action: () throws -> Void) {
-        guard !submitting, !finished else { return }
+        guard writesEnabled(), !submitting, !finished else { return }
         submitting = true
         defer { submitting = false }
         do { error = nil; try action() }

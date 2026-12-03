@@ -8,7 +8,7 @@ struct DayView: View {
     let dataRevision: Int
     let scheduleHistory: PhoneScheduleHistory?
     let developmentSync: Bool
-    let writesEnabled: Bool
+    private let canWrite: () -> Bool
     let onLocalEdit: () -> Void
     let onOpenClient: (UUID) -> Void
     @Binding private var date: Date
@@ -27,18 +27,20 @@ struct DayView: View {
 
     init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
          scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
-         writesEnabled: Bool = true, onLocalEdit: @escaping () -> Void = {},
+         writesEnabled: @escaping () -> Bool = { true }, onLocalEdit: @escaping () -> Void = {},
          onOpenClient: @escaping (UUID) -> Void = { _ in }) {
         self.practice = practice
         self.selectedVisit = selectedVisit
         self.dataRevision = dataRevision
         self.scheduleHistory = scheduleHistory
         self.developmentSync = developmentSync
-        self.writesEnabled = writesEnabled
+        self.canWrite = writesEnabled
         self.onLocalEdit = onLocalEdit
         self.onOpenClient = onOpenClient
         _date = date
     }
+
+    private var writesEnabled: Bool { canWrite() }
 
     private struct VisitSheet: Identifiable {
         enum Kind {
@@ -130,7 +132,7 @@ struct DayView: View {
             BookingEditor(practice: practice, clients: draft.clients, groups: draft.groups, date: draft.day, opening: draft.opening,
                           recording: { scheduleHistory?.record($0, title: "Book Visit") },
                           recordingStanding: { scheduleHistory?.record($0, title: "Book Repeating Visit") },
-                          allowsRepeats: !developmentSync) { saved in
+                          allowsRepeats: !developmentSync, writesEnabled: canWrite) { saved in
                 date = practice.calendar.startOfDay(for: saved.time.start)
                 didEdit()
             }
@@ -172,7 +174,7 @@ struct DayView: View {
         case .payment(let visit):
             PhonePaymentReview(practice: practice, appointment: visit, onPurchaseEdit: { scheduleHistory?.record($0) }, didSave: didEdit)
         case .bookingConflict(let id):
-            BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: id) {
+            BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: id, writesEnabled: canWrite) {
                 scheduleHistory?.invalidate(bookings: [id])
                 didEdit()
             }
@@ -213,7 +215,7 @@ struct DayView: View {
     private func scheduleEditor(_ kind: ScheduleSheet.Kind) -> some View {
         switch kind {
         case .edit(let purpose):
-            PhoneStandingTimeEditor(practice: practice, purpose: purpose, onSave: apply)
+            PhoneStandingTimeEditor(practice: practice, purpose: purpose, writesEnabled: canWrite, onSave: apply)
         case .end(let visit):
             PhoneStandingEndReview(practice: practice, visit: visit, onSave: apply)
         case .skip(let visit):
@@ -462,6 +464,7 @@ struct DayView: View {
     }
 
     private func setLock(for appointment: Appointment, state: BookingState) {
+        guard writesEnabled else { return }
         let lock = state.phase != .confirmed
         do {
             try practice.store.setBookingConfirmation(lock, for: appointment,
@@ -473,6 +476,7 @@ struct DayView: View {
     }
 
     private func cancelVisit(_ request: Cancellation) {
+        guard writesEnabled else { return }
         do {
             try practice.store.cancelUnrecordedBooking(request.appointment, expectedRevisionIDs: request.revisions,
                                                        reason: "Cancelled by practice") {
@@ -525,7 +529,7 @@ struct DayView: View {
     }
 
     private func openEditor(at opening: AppointmentTime?) {
-        guard let day = currentDay else { return }
+        guard writesEnabled, let day = currentDay else { return }
         draft = Draft(day: day.date, opening: opening, clients: day.clients, groups: developmentSync ? [] : day.groups)
     }
 

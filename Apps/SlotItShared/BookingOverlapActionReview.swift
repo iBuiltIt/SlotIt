@@ -17,11 +17,13 @@ struct BookingOverlapActionReview: View {
     let store: PracticeStore
     let reader: PracticeReader
     let action: Request
+    let writesEnabled: () -> Bool
     let didResolve: () -> Void
     let didBecomeStale: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @FocusState private var reasonFocused: Bool
     @State private var reason = ""
     @State private var date: Date
     @State private var preview: OverlappingBookingMovePreview?
@@ -32,11 +34,12 @@ struct BookingOverlapActionReview: View {
     @State private var saving = false
     @State private var message: String?
 
-    init(store: PracticeStore, reader: PracticeReader, action: Request, didResolve: @escaping () -> Void,
-         didBecomeStale: @escaping () -> Void) {
+    init(store: PracticeStore, reader: PracticeReader, action: Request, writesEnabled: @escaping () -> Bool = { true },
+         didResolve: @escaping () -> Void, didBecomeStale: @escaping () -> Void) {
         self.store = store
         self.reader = reader
         self.action = action
+        self.writesEnabled = writesEnabled
         self.didResolve = didResolve
         self.didBecomeStale = didBecomeStale
         _date = State(initialValue: action.booking.state.time?.start ?? .now)
@@ -57,7 +60,7 @@ struct BookingOverlapActionReview: View {
     }
 
     private var canSave: Bool {
-        guard !stale, !saving, !checking else { return false }
+        guard writesEnabled(), !stale, !saving, !checking else { return false }
         switch action.intent {
         case .cancel:
             return !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -70,6 +73,10 @@ struct BookingOverlapActionReview: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !writesEnabled() {
+                    Text("Edits are paused while SlotIt checks this practice.")
+                        .accessibilityIdentifier("booking-overlap.writes-paused")
+                }
                 Section {
                     Text(action.booking.displayName).font(.headline)
                     if let time = action.booking.state.time {
@@ -83,11 +90,12 @@ struct BookingOverlapActionReview: View {
                 case .cancel:
                     Section {
                         TextField("Reason", text: $reason, axis: .vertical)
+                            .focused($reasonFocused)
                             .accessibilityIdentifier("cancel-overlap-reason")
                         Text("Cancelling frees this visit’s time. Any other overlaps still need review.")
                             .foregroundStyle(.secondary)
                     }
-                    .disabled(stale)
+                    .disabled(stale || !writesEnabled())
                 }
                 if let message { Text(message).foregroundStyle(.secondary) }
             }
@@ -114,6 +122,9 @@ struct BookingOverlapActionReview: View {
             acceptingSameDay = false
             if !stale { message = nil }
         }
+        .onChange(of: writesEnabled()) {
+            if !writesEnabled() { reasonFocused = false }
+        }
     }
 
     @ViewBuilder
@@ -127,7 +138,7 @@ struct BookingOverlapActionReview: View {
                 .disabled(checking || destination == nil || destination == action.booking.state.time)
             if checking { ProgressView("Checking the new time") }
         }
-        .disabled(stale || saving)
+        .disabled(stale || saving || !writesEnabled())
         if let preview, destination == selectedTime {
             Section("Move Review") {
                 LabeledContent("Move to", value: conflictTimeLabel(preview.appointment.time, locale: locale))
@@ -139,12 +150,12 @@ struct BookingOverlapActionReview: View {
                     Toggle("Keep those visits too", isOn: $acceptingSameDay)
                 }
             }
-            .disabled(stale || saving)
+            .disabled(stale || saving || !writesEnabled())
         }
     }
 
     private func reviewMove() async {
-        guard !checking, !stale, let destination else { return }
+        guard writesEnabled(), !checking, !stale, let destination else { return }
         checking = true
         defer { checking = false }
         let selection = action

@@ -6,6 +6,7 @@ struct BookingConflictReview: View {
     let store: PracticeStore
     let reader: PracticeReader
     let bookingID: UUID
+    let writesEnabled: () -> Bool
     let onResolved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +24,15 @@ struct BookingConflictReview: View {
     @State private var message: String?
     @State private var saveError: String?
     @State private var overlapAction: BookingOverlapActionReview.Request?
+
+    init(store: PracticeStore, reader: PracticeReader, bookingID: UUID,
+         writesEnabled: @escaping () -> Bool = { true }, onResolved: @escaping () -> Void) {
+        self.store = store
+        self.reader = reader
+        self.bookingID = bookingID
+        self.writesEnabled = writesEnabled
+        self.onResolved = onResolved
+    }
 
     private enum Snapshot: Equatable, Sendable {
         case competing(CompetingEdits)
@@ -59,6 +69,10 @@ struct BookingConflictReview: View {
     var body: some View {
         NavigationStack {
             List {
+                if !writesEnabled() {
+                    Text("Edits are paused while SlotIt checks this practice.")
+                        .accessibilityIdentifier("booking-conflict.writes-paused")
+                }
                 if let message { Text(message).foregroundStyle(.secondary) }
                 if loadFailed { Button("Try Again") { reload() } }
                 switch snapshot {
@@ -91,8 +105,11 @@ struct BookingConflictReview: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload(clearNotice: false) }
         }
+        .onChange(of: writesEnabled()) {
+            if !writesEnabled() { confirming = false }
+        }
         .sheet(item: $overlapAction) { action in
-            BookingOverlapActionReview(store: store, reader: reader, action: action) {
+            BookingOverlapActionReview(store: store, reader: reader, action: action, writesEnabled: writesEnabled) {
                 finish(related: action.review.bookings.map(\.id))
             } didBecomeStale: {
                 reload(clearNotice: false)
@@ -101,6 +118,7 @@ struct BookingConflictReview: View {
         .alert("Save the selected schedule change?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button("Save Change", action: saveSelected)
+                .disabled(!canAct)
         } message: {
             if case .competing(let edits) = snapshot, let choice = edits.choices.first(where: { $0.id == selectedID }) {
                 Text("\(choice.title) for \(edits.name). \(conflictTimeLabel(choice.operation.time, locale: locale))")
@@ -115,7 +133,7 @@ struct BookingConflictReview: View {
         }
     }
 
-    private var canAct: Bool { !loadFailed && !refreshing && !saving }
+    private var canAct: Bool { writesEnabled() && !loadFailed && !refreshing && !saving }
 
     @ViewBuilder
     private func competing(_ edits: CompetingEdits) -> some View {

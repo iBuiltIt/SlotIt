@@ -2,6 +2,7 @@
 import SlotItStore
 import SlotItSync
 import SwiftUI
+import UIKit
 
 struct PhoneDevelopmentTrial: View {
     @State private var sync = DevelopmentSyncHost()
@@ -13,6 +14,9 @@ struct PhoneDevelopmentTrial: View {
     @State private var localProfileRevision = 0
     @State private var checked = false
     @State private var loading = false
+    @State private var foregroundRequest: UUID?
+    @State private var verifyingForeground = false
+    @State private var foregroundVerificationFailed = false
     @Environment(\.scenePhase) private var scenePhase
 
     static let isSelected: Bool = {
@@ -38,7 +42,7 @@ struct PhoneDevelopmentTrial: View {
                          ? "The sample practice syncs client profiles and dated solo visits."
                          : "The sample practice syncs dated solo visits.")
                 } actions: {
-                    if sync.access == nil {
+                    if sync.access == nil || foregroundVerificationFailed {
                         Button("Verify iCloud Account") { Task { await open(download: false) } }
                     } else {
                         Button("Open iCloud Sample") { Task { await inspectCloud() } }
@@ -64,6 +68,11 @@ struct PhoneDevelopmentTrial: View {
             .padding(.vertical, 8)
             .background(.regularMaterial)
         }
+        .background {
+            PhoneTrialPrivacyCover(suspended: privacyCoverNeeded, onDeactivate: suspendForeground)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .confirmationDialog("Publish this sample to iCloud?", isPresented: $showingPublish, titleVisibility: .visible) {
             Button("Publish Sample Practice") { Task { await publishSample() } }
             Button("Cancel", role: .cancel) {}
@@ -84,16 +93,70 @@ struct PhoneDevelopmentTrial: View {
             await open(download: ProcessInfo.processInfo.arguments.contains("--open-development-practice"))
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, sync.access != nil, sync.cachedBinding != nil, practice != nil {
-                Task { await sync.syncNow() }
-            }
+            if phase == .active { resumeForeground() }
+            else if foregroundRequest == nil { suspendForeground() }
+        }
+        .onChange(of: sync.session.isBusy) {
+            if !sync.session.isBusy { resumeForeground() }
+        }
+        .onChange(of: loading) {
+            if !loading { resumeForeground() }
         }
         .onChange(of: sync.access?.account) {
             if sync.access == nil {
-                practice = nil
-                localSample = nil
-                cloudChoice = nil
+                clearWorkspace()
+                foregroundRequest = nil
             }
+        }
+    }
+
+    private var privacyCoverNeeded: Bool {
+        scenePhase != .active || (practice != nil && (foregroundRequest != nil || sync.access == nil))
+    }
+
+    private var canEditWorkspace: Bool {
+        scenePhase == .active && sync.access != nil && foregroundRequest == nil && !loading
+            && !sampleNeedsRetry && !sync.editsPaused
+    }
+
+    private func suspendForeground() {
+        if sync.access != nil, practice != nil { foregroundRequest = UUID() }
+    }
+
+    private func resumeForeground() {
+        guard scenePhase == .active, let request = foregroundRequest, sync.access != nil,
+              !loading, !verifyingForeground, !sync.session.isBusy else { return }
+        verifyingForeground = true
+        Task {
+            defer {
+                verifyingForeground = false
+                resumeForeground()
+            }
+            do {
+                try await sync.verifyAccount()
+                guard foregroundRequest == request, scenePhase == .active, sync.access != nil else { return }
+                foregroundRequest = nil
+                if sync.cachedBinding != nil, practice != nil { await sync.syncNow() }
+            } catch DevelopmentPracticeSyncSessionError.busy {
+                // The in-flight command will trigger another check when it finishes.
+            } catch {
+                guard foregroundRequest == request else { return }
+                clearWorkspace()
+                foregroundVerificationFailed = true
+                foregroundRequest = nil
+                sync.display(error)
+            }
+        }
+    }
+
+    private func clearWorkspace() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            practice = nil
+            localSample = nil
+            cloudChoice = nil
+            showingPublish = false
         }
     }
 
@@ -107,7 +170,7 @@ struct PhoneDevelopmentTrial: View {
                         localProfileRevision += 1
                         sync.localEditCommitted()
                     }, onOpenVisit: { _, _ in })
-                    .disabled(sync.editsPaused)
+                    .disabled(!canEditWorkspace)
                     .tabItem { Label("Clients", systemImage: "person.2") }
             }
         } else {
@@ -120,7 +183,7 @@ struct PhoneDevelopmentTrial: View {
         return PhoneCalendarView(practice: practice, dataRevision: revision) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
                     dataRevision: revision, developmentSync: true,
-                    writesEnabled: !loading && !sampleNeedsRetry && !sync.editsPaused,
+                    writesEnabled: { canEditWorkspace },
                     onLocalEdit: sync.localEditCommitted)
         }
     }
@@ -153,8 +216,9 @@ struct PhoneDevelopmentTrial: View {
         loading = true
         defer { loading = false }
         do {
-            if sync.access == nil { try await sync.verifyAccount() }
+            if sync.access == nil || foregroundVerificationFailed { try await sync.verifyAccount() }
             guard let access = sync.access else { return }
+            foregroundVerificationFailed = false
             let sample = try connection.existingSample(access: access)
             let sampleState = try sample?.initializationState()
             let sampleBinding = sampleState?.acceptedBinding
@@ -247,6 +311,89 @@ struct PhoneDevelopmentTrial: View {
         practice = loaded
         localSample = nil
         sampleNeedsRetry = false
+    }
+}
+
+/// A scene window covers presented sheets as well as the SwiftUI root.
+private struct PhoneTrialPrivacyCover: UIViewRepresentable {
+    let suspended: Bool
+    let onDeactivate: () -> Void
+
+    func makeUIView(context: Context) -> Anchor { Anchor(frame: .zero) }
+
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.onDeactivate = onDeactivate
+        anchor.suspended = suspended
+        anchor.refresh()
+    }
+
+    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.disconnect() }
+
+    final class Anchor: UIView {
+        private weak var contentWindow: UIWindow?
+        private var cover: UIWindow?
+        private var previousAccessibilityHidden = false
+        var onDeactivate: (() -> Void)?
+        var suspended = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window !== contentWindow else { return }
+            disconnect()
+            guard let window, let scene = window.windowScene else { return }
+            contentWindow = window
+            NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
+                name: UIScene.willDeactivateNotification, object: scene)
+            NotificationCenter.default.addObserver(self, selector: #selector(enterBackground(_:)),
+                name: UIScene.didEnterBackgroundNotification, object: scene)
+            refresh()
+        }
+
+        func refresh() {
+            guard let scene = contentWindow?.windowScene else { return }
+            if suspended || scene.activationState != .foregroundActive { show(in: scene) }
+            else { hide() }
+        }
+
+        func disconnect() {
+            NotificationCenter.default.removeObserver(self)
+            hide()
+            contentWindow = nil
+        }
+
+        @objc private func deactivate(_ notification: Notification) {
+            enterBackground(notification)
+            onDeactivate?()
+        }
+
+        @objc private func enterBackground(_ notification: Notification) {
+            if let scene = contentWindow?.windowScene { show(in: scene) }
+        }
+
+        private func show(in scene: UIWindowScene) {
+            guard cover == nil, let contentWindow else { return }
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
+            let controller = UIViewController()
+            controller.view.backgroundColor = .systemBackground
+            controller.view.accessibilityViewIsModal = true
+            controller.view.isAccessibilityElement = true
+            controller.view.accessibilityLabel = "Practice hidden"
+            controller.view.accessibilityIdentifier = "development.privacy-cover"
+            window.rootViewController = controller
+            previousAccessibilityHidden = contentWindow.accessibilityElementsHidden
+            contentWindow.accessibilityElementsHidden = true
+            cover = window
+            window.isHidden = false
+            contentWindow.endEditing(true)
+        }
+
+        private func hide() {
+            guard let cover else { return }
+            cover.isHidden = true
+            self.cover = nil
+            contentWindow?.accessibilityElementsHidden = previousAccessibilityHidden
+        }
     }
 }
 #endif
