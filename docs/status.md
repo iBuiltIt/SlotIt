@@ -405,8 +405,14 @@ batch and its earlier staged evidence across relaunch. Checks preserved the
 checkpoint and pending edits, required the full accepted retry to clear the
 hold, and archived the evidence after a verified replacement. Both apps
 distinguish an unreadable change from a record that needs an updated build.
-Malformed envelopes rejected before Store replay, representative cloud timing,
-passive delivery, and signed competing profile resolution still need checks.
+Malformed envelopes rejected before Store replay, representative cloud
+timing, and passive delivery still need checks. In a signed sequential
+profile trial, the Mac and iPhone saved different nicknames from the same
+fake profile. The iPhone retained both exact revisions and showed both in
+**Review Profile Conflict** after reopening the client card. A card that
+was already open showed a refresh error and stale data. The Mac client
+card showed a load error and no review action. The dispute remains in
+the fake practice for signed verification of the fix.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.
