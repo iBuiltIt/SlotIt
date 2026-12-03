@@ -516,7 +516,7 @@ private struct PhoneSyncFooterHeight: Layout {
     }
 }
 
-/// A scene window covers presented sheets as well as the SwiftUI root.
+/// Redact the content windows that UIKit captures for the app switcher.
 private struct PhoneTrialPrivacyCover: UIViewRepresentable {
     let suspended: Bool
     let onDeactivate: () -> Void
@@ -533,8 +533,7 @@ private struct PhoneTrialPrivacyCover: UIViewRepresentable {
 
     final class Anchor: UIView {
         private weak var contentWindow: UIWindow?
-        private var cover: UIWindow?
-        private var previousAccessibilityHidden = false
+        private var covers: [ObjectIdentifier: UIView] = [:]
         var onDeactivate: (() -> Void)?
         var suspended = false
 
@@ -573,28 +572,28 @@ private struct PhoneTrialPrivacyCover: UIViewRepresentable {
         }
 
         private func show(in scene: UIWindowScene) {
-            guard cover == nil, let contentWindow else { return }
-            let window = UIWindow(windowScene: scene)
-            window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
-            let controller = UIViewController()
-            controller.view.backgroundColor = .systemBackground
-            controller.view.accessibilityViewIsModal = true
-            controller.view.isAccessibilityElement = true
-            controller.view.accessibilityLabel = "Practice hidden"
-            controller.view.accessibilityIdentifier = "development.privacy-cover"
-            window.rootViewController = controller
-            previousAccessibilityHidden = contentWindow.accessibilityElementsHidden
-            contentWindow.accessibilityElementsHidden = true
-            cover = window
-            window.isHidden = false
-            contentWindow.endEditing(true)
+            for window in scene.windows where !window.isHidden {
+                let id = ObjectIdentifier(window)
+                if let cover = covers[id], cover.superview === window {
+                    window.bringSubviewToFront(cover)
+                    continue
+                }
+                let cover = UIView(frame: window.bounds)
+                cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                cover.backgroundColor = .systemBackground
+                cover.accessibilityViewIsModal = true
+                cover.isAccessibilityElement = true
+                cover.accessibilityLabel = "Practice hidden"
+                cover.accessibilityIdentifier = "development.privacy-cover"
+                window.addSubview(cover)
+                covers[id] = cover
+            }
+            contentWindow?.endEditing(true)
         }
 
         private func hide() {
-            guard let cover else { return }
-            cover.isHidden = true
-            self.cover = nil
-            contentWindow?.accessibilityElementsHidden = previousAccessibilityHidden
+            for cover in covers.values { cover.removeFromSuperview() }
+            covers.removeAll()
         }
     }
 }

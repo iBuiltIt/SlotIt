@@ -658,8 +658,11 @@ the race against abort.
 The iPhone development trial covers the practice while backgrounded and
 while rechecking the account. Its open booking, move, and conflict editors
 recheck the restore pause at Save. Focused checks covered busy rechecks and
-account loss. App Switcher snapshots and an open editor during a real pause
-still need device checks.
+account loss. The signed iPhone showed a blank app-switcher card for both
+Day and an open New Visit draft. Returning to the app kept the cover in
+place during account verification, then restored the same unsaved client,
+date, time, and duration. A check with an editor open during a real restore
+pause is still pending.
 
 The iPhone applies Data Protection after opening the database and during
 creation of migration recovery copies. A signed fake-workspace check on the
