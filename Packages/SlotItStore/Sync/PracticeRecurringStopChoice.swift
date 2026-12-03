@@ -45,7 +45,7 @@ enum PracticeRecurringStopChoices {
     static let migration = "recurring-attendee-stop-choices"
     static let recordType = "scheduled-drop-in-stop-choice-v1"
 
-    struct Choice: Codable {
+    struct Choice: Codable, Equatable {
         let planID: UUID
         let selectedHeadID: UUID
         let parentIDs: [UUID]
@@ -118,9 +118,12 @@ enum PracticeRecurringStopChoices {
     }
 
     static func choice(_ id: UUID, in db: Database) throws -> Choice? {
-        guard let bytes = try String.fetchOne(db, sql: "SELECT payload_json FROM scheduled_drop_in_stop_choice WHERE id = ?",
-                                              arguments: [id]) else { return nil }
+        guard let bytes = try choiceEvidence(for: id, in: db) else { return nil }
         return try JSONDecoder().decode(Choice.self, from: Data(bytes.utf8))
+    }
+
+    static func choiceEvidence(for id: UUID, in db: Database) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT payload_json FROM scheduled_drop_in_stop_choice WHERE id = ?", arguments: [id])
     }
 
     static func hasPendingIntent(_ id: UUID, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
@@ -176,22 +179,36 @@ enum PracticeRecurringStopChoices {
         try String.fetchOne(db, sql: "SELECT payload_json FROM scheduled_drop_in_stop_evidence WHERE stop_id = ?", arguments: [id])
     }
 
-    static func author(_ choice: Choice, id: UUID, binding: PracticeSyncBinding, in db: Database) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let payload = String(decoding: try encoder.encode(choice), as: UTF8.self)
+    static func insert(_ choice: Choice, id: UUID, exactPayload: String, in db: Database) throws {
         try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_choice VALUES (?, ?, ?, ?, ?)",
-                       arguments: [id, choice.planID, choice.selectedHeadID, choice.effectiveDate, payload])
+                       arguments: [id, choice.planID, choice.selectedHeadID, choice.effectiveDate, exactPayload])
         for parent in choice.parentIDs {
             try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_choice_parent VALUES (?, ?)", arguments: [id, parent])
         }
-        let operation = PracticeSyncOperation(id: id, recordType: recordType, payloadJSON: payload)
+    }
+
+    static func author(_ choice: Choice, id: UUID, binding: PracticeSyncBinding, in db: Database) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let operation = try PracticeRecurringAttendeeWire.choice(choice).operation(id: id)
+        try insert(choice, id: id, exactPayload: operation.payloadJSON, in: db)
         let entry = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
         try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_choice_outbox VALUES (?)", arguments: [id])
         try db.execute(sql: "INSERT INTO practice_sync_recurring_stop_choice_outbox VALUES (?, ?)",
                        arguments: [id, try encoder.encode(entry)])
         try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
         try keepVisible(id, for: choice.planID, in: db)
+    }
+
+    static func validateReviewedParents(_ parents: Set<UUID>, in links: [UUID: Set<UUID>]) throws {
+        for head in parents {
+            var seen: Set<UUID> = []
+            var pending = Array(links[head, default: []])
+            while let ancestor = pending.popLast() {
+                guard !parents.contains(ancestor) else { throw PracticeSyncImportError.unsupportedPayload }
+                if seen.insert(ancestor).inserted { pending += links[ancestor, default: []] }
+            }
+        }
     }
 
     static func validate(in db: Database, zone: TimeZone) throws {
@@ -233,14 +250,7 @@ enum PracticeRecurringStopChoices {
                       payload.effectiveDate == date, stored.dates[selected] == date,
                       payload.parentIDs.count == parents.count, Set(payload.parentIDs) == parents
                 else { throw PracticeSyncImportError.unsupportedPayload }
-                for head in parents {
-                    var seen: Set<UUID> = []
-                    var pending = Array(stored.parents[head, default: []])
-                    while let ancestor = pending.popLast() {
-                        guard !parents.contains(ancestor) else { throw PracticeSyncImportError.unsupportedPayload }
-                        if seen.insert(ancestor).inserted { pending += stored.parents[ancestor, default: []] }
-                    }
-                }
+                try validateReviewedParents(parents, in: stored.parents)
             }
         }
         for row in try Row.fetchAll(db, sql: "SELECT stop_id, payload_json FROM scheduled_drop_in_stop_evidence") {

@@ -5,6 +5,154 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeRecurringAttendeeReplayTests {
+    @Test(arguments: [false, true])
+    func aChoiceWaitsForAllParentsAndPreservesItsExactPayload(choiceFirst: Bool) throws {
+        let fixture = try RecurringReplayFixture()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        let selection = try fixture.choice([first, second], keeping: second)
+        let opaque = fixture.replacingPayload(of: selection,
+            with: String(selection.operation.payloadJSON.dropLast()) + #", "futureOptional":1.000000000000000000003}"#)
+        let url = fixture.directory.appending(path: "Receipts.sqlite")
+
+        do {
+            let peer = try fixture.peer(at: url)
+            if choiceFirst {
+                try peer.applyReceivedRecurringAttendeeOperations([opaque, opaque], for: fixture.binding)
+                try peer.applyReceivedRecurringAttendeeOperations([first, fixture.root], for: fixture.binding)
+                let review = try fixture.review(in: peer)
+                #expect(review.status == .waitingForDependencies)
+                #expect(review.visibleStopDate == nil)
+                #expect(review.candidates.contains { $0.receipts == [opaque] })
+                #expect(throws: RecurringAttendeeReplayError.portableEvidenceRequired) { try peer.prepareBackupExport() }
+            } else {
+                try peer.applyReceivedRecurringAttendeeOperations([fixture.root, first, second], for: fixture.binding)
+                #expect(try fixture.review(in: peer).status == .competingDates)
+            }
+        }
+        let reopened = try PracticeStore(url: url, now: RecurringReplayFixture.clock)
+        try reopened.applyReceivedRecurringAttendeeOperations(choiceFirst ? [second, opaque] : [opaque, opaque], for: fixture.binding)
+        let result = try fixture.review(in: reopened)
+        #expect(result.status == .installed && result.visibleStopDate == "2026-12-12")
+        #expect(result.visibleHeadID == selection.operation.id)
+        #expect(try reopened.db.read { try PracticeRecurringStopChoices.choiceEvidence(for: selection.operation.id, in: $0) }?
+            .utf8.elementsEqual(opaque.operation.payloadJSON.utf8) == true)
+        #expect(try reopened.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_stop_choice_outbox") } == 0)
+        #expect(try reopened.ledgerHistory() == fixture.ledger)
+        #expect(try reopened.bookingHistory(appointmentID: fixture.moved.id) == fixture.bookingHistory)
+        _ = try reopened.prepareBackupExport()
+        let baseline = try reopened.captureInitialSyncSource().baseline
+        let restored = try fixture.peer(baseline: baseline)
+        #expect(try restored.captureInitialSyncSource().baseline == baseline)
+    }
+
+    @Test(arguments: [false, true])
+    func competingReceivedChoicesPreserveThePreviousCutoff(reverse: Bool) throws {
+        let fixture = try RecurringReplayFixture()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        let left = try fixture.choice([first, second], keeping: first)
+        let right = try fixture.choice([first, second], keeping: second)
+        let pair = reverse ? [right, left] : [left, right]
+
+        let peer = try fixture.peer()
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, first], for: fixture.binding)
+        try peer.applyReceivedRecurringAttendeeOperations(pair + [second], for: fixture.binding)
+        let simultaneous = try fixture.review(in: peer)
+        let heads = Set(pair.map(\.operation.id))
+        #expect(simultaneous.status == .competingDates)
+        #expect(simultaneous.visibleHeadID == first.operation.id)
+        #expect(Set(simultaneous.candidates.map(\.id)) == heads)
+        #expect(simultaneous.candidates.flatMap(\.receipts).count == 2)
+
+        let sequential = try fixture.peer()
+        try sequential.applyReceivedRecurringAttendeeOperations([fixture.root, first, second, pair[0]], for: fixture.binding)
+        try sequential.applyReceivedRecurringAttendeeOperations([pair[1]], for: fixture.binding)
+        let visible = try fixture.review(in: sequential)
+        #expect(visible.status == .competingDates && visible.visibleHeadID == pair[0].operation.id)
+        let final = try sequential.resolveRecurringAttendeeStop(for: fixture.root.operation.id, keeping: right.operation.id,
+                                                               expectedHeads: heads, binding: fixture.binding)
+        #expect(final.date == "2026-12-12")
+        #expect(try fixture.review(in: sequential).visibleHeadID == final.id)
+
+        let last = try #require(try sequential.db.read { try PracticeBookingSync.variants(for: final.id, in: $0).first })
+        let delayed = try fixture.peer()
+        try delayed.applyReceivedRecurringAttendeeOperations([last, pair[1], first], for: fixture.binding)
+        #expect(try fixture.review(in: delayed).status == .waitingForDependencies)
+        try delayed.applyReceivedRecurringAttendeeOperations([second, pair[0], fixture.root], for: fixture.binding)
+        #expect(try fixture.review(in: delayed).visibleHeadID == final.id)
+        #expect(try fixture.review(in: delayed).visibleStopDate == final.date)
+    }
+
+    @Test func anIndependentLaterDateDoesNotGetConsumedByAnOlderChoice() throws {
+        let fixture = try RecurringReplayFixture()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        let later = try fixture.stop("2027-01-02")
+        let choice = try fixture.choice([first, second], keeping: second)
+        let peer = try fixture.peer()
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, first], for: fixture.binding)
+        try peer.applyReceivedRecurringAttendeeOperations([choice, later, second], for: fixture.binding)
+        let review = try fixture.review(in: peer)
+        #expect(review.status == .competingDates)
+        #expect(review.visibleHeadID == first.operation.id)
+        #expect(Set(review.candidates.map(\.id)) == [choice.operation.id, later.operation.id])
+    }
+
+    @Test func aMalformedChoiceRollsBackNewParentsAndKeepsPreviouslyStagedEvidence() throws {
+        let fixture = try RecurringReplayFixture()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        let good = try fixture.choice([first, second], keeping: second)
+        let malformed = fixture.replacingPayload(of: good, with: good.operation.payloadJSON.replacingOccurrences(
+            of: "2026-12-12", with: "2026-12-10"))
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedRecurringAttendeeOperations([malformed], for: fixture.binding)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try receiver.applyReceivedRecurringAttendeeOperations([first, fixture.root, second], for: fixture.binding)
+        }
+        #expect(try receiver.scheduledDropInPlans(for: fixture.slot.seriesID).isEmpty)
+        #expect(try receiver.db.read { try PracticeBookingSync.variants(for: first.operation.id, in: $0) }.isEmpty)
+        #expect(try fixture.review(in: receiver).candidates.first?.receipts == [malformed])
+
+        let clean = try fixture.peer()
+        let parent = try #require(fixture.bookingHistory.first).id
+        let badOwner = try fixture.rawChoice(parents: [first.operation.id, parent], keeping: first.operation.id, date: "2026-12-01")
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try clean.applyReceivedRecurringAttendeeOperations([fixture.root, first, badOwner], for: fixture.binding)
+        }
+        let left = UUID(), right = UUID()
+        let one = try fixture.rawChoice(parents: [first.operation.id, right], keeping: first.operation.id, date: "2026-12-01", id: left)
+        let two = try fixture.rawChoice(parents: [first.operation.id, left], keeping: first.operation.id, date: "2026-12-01", id: right)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try clean.applyReceivedRecurringAttendeeOperations([two, fixture.root, first, one], for: fixture.binding)
+        }
+        try clean.applyReceivedRecurringAttendeeOperations([fixture.root, first, second, good], for: fixture.binding)
+        let redundant = try fixture.rawChoice(parents: [first.operation.id, good.operation.id], keeping: first.operation.id, date: "2026-12-01")
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try clean.applyReceivedRecurringAttendeeOperations([redundant], for: fixture.binding)
+        }
+        #expect(try fixture.review(in: clean).visibleHeadID == good.operation.id)
+    }
+
+    @Test func competingBytesQuarantineAChoiceInstalledFromTheVerifiedBaseline() throws {
+        let fixture = try RecurringReplayFixture()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        let vote = try fixture.choice([first, second], keeping: second)
+        let peer = try fixture.peer()
+        try peer.applyReceivedRecurringAttendeeOperations([vote, fixture.root, first, second], for: fixture.binding)
+        let accepted = try fixture.peer(baseline: peer.captureInitialSyncSource().baseline)
+        let binding = try #require(try accepted.syncInitializationStore.initializationState(for: fixture.binding.account).acceptedBinding)
+        let variant = fixture.replacingPayload(of: vote, with: vote.operation.payloadJSON + "\n", binding: binding)
+        try accepted.applyReceivedRecurringAttendeeOperations([variant], for: binding)
+        let review = try accepted.reviewRecurringAttendeeStops(for: fixture.root.operation.id, binding: binding)
+        #expect(review.status == .identityConflict && review.visibleHeadID == vote.operation.id)
+        let variants = try accepted.db.read { try PracticeBookingSync.variants(for: vote.operation.id, in: $0) }
+        #expect(variants.count == 2 && variants.contains(variant))
+        #expect(variants.contains { $0.operation == vote.operation && $0.address == variant.address })
+    }
+
     @Test func migratingTheLegacyStopPreservesItsPendingIDAndPauseTrigger() throws {
         let queue = try DatabaseQueue()
         let plan = UUID()
@@ -152,6 +300,13 @@ import Testing
         #expect(review.candidates.map(\.receipts) == [[initial], [competing]])
         #expect(try peer.db.read { try UUID.fetchAll($0, sql: "SELECT id FROM scheduled_drop_in_history ORDER BY rowid") } == history)
         #expect(try peer.scheduledDropInPlans(for: fixture.slot.seriesID) == [open])
+        let choice = try fixture.choice([initial, competing], keeping: competing)
+        try peer.applyReceivedRecurringAttendeeOperations([choice], for: fixture.binding)
+        let blocked = try fixture.review(in: peer)
+        #expect(blocked.status == .stopHistoryNeedsReview)
+        #expect(blocked.visibleStopDate == nil)
+        #expect(blocked.candidates.contains { $0.receipts == [choice] })
+        #expect(try peer.db.read { try PracticeRecurringStopChoices.choice(choice.operation.id, in: $0) } == nil)
         #expect(try peer.ledgerHistory() == fixture.ledger)
     }
 
@@ -369,6 +524,31 @@ private final class RecurringReplayFixture {
         let stop = PracticeRecurringAttendeeWire.Stop(planID: root.operation.id, effectiveDate: date)
         let operation = try PracticeRecurringAttendeeWire.stop(stop).operation(id: stop.id)
         return PracticeSyncStoredOperation(operation: operation, address: binding.address(for: stop.id), isBaseline: false)
+    }
+
+    func choice(_ stops: [PracticeSyncStoredOperation], keeping selected: PracticeSyncStoredOperation) throws
+        -> PracticeSyncStoredOperation {
+        let sender = try peer()
+        try sender.applyReceivedRecurringAttendeeOperations([root] + stops, for: binding)
+        let receipt = try sender.resolveRecurringAttendeeStop(for: root.operation.id, keeping: selected.operation.id,
+                                                             expectedHeads: Set(stops.map(\.operation.id)), binding: binding)
+        let variants = try sender.db.read { try PracticeBookingSync.variants(for: receipt.id, in: $0) }
+        return try #require(variants.first)
+    }
+
+    func rawChoice(parents: [UUID], keeping selected: UUID, date: String, id: UUID = UUID()) throws
+        -> PracticeSyncStoredOperation {
+        let choice = PracticeRecurringStopChoices.Choice(planID: root.operation.id, selectedHeadID: selected,
+                                                        parentIDs: parents, effectiveDate: date)
+        let operation = try PracticeRecurringAttendeeWire.choice(choice).operation(id: id)
+        return PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
+    }
+
+    func replacingPayload(of entry: PracticeSyncStoredOperation, with payload: String, binding: PracticeSyncBinding? = nil)
+        -> PracticeSyncStoredOperation {
+        let operation = PracticeSyncOperation(id: entry.operation.id, recordType: entry.operation.recordType, payloadJSON: payload)
+        return PracticeSyncStoredOperation(operation: operation, address: binding?.address(for: operation.id) ?? entry.address,
+                                           isBaseline: false)
     }
 
     func review(in store: PracticeStore) throws -> RecurringAttendeeStopReview {

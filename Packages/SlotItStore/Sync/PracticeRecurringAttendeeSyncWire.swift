@@ -76,6 +76,7 @@ enum PracticeRecurringAttendeeWire: Equatable {
 
     case plan(Plan)
     case stop(Stop)
+    case choice(PracticeRecurringStopChoices.Choice)
 
     static func decode(_ entry: PracticeSyncStoredOperation, in zone: TimeZone) throws -> Self {
         let operation = entry.operation
@@ -91,6 +92,14 @@ enum PracticeRecurringAttendeeWire: Equatable {
             else { throw PracticeSyncImportError.unsupportedPayload }
             try validateDate(stop.effectiveDate, in: zone)
             return .stop(stop)
+        case PracticeRecurringStopChoices.recordType:
+            guard let choice = try? JSONDecoder().decode(PracticeRecurringStopChoices.Choice.self, from: data),
+                  choice.planID != operation.id, !choice.parentIDs.contains(operation.id),
+                  choice.parentIDs.count > 1, Set(choice.parentIDs).count == choice.parentIDs.count,
+                  choice.parentIDs.contains(choice.selectedHeadID)
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            try validateDate(choice.effectiveDate, in: zone)
+            return .choice(choice)
         default:
             throw PracticeSyncImportError.unsupportedStream(operation.recordType)
         }
@@ -106,12 +115,16 @@ enum PracticeRecurringAttendeeWire: Equatable {
         case .stop(let stop):
             return PracticeSyncOperation(id: id, recordType: Self.stopType,
                                          payloadJSON: String(decoding: try encoder.encode(stop), as: UTF8.self))
+        case .choice(let choice):
+            return PracticeSyncOperation(id: id, recordType: PracticeRecurringStopChoices.recordType,
+                                         payloadJSON: String(decoding: try encoder.encode(choice), as: UTF8.self))
         }
     }
 
     static func installed(_ id: UUID, in db: Database) throws -> Self? {
         if let plan = try Plan.installed(id, in: db) { return .plan(plan) }
         if let stop = try Stop.installed(withID: id, in: db) { return .stop(stop) }
+        if let choice = try PracticeRecurringStopChoices.choice(id, in: db) { return .choice(choice) }
         return nil
     }
 

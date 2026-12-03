@@ -87,8 +87,10 @@ A later rival leaves the previous cutoff visible. Replay preserves booked
 rosters and recorded charges. Verified backups and baselines preserve
 supported competing history and hold when a snapshot would omit received
 evidence. Backups with competing stop history need the updated reader.
-Remote choice replay, live delivery, and guards on affected attendance
-remain open.
+The closed receiver waits for a remote choice’s parents, preserves the
+exact payload, and keeps the previous cutoff while another head remains
+open. It rejects malformed ancestry without changing the saved cutoff.
+Ordinary CloudKit routing and guards on affected attendance remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
