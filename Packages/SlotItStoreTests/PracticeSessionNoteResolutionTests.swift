@@ -43,11 +43,20 @@ import Testing
         #expect(try fixture.revisionIDs(in: store) == fixture.branchIDs.union([id]))
 
         let ordinaryReceiver = try fixture.peer()
-        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeSessionNoteResolutionRecords.recordType)) {
-            try ordinaryReceiver.applyReceivedSessionNoteSyncOperations([fixture.clear, entry], for: fixture.binding)
+        if keepClear {
+            try ordinaryReceiver.applyReceivedSessionNoteSyncOperations([entry, entry], for: fixture.binding)
+            #expect(try ordinaryReceiver.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding).status ==
+                .unavailable(.missingPredecessors(fixture.heads)))
+            #expect(try fixture.note(in: ordinaryReceiver)?.revisionID == fixture.rootID)
+            try ordinaryReceiver.applyReceivedSessionNoteSyncOperations([fixture.tail, fixture.branch, fixture.clear], for: fixture.binding)
+        } else {
+            try fixture.stageConflict(in: ordinaryReceiver)
+            try ordinaryReceiver.applyReceivedSessionNoteSyncOperations([entry], for: fixture.binding)
         }
-        #expect(try fixture.variants(for: fixture.clear.operation.id, in: ordinaryReceiver).isEmpty)
-        #expect(try fixture.note(in: ordinaryReceiver)?.revisionID == fixture.rootID)
+        try ordinaryReceiver.applyReceivedSessionNoteSyncOperations([entry, entry], for: fixture.binding)
+        #expect(try fixture.variants(for: entry.operation.id, in: ordinaryReceiver) == [entry])
+        #expect(try fixture.note(in: ordinaryReceiver) == note)
+        #expect(try ordinaryReceiver.pendingSessionNoteConflictResolutions(for: fixture.binding).isEmpty)
 
         try store.acknowledgeSessionNoteSyncOperations([entry.address], for: fixture.binding)
         try store.saveSessionNote("Later fake follow-up", for: fixture.visit.id, expectedRevisionID: id)
@@ -207,6 +216,174 @@ import Testing
         try restored.restoreBackup(restored.previewRestore(from: file))
         #expect(try fixture.note(in: restored) == fixture.note(in: source))
     }
+
+    @Test(arguments: [false, true])
+    func anIndependentThirdBranchStaysReviewable(thirdArrivesFirst: Bool) throws {
+        let fixture = try NoteResolutionFixture()
+        let receiver = try fixture.peer()
+        try fixture.stageConflict(in: receiver)
+        let settlement = try fixture.settlement(keeping: fixture.clear.operation.id)
+        let third = try PracticeSessionNoteSyncWire(visitID: fixture.visit.id, predecessorID: fixture.rootID, body: "Third fake version")
+            .entry(id: UUID(), binding: fixture.binding)
+        let deliveries = thirdArrivesFirst ? [third, settlement] : [settlement, third]
+        for entry in deliveries { try receiver.applyReceivedSessionNoteSyncOperations([entry], for: fixture.binding) }
+        let review = try receiver.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding)
+        #expect(review.visibleNote?.revisionID == (thirdArrivesFirst ? fixture.rootID : settlement.operation.id))
+        let choices = try #require(review.choices)
+        #expect(Set(choices.map(\.revisionID)) == [third.operation.id, settlement.operation.id])
+        #expect(try receiver.sessionNoteSyncConflictVisitIDs(for: fixture.binding) == [fixture.visit.id])
+        #expect(throws: SessionNoteError.changed) {
+            try receiver.saveSessionNote("Unreviewed edit", for: fixture.visit.id, expectedRevisionID: review.visibleNote?.revisionID)
+        }
+        let new = try receiver.resolveSessionNoteConflict(for: fixture.visit.id, keeping: third.operation.id,
+            expectedHeads: Set(choices.map(\.revisionID)), binding: fixture.binding)
+        #expect(new.text == "Third fake version")
+        #expect(try fixture.note(in: receiver) == new)
+        #expect(try fixture.variants(for: settlement.operation.id, in: receiver) == [settlement])
+    }
+
+    @Test(arguments: [false, true])
+    func competingSettlementsKeepThePreviouslyVisibleNote(clearFirst: Bool) throws {
+        let fixture = try NoteResolutionFixture()
+        let clear = try fixture.settlement(keeping: fixture.clear.operation.id)
+        let edit = try fixture.settlement(keeping: fixture.tail.operation.id)
+        let deliveries = clearFirst ? [clear, edit] : [edit, clear]
+        let heads = Set(deliveries.map(\.operation.id))
+
+        let together = try fixture.peer()
+        try fixture.stageConflict(in: together)
+        try together.applyReceivedSessionNoteSyncOperations(deliveries, for: fixture.binding)
+        #expect(try fixture.note(in: together)?.revisionID == fixture.rootID)
+        let simultaneous = try together.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding)
+        #expect(Set(try #require(simultaneous.choices).map(\.revisionID)) == heads)
+
+        let separately = try fixture.peer()
+        try fixture.stageConflict(in: separately)
+        for entry in deliveries { try separately.applyReceivedSessionNoteSyncOperations([entry], for: fixture.binding) }
+        #expect(try fixture.note(in: separately)?.revisionID == deliveries[0].operation.id)
+        let later = try separately.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding)
+        #expect(Set(try #require(later.choices).map(\.revisionID)) == heads)
+
+        let chosen = try together.resolveSessionNoteConflict(for: fixture.visit.id, keeping: edit.operation.id,
+            expectedHeads: heads, binding: fixture.binding)
+        let final = try #require(together.pendingSessionNoteConflictResolutions(for: fixture.binding).first)
+        let delayed = try fixture.peer()
+        try delayed.applyReceivedSessionNoteSyncOperations([final, deliveries[1]], for: fixture.binding)
+        #expect(try fixture.note(in: delayed)?.revisionID == fixture.rootID)
+        try delayed.applyReceivedSessionNoteSyncOperations([fixture.tail, deliveries[0], fixture.clear, fixture.branch], for: fixture.binding)
+        #expect(try fixture.note(in: delayed) == chosen)
+        #expect(try delayed.pendingSessionNoteConflictResolutions(for: fixture.binding).isEmpty)
+    }
+
+    @Test func malformedOrCorruptSettlementsRollBackTheirReceiptBatch() throws {
+        let fixture = try NoteResolutionFixture()
+        let receiver = try fixture.peer()
+        let entry = try fixture.settlement(keeping: fixture.tail.operation.id)
+        let body = fixture.body.precomposedStringWithCanonicalMapping
+        let corrupt: [[String: Any]] = [
+            ["body": body],
+            ["selectedHeadID": fixture.rootID.uuidString],
+            ["parentIDs": [fixture.rootID, fixture.tail.operation.id].map(\.uuidString)],
+            ["parentIDs": [fixture.tail.operation.id, fixture.tail.operation.id].map(\.uuidString)],
+            ["parentIDs": [entry.operation.id, fixture.tail.operation.id].map(\.uuidString)],
+        ]
+        for replacements in corrupt {
+            let invalid = try fixture.replacingPayload(of: entry, fields: replacements)
+            #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+                try receiver.applyReceivedSessionNoteSyncOperations([fixture.clear, fixture.tail, fixture.branch, invalid], for: fixture.binding)
+            }
+            #expect(try fixture.variants(for: fixture.clear.operation.id, in: receiver).isEmpty)
+            #expect(try fixture.variants(for: entry.operation.id, in: receiver).isEmpty)
+            #expect(try fixture.note(in: receiver)?.revisionID == fixture.rootID)
+        }
+    }
+
+    @Test func aWaitingSettlementSurvivesReopenAndRetriesAnInterruptedProjection() throws {
+        let fixture = try NoteResolutionFixture()
+        let entry = try fixture.settlement(keeping: fixture.clear.operation.id)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Pending.sqlite")
+        do {
+            let store = try fixture.peer(at: url)
+            try store.applyReceivedSessionNoteSyncOperations([entry], for: fixture.binding)
+        }
+        let reopened = try PracticeStore(url: url, now: NoteResolutionFixture.clock)
+        #expect(try fixture.note(in: reopened)?.revisionID == fixture.rootID)
+        #expect(try fixture.variants(for: entry.operation.id, in: reopened) == [entry])
+        try reopened.db.write {
+            try $0.execute(sql: """
+                CREATE TRIGGER interrupt_received_resolution BEFORE INSERT ON session_note_resolution_parent
+                BEGIN SELECT RAISE(ABORT, 'fake interruption'); END
+                """)
+        }
+        let parents = [fixture.tail, fixture.clear, fixture.branch]
+        #expect(throws: DatabaseError.self) {
+            try reopened.applyReceivedSessionNoteSyncOperations(parents, for: fixture.binding)
+        }
+        #expect(try fixture.revisionIDs(in: reopened) == [fixture.rootID])
+        #expect(try fixture.variants(for: fixture.clear.operation.id, in: reopened).isEmpty)
+        #expect(try fixture.variants(for: entry.operation.id, in: reopened) == [entry])
+        try reopened.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_received_resolution") }
+        try reopened.applyReceivedSessionNoteSyncOperations(parents, for: fixture.binding)
+        #expect(try fixture.note(in: reopened)?.revisionID == entry.operation.id)
+        #expect(try fixture.note(in: reopened)?.text == nil)
+    }
+
+    @Test func receivedSettlementProofSurvivesPortableAndInstalledHistoryAndQuarantinesByteVariants() throws {
+        let fixture = try NoteResolutionFixture()
+        let receiver = try fixture.peer()
+        let canonical = try fixture.settlement(keeping: fixture.clear.operation.id)
+        let payload = String(canonical.operation.payloadJSON.dropLast()) + #", "futureOptional":1.00000000000000000003}"#
+        let original = PracticeSyncOperation(id: canonical.operation.id, recordType: canonical.operation.recordType, payloadJSON: payload)
+        let entry = PracticeSyncStoredOperation(operation: original, address: canonical.address, isBaseline: false)
+        for pair in [[entry, canonical], [canonical, entry]] {
+            let conflicted = try fixture.peer()
+            try fixture.stageConflict(in: conflicted)
+            try conflicted.applyReceivedSessionNoteSyncOperations(pair, for: fixture.binding)
+            #expect(try fixture.note(in: conflicted)?.revisionID == fixture.rootID)
+            #expect(try fixture.variants(for: entry.operation.id, in: conflicted).count == 2)
+            #expect(try conflicted.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding).status == .unavailable(.quarantined))
+        }
+        try receiver.applyReceivedSessionNoteSyncOperations([fixture.tail, fixture.branch], for: fixture.binding)
+        #expect(try fixture.note(in: receiver)?.revisionID == fixture.tail.operation.id)
+        try receiver.applyReceivedSessionNoteSyncOperations([entry, fixture.clear], for: fixture.binding)
+        let chosen = try #require(try fixture.note(in: receiver))
+        #expect(chosen.revisionID == entry.operation.id && chosen.text == nil)
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: "Notes.json")
+        _ = try receiver.exportBackup(to: file)
+        let restored = try PracticeStore(inMemoryWith: .gmt, now: NoteResolutionFixture.clock)
+        try restored.restoreBackup(restored.previewRestore(from: file))
+        try fixture.checkRestored(restored, note: chosen)
+        #expect(try restored.db.read { try PracticeSessionNoteResolutionRecords.evidence(for: chosen.revisionID, in: $0) }?
+            .utf8.elementsEqual(payload.utf8) == true)
+
+        let baseline = try restored.captureInitialSyncSource().baseline
+        let installed = try PracticeStore(inMemoryWith: .gmt, now: NoteResolutionFixture.clock)
+        let binding = fixture.alternateBinding(baseline: baseline)
+        try installed.importInitialSyncBaseline(fixture.contents(baseline, binding: binding), for: binding)
+        try fixture.checkRestored(installed, note: chosen)
+        #expect(try fixture.variants(for: chosen.revisionID, in: installed).isEmpty)
+        let alternateBytes = PracticeSyncStoredOperation(operation: canonical.operation,
+            address: binding.address(for: chosen.revisionID), isBaseline: false)
+        try installed.applyReceivedSessionNoteSyncOperations([alternateBytes], for: binding)
+        let variants = try fixture.variants(for: chosen.revisionID, in: installed)
+        #expect(variants.count == 2)
+        #expect(variants.contains { $0.operation == original })
+        #expect(variants.contains(alternateBytes))
+        #expect(try installed.reviewSessionNoteConflict(for: fixture.visit.id, binding: binding).status == .unavailable(.quarantined))
+        #expect(try fixture.note(in: installed) == chosen)
+    }
+}
+
+private extension SessionNoteConflictReviewState {
+    var choices: [SessionNote]? {
+        if case .choices(let notes) = status { notes } else { nil }
+    }
 }
 
 private struct NoteResolutionFixture {
@@ -262,6 +439,22 @@ private struct NoteResolutionFixture {
 
     func stageConflict(in store: PracticeStore) throws {
         try store.applyReceivedSessionNoteSyncOperations([tail, branch, clear], for: binding)
+    }
+
+    func settlement(keeping selection: UUID) throws -> PracticeSyncStoredOperation {
+        let store = try peer()
+        try stageConflict(in: store)
+        _ = try store.resolveSessionNoteConflict(for: visit.id, keeping: selection, expectedHeads: heads, binding: binding)
+        return try #require(store.pendingSessionNoteConflictResolutions(for: binding).first)
+    }
+
+    func replacingPayload(of entry: PracticeSyncStoredOperation, fields: [String: Any]) throws -> PracticeSyncStoredOperation {
+        var json = try #require(JSONSerialization.jsonObject(with: Data(entry.operation.payloadJSON.utf8)) as? [String: Any])
+        for (key, value) in fields { json[key] = value }
+        let bytes = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+        let operation = PracticeSyncOperation(id: entry.operation.id, recordType: entry.operation.recordType,
+                                              payloadJSON: String(decoding: bytes, as: UTF8.self))
+        return PracticeSyncStoredOperation(operation: operation, address: entry.address, isBaseline: false)
     }
 
     func alternateBinding(owner: String = "FakeOwner", baseline: PracticeSyncBaseline? = nil) -> PracticeSyncBinding {

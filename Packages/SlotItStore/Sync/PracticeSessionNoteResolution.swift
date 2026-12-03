@@ -32,20 +32,15 @@ extension PracticeStore {
 
             // Missing materialized rows are complete, scoped ordinary evidence
             // from the comparison. Keep their immutable received envelopes.
-            let order = try PracticeSessionNoteResolutionRecords.order(sources.staged.mapValues { Set([$0.predecessorID].compactMap { $0 }) })
+            let order = try PracticeSessionNoteResolutionRecords.order(sources.staged.mapValues(\.parents))
             for branchID in order {
                 guard let branch = sources.staged[branchID] else { throw SessionNoteError.changed }
-                try db.execute(sql: "INSERT INTO session_note_op VALUES (?, ?, ?, ?)",
-                               arguments: [branchID, visitID, branch.predecessorID, branch.body])
+                try branch.insert(id: branchID, payload: nil, in: db)
             }
-            try db.execute(sql: "INSERT INTO session_note_op VALUES (?, ?, ?, ?)",
-                           arguments: [id, visitID, selectedHeadID, selected.text])
-            for parent in expectedHeads {
-                try db.execute(sql: "INSERT INTO session_note_resolution_parent VALUES (?, ?)", arguments: [id, parent])
-            }
+            try PracticeSessionNoteReplayRevision(visitID: visitID, predecessorID: selectedHeadID, body: selected.text,
+                                                  parents: expectedHeads).insert(id: id, payload: nil, in: db)
             for (sourceID, payload) in sources.payloads {
-                try db.execute(sql: "INSERT INTO session_note_resolution_evidence VALUES (?, ?) ON CONFLICT DO NOTHING",
-                               arguments: [sourceID, payload])
+                try PracticeSessionNoteReplayRevision.retainPayload(payload, for: sourceID, in: db)
             }
             try PracticeSessionNoteResolutionRecords.enroll(id: id, visitID: visitID, selectedHeadID: selectedHeadID,
                 expectedHeads: expectedHeads, body: selected.text, binding: binding, in: db)
@@ -71,13 +66,38 @@ enum PracticeSessionNoteResolutionRecords {
     static let outboxTable = "practice_sync_note_resolution_outbox"
     static let recordType = "session-note-resolution-v1"
 
-    private struct Payload: Encodable {
+    struct Payload: Codable {
         let visitID: UUID
         let parentIDs: [UUID]
         let selectedHeadID: UUID
         let body: String?
 
         enum CodingKeys: String, CodingKey { case visitID, parentIDs, selectedHeadID, body }
+
+        init(visitID: UUID, parentIDs: [UUID], selectedHeadID: UUID, body: String?) {
+            self.visitID = visitID
+            self.parentIDs = parentIDs
+            self.selectedHeadID = selectedHeadID
+            self.body = body
+        }
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            guard fields.contains(.body) else { throw PracticeSyncImportError.unsupportedPayload }
+            visitID = try fields.decode(UUID.self, forKey: .visitID)
+            parentIDs = try fields.decode([UUID].self, forKey: .parentIDs)
+            selectedHeadID = try fields.decode(UUID.self, forKey: .selectedHeadID)
+            body = try fields.decodeIfPresent(String.self, forKey: .body)
+        }
+
+        static func decode(_ payload: String, id: UUID) throws -> Self {
+            guard let value = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)),
+                  value.parentIDs.count > 1, Set(value.parentIDs).count == value.parentIDs.count,
+                  !value.parentIDs.contains(id), value.parentIDs.contains(value.selectedHeadID),
+                  value.body.map({ SessionNote.content($0) != nil }) ?? true
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            return value
+        }
 
         func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: CodingKeys.self)

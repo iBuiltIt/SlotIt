@@ -33,14 +33,8 @@ extension PracticeStore {
 
 struct PracticeSessionNoteConflictReader {
     struct Sources {
-        var staged: [UUID: PracticeSessionNoteSyncWire] = [:]
+        var staged: [UUID: PracticeSessionNoteReplayRevision] = [:]
         var payloads: [UUID: String] = [:]
-    }
-
-    private struct Revision {
-        let note: SessionNote
-        let predecessor: UUID?
-        let parents: Set<UUID>
     }
 
     private struct ReceiptSubject: Decodable {
@@ -73,19 +67,10 @@ struct PracticeSessionNoteConflictReader {
     }
 
     private func compare(in db: Database, sources: inout Sources) throws -> SessionNoteConflictReviewState.Status {
-        let materialized = try Row.fetchAll(db, sql: "SELECT id, predecessor_id, body FROM session_note_op WHERE visit_id = ?",
-                                           arguments: [visitID])
-        let resolutions = try PracticeSessionNoteResolutionRecords.parents(for: visitID, in: db)
-        var revisions: [UUID: Revision] = [:]
-        for row in materialized {
-            let id: UUID = try row.decode(forColumn: "id")
-            let predecessor: UUID? = try row.decode(forColumn: "predecessor_id")
-            let text: String? = try row.decode(forColumn: "body")
-            guard text.map({ SessionNote.content($0) != nil }) ?? (predecessor != nil)
-            else { return .unavailable(.unsupportedHistory) }
-            let parents = resolutions[id] ?? Set([predecessor].compactMap { $0 })
-            revisions[id] = Revision(note: SessionNote(revisionID: id, text: text), predecessor: predecessor, parents: parents)
-        }
+        var revisions = try PracticeSessionNoteReplayRevision.materialized(for: visitID, in: db)
+        guard revisions.values.allSatisfy({ note in
+            note.body.map { SessionNote.content($0) != nil } ?? (note.predecessorID != nil)
+        }) else { return .unavailable(.unsupportedHistory) }
 
         let receipts = try noteReceipts(in: db)
         // A conflicting record ID is ambiguous even when one version happens
@@ -101,23 +86,16 @@ struct PracticeSessionNoteConflictReader {
             try PracticeBookingSync.requireAddress(entry, for: binding, allowBaseline: quarantined)
             if hasQuarantinedReceipt { continue }
             guard receivedIDs.insert(id).inserted else { return .unavailable(.quarantined) }
-            if resolutions[id] != nil {
-                guard try PracticeSessionNoteResolutionRecords.storedEntry(for: id, binding: binding, in: db) == entry
-                else { return .unavailable(.unsupportedHistory) }
-                continue
-            }
-            guard let wire = try? PracticeSessionNoteSyncWire.decode(entry), wire.visitID == visitID
+            guard let revision = try? PracticeSessionNoteReplayRevision.decode(entry), revision.visitID == visitID
             else { return .unavailable(.unsupportedHistory) }
             if let proof = try PracticeSessionNoteResolutionRecords.evidence(for: id, in: db),
                !proof.utf8.elementsEqual(entry.operation.payloadJSON.utf8) { return .unavailable(.unsupportedHistory) }
             sources.payloads[id] = entry.operation.payloadJSON
             if let native = revisions[id] {
-                guard native.predecessor == wire.predecessorID, native.note.text.map({ Data($0.utf8) }) == wire.body.map({ Data($0.utf8) })
-                else { return .unavailable(.unsupportedHistory) }
+                guard native.matches(revision) else { return .unavailable(.unsupportedHistory) }
             } else {
-                sources.staged[id] = wire
-                revisions[id] = Revision(note: SessionNote(revisionID: id, text: wire.body), predecessor: wire.predecessorID,
-                                         parents: Set([wire.predecessorID].compactMap { $0 }))
+                sources.staged[id] = revision
+                revisions[id] = revision
             }
         }
         if hasQuarantinedReceipt { return .unavailable(.quarantined) }
@@ -128,18 +106,19 @@ struct PracticeSessionNoteConflictReader {
             known.contains(entry.operation.id) || concernsVisit(entry.operation)
         }) { return .unavailable(.unsupportedHistory) }
 
-        let missing = parents.subtracting(revisions.keys)
+        guard let missing = try? PracticeSessionNoteReplayRevision.missingParents(in: revisions)
+        else { return .unavailable(.unsupportedHistory) }
         for predecessor in missing {
             if try PracticeBookingSync.isQuarantined(predecessor, in: db) { return .unavailable(.quarantined) }
             // A known operation omitted by the scoped query belongs to a
             // different visit or stream, or its payload cannot be read here.
-            if try PracticeSessionNoteSyncWire.stored(predecessor, in: db) != nil ||
+            if try PracticeStore.containsBaselineOperationID(predecessor, in: db) ||
                 !PracticeBookingSync.variants(for: predecessor, in: db).isEmpty { return .unavailable(.unsupportedHistory) }
         }
-        guard (try? PracticeSessionNoteResolutionRecords.order(revisions.mapValues(\.parents))) != nil
-        else { return .unavailable(.unsupportedHistory) }
         guard missing.isEmpty else { return .unavailable(.missingPredecessors(missing)) }
-        let heads = revisions.values.map(\.note).filter { !parents.contains($0.revisionID) }
+        let heads = revisions.compactMap { id, revision in
+            parents.contains(id) ? nil : SessionNote(revisionID: id, text: revision.body)
+        }
             .sorted { $0.revisionID.uuidString < $1.revisionID.uuidString }
         return heads.count > 1 ? .choices(heads) : .noConflict
     }

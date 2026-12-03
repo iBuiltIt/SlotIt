@@ -4,24 +4,28 @@ import GRDB
 enum PracticeSessionNoteSyncInbox {
     private struct Candidate {
         let id: UUID
-        let note: PracticeSessionNoteSyncWire
+        let revision: PracticeSessionNoteReplayRevision
+        let payload: String
     }
 
     private struct StagedHistory {
-        var materialized: [UUID: UUID] = [:]
+        var revisions: [UUID: PracticeSessionNoteReplayRevision] = [:]
         var heads: [UUID: UUID] = [:]
         var waiting: [UUID: [Candidate]] = [:]
         var quarantined: Set<UUID> = []
 
-        func ready(in candidates: [Candidate]) -> [Candidate] {
-            candidates.filter { $0.note.predecessorID.map { materialized[$0] != nil } != false }
+        func ordinaryConflicts(in candidates: [Candidate], visit: UUID) -> Bool {
+            let staged = Set(candidates.map(\.id))
+            let ready = candidates.filter { candidate in
+                candidate.revision.predecessorID.map { revisions[$0] != nil && !staged.contains($0) } ?? true
+            }
+            return ready.count > 1 || ready.contains { $0.revision.predecessorID != heads[visit] }
         }
 
         func conflicts() -> Set<UUID> {
             var visits = quarantined
             for (visit, candidates) in waiting {
-                let ready = ready(in: candidates)
-                if ready.count > 1 || ready.contains(where: { $0.note.predecessorID != heads[visit] }) {
+                if candidates.contains(where: { $0.revision.isResolution }) || ordinaryConflicts(in: candidates, visit: visit) {
                     visits.insert(visit)
                 }
             }
@@ -36,30 +40,46 @@ enum PracticeSessionNoteSyncInbox {
     static func remember(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
         for entry in entries {
             try PracticeBookingSync.requireAddress(entry, for: binding)
-            _ = try PracticeSessionNoteSyncWire.decode(entry)
+            _ = try PracticeSessionNoteReplayRevision.decode(entry)
             let id = entry.operation.id
+            guard id != binding.practiceID else { throw PracticeSyncError.operationIdentityCollision }
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             if variants.contains(entry) { continue }
             if let rival = variants.first {
                 try PracticeBookingSync.quarantine(rival, and: entry, for: binding, in: db)
-            } else if try PracticeSessionNoteResolutionRecords.storedEntry(for: id, binding: binding, in: db) != nil {
-                // A portable or verified baseline can have note settlement
-                // history without an exact generation-local receipt.
-                throw PracticeSyncError.operationIdentityCollision
-            } else if let payload = try PracticeSessionNoteResolutionRecords.evidence(for: id, in: db) {
-                guard payload.utf8.elementsEqual(entry.operation.payloadJSON.utf8) else { throw PracticeSyncError.operationIdentityCollision }
-                try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
-            } else if let local = try PracticeSessionNoteSyncWire.stored(id, in: db)?.entry(id: id, binding: binding), local != entry {
-                try PracticeBookingSync.quarantine(local, and: entry, for: binding, in: db)
+            } else if let existing = try materializedEntry(for: id, binding: binding, in: db), existing != entry {
+                // Installed history supplies the exact published payload when
+                // preserved, independently of this generation's receipt.
+                try PracticeBookingSync.quarantine(entry, and: existing, for: binding, in: db)
             } else {
                 try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
             }
         }
     }
 
+    private static func materializedEntry(for id: UUID, binding: PracticeSyncBinding,
+                                          in db: Database) throws -> PracticeSyncStoredOperation? {
+        let projected = try PracticeSessionNoteResolutionRecords.storedEntry(for: id, binding: binding, in: db) ??
+            PracticeSessionNoteSyncWire.stored(id, in: db)?.entry(id: id, binding: binding)
+        guard let projected else {
+            guard try !PracticeStore.containsBaselineOperationID(id, in: db) else { throw PracticeSyncError.operationIdentityCollision }
+            return nil
+        }
+        guard let payload = try PracticeSessionNoteResolutionRecords.evidence(for: id, in: db) else { return projected }
+        return PracticeSyncStoredOperation(operation: PracticeSyncOperation(id: id, recordType: projected.operation.recordType,
+            payloadJSON: payload), address: projected.address, isBaseline: false)
+    }
+
     static func applyReady(for binding: PracticeSyncBinding, in db: Database) throws {
-        var state = try history(for: binding, in: db)
-        try validateAncestry(state)
+        let state = try history(for: binding, in: db)
+        let missing = try PracticeSessionNoteReplayRevision.missingParents(in: state.revisions)
+        for id in missing {
+            if try PracticeBookingSync.isQuarantined(id, in: db) { continue }
+            guard try !PracticeStore.containsBaselineOperationID(id, in: db),
+                  try PracticeBookingSync.variants(for: id, in: db).isEmpty
+            else { throw PracticeSyncImportError.unsupportedPayload }
+        }
+
         for (visit, candidates) in state.waiting where !state.quarantined.contains(visit) {
             let booked = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(
@@ -69,27 +89,64 @@ enum PracticeSessionNoteSyncInbox {
                 )
                 """, arguments: [visit])
             guard booked == true else { continue }
-            var waiting = candidates
-            while !waiting.isEmpty {
-                let ready = state.ready(in: waiting)
-                // Competing heads stay in the journal so the regular readers
-                // can continue projecting the last materialized note.
-                guard ready.count == 1, let next = ready.first, next.note.predecessorID == state.heads[visit] else { break }
-                try db.execute(sql: "INSERT INTO session_note_op VALUES (?, ?, ?, ?)",
-                               arguments: [next.id, visit, next.note.predecessorID, next.note.body])
-                state.materialized[next.id] = visit
-                state.heads[visit] = next.id
-                waiting.removeAll { $0.id == next.id }
+            try apply(candidates, after: state.heads[visit], in: state.revisions, binding: binding, in: db)
+        }
+    }
+
+    private static func apply(_ candidates: [Candidate], after head: UUID?,
+                              in history: [UUID: PracticeSessionNoteReplayRevision], binding: PracticeSyncBinding,
+                              in db: Database) throws {
+        var waiting = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+        let order = try PracticeSessionNoteResolutionRecords.order(waiting.mapValues(\.revision.parents))
+        let settledAncestors = Dictionary(uniqueKeysWithValues: candidates.filter(\.revision.isResolution).map {
+            ($0.id, PracticeSessionNoteReplayRevision.ancestors(of: $0.id, in: history))
+        })
+        var visible = head
+        while !waiting.isEmpty {
+            if let settlement = order.first(where: { id in
+                guard waiting[id] != nil, let parents = settledAncestors[id], parents.isSubset(of: history.keys),
+                      visible.map(parents.contains) != false else { return false }
+                for other in waiting.keys where other != id && !parents.contains(other) {
+                    if !PracticeSessionNoteReplayRevision.ancestors(of: other, in: history).contains(id) { return false }
+                }
+                return true
+            }), let parents = settledAncestors[settlement] {
+                for id in parents where waiting[id] == nil {
+                    guard let receipt = try PracticeBookingSync.variants(for: id, in: db).first else { continue }
+                    try PracticeBookingSync.requireAddress(receipt, for: binding)
+                    guard let projected = history[id], try projected.matches(PracticeSessionNoteReplayRevision.decode(receipt))
+                    else { throw PracticeSyncImportError.unsupportedPayload }
+                    try PracticeSessionNoteReplayRevision.retainPayload(receipt.operation.payloadJSON, for: id, in: db)
+                }
+                for id in order where id == settlement || parents.contains(id) {
+                    guard let branch = waiting.removeValue(forKey: id) else { continue }
+                    try branch.revision.insert(id: id, payload: branch.payload, in: db)
+                }
+                visible = settlement
+                continue
             }
+
+            // An ordinary revision can still extend the current projection
+            // when it is the sole ready revision on that causal prefix.
+            let ready = waiting.values.filter { branch in
+                branch.revision.predecessorID.map { history[$0] != nil && waiting[$0] == nil } ?? true
+            }
+            guard ready.count == 1, let next = ready.first, !next.revision.isResolution,
+                  next.revision.predecessorID == visible,
+                  settledAncestors.allSatisfy({ waiting[$0.key] == nil || $0.value.contains(next.id) })
+            else { break }
+            try next.revision.insert(id: next.id, payload: nil, in: db)
+            visible = next.id
+            waiting.removeValue(forKey: next.id)
         }
     }
 
     private static func history(for binding: PracticeSyncBinding, in db: Database) throws -> StagedHistory {
         let rows = try Row.fetchAll(db, sql: """
             SELECT envelope, quarantined FROM practice_sync_received received
-            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?)
               AND (quarantined OR NOT EXISTS(SELECT 1 FROM session_note_op note WHERE note.id = received.op_id))
-            """, arguments: [PracticeSessionNoteSyncWire.recordType])
+            """, arguments: StatementArguments(PracticeSessionNoteReplayRevision.recordTypes))
         var history = StagedHistory()
         history.quarantined = try Set(UUID.fetchAll(db, sql: """
             SELECT DISTINCT note.visit_id FROM session_note_op note
@@ -101,45 +158,28 @@ enum PracticeSessionNoteSyncInbox {
             let quarantined: Bool = try row.decode(forColumn: "quarantined")
             try PracticeBookingSync.requireAddress(entry, for: binding, allowBaseline: quarantined)
             if quarantined {
-                if let note = try? PracticeSessionNoteSyncWire.decode(entry) { history.quarantined.insert(note.visitID) }
+                if let revision = try? PracticeSessionNoteReplayRevision.decode(entry) { history.quarantined.insert(revision.visitID) }
             } else {
-                let note = try PracticeSessionNoteSyncWire.decode(entry)
-                history.waiting[note.visitID, default: []].append(Candidate(id: entry.operation.id, note: note))
+                let revision = try PracticeSessionNoteReplayRevision.decode(entry)
+                history.waiting[revision.visitID, default: []].append(Candidate(id: entry.operation.id, revision: revision,
+                                                                             payload: entry.operation.payloadJSON))
             }
         }
-        guard !history.waiting.isEmpty else { return history }
-        let stored = try Row.fetchAll(db, sql: "SELECT id, visit_id, predecessor_id FROM session_note_op")
-        var priorIDs = try Set(UUID.fetchAll(db, sql: "SELECT parent_id FROM session_note_resolution_parent"))
-        for row in stored {
-            let id: UUID = try row.decode(forColumn: "id")
-            let visit: UUID = try row.decode(forColumn: "visit_id")
-            history.materialized[id] = visit
-            if let parent: UUID = try row.decode(forColumn: "predecessor_id") { priorIDs.insert(parent) }
+        for visit in history.waiting.keys {
+            let materialized = try PracticeSessionNoteReplayRevision.materialized(for: visit, in: db)
+            let consumed = Set(materialized.values.flatMap(\.parents))
+            for (id, revision) in materialized {
+                history.revisions[id] = revision
+                if !consumed.contains(id), history.heads.updateValue(id, forKey: visit) != nil {
+                    throw SessionNoteError.changed
+                }
+            }
         }
-        for (id, visit) in history.materialized where !priorIDs.contains(id) {
-            guard history.heads.updateValue(id, forKey: visit) == nil else { throw SessionNoteError.changed }
+        for candidate in history.waiting.values.joined() {
+            guard history.revisions.updateValue(candidate.revision, forKey: candidate.id) == nil
+            else { throw PracticeSyncError.operationIdentityCollision }
         }
         return history
-    }
-
-    private static func validateAncestry(_ history: StagedHistory) throws {
-        var candidates: [UUID: Candidate] = [:]
-        for entry in history.waiting.values.joined() {
-            guard candidates.updateValue(entry, forKey: entry.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
-        }
-        var checked: Set<UUID> = []
-        for candidate in candidates.values {
-            var seen: Set<UUID> = []
-            var current: Candidate? = candidate
-            while let node = current, !checked.contains(node.id) {
-                guard seen.insert(node.id).inserted else { throw PracticeSyncImportError.unsupportedPayload }
-                guard let parent = node.note.predecessorID else { break }
-                let owner = history.materialized[parent] ?? candidates[parent]?.note.visitID
-                guard owner.map({ $0 == candidate.note.visitID }) != false else { throw PracticeSyncImportError.unsupportedPayload }
-                current = candidates[parent]
-            }
-            checked.formUnion(seen)
-        }
     }
 }
 
@@ -164,7 +204,7 @@ extension PracticeStore {
                                                    for binding: PracticeSyncBinding) throws {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            guard local.operation.recordType == PracticeSessionNoteSyncWire.recordType, local.address == remote.address,
+            guard PracticeSessionNoteReplayRevision.recordTypes.contains(local.operation.recordType), local.address == remote.address,
                   try PracticeBookingSync.variants(for: local.operation.id, in: db).contains(local)
             else { throw PracticeSyncError.headChanged }
             try PracticeBookingSync.quarantine(local, and: remote, for: binding, in: db)

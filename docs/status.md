@@ -91,7 +91,10 @@ The store saves a choice against every reviewed branch and refuses a changed
 review. Checks preserve drafts, all parents, and exact source payloads
 through backup and restore. A backup with a settled note needs the updated
 build. The Simulator chose a clear in the Day menu, saved it, and reopened
-the review with no competing versions. Live delivery remains open.
+the review with no competing versions. Local receive checks wait for a
+choice’s full branch history, retain exact received variants, and keep the
+current note visible when competing choices or a third edit arrive. Live
+delivery remains open.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention
