@@ -30,6 +30,10 @@ final class DevelopmentSyncHost {
         runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-notes")
     }
 
+    nonisolated static var includesSessionAttention: Bool {
+        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-attention")
+    }
+
     nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "SlotIt/Verification/DevelopmentSync", directoryHint: .isDirectory)
     }
@@ -176,7 +180,7 @@ final class DevelopmentSyncHost {
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
         try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles,
                                 includesDatedBlackouts: Self.includesDatedBlackouts,
-                                includesSessionNotes: Self.includesSessionNotes)
+                                includesSessionNotes: Self.includesSessionNotes, includesSessionAttention: Self.includesSessionAttention)
     }
 
     func syncNow() async {
@@ -196,7 +200,8 @@ final class DevelopmentSyncHost {
                 try? await session.start(store: store, binding: binding, access: access,
                                          includesClientProfiles: Self.includesClientProfiles,
                                          includesDatedBlackouts: Self.includesDatedBlackouts,
-                                         includesSessionNotes: Self.includesSessionNotes)
+                                         includesSessionNotes: Self.includesSessionNotes,
+                                         includesSessionAttention: Self.includesSessionAttention)
             }
             throw error
         }

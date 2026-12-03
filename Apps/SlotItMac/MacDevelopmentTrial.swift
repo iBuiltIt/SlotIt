@@ -83,8 +83,10 @@ struct MacDevelopmentTrial: View {
         .onChange(of: practice?.clientProfileRevisions) {
             if DevelopmentSyncHost.includesClientProfiles { sync.localEditCommitted() }
         }
-        .onChange(of: practice?.trainerBlocks) {
-            if DevelopmentSyncHost.includesDatedBlackouts { sync.localEditCommitted() }
+        .onChange(of: practice?.visitPlanningRevision) {
+            if DevelopmentSyncHost.includesDatedBlackouts || DevelopmentSyncHost.includesSessionAttention {
+                sync.localEditCommitted()
+            }
         }
         .onChange(of: sync.revision) {
             practice?.refreshAfterSessionBookingEdit(refreshingBlackouts: true)

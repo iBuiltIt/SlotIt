@@ -170,7 +170,8 @@ last checkpoint and both pieces of evidence. A closed send queue accepts
 only attendance reminders for dated solo bookings with confirmed ordinary
 history and no ledger outcome dependency. Its exact acknowledgements leave
 baseline-only, standing, and ledger-dependent markers pending locally.
-Live sending remains open.
+The signed development flag connects that subset to the engine. Sending
+stays off by default. The signed walkthrough remains open.
 Weekly availability and practice hours save their exact revisions for
 local replay. Checks preserve the prior revision, stage missing dependencies,
 and hold competing changes for one weekday while applying independent

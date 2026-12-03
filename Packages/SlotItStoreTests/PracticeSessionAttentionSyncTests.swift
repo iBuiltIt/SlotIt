@@ -73,6 +73,10 @@ import Testing
         #expect(pending.count == 2)
         #expect(try PracticeSessionAttentionSyncWire.decode(wake, zone: .gmt).predecessorID == snooze.operation.id)
         #expect(try source.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+        #expect(try source.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+                                                         includesSessionAttention: true) == pending)
+        try source.acknowledgeVerifiedPracticeSyncOperations(pending, for: fixture.binding, includesSessionNotes: true)
+        #expect(try source.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding) == pending)
 
         let variant = Fixture.replacingPayload(in: wake, with: wake.operation.payloadJSON + "\n")
         #expect(throws: PracticeSyncError.operationIdentityCollision) {
@@ -89,7 +93,8 @@ import Testing
         #expect(try fixture.attention(for: visit.id, in: receiver).1.revisionID == wake.operation.id)
         #expect(try fixture.attention(for: visit.id, in: receiver).1.sleepUntil == nil)
         #expect(try Fixture.intents(in: receiver).isEmpty)
-        try source.acknowledgeExactOrdinarySessionAttentionSyncOperations([snooze, wake, snooze], for: fixture.binding)
+        try source.acknowledgeVerifiedPracticeSyncOperations([snooze, wake, snooze], for: fixture.binding,
+                                                           includesSessionNotes: false, includesSessionAttention: true)
         try source.acknowledgeExactOrdinarySessionAttentionSyncOperations(pending, for: fixture.binding)
         #expect(try Fixture.intents(in: source).isEmpty)
         for peer in [source, receiver] {
