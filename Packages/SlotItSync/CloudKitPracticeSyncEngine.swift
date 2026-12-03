@@ -337,8 +337,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         let results = try await database.records(for: ids)
         try await requireActiveHead(on: engine)
         var acknowledgments: [PracticeSyncRecordAddress] = []
-        for id in ids {
-            guard let local = pending[id], let result = results[id] else { continue }
+        for (reportedID, result) in results {
+            let id = canonicalReceiptID(reportedID)
+            guard let local = pending[id] else { continue }
             switch result {
             case .success(let record):
                 guard CloudKitPracticeRecordCodec.receivedRecord(record.recordID, matches: id) else {

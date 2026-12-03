@@ -55,11 +55,11 @@ CloudKit owner alias caused a failed verification read. The iPhone
 downloaded the practice with its original booked visit and weekly standing
 rule. The Mac later booked Robin Example at 10:15 a.m. on December 3. The
 iPhone received that booking and moved the same visit to 11:15 a.m. The
-signed Mac displayed the revised time. The iPhone retained a pending
-upload after the Mac applied the move. The foreground path now checks the
-exact outgoing record when its acknowledgment is missing. Recheck on the
-iPhone that the pending count clears. Offline, passive background,
-cellular, VoiceOver and signed account-switch checks remain open.
+signed Mac displayed the revised time. The iPhone initially retained a
+pending upload after the Mac applied the move. After a signed relaunch,
+the corrected foreground read verified the exact outgoing record and the
+iPhone cleared the pending count. Offline, passive background, cellular,
+VoiceOver and signed account-switch checks remain open.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
