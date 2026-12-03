@@ -104,9 +104,17 @@ enum PracticeSessionNoteSyncOutbox {
         let conflicts = try PracticeSessionNoteSyncInbox.conflictedVisits(for: binding, in: db)
         var operations: [PracticeSyncStoredOperation] = []
         for visitID in enrolled.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
-            guard let visitEntries = enrolled[visitID], !conflicts.contains(visitID), try hasAcknowledgedVisit(visitID, in: db)
+            guard let visitEntries = enrolled[visitID], try hasAcknowledgedVisit(visitID, in: db)
             else { continue }
             let history = try PracticeSessionNoteReplayRevision.materialized(for: visitID, in: db)
+            let comparableBranch: Set<UUID>?
+            if conflicts.contains(visitID) {
+                let branch = try comparableOrdinaryBranch(for: visitID, history: history, binding: binding, in: db)
+                guard !branch.isEmpty else { continue }
+                comparableBranch = branch
+            } else {
+                comparableBranch = nil
+            }
             guard try PracticeSessionNoteReplayRevision.missingParents(in: history).isEmpty
             else { throw PracticeSyncImportError.unsupportedPayload }
             let queued = Dictionary(uniqueKeysWithValues: visitEntries.map { ($0.entry.operation.id, $0.entry) })
@@ -120,6 +128,7 @@ enum PracticeSessionNoteSyncOutbox {
             for id in try PracticeSessionNoteResolutionRecords.order(history.mapValues(\.parents)) {
                 guard let revision = history[id], revision.parents.isSubset(of: available) else { continue }
                 if let entry = queued[id] {
+                    if let comparableBranch, !comparableBranch.contains(id) { continue }
                     guard try !PracticeBookingSync.isQuarantined(id, in: db) else { continue }
                     operations.append(entry)
                 } else if unavailable.contains(id) {
@@ -129,6 +138,26 @@ enum PracticeSessionNoteSyncOutbox {
             }
         }
         return operations
+    }
+
+    private static func comparableOrdinaryBranch(for visitID: UUID, history: [UUID: PracticeSessionNoteReplayRevision],
+                                                 binding: PracticeSyncBinding, in db: Database) throws -> Set<UUID> {
+        var sources = PracticeSessionNoteConflictReader.Sources()
+        let review = try PracticeSessionNoteConflictReader(visitID: visitID, binding: binding).read(in: db, sources: &sources)
+        guard case .choices(let choices) = review.status, let visible = review.visibleNote,
+              choices.contains(visible),
+              choices.contains(where: { sources.staged[$0.revisionID]?.isResolution == false })
+        else { return [] }
+
+        // Publish already-saved alternatives so the other device can review them.
+        // The send loop requires each parent to be available, including any earlier choice.
+        var branch = Set<UUID>()
+        var next: UUID? = visible.revisionID
+        while let id = next, let revision = history[id], !revision.isResolution {
+            branch.insert(id)
+            next = revision.predecessorID
+        }
+        return branch
     }
 
     static func acknowledgeExact(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {

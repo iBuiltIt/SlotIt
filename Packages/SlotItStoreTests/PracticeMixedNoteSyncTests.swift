@@ -132,6 +132,127 @@ import Testing
                                                          includesSessionNotes: true).isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func bothPeersCanReviewAndEitherCanResolveAfterFetchingBeforeSending(chooseOnFirst: Bool) throws {
+        let fixture = try MixedNoteFixture()
+        let first = try fixture.noteAuthor()
+        let second = try fixture.noteAuthor()
+        try first.saveSessionNote("First fake alternative", for: fixture.visit.id, expectedRevisionID: fixture.original.operation.id,
+                                  inBoundPractice: fixture.binding)
+        try second.saveSessionNote("", for: fixture.visit.id, expectedRevisionID: fixture.original.operation.id,
+                                   inBoundPractice: fixture.binding)
+        let edited = try #require(try fixture.connectedPending(in: first).first)
+        let clear = try #require(try fixture.connectedPending(in: second).first)
+        var published: [PracticeSyncStoredOperation] = []
+
+        // The foreground engine applies the complete fetch before asking the Store for sends.
+        func sync(_ peer: PracticeStore) throws -> [PracticeSyncStoredOperation] {
+            try peer.applyReceivedPracticeSyncOperations(published, for: fixture.binding)
+            let sending = try fixture.connectedPending(in: peer)
+            published.append(contentsOf: sending)
+            try peer.acknowledgeVerifiedPracticeSyncOperations(sending, for: fixture.binding, includesSessionNotes: true)
+            return sending
+        }
+
+        #expect(try sync(first) == [edited])
+        #expect(try sync(second) == [clear])
+        #expect(try sync(first).isEmpty)
+
+        let heads = Set([edited.operation.id, clear.operation.id])
+        for peer in [first, second] {
+            let review = try peer.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding)
+            guard case .choices(let choices) = review.status else {
+                Issue.record("Expected both saved alternatives in review")
+                return
+            }
+            #expect(choices.count == 2)
+            #expect(choices.contains(SessionNote(revisionID: edited.operation.id, text: "First fake alternative")))
+            #expect(choices.contains(SessionNote(revisionID: clear.operation.id, text: nil)))
+            #expect(try fixture.variants(for: edited, in: peer) == [edited])
+            #expect(try fixture.variants(for: clear, in: peer) == [clear])
+            #expect(throws: SessionNoteError.changed) {
+                try peer.saveSessionNote("An edit during review", for: fixture.visit.id,
+                    expectedRevisionID: review.visibleNote?.revisionID, inBoundPractice: fixture.binding)
+            }
+            #expect(try fixture.connectedPending(in: peer).isEmpty)
+        }
+
+        let chooser = chooseOnFirst ? first : second
+        let other = chooseOnFirst ? second : first
+        let kept = chooseOnFirst ? clear : edited
+        let saved = try chooser.resolveSessionNoteConflict(for: fixture.visit.id, keeping: kept.operation.id,
+            expectedHeads: heads, binding: fixture.binding)
+        let finalSends = try sync(chooser)
+        let settlement = try #require(finalSends.first)
+        #expect(finalSends.count == 1)
+        #expect(settlement.operation.id == saved.revisionID)
+        #expect(try sync(other).isEmpty)
+        for peer in [first, second] {
+            #expect(try peer.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding).status == .noConflict)
+            #expect(try fixture.note(in: peer) == saved)
+            #expect(try fixture.variants(for: settlement, in: peer) == [settlement])
+        }
+        #expect(saved.text == (chooseOnFirst ? nil : "First fake alternative"))
+    }
+
+    @Test func aComparableBranchSendsItsQueuedParentsAndHoldsUnprovenHistory() throws {
+        let fixture = try MixedNoteFixture()
+        let author = try fixture.noteAuthor()
+        try author.saveSessionNote("First queued edit", for: fixture.visit.id, expectedRevisionID: fixture.original.operation.id,
+                                   inBoundPractice: fixture.binding)
+        let parent = try #require(try fixture.connectedPending(in: author).first)
+        try author.saveSessionNote("Second queued edit", for: fixture.visit.id, expectedRevisionID: parent.operation.id,
+                                   inBoundPractice: fixture.binding)
+        let queued = try fixture.connectedPending(in: author)
+        #expect(queued.count == 2 && queued.first == parent)
+        try author.applyReceivedPracticeSyncOperations([fixture.cleared], for: fixture.binding)
+        #expect(try fixture.connectedPending(in: author) == queued)
+
+        let missing = UUID()
+        let waiting = try PracticeSessionNoteSyncWire(visitID: fixture.visit.id, predecessorID: missing, body: "Missing parent")
+            .entry(id: UUID(), binding: fixture.binding)
+        try author.applyReceivedPracticeSyncOperations([waiting], for: fixture.binding)
+        #expect(try author.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding).status ==
+            .unavailable(.missingPredecessors([missing])))
+        #expect(try fixture.connectedPending(in: author).isEmpty)
+
+        let variant = fixture.alias(fixture.edited, id: fixture.cleared.operation.id)
+        try author.applyReceivedPracticeSyncOperations([variant], for: fixture.binding)
+        #expect(try author.reviewSessionNoteConflict(for: fixture.visit.id, binding: fixture.binding).status == .unavailable(.quarantined))
+        #expect(try fixture.connectedPending(in: author).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aNewAlternativeHoldsAnUnsentChoiceAndItsDependentEdit(withFollowUp: Bool) throws {
+        let fixture = try MixedNoteFixture()
+        let author = try fixture.noteAuthor()
+        try author.saveSessionNote("Already queued alternative", for: fixture.visit.id, expectedRevisionID: fixture.original.operation.id,
+                                   inBoundPractice: fixture.binding)
+        let edit = try #require(try fixture.connectedPending(in: author).first)
+        try author.applyReceivedPracticeSyncOperations([fixture.cleared], for: fixture.binding)
+        let chosen = try author.resolveSessionNoteConflict(for: fixture.visit.id, keeping: edit.operation.id,
+            expectedHeads: [edit.operation.id, fixture.cleared.operation.id], binding: fixture.binding)
+        let pending = try fixture.connectedPending(in: author)
+        let choice = try #require(pending.last)
+        #expect(choice.operation.id == chosen.revisionID)
+        if withFollowUp {
+            try author.saveSessionNote("Follow-up requiring the exact choice", for: fixture.visit.id, expectedRevisionID: chosen.revisionID,
+                                       inBoundPractice: fixture.binding)
+            let queued = try fixture.connectedPending(in: author)
+            #expect(queued.count == 3 && queued.prefix(2).elementsEqual(pending))
+        }
+        try author.applyReceivedPracticeSyncOperations([fixture.edited], for: fixture.binding)
+        #expect(try fixture.connectedPending(in: author).isEmpty)
+
+        // If an earlier batch published the choice, its late exact receipt makes it an available parent.
+        if withFollowUp {
+            try author.acknowledgeVerifiedPracticeSyncOperations(pending, for: fixture.binding, includesSessionNotes: true)
+            let followUp = try #require(try fixture.connectedPending(in: author).first)
+            #expect(try PracticeSessionNoteSyncWire.decode(followUp).predecessorID == chosen.revisionID)
+            #expect(try fixture.connectedPending(in: author) == [followUp])
+        }
+    }
+
     @Test func aMalformedStagedSettlementRollsBackTheMixedBatchAndKeepsItsCheckpoint() throws {
         let fixture = try MixedNoteFixture()
         let receiver = try fixture.peer()
@@ -244,6 +365,14 @@ private struct MixedNoteFixture {
         let store = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
         try store.importInitialSyncBaseline(contents(tail: tail), for: binding)
         return store
+    }
+
+    func noteAuthor() throws -> PracticeStore {
+        try peer(tail: [profile, booking, original])
+    }
+
+    func connectedPending(in store: PracticeStore) throws -> [PracticeSyncStoredOperation] {
+        try store.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true, includesSessionNotes: true)
     }
 
     func peer(baseline: PracticeSyncBaseline, binding: PracticeSyncBinding) throws -> PracticeStore {

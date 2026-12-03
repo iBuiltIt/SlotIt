@@ -121,7 +121,7 @@ import Testing
         let local = try #require(try source.pendingSessionNoteSyncOperations(for: fixture.binding).first)
         try source.applyReceivedSessionNoteSyncOperations([fixture.clear], for: fixture.binding)
         try receiver.applyReceivedSessionNoteSyncOperations([fixture.clear], for: fixture.binding)
-        #expect(try source.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding).isEmpty)
+        #expect(try source.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding) == [local])
 
         let note = try source.resolveSessionNoteConflict(for: fixture.visit.id, keeping: fixture.clear.operation.id,
             expectedHeads: [local.operation.id, fixture.clear.operation.id], binding: fixture.binding)
