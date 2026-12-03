@@ -11,6 +11,9 @@ struct ClientProfileConflictReview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
     @State private var snapshot: Snapshot?
     @State private var selection: UUID?
     @State private var resolutionID = UUID()
@@ -40,28 +43,23 @@ struct ClientProfileConflictReview: View {
 
     private var canAct: Bool { !saving && !refreshing && !loadFailed }
 
+    private var pinsActions: Bool {
+        #if os(iOS)
+        dynamicTypeSize.isAccessibilitySize
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                if let message { Text(message).foregroundStyle(.secondary) }
-                if loadFailed { Button("Try Again") { reload(clearMessage: true) } }
-                if let snapshot {
-                    profileOptions(snapshot)
-                } else if !loadFailed {
-                    ProgressView("Checking profile versions")
+            reviewLayout
+                .toolbar {
+                    if !pinsActions {
+                        ToolbarItem(placement: .cancellationAction) { doneButton }
+                        ToolbarItem(placement: .confirmationAction) { useVersionButton }
+                    }
                 }
-            }
-            .navigationTitle("Review Profile Conflict")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Use Selected Version") { confirming = true }
-                        .disabled(selection == nil || !canAct)
-                        .accessibilityIdentifier("save-profile-resolution")
-                }
-            }
         }
         .conflictSheetSize()
         .task(id: request) { await load() }
@@ -82,6 +80,71 @@ struct ClientProfileConflictReview: View {
             Text(errorMessage ?? "")
         }
     }
+
+    private var reviewLayout: some View {
+        #if os(iOS)
+        VStack(spacing: 0) {
+            if pinsActions { pinnedActions }
+            profileList
+        }
+        .navigationTitle(pinsActions ? "" : "Review Profile Conflict")
+        .toolbar(pinsActions ? .hidden : .automatic, for: .navigationBar)
+        #else
+        profileList.navigationTitle("Review Profile Conflict")
+        #endif
+    }
+
+    private var profileList: some View {
+        List {
+            #if os(iOS)
+            if pinsActions {
+                Text("Review Profile Conflict")
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            #endif
+            if let message { Text(message).foregroundStyle(.secondary) }
+            if loadFailed { Button("Try Again") { reload(clearMessage: true) } }
+            if let snapshot {
+                profileOptions(snapshot)
+            } else if !loadFailed {
+                ProgressView("Checking profile versions")
+            }
+        }
+    }
+
+    private var doneButton: some View {
+        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+    }
+
+    private var useVersionButton: some View {
+        Button("Use Selected Version") { confirming = true }
+            .disabled(selection == nil || !canAct)
+            .accessibilityIdentifier("save-profile-resolution")
+    }
+
+    #if os(iOS)
+    private var pinnedActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                doneButton.buttonStyle(.bordered).fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 12)
+                useVersionButton.buttonStyle(.borderedProminent).fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                doneButton.buttonStyle(.bordered)
+                useVersionButton.buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+    #endif
 
     @ViewBuilder
     private func profileOptions(_ snapshot: Snapshot) -> some View {

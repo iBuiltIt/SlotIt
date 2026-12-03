@@ -434,7 +434,10 @@ after **Sync Now**. Both databases retained the same resolution, both
 exact parent revisions, and no pending profile edits. Store checks cover
 both arrival orders, an already-open card, and backup and restore of an
 unresolved profile. The Mac choice and passive profile settlement still
-need signed checks.
+need signed checks. At accessibility sizes the iPhone comparison wraps its
+heading and keeps **Done** and **Use Selected Version** above the list.
+Standard- and largest-text Simulator checks opened both versions and the
+confirmation without changing the fake profile.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.
