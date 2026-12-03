@@ -51,6 +51,11 @@ readable. The Day booking menu cleared the tab bar at the largest size.
 Week and Month line up visit names, times and state text on the left, with
 status icons on the right. Simulator checks kept the repeating label and
 verified the Year-to-Day route and skipping and restoring a repeat.
+The development sync footer sits below the calendar and tabs. At the
+largest text size it stacks the status and actions, with a separate
+scroll area for a long message. Simulator checks opened December 31,
+switched between Calendar and Clients, and reached **Sync Now** in the
+long footer. The updated footer still needs its signed iPhone check.
 Day shows the current-time card only on the practice’s current date. On
 another date, the schedule moves up and still names the practice time zone
 when it differs from the device. Simulator checks covered both dates and

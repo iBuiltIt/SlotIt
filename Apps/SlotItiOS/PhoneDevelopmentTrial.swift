@@ -25,6 +25,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var showingRecurringEndDates = false
     @State private var hasParkedSetupPractice = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
          onOpenLocal: (() -> Void)? = nil) {
@@ -42,49 +43,13 @@ struct PhoneDevelopmentTrial: View {
     }()
 
     var body: some View {
-        Group {
-            if sync.access != nil, let practice {
-                trialWorkspace(practice)
-                .id(ObjectIdentifier(practice))
-                .environment(\.calendar, practice.calendar)
-                .environment(\.timeZone, practice.calendar.timeZone)
-            } else {
-                ContentUnavailableView {
-                    Label(setupWorkspace == nil ? "Development Practice" : "Open Your Practice", systemImage: "icloud")
-                } description: {
-                    if setupWorkspace != nil {
-                        Text("Verify the iCloud account used to connect this practice.")
-                    } else {
-                        Text(DevelopmentSyncHost.includesClientProfiles
-                             ? "The sample practice syncs client profiles and dated solo visits."
-                             : "The sample practice syncs dated solo visits.")
-                    }
-                } actions: {
-                    if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed {
-                        Button("Verify iCloud Account") { Task { await open(download: false) } }
-                    } else {
-                        Button("Open iCloud Sample") { Task { await inspectCloud() } }
-                        Button("Create Sample on This iPhone", action: createSample)
-                    }
-                }
-                .disabled(loading)
+        GeometryReader { viewport in
+            VStack(spacing: 0) {
+                workspace
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                syncFooter(maxHeight: viewport.size.height * 0.45)
+                    .layoutPriority(1)
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    status
-                    Spacer()
-                    controls
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    status
-                    controls
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .background(.regularMaterial)
         }
         .background {
             PhoneTrialPrivacyCover(suspended: privacyCoverNeeded, onDeactivate: suspendForeground)
@@ -140,6 +105,76 @@ struct PhoneDevelopmentTrial: View {
                 foregroundRequest = nil
                 attemptedReplacement = nil
             }
+        }
+    }
+
+    private var workspace: some View {
+        Group {
+            if sync.access != nil, let practice {
+                trialWorkspace(practice)
+                .id(ObjectIdentifier(practice))
+                .environment(\.calendar, practice.calendar)
+                .environment(\.timeZone, practice.calendar.timeZone)
+            } else {
+                ContentUnavailableView {
+                    Label(setupWorkspace == nil ? "Development Practice" : "Open Your Practice", systemImage: "icloud")
+                } description: {
+                    if setupWorkspace != nil {
+                        Text("Verify the iCloud account used to connect this practice.")
+                    } else {
+                        Text(DevelopmentSyncHost.includesClientProfiles
+                             ? "The sample practice syncs client profiles and dated solo visits."
+                             : "The sample practice syncs dated solo visits.")
+                    }
+                } actions: {
+                    if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed {
+                        Button("Verify iCloud Account") { Task { await open(download: false) } }
+                    } else {
+                        Button("Open iCloud Sample") { Task { await inspectCloud() } }
+                        Button("Create Sample on This iPhone", action: createSample)
+                    }
+                }
+                .disabled(loading)
+            }
+        }
+    }
+
+    private func syncFooter(maxHeight: CGFloat) -> some View {
+        PhoneSyncFooterHeight(maximum: maxHeight) {
+            ViewThatFits(in: .vertical) {
+                syncFooterContents.fixedSize(horizontal: false, vertical: true)
+                ScrollView { syncFooterContents }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background, ignoresSafeAreaEdges: .bottom)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private var syncFooterContents: some View {
+        Group {
+            if textSize.isAccessibilitySize {
+                stackedSyncFooter
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        status
+                        Spacer(minLength: 0)
+                        controls
+                    }
+                    stackedSyncFooter
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
+
+    private var stackedSyncFooter: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            status
+            controls
         }
     }
 
@@ -461,6 +496,20 @@ struct PhoneDevelopmentTrial: View {
         try await sync.session.verifyDownloadForAdoption(download, access: access)
         let loaded = try PhonePractice.openDevelopmentCopy(binding: download.binding, download: download)
         try await connect(loaded, binding: download.binding)
+    }
+}
+
+/// Use the footer's natural height until its contents need to scroll.
+private struct PhoneSyncFooterHeight: Layout {
+    let maximum: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: ideal.width, height: min(ideal.height, maximum))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 

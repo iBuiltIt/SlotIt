@@ -82,6 +82,8 @@ and pictures have been checked in bundled Help. Follow the
 - In the same iCloud Help pass, explain the footer when a saved move waits
   for its attendance record. Show a fake Day with an ordinary pending
   change alongside one held move in `ios-attendance-sync-hold.png`.
+  At large text, capture `ios-calendar-sync-footer.png` with the last
+  Month row and the sync controls both visible.
 - When iCloud replacement enters the product build, add the Mac review
   and verified current-practice export steps to [Backup](../manual/backup.md).
   Capture `mac-icloud-replacement-preview.png` with a fake selected backup
