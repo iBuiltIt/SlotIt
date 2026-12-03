@@ -13,6 +13,8 @@ public struct PracticeSyncLocalStore: PracticeSyncInitializationStore {
         "personal_standing_slot_outbox", "standing_slot_end_outbox", "standing_slot_revision_outbox",
         "standing_series_deletion_outbox", "standing_edit_outbox", "trainer_block_outbox",
         "session_attention_outbox", "session_note_outbox", "client_group_outbox",
+        "scheduled_drop_in_outbox", "scheduled_drop_in_stop_outbox", "scheduled_drop_in_skip_outbox",
+        "scheduled_drop_in_revision_outbox", "scheduled_drop_in_history_outbox", "planned_attendees_outbox",
     ]
 
     static func migrate(_ db: Database) throws {

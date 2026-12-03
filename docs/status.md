@@ -62,9 +62,11 @@ payloads and time holds, a paused restore, and an initial download carrying
 a later move. Verified baselines preserve saved session notes and attention
 history, including a snoozed standing proposal. Local checks also verify
 group identities, memberships and ownership changes, schedule handovers,
-and historical booked rosters in the baseline. Drafts and local file
-locations stay on their device. Ordinary note, attention, and group
-delivery still needs transport work.
+and historical booked rosters in the baseline. Recurring attendee edits
+keep their original order, Undo and Redo history, and both parents of a
+resolved plan. Drafts and local file locations stay on their device.
+Ordinary note, attention, group, and attendee delivery still needs
+transport work.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a

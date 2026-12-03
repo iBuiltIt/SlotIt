@@ -122,6 +122,8 @@ private enum BackupValue: Codable {
 }
 
 private struct BackupTable: Codable {
+    static let orderedByArrival: Set<String> = ["scheduled_drop_in_revision", "scheduled_drop_in_history"]
+
     let columns: [String]
     let rows: [[BackupValue]]
 
@@ -134,8 +136,7 @@ private struct BackupTable: Codable {
         let info = try db.columns(in: table)
         columns = info.map(\.name)
         // Preserve the original sequence of local recurring-plan edits.
-        let orderedByArrival = ["scheduled_drop_in_revision", "scheduled_drop_in_history"]
-        let order = orderedByArrival.contains(table) ? "rowid" : columns.joined(separator: ", ")
+        let order = Self.orderedByArrival.contains(table) ? "rowid" : columns.joined(separator: ", ")
         rows = try Row.fetchAll(db, sql: "SELECT * FROM \(table) ORDER BY \(order)").map { row in
             try info.map { try BackupValue(row[$0.name], column: $0) }
         }
@@ -183,6 +184,12 @@ private enum InitialSyncRecords {
         "ledger_op": "ledger-v1",
         "session_attention_op": "session-attention-v1",
         "session_note_op": "session-note-v1",
+        "scheduled_drop_in": "scheduled-drop-in-v1",
+        "scheduled_drop_in_stop": "scheduled-drop-in-stop-v1",
+        "scheduled_drop_in_skip": "scheduled-drop-in-skip-v1",
+        "scheduled_drop_in_revision": "scheduled-drop-in-revision-v1",
+        "scheduled_drop_in_history": "scheduled-drop-in-history-v1",
+        "planned_attendees_revision": "planned-attendees-revision-v1",
     ]
     static let relationOwners = [
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
@@ -192,6 +199,8 @@ private enum InitialSyncRecords {
         "client_group_schedule_handover": (operationTable: "client_group_revision", key: "revision_id"),
         "client_profile_parent": (operationTable: "client_profile_op", key: "revision_id"),
         "client_revision": (operationTable: "client_profile_op", key: "id"),
+        "planned_attendees_parent": (operationTable: "planned_attendees_revision", key: "revision_id"),
+        "planned_attendees_restoration": (operationTable: "planned_attendees_revision", key: "id"),
         "standing_slot_revision": (operationTable: "standing_slot", key: "replacement_id"),
     ]
     static let operationTables = Dictionary(uniqueKeysWithValues: streams.map { ($0.value, $0.key) })
@@ -204,6 +213,7 @@ private enum InitialSyncRecords {
     struct Payload: Codable {
         let record: [String: BackupValue]
         let relations: [String: [[String: BackupValue]]]
+        let arrivalOrder: Int?
     }
 
     static func encode<T: Encodable>(_ value: T) throws -> String {
@@ -240,6 +250,7 @@ private enum InitialSyncRecords {
         }
         try PracticeSyncSessionHistory.validate(in: db, zone: timeZone)
         let groupRoots = try PracticeSyncGroupHistory.validate(in: db, zone: timeZone)
+        try PracticeSyncAttendeeHistory.validate(in: db, zone: timeZone)
 
         var attached: [String: [UUID: [String: [[String: BackupValue]]]]] = [:]
         for (table, relation) in relationOwners {
@@ -254,11 +265,12 @@ private enum InitialSyncRecords {
         var operations = [PracticeSyncOperation(id: practiceID, recordType: headerType,
             payloadJSON: try encode(Header(timeZone: timeZone.identifier)))]
         for (table, type) in streams {
-            for row in try rows(table, in: db) {
+            for (index, row) in try rows(table, in: db).enumerated() {
                 let id = try id(row["id"])
                 let relations = attached[table]?.removeValue(forKey: id) ?? [:]
+                let arrivalOrder = BackupTable.orderedByArrival.contains(table) ? index : nil
                 operations.append(PracticeSyncOperation(id: id, recordType: type,
-                    payloadJSON: try encode(Payload(record: row, relations: relations))))
+                    payloadJSON: try encode(Payload(record: row, relations: relations, arrivalOrder: arrivalOrder))))
             }
         }
         guard attached.values.allSatisfy(\.isEmpty) else { throw PracticeSyncImportError.unsupportedPayload }
@@ -271,13 +283,21 @@ private enum InitialSyncRecords {
         }
         let zone = try decode(Header.self, from: header).timeZone
         var rows: [String: [[String: BackupValue]]] = [:]
+        var orderedRows: [String: [Int: [String: BackupValue]]] = [:]
         for operation in baseline.operations where operation.id != practiceID {
             guard let table = operationTables[operation.recordType] else {
                 throw PracticeSyncImportError.unsupportedStream(operation.recordType)
             }
             let value = try decode(Payload.self, from: operation)
             guard try id(value.record["id"]) == operation.id else { throw PracticeSyncImportError.unsupportedPayload }
-            rows[table, default: []].append(value.record)
+            if BackupTable.orderedByArrival.contains(table) {
+                guard let order = value.arrivalOrder, order >= 0,
+                      orderedRows[table, default: [:]].updateValue(value.record, forKey: order) == nil
+                else { throw PracticeSyncImportError.unsupportedPayload }
+            } else {
+                guard value.arrivalOrder == nil else { throw PracticeSyncImportError.unsupportedPayload }
+                rows[table, default: []].append(value.record)
+            }
             for (relatedTable, relationRows) in value.relations {
                 guard let relation = relationOwners[relatedTable], relation.operationTable == table
                 else { throw PracticeSyncImportError.unsupportedPayload }
@@ -292,6 +312,11 @@ private enum InitialSyncRecords {
                 else { throw PracticeSyncImportError.unsupportedPayload }
                 rows[relatedTable, default: []].append(contentsOf: relationRows)
             }
+        }
+        for (table, sequence) in orderedRows {
+            let positions = sequence.keys.sorted()
+            guard positions == Array(0..<sequence.count) else { throw PracticeSyncImportError.unsupportedPayload }
+            rows[table] = positions.compactMap { sequence[$0] }
         }
         let tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { table in
             let columns = try db.columns(in: table).map(\.name)
@@ -455,6 +480,7 @@ extension PracticeStore {
             try content.install(in: db)
             try PracticeSyncSessionHistory.validate(in: db, zone: zone)
             try PracticeSyncGroupHistory.validate(in: db, zone: zone)
+            try PracticeSyncAttendeeHistory.validate(in: db, zone: zone)
             try staging.validateRestoredHistory(db)
         }
         try db.write { db in
