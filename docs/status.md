@@ -30,7 +30,11 @@ It also terminated SlotIt with an unfinished new profile and an unfinished
 visit note, reopened each draft, and saved it. The shared store checked
 that an interrupted note save retains its draft and a completed save
 consumes it once. The installed phone build is still the solo booking trial.
-Full attendance, schedule changes, and calendar period walkthroughs remain open.
+The Simulator also opened the same dated booking from Year through Month
+and Day, then retraced the date drill-down. The Week projection was checked
+with a shared-store fixture for overnight visits, blackouts, filtering and
+daylight saving. The native Week walkthrough, full attendance, and
+schedule edits remain open.
 
 The first-publish and initial-download foundations have local coverage.
 The tests cover account and generation checks, a durable publication
@@ -39,8 +43,9 @@ import of a verified baseline into an empty store. The import preserves
 the booking ID and standing schedule. The owner approved the dedicated
 `iCloud.dev.slotit.SlotItDevelopment` container and the iCloud account
 already signed in on both devices. Xcode registered the container and
-associated it with the iPhone identifier. Mac signing, app setup,
-ordinary delivery, and signed iCloud checks remain open.
+associated it with the iPhone and isolated Mac identifiers. Signed profile
+verification, app setup, ordinary delivery, and signed iCloud checks remain
+open.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can

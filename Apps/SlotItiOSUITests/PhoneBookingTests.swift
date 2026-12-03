@@ -142,6 +142,37 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testCalendarDrillsFromYearToMonthToTheSameDayAndBack() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 5))
+        let visitID = visit.identifier
+        XCTAssertTrue(element("day.current-time", in: app).waitForExistence(timeout: 5))
+
+        labelled("Year", in: app).tap()
+        let december = element("calendar.year.month.12", in: app)
+        for _ in 0..<3 where !december.isHittable { app.swipeUp() }
+        XCTAssertTrue(december.waitForExistence(timeout: 5))
+        december.tap()
+        let third = element("calendar.month.day.2026-12-03", in: app)
+        XCTAssertTrue(third.waitForExistence(timeout: 10))
+        third.tap()
+        element("calendar.month.openDay", in: app).tap()
+        XCTAssertTrue(element(visitID, in: app).waitForExistence(timeout: 5))
+
+        let back = element("calendar.back", in: app)
+        back.tap()
+        XCTAssertTrue(third.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(december.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     private func launchSamplePractice() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()

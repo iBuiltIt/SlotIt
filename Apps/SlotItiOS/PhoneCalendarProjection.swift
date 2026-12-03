@@ -1,0 +1,177 @@
+import Foundation
+import SlotItDomain
+import SlotItStore
+
+enum PhoneCalendarPeriod: String, CaseIterable, Identifiable {
+    case day = "Day"
+    case week = "Week"
+    case month = "Month"
+    case year = "Year"
+
+    var id: Self { self }
+
+    var unit: Calendar.Component {
+        switch self {
+        case .day: .day
+        case .week: .weekOfYear
+        case .month: .month
+        case .year: .year
+        }
+    }
+
+    func start(containing date: Date, calendar: Calendar) -> Date {
+        calendar.dateInterval(of: unit, for: date)?.start ?? calendar.startOfDay(for: date)
+    }
+
+    func days(containing date: Date, calendar: Calendar) -> [Date] {
+        guard let interval = calendar.dateInterval(of: unit, for: date) else { return [] }
+        return Self.dates(in: interval, every: .day, calendar: calendar)
+    }
+
+    static func months(inYearOf date: Date, calendar: Calendar) -> [Date] {
+        guard let interval = calendar.dateInterval(of: .year, for: date) else { return [] }
+        return dates(in: interval, every: .month, calendar: calendar)
+    }
+
+    private static func dates(in interval: DateInterval, every component: Calendar.Component, calendar: Calendar) -> [Date] {
+        var result: [Date] = []
+        var cursor = interval.start
+        while cursor < interval.end {
+            result.append(cursor)
+            guard let next = calendar.date(byAdding: component, value: 1, to: cursor), cursor < next else { break }
+            cursor = calendar.startOfDay(for: next)
+        }
+        return result
+    }
+}
+
+struct PhoneCalendarProjection: Sendable {
+    struct Visit: Identifiable, Sendable {
+        enum Status: Sendable {
+            case booked(repeating: Bool, locked: Bool)
+            case proposed
+            case needsNewTime
+            case needsReview
+            case hold
+
+            var label: String {
+                switch self {
+                case .booked(_, true): "Time locked"
+                case .booked(true, false): "Repeating visit"
+                case .booked(false, false): "Booked"
+                case .proposed: "Standing appointment"
+                case .needsNewTime: "Needs a new time"
+                case .needsReview: "Time needs review"
+                case .hold: "Time held for review"
+                }
+            }
+
+            var icon: String? {
+                switch self {
+                case .booked(true, _), .proposed: "repeat"
+                case .booked(false, true): "lock"
+                case .booked(false, false): nil
+                case .needsNewTime, .needsReview, .hold: "exclamationmark.circle"
+                }
+            }
+        }
+
+        let id: String
+        let visitID: UUID?
+        let name: String
+        let clientNames: [String]
+        let time: AppointmentTime
+        let status: Status
+
+        func matches(_ query: String) -> Bool {
+            query.isEmpty || name.localizedStandardContains(query) || clientNames.contains { $0.localizedStandardContains(query) }
+        }
+    }
+
+    struct Day: Identifiable, Sendable {
+        let date: Date
+        let visits: [Visit]
+        let blackouts: [TrainerBlock.Occurrence]
+
+        var id: Date { date }
+
+        func matching(_ query: String) -> Day {
+            Day(date: date, visits: visits.filter { $0.matches(query) }, blackouts: blackouts)
+        }
+    }
+
+    let days: [Day]
+
+    static func read(_ days: [Date], from store: PracticeStore) throws -> Self {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = store.timeZone
+        let dayKeys = Set(days.map { AppointmentTime.dayKey($0, in: calendar) })
+        let clients = try Dictionary(uniqueKeysWithValues: store.clients().map { ($0.id, $0) })
+        let states = try Dictionary(uniqueKeysWithValues: store.bookingStates().map { ($0.id, $0) })
+        let blocks = try store.trainerBlocks()
+        let previousDay = days.first.flatMap { calendar.date(byAdding: .day, value: -1, to: $0) }
+        let projectionDates = [previousDay].compactMap { $0 } + days
+        let proposals = try store.projectedStandingVisits(on: projectionDates)
+        var visits = [String: [Visit]]()
+
+        func names(for roster: GroupRoster?, solo: Client?) -> [String] {
+            // Match names from the saved roster as well as the current client profiles.
+            if let roster {
+                return roster.members.flatMap { member in
+                    let client = clients[member.id]
+                    return [member.name, client?.name, client?.nickname].compactMap { $0 }
+                }
+            }
+            return [solo?.name, solo?.nickname].compactMap { $0 }
+        }
+
+        func add(_ visit: Visit) {
+            var covered = calendar.startOfDay(for: visit.time.start)
+            while covered < visit.time.end {
+                let key = AppointmentTime.dayKey(covered, in: calendar)
+                if dayKeys.contains(key) { visits[key, default: []].append(visit) }
+                guard let next = calendar.dateInterval(of: .day, for: covered)?.end, covered < next else { break }
+                covered = next
+            }
+        }
+
+        for booking in try store.appointments() {
+            let state = states[booking.id]
+            let repeating = state?.heads.first?.standingSlotID != nil
+            let locked = state?.phase == .confirmed
+            let status: Visit.Status = state?.overlappingBookingIDs.isEmpty == false
+                ? .needsReview : .booked(repeating: repeating, locked: locked)
+            add(Visit(id: booking.id.uuidString, visitID: booking.id, name: booking.displayName,
+                      clientNames: names(for: booking.group, solo: booking.client), time: booking.time, status: status))
+        }
+
+        for state in states.values where state.phase == .conflict {
+            let client = clients[state.clientID]
+            for held in state.heldTimes {
+                let name = state.group?.name ?? client?.name ?? "Visit"
+                add(Visit(id: "\(state.id)-\(held.start.timeIntervalSince1970)-\(held.duration)", visitID: nil,
+                          name: name, clientNames: names(for: state.group, solo: client), time: held, status: .hold))
+            }
+        }
+
+        for (day, proposed) in zip(projectionDates, proposals) {
+            try Task.checkCancellation()
+            for (projections, status) in [(proposed, Visit.Status.proposed),
+                                          (try store.standingVisitsNeedingNewTime(on: day), .needsNewTime)] {
+                for visit in projections {
+                    guard let time = visit.time else { continue }
+                    add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
+                              clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client), time: time, status: status))
+                }
+            }
+        }
+        let rows = days.map { day in
+            let dayKey = AppointmentTime.dayKey(day, in: calendar)
+            let ordered = (visits.removeValue(forKey: dayKey) ?? []).sorted {
+                ($0.time.start, $0.id) < ($1.time.start, $1.id)
+            }
+            return Day(date: day, visits: ordered, blackouts: blocks.compactMap { $0.occurrence(on: day) })
+        }
+        return Self(days: rows)
+    }
+}

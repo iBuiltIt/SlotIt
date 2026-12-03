@@ -13,7 +13,9 @@ and pictures have been checked in bundled Help. Follow the
   a visit from **Available** or **Add**, choosing a client, and changing
   the date, start time, or duration after an overlap. Add
   `ios-day-calendar-sample.png` showing Day with a booked visit and available
-  time, and `ios-new-visit.png` showing the visit editor. Use fake clients.
+  time, and `ios-new-visit.png` showing the visit editor. Show the
+  Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
+  showing the Month day preview with its route to Day. Use fake clients.
   The Mac pictures still show the Mac workflow.
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,

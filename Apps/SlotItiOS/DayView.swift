@@ -3,9 +3,9 @@ import SlotItDomain
 
 struct DayView: View {
     let practice: PhonePractice
-    let jump: Jump?
+    let selectedVisit: UUID?
     let dataRevision: Int
-    @State private var date: Date
+    @Binding private var date: Date
     @State private var day: PhoneDay?
     @State private var dayFailed = false
     @State private var reload = 0
@@ -13,19 +13,13 @@ struct DayView: View {
     @State private var note: PhoneSessionNoteRequest?
     @State private var previousNote: PreviousNoteSheet?
     @State private var attendance: Appointment?
-    @State private var selectedVisit: UUID?
     @Environment(\.scenePhase) private var scenePhase
 
-    init(practice: PhonePractice, jump: Jump? = nil, dataRevision: Int = 0) {
+    init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0) {
         self.practice = practice
-        self.jump = jump
+        self.selectedVisit = selectedVisit
         self.dataRevision = dataRevision
-        _date = State(initialValue: practice.calendar.startOfDay(for: practice.now))
-    }
-
-    struct Jump: Equatable {
-        let visitID: UUID
-        let date: Date
+        _date = date
     }
 
     private struct Load: Equatable {
@@ -47,61 +41,56 @@ struct DayView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { scroll in
-                List {
-                    Section {
-                        dateControls
-                    } footer: {
-                        if let zoneLabel { Text(zoneLabel) }
+        ScrollViewReader { scroll in
+            List {
+                Section {
+                    dateControls
+                    TimelineView(.everyMinute) { _ in
+                        let now = practice.now
+                        if practice.calendar.isDate(now, inSameDayAs: date) { currentTime(now) }
                     }
-                    schedule
+                } footer: {
+                    if let zoneLabel { Text(zoneLabel) }
                 }
-                .onChange(of: jump, initial: true) {
-                    guard let jump else { return }
-                    date = practice.calendar.startOfDay(for: jump.date)
-                    selectedVisit = jump.visitID
-                }
-                .onChange(of: selectedRowID) {
-                    if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
-                }
-                .onAppear {
-                    reload += 1
-                    if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
-                }
+                schedule
             }
-            .navigationTitle("Day")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Today") { date = practice.calendar.startOfDay(for: practice.now) }
-                        .accessibilityIdentifier("day.today")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add", systemImage: "plus") { openEditor(at: currentDay?.firstOpening) }
-                        .labelStyle(.titleAndIcon)
-                        .disabled(currentDay?.clients.isEmpty != false)
-                        .accessibilityLabel("Add visit")
-                        .accessibilityIdentifier("day.add")
-                }
+            .onChange(of: selectedRowID) {
+                if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
             }
-            .task(id: Load(date: date, reload: reload, dataRevision: dataRevision)) { await loadDay(for: date) }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { reload += 1 }
+            .onAppear {
+                reload += 1
+                if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
             }
-            .sheet(item: $draft) { draft in
-                BookingEditor(practice: practice, clients: draft.clients, date: draft.day, opening: draft.opening) { saved in
-                    date = practice.calendar.startOfDay(for: saved.time.start)
-                    reload += 1
-                }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Today") { date = practice.calendar.startOfDay(for: practice.now) }
+                    .accessibilityIdentifier("day.today")
             }
-            .sheet(item: $note) {
-                PhoneSessionNoteEditor(practice: practice, request: $0) { reload += 1 }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add", systemImage: "plus") { openEditor(at: currentDay?.firstOpening) }
+                    .labelStyle(.titleAndIcon)
+                    .disabled(currentDay?.clients.isEmpty != false)
+                    .accessibilityLabel("Add visit")
+                    .accessibilityIdentifier("day.add")
             }
-            .sheet(item: $previousNote) { PhonePreviousSessionNoteView(note: $0.note) }
-            .sheet(item: $attendance) {
-                PhoneSoloAttendanceEditor(practice: practice, appointment: $0) { reload += 1 }
+        }
+        .task(id: Load(date: date, reload: reload, dataRevision: dataRevision)) { await loadDay(for: date) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { reload += 1 }
+        }
+        .sheet(item: $draft) { draft in
+            BookingEditor(practice: practice, clients: draft.clients, date: draft.day, opening: draft.opening) { saved in
+                date = practice.calendar.startOfDay(for: saved.time.start)
+                reload += 1
             }
+        }
+        .sheet(item: $note) {
+            PhoneSessionNoteEditor(practice: practice, request: $0) { reload += 1 }
+        }
+        .sheet(item: $previousNote) { PhonePreviousSessionNoteView(note: $0.note) }
+        .sheet(item: $attendance) {
+            PhoneSoloAttendanceEditor(practice: practice, appointment: $0) { reload += 1 }
         }
     }
 
@@ -175,6 +164,14 @@ struct DayView: View {
         } header: {
             if practice.isFake { Text("Sample practice") }
         }
+    }
+
+    private func currentTime(_ now: Date) -> some View {
+        let time = now.formatted(Date.FormatStyle(timeZone: practice.store.timeZone).hour().minute())
+        return Label("Now, \(time)", systemImage: "circle.fill")
+            .font(.subheadline)
+            .foregroundStyle(.red)
+            .accessibilityIdentifier("day.current-time")
     }
 
     @ViewBuilder

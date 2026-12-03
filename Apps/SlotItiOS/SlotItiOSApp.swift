@@ -49,7 +49,7 @@ private struct PhoneWorkspace: View {
 private struct PhonePracticeTabs: View {
     let practice: PhonePractice
     @State private var tab = Tab.calendar
-    @State private var jump: DayView.Jump?
+    @State private var jump: PhoneCalendarJump?
     @State private var recoveredDraft: LocalPracticeDraft?
     @State private var checkedDraft = false
     @State private var dataRevision = 0
@@ -59,11 +59,11 @@ private struct PhonePracticeTabs: View {
     var body: some View {
         if practice.isFake {
             TabView(selection: $tab) {
-                DayView(practice: practice, jump: jump, dataRevision: dataRevision)
+                calendar
                     .tabItem { Label("Calendar", systemImage: "calendar") }
                     .tag(Tab.calendar)
                 PhoneClientsView(practice: practice, dataRevision: dataRevision) { visitID, date in
-                    jump = DayView.Jump(visitID: visitID, date: date)
+                    jump = PhoneCalendarJump(visitID: visitID, date: date)
                     tab = .calendar
                 }
                 .tabItem { Label("Clients", systemImage: "person.2") }
@@ -81,7 +81,14 @@ private struct PhonePracticeTabs: View {
                 recoveredContent(draft)
             }
         } else {
-            DayView(practice: practice)
+            calendar
+        }
+    }
+
+    private var calendar: some View {
+        PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: dataRevision) { selection in
+            DayView(practice: practice, date: selection.date, selectedVisit: selection.visitID,
+                    dataRevision: dataRevision)
         }
     }
 

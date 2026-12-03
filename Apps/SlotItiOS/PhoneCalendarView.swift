@@ -1,0 +1,325 @@
+import SwiftUI
+
+struct PhoneCalendarJump: Equatable {
+    let id = UUID()
+    let visitID: UUID
+    let date: Date
+}
+
+struct PhoneCalendarDaySelection {
+    let date: Binding<Date>
+    let visitID: UUID?
+}
+
+struct PhoneCalendarView<DayContent: View>: View {
+    let practice: PhonePractice
+    let pendingJump: PhoneCalendarJump?
+    let dataRevision: Int
+    private let dayContent: (PhoneCalendarDaySelection) -> DayContent
+
+    @State private var page: Page
+    @State private var backPages: [HistoryEntry] = []
+    @State private var forwardPages: [HistoryEntry] = []
+    @State private var filter = ""
+    @State private var showingFilter = false
+    @State private var display: PhoneCalendarProjection?
+    @State private var displayedKey: LoadKey?
+    @State private var failure: LoadKey?
+    @State private var reload = 0
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct Page {
+        let id = UUID()
+        var period: PhoneCalendarPeriod
+        var date: Date
+        var visitID: UUID? = nil
+        var scrollMark: String? = nil
+        var showsAllVisits = false
+    }
+
+    private struct HistoryEntry {
+        let page: Page
+        let filter: String
+        let showingFilter: Bool
+    }
+
+    private struct LoadKey: Equatable {
+        let period: PhoneCalendarPeriod
+        let start: Date
+    }
+
+    private struct LoadRequest: Equatable {
+        let key: LoadKey
+        let reload: Int
+        let dataRevision: Int
+    }
+
+    init(practice: PhonePractice, pendingJump: PhoneCalendarJump? = nil, dataRevision: Int = 0,
+         @ViewBuilder dayContent: @escaping (PhoneCalendarDaySelection) -> DayContent) {
+        self.practice = practice
+        self.pendingJump = pendingJump
+        self.dataRevision = dataRevision
+        self.dayContent = dayContent
+        _page = State(initialValue: Page(period: .day, date: practice.calendar.startOfDay(for: practice.now)))
+    }
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle(page.period.rawValue)
+                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        picker
+                        if page.period != .day { controls }
+                        if failure == key && displayedKey == key { retryRow }
+                    }
+                }
+                .toolbar {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        if !backPages.isEmpty || !forwardPages.isEmpty {
+                            Button(action: back) { Label("Back", systemImage: "chevron.backward") }
+                                .disabled(backPages.isEmpty)
+                                .keyboardShortcut("[", modifiers: .command)
+                                .accessibilityIdentifier("calendar.back")
+                            Spacer()
+                            Button(action: forward) { Label("Forward", systemImage: "chevron.forward") }
+                                .disabled(forwardPages.isEmpty)
+                                .keyboardShortcut("]", modifiers: .command)
+                                .accessibilityIdentifier("calendar.forward")
+                        }
+                    }
+                    if page.period != .day {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Today", action: showToday)
+                                .accessibilityIdentifier("calendar.today")
+                        }
+                    }
+                    if page.period == .week || page.period == .month {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                showingFilter.toggle()
+                            } label: {
+                                Label("Filter by client", systemImage: filter.isEmpty
+                                      ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                            }
+                            .accessibilityIdentifier("calendar.filter")
+                        }
+                    }
+                }
+                .task(id: LoadRequest(key: key, reload: reload, dataRevision: dataRevision)) { await load(key) }
+                .onChange(of: scenePhase) { _, phase in if phase == .active { reload += 1 } }
+                .onChange(of: pendingJump, initial: true) {
+                    if let pendingJump { openDay(pendingJump.date, visitID: pendingJump.visitID) }
+                }
+        }
+        .environment(\.calendar, calendar)
+        .environment(\.timeZone, calendar.timeZone)
+    }
+
+    private var picker: some View {
+        VStack(spacing: 0) {
+            Picker("Calendar view", selection: Binding(get: { page.period }, set: switchPeriod)) {
+                ForEach(PhoneCalendarPeriod.allCases) { period in Text(period.rawValue).tag(period) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("calendar.period")
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            if showingFilter && (page.period == .week || page.period == .month) {
+                HStack {
+                    TextField("Filter by client", text: $filter)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("calendar.filter.query")
+                    if !filter.isEmpty { Button("Clear") { filter = "" } }
+                }
+                .padding([.horizontal, .bottom])
+            }
+            Divider()
+        }
+        .background(.regularMaterial)
+    }
+
+    private var controls: some View {
+        HStack {
+            Button { shift(by: -1) } label: {
+                Label("Previous \(page.period.rawValue.lowercased())", systemImage: "chevron.left")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .keyboardShortcut(.leftArrow, modifiers: .option)
+            .accessibilityIdentifier("calendar.previous")
+            Spacer()
+            DatePicker("Practice date", selection: Binding(get: { page.date }, set: selectDateAndReveal), displayedComponents: .date)
+                .labelsHidden()
+                .accessibilityIdentifier("calendar.date")
+            Spacer()
+            Button { shift(by: 1) } label: {
+                Label("Next \(page.period.rawValue.lowercased())", systemImage: "chevron.right")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .keyboardShortcut(.rightArrow, modifiers: .option)
+            .accessibilityIdentifier("calendar.next")
+        }
+        .padding(.horizontal)
+        .background(.regularMaterial)
+    }
+
+    private var retryRow: some View {
+        HStack {
+            Text("Couldn’t refresh the calendar.")
+            Spacer()
+            Button("Try Again") { reload += 1 }
+        }
+        .font(.subheadline)
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+        .background(.regularMaterial)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch page.period {
+        case .day:
+            dayContent(PhoneCalendarDaySelection(date: Binding(get: { page.date }, set: setDate), visitID: page.visitID))
+        case .week, .month:
+            if let display, displayedKey == key {
+                let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+                let days = display.days.map { $0.matching(query) }
+                if page.period == .week {
+                    PhoneCalendarWeekView(days: days, selected: page.date, calendar: calendar,
+                                          scrollMark: scrollBinding, clock: { practice.now }, openDay: openDay)
+                        .refreshable { await load(key) }
+                } else {
+                    PhoneCalendarMonthView(days: days, selected: page.date, calendar: calendar,
+                                           scrollMark: scrollBinding, showsAll: $page.showsAllVisits,
+                                           clock: { practice.now }, selectDay: setDate, openDay: openDay)
+                        .refreshable { await load(key) }
+                }
+            } else if failure == key {
+                ContentUnavailableView {
+                    Label("Couldn’t load the calendar", systemImage: "calendar.badge.exclamationmark")
+                } actions: {
+                    Button("Try Again") { reload += 1 }
+                }
+            } else {
+                ProgressView("Loading the calendar…")
+            }
+        case .year:
+            PhoneCalendarYearView(selected: page.date, calendar: calendar, scrollMark: scrollBinding,
+                                  clock: { practice.now }, openMonth: openMonth)
+        }
+    }
+
+    private var calendar: Calendar {
+        var calendar = practice.calendar
+        calendar.firstWeekday = 1
+        return calendar
+    }
+
+    private var key: LoadKey {
+        LoadKey(period: page.period, start: page.period.start(containing: page.date, calendar: calendar))
+    }
+
+    private var scrollBinding: Binding<String?> {
+        let id = page.id
+        return Binding(get: { page.id == id ? page.scrollMark : nil }, set: { mark in
+            if page.id == id { page.scrollMark = mark }
+        })
+    }
+
+    private func load(_ requested: LoadKey) async {
+        guard requested.period == .week || requested.period == .month else { return }
+        let days = requested.period.days(containing: requested.start, calendar: calendar)
+        failure = nil
+        do {
+            let snapshot = try await practice.reader.read { try PhoneCalendarProjection.read(days, from: $0) }
+            guard !Task.isCancelled, requested == key else { return }
+            display = snapshot
+            displayedKey = requested
+        } catch {
+            if !Task.isCancelled, requested == key { failure = requested }
+        }
+    }
+
+    private func showToday() {
+        selectDateAndReveal(practice.now)
+    }
+
+    private func shift(by direction: Int) {
+        if let date = calendar.date(byAdding: page.period.unit, value: direction, to: page.date) {
+            selectDateAndReveal(date)
+        }
+    }
+
+    private func selectDateAndReveal(_ date: Date) {
+        setDate(date)
+        updateScrollMark()
+    }
+
+    private func updateScrollMark() {
+        switch page.period {
+        case .day: break
+        case .week: page.scrollMark = PhoneCalendarWeekView.dayMark(page.date)
+        case .month: page.scrollMark = "month.grid"
+        case .year: page.scrollMark = PhoneCalendarYearView.monthMark(page.date, calendar: calendar)
+        }
+    }
+
+    private func setDate(_ date: Date) {
+        let day = calendar.startOfDay(for: date)
+        if page.date != day {
+            page.date = day
+            page.showsAllVisits = false
+            page.visitID = nil
+        }
+    }
+
+    private func switchPeriod(_ period: PhoneCalendarPeriod) {
+        page = Page(period: period, date: page.date)
+        updateScrollMark()
+    }
+
+    private func openDay(_ date: Date, visitID: UUID?) {
+        let destination = calendar.startOfDay(for: date)
+        guard page.period != .day || page.date != destination || page.visitID != visitID else { return }
+        jump(to: Page(period: .day, date: destination, visitID: visitID))
+    }
+
+    private func openMonth(_ month: Date) {
+        guard let days = calendar.range(of: .day, in: .month, for: month) else { return }
+        let goalDay = min(calendar.component(.day, from: page.date), days.count)
+        let date = calendar.date(byAdding: .day, value: goalDay - 1, to: month) ?? month
+        jump(to: Page(period: .month, date: date, scrollMark: "month.grid"))
+    }
+
+    private func jump(to destination: Page) {
+        backPages.append(historyEntry)
+        if backPages.count > 40 { backPages.removeFirst() }
+        forwardPages.removeAll()
+        page = destination
+    }
+
+    private func back() {
+        guard let previous = backPages.popLast() else { return }
+        forwardPages.append(historyEntry)
+        restore(previous)
+    }
+
+    private func forward() {
+        guard let next = forwardPages.popLast() else { return }
+        backPages.append(historyEntry)
+        restore(next)
+    }
+
+    private var historyEntry: HistoryEntry {
+        HistoryEntry(page: page, filter: filter, showingFilter: showingFilter)
+    }
+
+    private func restore(_ entry: HistoryEntry) {
+        page = entry.page
+        filter = entry.filter
+        showingFilter = entry.showingFilter
+    }
+}
