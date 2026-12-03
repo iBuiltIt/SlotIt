@@ -874,6 +874,15 @@ final class CalendarPractice {
         let snapshot = try await opened.reader.read { try $0.workspaceSnapshot() }
         return CalendarPractice(store: opened.store, reader: opened.reader, snapshot: snapshot)
     }
+
+    func refreshDevelopmentClientProfiles() async {
+        guard let profiles = try? await reader.read({ try $0.clientProfiles() }) else { return }
+        let disputed = Set(clients.lazy.filter(\.hasProfileConflict).map(\.id))
+        for snapshot in profiles where clientProfileRevisions[snapshot.client.id] != snapshot.revisionID
+            || disputed.contains(snapshot.client.id) != snapshot.client.hasProfileConflict {
+            if let current = try? store.clientProfile(id: snapshot.client.id) { updateClient(current) }
+        }
+    }
     #endif
 
     private init(store: PracticeStore, reader: PracticeReader, snapshot: PracticeWorkspaceSnapshot) {

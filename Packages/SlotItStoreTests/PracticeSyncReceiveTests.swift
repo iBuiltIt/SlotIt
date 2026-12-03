@@ -5,6 +5,60 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeSyncReceiveTests {
+    @Test func initialAdoptionAlsoAppliesLaterProfileAndBookingInEitherWireOrder() throws {
+        let fixture = try Fixture()
+        let delivery = try fixture.newClientAndBooking()
+        let baseline = try fixture.baseline.verifiedBaseline(for: fixture.binding)
+        for later in [[delivery.profile, delivery.booking], [delivery.booking, delivery.profile]] {
+            let receiver = try PracticeStore(inMemoryWith: .gmt, now: Fixture.today)
+            try receiver.importInitialSyncDownload(PracticeSyncDownload(binding: fixture.binding, baseline: baseline,
+                                                                        laterOperations: later))
+            #expect(try receiver.appointments() == [delivery.visit])
+            #expect(try receiver.clientProfile(id: delivery.visit.client.id).client == delivery.visit.client)
+        }
+    }
+
+    @Test func mixedExactAcknowledgmentsAreAtomicAndIdempotent() throws {
+        let fixture = try Fixture()
+        let sender = try fixture.peer()
+        let time = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 720, zone: .gmt, duration: 60)
+        _ = try sender.book(clientID: fixture.knownClientID, at: time)
+        _ = try sender.addClientProfile(name: "Robin Example")
+        let booking = try #require(try sender.pendingBookingSyncOperations(for: fixture.binding).first)
+        let profile = try #require(try sender.pendingProfileSyncOperations(for: fixture.binding).first)
+        let obsolete = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID,
+            generation: PracticeSyncGeneration(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName),
+                                               baseline: try PracticeSyncBaseline(operations: [])))
+        #expect(throws: PracticeSyncError.headChanged) {
+            try sender.acknowledgePracticeSyncOperations([booking.address, obsolete.address(for: profile.operation.id)],
+                                                         for: fixture.binding)
+        }
+        #expect(try sender.pendingBookingSyncOperations(for: fixture.binding) == [booking])
+        #expect(try sender.pendingProfileSyncOperations(for: fixture.binding) == [profile])
+        #expect(try sender.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: false) == [booking])
+
+        let account = fixture.binding.account
+        let attempt = PracticeSyncHead.Attempt(id: UUID(), target: obsolete.generation, prior: fixture.binding.generation)
+        let staged = PracticeSyncHead(account: account, practiceID: fixture.binding.practiceID, phase: .staging(attempt),
+                                      highestAllocatedGeneration: obsolete.generation.number)
+        var fence = PracticeSyncWriteFence(binding: fixture.binding)
+        _ = try fence.observe(.init(head: staged, changeTag: "stage"), verifiedAccount: account)
+        try sender.saveBookingSyncWriteFence(fence, for: fixture.binding)
+        #expect(try sender.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try sender.acknowledgePracticeSyncOperations([booking.address, profile.address], for: fixture.binding)
+        }
+        let aborted = staged.replacingPhase(.active(fixture.binding.generation), disposition: .aborted(attempt.id))
+        _ = try fence.observe(.init(head: aborted, changeTag: "abort"), verifiedAccount: account)
+        try sender.saveBookingSyncWriteFence(fence, for: fixture.binding)
+        #expect(try sender.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true) == [profile, booking])
+        for _ in 0..<2 {
+            try sender.acknowledgePracticeSyncOperations([booking.address, profile.address], for: fixture.binding)
+        }
+        #expect(try sender.pendingBookingSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try sender.pendingProfileSyncOperations(for: fixture.binding).isEmpty)
+    }
+
     @Test func bookingWaitsAcrossReopenAndExactDuplicatesReplayOnlyOnce() throws {
         let fixture = try Fixture()
         let delivery = try fixture.newClientAndBooking()

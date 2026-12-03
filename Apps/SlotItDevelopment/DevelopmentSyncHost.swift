@@ -16,6 +16,10 @@ final class DevelopmentSyncHost {
         return ProcessInfo.processInfo.arguments.contains("--development-sync")
     }
 
+    nonisolated static var includesClientProfiles: Bool {
+        ProcessInfo.processInfo.arguments.contains("--sync-development-client-profiles")
+    }
+
     nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "SlotIt/Verification/DevelopmentSync", directoryHint: .isDirectory)
     }
@@ -80,7 +84,7 @@ final class DevelopmentSyncHost {
         try saveSettings(Settings(identity: access.cachedIdentity, binding: binding))
         cachedBinding = binding
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
-        try await session.start(store: store, binding: binding, access: access)
+        try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles)
     }
 
     func syncNow() async {

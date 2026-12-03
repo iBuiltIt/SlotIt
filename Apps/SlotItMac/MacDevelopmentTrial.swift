@@ -30,7 +30,9 @@ struct MacDevelopmentTrial: View {
                     if cloudChoice != nil && hasSeparateWorkspace {
                         Text("Opening the iCloud sample keeps this Mac’s sample in its own local copy.")
                     } else {
-                        Text("The sample practice syncs dated solo visits.")
+                        Text(DevelopmentSyncHost.includesClientProfiles
+                             ? "The sample practice syncs client profiles and dated solo visits."
+                             : "The sample practice syncs dated solo visits.")
                     }
                 } actions: {
                     if sync.access == nil {
@@ -78,7 +80,15 @@ struct MacDevelopmentTrial: View {
             }
         }
         .onChange(of: practice?.appointments) { sync.localEditCommitted() }
-        .onChange(of: sync.revision) { practice?.refreshAfterSessionBookingEdit() }
+        .onChange(of: practice?.clientProfileRevisions) {
+            if DevelopmentSyncHost.includesClientProfiles { sync.localEditCommitted() }
+        }
+        .onChange(of: sync.revision) {
+            practice?.refreshAfterSessionBookingEdit()
+            if DevelopmentSyncHost.includesClientProfiles {
+                Task { await practice?.refreshDevelopmentClientProfiles() }
+            }
+        }
         .onChange(of: sync.access?.account) {
             if sync.access == nil {
                 practice = nil

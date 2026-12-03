@@ -90,8 +90,10 @@ move or cancel an eligible booking. Profile edits save their exact pending
 envelope with the edit. Local mixed-batch replay preserves competing
 profiles and unknown optional fields, and keeps a booking pending until
 its client profile arrives. These checks passed across relaunch and
-interrupted replay. Live profile delivery still needs integration and
-signed checks.
+interrupted replay. In the opt-in signed profile trial, the Mac created
+Casey Example and the open iPhone received the profile without **Sync Now**.
+The Mac pending message cleared. Signed iPhone-to-Mac profile edits and
+competing profile resolution still need checks.
 The refund review checks funding across all receipts on the client’s
 account and keeps previously applied refunds. The store refuses a changed
 selection or funding snapshot before saving the resolution. Purchase History

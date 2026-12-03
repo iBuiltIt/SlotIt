@@ -108,6 +108,11 @@ choose **Sync Now**. Open the same date on iPhone, use **Sync Now** if needed,
 and check the visit. Edit that visit on iPhone, then verify its new time on
 the Mac. Check offline, passive background, and cellular delivery separately.
 
+For the client profile trial, launch both builds with
+`--development-sync --sync-development-client-profiles`. Create or change a
+fake profile in **Clients** on either device and check the same profile on the
+other device. This trial sends profile revisions and dated solo bookings.
+
 ## Representative practice verification
 
 Run the opt-in end-to-end SQLite scenario in Release for performance

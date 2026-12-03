@@ -5,11 +5,14 @@ import SlotItStore
 final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private var store: PracticeStore?
     private let binding: PracticeSyncBinding
+    private let includesClientProfiles: Bool
     private let hasAccess: @MainActor () -> Bool
 
-    init(store: PracticeStore, binding: PracticeSyncBinding, hasAccess: @escaping @MainActor () -> Bool) {
+    init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
+         hasAccess: @escaping @MainActor () -> Bool) {
         self.store = store
         self.binding = binding
+        self.includesClientProfiles = includesClientProfiles
         self.hasAccess = hasAccess
     }
 
@@ -32,15 +35,15 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     }
 
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {
-        try currentStore(for: binding).pendingBookingSyncOperations(for: binding)
+        try currentStore(for: binding).pendingPracticeSyncOperations(for: binding, includesClientProfiles: includesClientProfiles)
     }
 
     func applyReceivedOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
-        try currentStore(for: binding).applyReceivedBookingSyncOperations(operations, for: binding)
+        try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding)
     }
 
     func acknowledgeOperations(_ addresses: [PracticeSyncRecordAddress], for binding: PracticeSyncBinding) async throws {
-        try currentStore(for: binding).acknowledgeBookingSyncOperations(addresses, for: binding)
+        try currentStore(for: binding).acknowledgePracticeSyncOperations(addresses, for: binding)
     }
 
     func quarantineCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,

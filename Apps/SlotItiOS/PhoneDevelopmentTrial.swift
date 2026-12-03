@@ -10,6 +10,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var cloudChoice: PracticeSyncBinding?
     @State private var showingPublish = false
     @State private var sampleNeedsRetry = false
+    @State private var localProfileRevision = 0
     @State private var checked = false
     @State private var loading = false
     @Environment(\.scenePhase) private var scenePhase
@@ -25,12 +26,7 @@ struct PhoneDevelopmentTrial: View {
     var body: some View {
         Group {
             if sync.access != nil, let practice {
-                PhoneCalendarView(practice: practice, dataRevision: sync.revision) { day in
-                    DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
-                            dataRevision: sync.revision, developmentSync: true,
-                            writesEnabled: !loading && !sampleNeedsRetry && !sync.editsPaused,
-                            onLocalEdit: sync.localEditCommitted)
-                }
+                trialWorkspace(practice)
                 .id(ObjectIdentifier(practice))
                 .environment(\.calendar, practice.calendar)
                 .environment(\.timeZone, practice.calendar.timeZone)
@@ -38,7 +34,9 @@ struct PhoneDevelopmentTrial: View {
                 ContentUnavailableView {
                     Label("Development Practice", systemImage: "icloud")
                 } description: {
-                    Text("The sample practice syncs dated solo visits.")
+                    Text(DevelopmentSyncHost.includesClientProfiles
+                         ? "The sample practice syncs client profiles and dated solo visits."
+                         : "The sample practice syncs dated solo visits.")
                 } actions: {
                     if sync.access == nil {
                         Button("Verify iCloud Account") { Task { await open(download: false) } }
@@ -96,6 +94,34 @@ struct PhoneDevelopmentTrial: View {
                 localSample = nil
                 cloudChoice = nil
             }
+        }
+    }
+
+    @ViewBuilder
+    private func trialWorkspace(_ practice: PhonePractice) -> some View {
+        if DevelopmentSyncHost.includesClientProfiles, sync.cachedBinding != nil {
+            TabView {
+                calendar(practice).tabItem { Label("Calendar", systemImage: "calendar") }
+                PhoneClientsView(practice: practice, dataRevision: sync.revision, profilesOnly: true,
+                    didChangeWorkspace: {
+                        localProfileRevision += 1
+                        sync.localEditCommitted()
+                    }, onOpenVisit: { _, _ in })
+                    .disabled(sync.editsPaused)
+                    .tabItem { Label("Clients", systemImage: "person.2") }
+            }
+        } else {
+            calendar(practice)
+        }
+    }
+
+    private func calendar(_ practice: PhonePractice) -> some View {
+        let revision = sync.revision + localProfileRevision
+        return PhoneCalendarView(practice: practice, dataRevision: revision) { day in
+            DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
+                    dataRevision: revision, developmentSync: true,
+                    writesEnabled: !loading && !sampleNeedsRetry && !sync.editsPaused,
+                    onLocalEdit: sync.localEditCommitted)
         }
     }
 

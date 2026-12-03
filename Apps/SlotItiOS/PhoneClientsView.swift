@@ -10,6 +10,7 @@ struct PhoneClientsView: View {
     let dataRevision: Int
     let pendingClient: UUID?
     let history: PhoneScheduleHistory?
+    let profilesOnly: Bool
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var list = ClientList.active
@@ -33,7 +34,7 @@ struct PhoneClientsView: View {
     }
 
     init(practice: PhonePractice, dataRevision: Int = 0, pendingClient: UUID? = nil,
-         history: PhoneScheduleHistory? = nil,
+         history: PhoneScheduleHistory? = nil, profilesOnly: Bool = false,
          onProfileEdit: @escaping (PhoneProfileEditReceipt) -> Void = { _ in },
          didChangeWorkspace: @escaping () -> Void = {},
          onOpenVisit: @escaping (UUID, Date) -> Void) {
@@ -44,6 +45,7 @@ struct PhoneClientsView: View {
         self.didChangeWorkspace = didChangeWorkspace
         self.pendingClient = pendingClient
         self.history = history
+        self.profilesOnly = profilesOnly
     }
 
     var body: some View {
@@ -153,7 +155,7 @@ struct PhoneClientsView: View {
         return PhoneClientDetailView(practice: practice, initialProfile: profile,
                                      identity: phoneClientIdentityLabels(profiles ?? [profile])[id],
                                      pricing: pricing, needsAttention: attention.contains(id), history: history,
-                                     dataRevision: dataRevision,
+                                     dataRevision: dataRevision, profilesOnly: profilesOnly,
                                      onOpenVisit: { id, date in
             relatedClient = nil
             onOpenVisit(id, date)
@@ -225,6 +227,7 @@ private struct PhoneClientDetailView: View {
     let didChangeRelatedData: () -> Void
     let history: PhoneScheduleHistory?
     let dataRevision: Int
+    let profilesOnly: Bool
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -244,6 +247,7 @@ private struct PhoneClientDetailView: View {
 
     init(practice: PhonePractice, initialProfile: ClientProfile, identity: String?, pricing: SessionPricing?,
          needsAttention: Bool, history: PhoneScheduleHistory?, dataRevision: Int,
+         profilesOnly: Bool,
          onOpenVisit: @escaping (UUID, Date) -> Void,
          onOpenClient: @escaping (UUID) -> Void,
          didChange: @escaping (ClientProfile, PhoneProfileEditReceipt?) -> Void, didChangeRelatedData: @escaping () -> Void) {
@@ -256,6 +260,7 @@ private struct PhoneClientDetailView: View {
         self.didChangeRelatedData = didChangeRelatedData
         self.history = history
         self.dataRevision = dataRevision
+        self.profilesOnly = profilesOnly
         _profile = State(initialValue: initialProfile)
         _needsAttention = State(initialValue: needsAttention)
     }
@@ -276,19 +281,21 @@ private struct PhoneClientDetailView: View {
                     Button("Review Profile Conflict", systemImage: "exclamationmark.triangle") { sheet = .profileConflict }
                         .accessibilityIdentifier("review-profile-conflict")
                 }
-                NavigationLink {
-                    PhoneClientHistoryView(practice: practice, client: profile.client, onOpenVisit: onOpenVisit) {
-                        refresh += 1
-                    didChangeRelatedData()
+                if !profilesOnly {
+                    NavigationLink {
+                        PhoneClientHistoryView(practice: practice, client: profile.client, onOpenVisit: onOpenVisit) {
+                            refresh += 1
+                            didChangeRelatedData()
+                        }
+                    } label: {
+                        Label("History", systemImage: needsAttention ? "exclamationmark.circle.fill" : "clock")
                     }
-                } label: {
-                    Label("History", systemImage: needsAttention ? "exclamationmark.circle.fill" : "clock")
+                    .accessibilityValue(needsAttention ? "Needs Attention" : "")
+                    .accessibilityIdentifier("open-client-history")
                 }
-                .accessibilityValue(needsAttention ? "Needs Attention" : "")
-                .accessibilityIdentifier("open-client-history")
             }
             profileSections
-            if !profile.client.hasProfileConflict {
+            if !profilesOnly, !profile.client.hasProfileConflict {
                 PhoneGroupSections(practice: practice, client: profile.client, dataRevision: relatedRevision,
                                    createGroup: { sheet = .group }, onOpenClient: onOpenClient,
                                    onOpenVisit: onOpenVisit, onGroupEdit: { history?.record($0, $1) }, didChange: didChangeRelatedData)

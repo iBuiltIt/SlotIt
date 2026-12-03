@@ -106,7 +106,8 @@ public final class DevelopmentPracticeSyncSession {
 
     /// The store must already contain the exact accepted binding. An offline
     /// access value opens the local copy without starting CloudKit operations.
-    public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess) async throws {
+    public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
+                      includesClientProfiles: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
         let current = try verify(request)
@@ -116,11 +117,14 @@ public final class DevelopmentPracticeSyncSession {
         if let previous = detachEngine() { await previous.disconnect() }
         _ = try verify(request)
 
-        self.binding = binding
-        adapter = DevelopmentPracticeSyncStore(store: store, binding: binding) { [weak self] in
+        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles) { [weak self] in
             self?.mayUseStore(for: request.id) == true
         }
-        pendingCount = try store.pendingBookingSyncOperations(for: binding).count
+        let pending = try await adapter.pendingOperations(for: binding).count
+        _ = try verify(request)
+        self.binding = binding
+        self.adapter = adapter
+        pendingCount = pending
         if try store.bookingSyncWriteFence(for: binding)?.isRestorePending == true { show(.restoring) }
         else if try store.bookingSyncCollisionCount(for: binding) > 0 { show(.operationCollision) }
         else { show(current.canSync ? .idle : .offline) }

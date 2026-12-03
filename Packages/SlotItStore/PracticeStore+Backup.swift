@@ -462,7 +462,7 @@ extension PracticeStore {
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
             if !download.laterOperations.isEmpty {
-                try staging.applyReceivedBookingSyncOperations(download.laterOperations, for: binding, in: db)
+                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding, in: db)
             }
         }
         timeZone = zone

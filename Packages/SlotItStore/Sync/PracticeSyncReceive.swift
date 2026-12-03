@@ -1,6 +1,25 @@
 import GRDB
 
 extension PracticeStore {
+    public func pendingPracticeSyncOperations(for binding: PracticeSyncBinding, includesClientProfiles: Bool)
+        throws -> [PracticeSyncStoredOperation] {
+        try db.read { db in
+            let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
+            // Keep the pending work while the engine checks the restore head.
+            guard (state?["restore_pending"] as Bool?) != true else { return [] }
+            let bookings = try PracticeBookingSync.pending(for: binding, in: db)
+            return includesClientProfiles ? try PracticeProfileSyncOutbox.pending(for: binding, in: db) + bookings : bookings
+        }
+    }
+
+    public func acknowledgePracticeSyncOperations(_ addresses: [PracticeSyncRecordAddress],
+                                                  for binding: PracticeSyncBinding) throws {
+        try db.write { db in
+            try PracticeBookingSync.acknowledge(addresses, for: binding, in: db)
+            try PracticeProfileSyncOutbox.acknowledge(addresses, for: binding, in: db)
+        }
+    }
+
     /// Applies a complete ordinary fetch under its accepted binding. A booking
     /// whose client root is missing or quarantined stays in the exact receipt
     /// journal until that dependency is ready. A rejected batch throws before
