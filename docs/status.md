@@ -97,8 +97,10 @@ leaves no booking or debit. Existing attendance, corrections, cancellations,
 ordinary payment review, and exact save retries stay available. The shared
 receiver and verified downloads now replay the plan, stop, and choice with
 profiles and bookings. Tests preserve exact held records across reopen and
-protect the accepted checkpoint. Live sending and the native review route
-remain open.
+protect the accepted checkpoint. One read under the accepted binding can
+list ended, hidden, and incomplete plans that still need review. It keeps
+every reviewed head and withholds attendee context when identity is
+disputed. Live sending and the native review route remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

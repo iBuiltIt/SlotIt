@@ -604,6 +604,104 @@ import Testing
     }
 }
 
+@Suite struct PracticeRecurringAttendeeStopInventoryTests {
+    @Test func anEndedPlanRemainsReviewableUntilTheExactHeadsAreResolved() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.attendancePeer()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, first], for: fixture.binding)
+        #expect(try peer.unresolvedRecurringAttendeeStops(binding: fixture.binding).isEmpty)
+
+        try peer.applyReceivedRecurringAttendeeOperations([second], for: fixture.binding)
+        let entries = try peer.unresolvedRecurringAttendeeStops(binding: fixture.binding)
+        let entry = try #require(entries.first)
+        #expect(entries.count == 1)
+        #expect(entry.id == fixture.root.operation.id)
+        #expect(entry.plan?.seriesID == fixture.slot.seriesID)
+        #expect(entry.plan?.stoppedBefore == "2026-12-01")
+        #expect(entry.review == (try fixture.review(in: peer)))
+        #expect(entry.review.status == .competingDates)
+        let heads = Set(entry.review.candidates.map(\.id))
+        #expect(heads == [first.operation.id, second.operation.id])
+        _ = try peer.resolveRecurringAttendeeStop(for: entry.id, keeping: second.operation.id,
+                                                 expectedHeads: heads, binding: fixture.binding)
+        #expect(try peer.unresolvedRecurringAttendeeStops(binding: fixture.binding).isEmpty)
+    }
+
+    @Test func aHiddenPlanRetainsContextAndAnUninstalledPlanHasNone() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.peer()
+        let stop = try fixture.stop("2026-12-01")
+        try peer.applyReceivedRecurringAttendeeOperations([stop], for: fixture.binding)
+        let waiting = try #require(try peer.unresolvedRecurringAttendeeStops(binding: fixture.binding).first)
+        #expect(waiting.review.status == .waitingForDependencies)
+        #expect(waiting.id == fixture.root.operation.id)
+        #expect(waiting.plan == nil)
+        #expect(waiting.review.candidates.first?.receipts == [stop])
+
+        let hiddenPeer = try fixture.peer()
+        try hiddenPeer.applyReceivedRecurringAttendeeOperations([fixture.root], for: fixture.binding)
+        try hiddenPeer.db.write { db in
+            try ScheduledDropIns.appendHistory(scheduleID: fixture.root.operation.id, subject: "plan".databaseValue,
+                                               visible: false, in: db)
+        }
+        try hiddenPeer.applyReceivedRecurringAttendeeOperations([stop], for: fixture.binding)
+        #expect(try hiddenPeer.scheduledDropInPlans(for: fixture.slot.seriesID).isEmpty)
+        let hidden = try #require(try hiddenPeer.unresolvedRecurringAttendeeStops(binding: fixture.binding).first)
+        #expect(hidden.review.status == .stopHistoryNeedsReview)
+        #expect(hidden.plan?.seriesID == fixture.slot.seriesID)
+        #expect(hidden.review.candidates.first?.receipts == [stop])
+    }
+
+    @Test func quarantinedVariantsAreHeldWithoutPresentingAnAttendeeIdentity() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.peer()
+        let stop = try fixture.stop("2026-12-01")
+        let payload = String(stop.operation.payloadJSON.dropLast()) + #", "futureOptional":"rival"}"#
+        let rival = fixture.replacingPayload(of: stop, with: payload)
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, stop, rival], for: fixture.binding)
+
+        let entries = try peer.unresolvedRecurringAttendeeStops(binding: fixture.binding)
+        let entry = try #require(entries.first)
+        #expect(entries.count == 1)
+        #expect(entry.id == fixture.root.operation.id)
+        #expect(entry.review.status == .identityConflict)
+        #expect(entry.plan == nil)
+        let receipts = try #require(entry.review.candidates.first?.receipts)
+        #expect(receipts.count == 2 && receipts.contains(stop) && receipts.contains(rival))
+    }
+
+    @Test func restoredHeadEvidenceDoesNotRequireOrdinaryReceipts() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.peer()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, first, second], for: fixture.binding)
+        let baseline = try peer.captureInitialSyncSource().baseline
+        let reopened = try fixture.peer(baseline: baseline)
+        let state = try reopened.syncInitializationStore.initializationState(for: fixture.binding.account)
+        let binding = try #require(state.acceptedBinding)
+        let entry = try #require(try reopened.unresolvedRecurringAttendeeStops(binding: binding).first)
+        #expect(entry.review.status == .competingDates)
+        #expect(Set(entry.review.candidates.map(\.id)) == [first.operation.id, second.operation.id])
+        #expect(entry.review.candidates.allSatisfy { $0.receipts.isEmpty })
+        #expect(throws: PracticeSyncError.headChanged) {
+            try reopened.unresolvedRecurringAttendeeStops(binding: fixture.binding)
+        }
+        let anotherPractice = PracticeSyncBinding(account: binding.account, practiceID: UUID(), generation: binding.generation)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try reopened.unresolvedRecurringAttendeeStops(binding: anotherPractice)
+        }
+        let account = PracticeSyncAccount(containerIdentifier: binding.account.containerIdentifier,
+                                          environment: binding.account.environment, userRecordName: "another-fake-account")
+        let anotherAccount = PracticeSyncBinding(account: account, practiceID: binding.practiceID, generation: binding.generation)
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try reopened.unresolvedRecurringAttendeeStops(binding: anotherAccount)
+        }
+    }
+}
+
 @Suite struct PracticeRecurringAttendeeMixedReceiveTests {
     @Test(arguments: [false, true])
     func aMixedChoiceWaitsForTheProfileAndBothStopParents(reverse: Bool) throws {
