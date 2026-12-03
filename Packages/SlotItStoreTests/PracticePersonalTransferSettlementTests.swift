@@ -5,6 +5,214 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticePersonalTransferSettlementTests {
+    @Test(arguments: [true, false])
+    func boundChoiceKeepsBothAttendancesAndReturnsTheExactResultAfterReopen(keepingFirst: Bool) throws {
+        let fixture = try Fixture()
+        let paid = keepingFirst ? fixture.first : fixture.second
+        let unpaid = keepingFirst ? fixture.second : fixture.first
+        let comparison = try #require(try fixture.store.reviewPersonalTransferConflict(for: unpaid.id, binding: fixture.binding))
+        #expect(comparison.binding == fixture.binding)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: paid.id, binding: fixture.binding) == comparison)
+        let id = UUID()
+        let settlement = try fixture.store.settlePersonalTransferConflict(comparison, keeping: paid.id, id: id)
+        try fixture.check(settlement, paid: paid, unpaid: unpaid, in: fixture.store)
+        let pending = try fixture.store.previewPendingLedgerSyncOperations(for: fixture.binding)
+        let saved = try fixture.store.ledgerHistory()
+
+        let reopened = try PracticeStore(url: fixture.directory.appending(path: "Practice.sqlite"), initialTimeZone: .gmt, now: Fixture.now)
+        #expect(try reopened.reviewPersonalTransferConflict(for: unpaid.id, binding: fixture.binding) == nil)
+        #expect(try reopened.settlePersonalTransferConflict(comparison, keeping: paid.id, id: id) == settlement)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try reopened.settlePersonalTransferConflict(comparison, keeping: unpaid.id, id: id)
+        }
+        #expect(try reopened.ledgerHistory() == saved)
+        #expect(try reopened.previewPendingLedgerSyncOperations(for: fixture.binding) == pending)
+        #expect(try reopened.pendingLedgerSyncOperations(for: fixture.binding).allSatisfy {
+            $0.operation.id != id && $0.operation.id != settlement.releaseID
+        })
+    }
+
+    @Test func theOtherVisitsNewConfirmationRefusesTheExactBoundChoice() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let comparison = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding))
+        let second = try #require(comparison.review.claims.first { $0.evidence.visitID == fixture.second.id })
+        try fixture.store.setBookingConfirmation(true, for: fixture.second)
+        let before = try fixture.store.ledgerHistory()
+        let id = UUID()
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id,
+            expectedBookingHeads: second.evidence.bookingHeads, binding: binding) == nil)
+        #expect(throws: PersonalTransferSettlementError.reviewChanged) {
+            try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: id)
+        }
+        #expect(try fixture.store.ledgerHistory() == before)
+        let refreshed = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id, binding: binding))
+        let settled = try fixture.store.settlePersonalTransferConflict(refreshed, keeping: fixture.first.id, id: id)
+        try fixture.check(settled, paid: fixture.first, unpaid: fixture.second, in: fixture.store)
+    }
+
+    @Test func identicalRestoredFactsDoNotCarryTheReviewIntoANewGeneration() throws {
+        let fixture = try Fixture()
+        let original = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: fixture.binding))
+        let source = try fixture.store.captureInitialSyncSource()
+        let replacement = Fixture.binding(for: source, number: 2)
+        let restored = try PracticeStore(inMemoryWith: .gmt, now: Fixture.now)
+        try restored.importInitialSyncDownload(.init(binding: replacement, baseline: source.baseline, laterOperations: []))
+        let current = try #require(try restored.reviewPersonalTransferConflict(for: fixture.first.id, binding: replacement))
+        #expect(current.review == original.review)
+        let foreignAccount = PracticeSyncAccount(containerIdentifier: replacement.account.containerIdentifier,
+                                                 environment: .development, userRecordName: "OtherFakeOwner")
+        let foreign = PracticeSyncBinding(account: foreignAccount, practiceID: fixture.binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: foreignAccount.userRecordName), baseline: source.baseline))
+        let other = try PracticeStore(inMemoryWith: .gmt, now: Fixture.now)
+        try other.importInitialSyncDownload(.init(binding: foreign, baseline: source.baseline, laterOperations: []))
+        let foreignComparison = try #require(try other.reviewPersonalTransferConflict(for: fixture.first.id, binding: foreign))
+        #expect(throws: PracticeSyncError.headChanged) {
+            try restored.reviewPersonalTransferConflict(for: fixture.first.id, binding: fixture.binding)
+        }
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try restored.reviewPersonalTransferConflict(for: fixture.first.id, binding: foreign)
+        }
+        let before = try restored.ledgerHistory()
+        #expect(throws: PracticeSyncError.headChanged) {
+            try restored.settlePersonalTransferConflict(original, keeping: fixture.first.id, id: UUID())
+        }
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try restored.settlePersonalTransferConflict(foreignComparison, keeping: fixture.first.id, id: UUID())
+        }
+        #expect(try restored.ledgerHistory() == before)
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func aRestoreOrReplayFenceRefusesCompareSaveAndTerminalRetry(restoring: Bool, exactRetry: Bool) throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let comparison = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding))
+        let id = UUID()
+        if exactRetry { _ = try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: id) }
+        let before = try fixture.store.ledgerHistory()
+        let pending = try fixture.store.db.read { try PracticeLedgerSyncWire.pending(in: $0).map(\.payload) }
+        if restoring {
+            try fixture.pauseForRestore()
+        } else {
+            let blockedID = UUID()
+            let unknown = PracticeSyncOperation(id: blockedID, recordType: "fake-future-ledger-v2", payloadJSON: "{}")
+            let blocked = PracticeSyncStoredOperation(operation: unknown, address: binding.address(for: blockedID), isBaseline: false)
+            #expect(throws: PracticeSyncImportError.unsupportedStream(unknown.recordType)) {
+                try fixture.store.applyReceivedPracticeSyncOperations([blocked], for: binding)
+            }
+            #expect(try fixture.store.practiceSyncReplayBlockReason(for: binding) == .unsupportedStream(unknown.recordType))
+        }
+        #expect(throws: PracticeSyncError.headChanged) {
+            try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding)
+        }
+        #expect(throws: PracticeSyncError.headChanged) {
+            try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: id)
+        }
+        #expect(try fixture.store.ledgerHistory() == before)
+        #expect(try fixture.store.db.read { try PracticeLedgerSyncWire.pending(in: $0).map(\.payload) } == pending)
+    }
+
+    @Test func aSameIDReceiptCollisionHoldsBothVisitsAndTheOpenChoice() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let comparison = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding))
+        let winning = try #require(comparison.review.claims.first { $0.evidence.visitID == fixture.first.id })
+        let attendanceID = winning.evidence.attendanceID
+        let original = try #require(try fixture.store.db.read { try PracticeBookingSync.variants(for: attendanceID, in: $0).first })
+        let operation = PracticeSyncOperation(id: attendanceID, recordType: original.operation.recordType,
+                                              payloadJSON: original.operation.payloadJSON + "\n")
+        let divergent = PracticeSyncStoredOperation(operation: operation, address: original.address, isBaseline: false)
+        try fixture.store.applyReceivedLegacyLedgerSyncOperations([divergent], for: binding)
+        let before = try fixture.store.ledgerHistory()
+        #expect(try fixture.store.db.read { try PracticeBookingSync.isQuarantined(attendanceID, in: $0) })
+        for visit in [fixture.first, fixture.second] {
+            #expect(throws: PracticeSyncError.operationIdentityCollision) {
+                try fixture.store.reviewPersonalTransferConflict(for: visit.id, binding: binding)
+            }
+        }
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: UUID())
+        }
+        #expect(try fixture.store.ledgerHistory() == before)
+    }
+
+    @Test(arguments: [true, false])
+    func aRelatedUnprojectedReceiptHoldsTheOpenChoice(matchesVisit: Bool) throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let comparison = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding))
+        let pending: LedgerEntry
+        if matchesVisit {
+            let outcome = OutcomeOperation(appointmentID: fixture.second.id, decision: nil, predecessors: [UUID()],
+                                           note: "Fake pending attendance correction")
+            pending = .init(clientID: fixture.second.client.id, recordedAt: Fixture.now(), fact: .outcome(outcome))
+        } else {
+            pending = fixture.pendingTransfer(from: fixture.sender, to: fixture.other, purchaseID: fixture.purchaseID)
+        }
+        let before = try fixture.store.ledgerHistory()
+        try fixture.receiveUnprojected(pending)
+        for visit in [fixture.first, fixture.second] {
+            #expect(throws: PersonalTransferSettlementError.reviewChanged) {
+                try fixture.store.reviewPersonalTransferConflict(for: visit.id, binding: binding)
+            }
+        }
+        #expect(throws: PersonalTransferSettlementError.reviewChanged) {
+            try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: UUID())
+        }
+        #expect(try fixture.store.ledgerHistory() == before)
+    }
+
+    @Test(arguments: [true, false])
+    func aStagedMoveHoldsOnlyItsOwnCreditReview(affectsComparison: Bool) throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let comparison = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding))
+        let visit = if affectsComparison {
+            fixture.second
+        } else {
+            try fixture.store.book(clientID: fixture.other.id, at: .init(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60))
+        }
+        let time = try AppointmentTime(civilDate: "2026-12-05", minuteOfDay: 660, zone: .gmt, duration: 60)
+        let move = BookingOperation(appointmentID: visit.id, clientID: visit.client.id, kind: .move, time: time,
+                                    predecessors: [visit.id], recordedAt: Fixture.now(), observedOutcomeHeads: [UUID()])
+        let envelope = try PracticeBookingSyncWire.entry(for: move, binding: binding)
+        try fixture.store.applyReceivedBookingSyncOperations([envelope], for: binding)
+        #expect(try fixture.store.db.read { try PracticeBookingSync.stagedOperations(for: binding, in: $0) } == [move])
+
+        if affectsComparison {
+            let before = try fixture.store.ledgerHistory()
+            #expect(throws: PersonalTransferSettlementError.reviewChanged) {
+                try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding)
+            }
+            #expect(throws: PersonalTransferSettlementError.reviewChanged) {
+                try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: UUID())
+            }
+            #expect(try fixture.store.ledgerHistory() == before)
+        } else {
+            #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id, binding: binding) == comparison)
+            let settled = try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: UUID())
+            try fixture.check(settled, paid: fixture.first, unpaid: fixture.second, in: fixture.store)
+        }
+    }
+
+    @Test func unrelatedPendingCreditAndLaterEvidencePreserveTheExactTerminalRetry() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let comparison = try #require(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id, binding: binding))
+        let unrelatedPurchase = UUID()
+        let quote = try fixture.quote(for: fixture.other.id, in: fixture.store)
+        try fixture.store.recordPackagePurchase(quote, for: .personal(fixture.other.id), id: unrelatedPurchase)
+        try fixture.receiveUnprojected(fixture.pendingTransfer(from: fixture.other, to: fixture.sender, purchaseID: unrelatedPurchase))
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id, binding: binding) == comparison)
+        let id = UUID()
+        let saved = try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: id)
+        try fixture.receiveUnprojected(fixture.pendingTransfer(from: fixture.sender, to: fixture.other, purchaseID: fixture.purchaseID))
+        let before = try fixture.store.ledgerHistory()
+        #expect(try fixture.store.settlePersonalTransferConflict(comparison, keeping: fixture.first.id, id: id) == saved)
+        #expect(try fixture.store.ledgerHistory() == before)
+    }
+
     @Test func eitherBookedVisitLocatesTheSameReviewWhenOnlyOneChargeProjects() throws {
         let fixture = try Fixture()
         let exact = try fixture.store.reviewPersonalTransferConflict(purchaseID: fixture.purchaseID)
@@ -50,14 +258,7 @@ import Testing
         #expect(try fixture.store.reviewPersonalTransferConflict(for: ordinary.id) == nil)
 
         #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id) != nil)
-        let binding = fixture.binding
-        let target = PracticeSyncGeneration(number: 2, zone: .init(ownerName: binding.account.userRecordName),
-                                            baseline: try PracticeSyncBaseline(operations: []))
-        let attempt = PracticeSyncHead.Attempt(id: UUID(), target: target, prior: binding.generation)
-        let head = PracticeSyncHead(account: binding.account, practiceID: binding.practiceID,
-                                    phase: .staging(attempt), highestAllocatedGeneration: 2)
-        let change = PracticeSyncHeadRevision(head: head, changeTag: UUID().uuidString)
-        #expect(try fixture.store.observeBookingSyncHead(change, for: binding, verifiedAccount: binding.account) == .restoring)
+        try fixture.pauseForRestore()
         #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id) == nil)
         #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id) == nil)
     }
@@ -272,6 +473,30 @@ import Testing
                                               userRecordName: "FakeTransferOwner")
             return .init(account: account, practiceID: source.practiceID,
                 generation: .init(number: number, zone: .init(ownerName: account.userRecordName), baseline: source.baseline))
+        }
+
+        func pauseForRestore() throws {
+            let target = PracticeSyncGeneration(number: 2, zone: .init(ownerName: binding.account.userRecordName),
+                                                baseline: try PracticeSyncBaseline(operations: []))
+            let attempt = PracticeSyncHead.Attempt(id: UUID(), target: target, prior: binding.generation)
+            let head = PracticeSyncHead(account: binding.account, practiceID: binding.practiceID,
+                                        phase: .staging(attempt), highestAllocatedGeneration: 2)
+            let change = PracticeSyncHeadRevision(head: head, changeTag: UUID().uuidString)
+            #expect(try store.observeBookingSyncHead(change, for: binding, verifiedAccount: binding.account) == .restoring)
+        }
+
+        func pendingTransfer(from source: Client, to recipient: Client, purchaseID: UUID) -> LedgerEntry {
+            let transfer = PackageCreditMove(sourceID: source.id, sourceGroupID: nil, recipientID: recipient.id,
+                date: "2026-12-02", package: package, allocations: [purchaseID: 1], sourceName: source.name, recipientName: recipient.name)
+            return .init(clientID: recipient.id, recordedAt: Self.now(), fact: .packageCreditMove(transfer))
+        }
+
+        func receiveUnprojected(_ entry: LedgerEntry) throws {
+            let record = PracticeLedgerSyncWire.Record(entry: entry, payload: try JSONEncoder().encode(entry))
+            let receipt = PracticeLedgerSyncWire.envelope(record, for: binding)
+            try store.applyReceivedLegacyLedgerSyncOperations([receipt], for: binding)
+            #expect(try store.db.read { try PracticeBookingSync.variants(for: entry.id, in: $0) } == [receipt])
+            #expect(try store.db.read { try PracticeLedgerSyncWire.stored(entry.id, in: $0) } == nil)
         }
 
         func quote(for clientID: UUID, in store: PracticeStore) throws -> GroupPackagePurchase {

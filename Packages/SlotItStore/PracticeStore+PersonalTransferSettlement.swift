@@ -19,13 +19,39 @@ public struct PersonalTransferConflictReview: Equatable, Sendable {
     public let claims: [Claim]
 }
 
+public struct BoundPersonalTransferConflictReview: Equatable, Sendable {
+    public let binding: PracticeSyncBinding
+    public let review: PersonalTransferConflictReview
+
+    fileprivate init(binding: PracticeSyncBinding, review: PersonalTransferConflictReview) {
+        self.binding = binding
+        self.review = review
+    }
+}
+
 extension PracticeStore {
     /// Finds the local shared-credit review for a booked visit. Pass the
     /// displayed booking and confirmation heads to reject a stale selection.
     public func reviewPersonalTransferConflict(for visitID: UUID, expectedBookingHeads: Set<UUID>? = nil) throws
         -> PersonalTransferConflictReview? {
+        try locatePersonalTransferConflict(for: visitID, expectedBookingHeads: expectedBookingHeads, binding: nil)
+    }
+
+    /// Compare both visits in the accepted generation and retain that scope for Save.
+    public func reviewPersonalTransferConflict(for visitID: UUID, expectedBookingHeads: Set<UUID>? = nil,
+                                               binding: PracticeSyncBinding) throws -> BoundPersonalTransferConflictReview? {
+        try locatePersonalTransferConflict(for: visitID, expectedBookingHeads: expectedBookingHeads, binding: binding)
+            .map { BoundPersonalTransferConflictReview(binding: binding, review: $0) }
+    }
+
+    private func locatePersonalTransferConflict(for visitID: UUID, expectedBookingHeads: Set<UUID>?,
+                                                binding: PracticeSyncBinding?) throws -> PersonalTransferConflictReview? {
         try db.read { db in
-            guard try !PracticeBookingSync.areWritesPaused(in: db) else { return nil }
+            if let binding {
+                try requirePersonalTransferReviewAccess(binding, in: db)
+            } else if try PracticeBookingSync.areWritesPaused(in: db) {
+                return nil
+            }
             let entries = try LedgerRecords.entries(in: db)
             // Credit projection can suspend one charge. Its saved attendance
             // heads still identify the transfer behind the contested visit.
@@ -46,6 +72,10 @@ extension PracticeStore {
                       selected.evidence.transferID == transferID, selected.evidence.attendanceID == attendanceID,
                       expectedBookingHeads == nil || expectedBookingHeads == selected.evidence.bookingHeads
                 else { return nil }
+                if let binding {
+                    try requireUndisputedPersonalTransferReview(review, in: db)
+                    try requireNoPendingPersonalTransferEvidence(review, binding: binding, in: db)
+                }
                 return review
             } catch PersonalTransferSettlementError.unsupportedConflict {
                 return nil
@@ -64,12 +94,32 @@ extension PracticeStore {
     /// Keeps one recorded charge and releases the other's prepaid session.
     public func settlePersonalTransferConflict(_ review: PersonalTransferConflictReview, keeping visitID: UUID,
                                                id: UUID = UUID()) throws -> PersonalTransferSettlement {
-        guard let kept = review.claims.first(where: { $0.evidence.visitID == visitID }),
-              let released = review.claims.first(where: { $0.evidence.visitID != visitID })
-        else { throw PersonalTransferSettlementError.invalidChoice }
-        let settlement = PersonalTransferSettlement(purchaseID: review.purchaseID, kept: kept.evidence,
-                                                    released: released.evidence, id: id)
-        return try db.write { db in
+        try commitPersonalTransferConflict(review, keeping: visitID, binding: nil, id: id)
+    }
+
+    /// Save against the comparison's exact binding. Reuse the same ID after an interrupted response.
+    public func settlePersonalTransferConflict(_ comparison: BoundPersonalTransferConflictReview, keeping visitID: UUID,
+                                               id: UUID) throws -> PersonalTransferSettlement {
+        try commitPersonalTransferConflict(comparison.review, keeping: visitID, binding: comparison.binding, id: id)
+    }
+
+    private func commitPersonalTransferConflict(_ review: PersonalTransferConflictReview, keeping visitID: UUID,
+                                                binding: PracticeSyncBinding?, id: UUID) throws -> PersonalTransferSettlement {
+        try db.write { db in
+            if let binding {
+                try requirePersonalTransferReviewAccess(binding, in: db)
+                try requireUndisputedPersonalTransferReview(review, in: db)
+            }
+            guard let kept = review.claims.first(where: { $0.evidence.visitID == visitID }),
+                  let released = review.claims.first(where: { $0.evidence.visitID != visitID })
+            else { throw PersonalTransferSettlementError.invalidChoice }
+            let settlement = PersonalTransferSettlement(purchaseID: review.purchaseID, kept: kept.evidence,
+                                                        released: released.evidence, id: id)
+            if binding != nil {
+                guard try !PracticeBookingSync.isQuarantined(id, in: db),
+                      try !PracticeBookingSync.isQuarantined(settlement.releaseID, in: db)
+                else { throw PracticeSyncError.operationIdentityCollision }
+            }
             let before = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
             if let prior = before.byID[id] {
                 guard prior.fact == .settlePersonalTransfer(settlement), prior.clientID == released.clientID,
@@ -77,6 +127,7 @@ extension PracticeStore {
                 else { throw PracticeSyncError.operationIdentityCollision }
                 return settlement
             }
+            if let binding { try requireNoPendingPersonalTransferEvidence(review, binding: binding, in: db) }
             let current: PersonalTransferConflictReview
             do {
                 current = try personalTransferConflict(purchaseID: review.purchaseID, snapshot: before, in: db)
@@ -106,6 +157,48 @@ extension PracticeStore {
             try verifyPersonalTransferSettlement(settlement, kept: kept, released: release, before: before, after: after)
             return settlement
         }
+    }
+
+    private func requirePersonalTransferReviewAccess(_ binding: PracticeSyncBinding, in db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+        else { throw PracticeSyncError.headChanged }
+    }
+
+    private func requireUndisputedPersonalTransferReview(_ review: PersonalTransferConflictReview, in db: Database) throws {
+        var ids: Set<UUID> = [review.purchaseID]
+        for claim in review.claims {
+            let evidence = claim.evidence
+            ids.formUnion(evidence.bookingHeads)
+            ids.insert(evidence.transferID)
+            ids.insert(evidence.attendanceID)
+            ids.formUnion(try BookingRecords.operations(in: db, appointmentID: evidence.visitID).map(\.id))
+        }
+        guard try !ids.contains(where: { try PracticeBookingSync.isQuarantined($0, in: db) })
+        else { throw PracticeSyncError.operationIdentityCollision }
+    }
+
+    private func requireNoPendingPersonalTransferEvidence(_ review: PersonalTransferConflictReview, binding: PracticeSyncBinding,
+                                                          in db: Database) throws {
+        let visits = Set(review.claims.map(\.evidence.visitID))
+        let pendingBookings = try PracticeBookingSync.stagedOperations(for: binding, in: db)
+        let heldBookings = try PracticeBookingSync.heldOperations(in: db)
+        guard !(pendingBookings + heldBookings).contains(where: { visits.contains($0.appointmentID) })
+        else { throw PersonalTransferSettlementError.reviewChanged }
+
+        let funding = Set(review.claims.flatMap { [$0.evidence.transferID, $0.evidence.attendanceID] }).union([review.purchaseID])
+        let staged = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
+        let hasRival = staged.contains { record in
+            let entry = record.entry
+            let dependencies = PracticeLedgerSyncReplay.dependencies(entry, predecessors: previousEntries(for: entry))
+            if !funding.isDisjoint(with: dependencies) { return true }
+            switch entry.fact {
+            case .outcome(let outcome): return visits.contains(outcome.appointmentID)
+            case .groupAttendance(let outcome): return visits.contains(outcome.appointmentID)
+            default: return false
+            }
+        }
+        guard !hasRival else { throw PersonalTransferSettlementError.reviewChanged }
     }
 
     private func personalTransferConflict(purchaseID: UUID, snapshot: LedgerSnapshot, recordedOutcomes: [UUID: OutcomeState]? = nil,

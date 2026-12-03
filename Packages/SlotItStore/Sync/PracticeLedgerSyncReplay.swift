@@ -105,21 +105,27 @@ enum PracticeLedgerSyncReplay {
     }
 
     fileprivate static func staged(for binding: PracticeSyncBinding, in db: Database) throws -> [UUID: PracticeLedgerSyncWire.Record] {
-        let rows = try Data.fetchAll(db, sql: """
-            SELECT envelope FROM practice_sync_received received
-            WHERE quarantined = 0
-              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?, ?)
-              AND NOT EXISTS (SELECT 1 FROM ledger_op ledger WHERE ledger.id = received.op_id)
-            """, arguments: [PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType,
-                              PracticeLedgerSyncWire.personalPurchaseRevisionType])
         var result: [UUID: PracticeLedgerSyncWire.Record] = [:]
-        for row in rows {
-            let envelope = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row)
-            try PracticeBookingSync.requireAddress(envelope, for: binding)
-            let record = try PracticeLedgerSyncWire.decode(envelope)
+        for record in try unprojectedRecords(for: binding, includingQuarantined: false, in: db) {
             guard result.updateValue(record, forKey: record.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
         }
         return result
+    }
+
+    static func unprojectedRecords(for binding: PracticeSyncBinding, includingQuarantined: Bool, in db: Database) throws
+        -> [PracticeLedgerSyncWire.Record] {
+        let rows = try Data.fetchAll(db, sql: """
+            SELECT envelope FROM practice_sync_received received
+            WHERE (quarantined = 0 OR ?)
+              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?, ?)
+              AND NOT EXISTS (SELECT 1 FROM ledger_op ledger WHERE ledger.id = received.op_id)
+            """, arguments: [includingQuarantined, PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType,
+                              PracticeLedgerSyncWire.personalPurchaseRevisionType])
+        return try rows.map { row in
+            let envelope = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row)
+            try PracticeBookingSync.requireAddress(envelope, for: binding)
+            return try PracticeLedgerSyncWire.decode(envelope)
+        }
     }
 
     static func dependencies(_ entry: LedgerEntry, predecessors: Set<UUID>) -> Set<UUID> {

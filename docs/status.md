@@ -503,7 +503,12 @@ menu restored a settled fake backup. Day showed Morgan’s visit as attended
 and prepaid. Robin’s attended visit showed **Needs Payment** and opened the
 ordinary payment review. The iPhone Simulator restored the same backup
 through the Store and checked both histories and Robin’s payment review.
-Live settlement transport and a choice screen remain open.
+The Store can now compare and settle against the same accepted iCloud
+generation. It refuses a stale choice when a relevant booking or ledger
+change is held, and checks account, restore, replay and identity fences.
+Tests kept both attendances, charged only one session and reopened
+payment for the other visit. Live settlement transport and a connected
+choice screen remain open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
