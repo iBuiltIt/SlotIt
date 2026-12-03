@@ -106,7 +106,8 @@ At Accessibility Medium and the largest accessibility text size, the title
 scrolls with the versions and **Done** and **Save** stay visible. Both
 walkthroughs selected a long note, scrolled to the cleared version, and
 saved and reopened the clear. The accessibility layout still needs a
-physical iPhone walkthrough.
+physical iPhone walkthrough. The standard-text Simulator check passed and
+the updated signed iPhone build installed and launched.
 The store saves a choice against every reviewed branch and refuses a changed
 review. Checks preserve drafts, all parents, and exact source payloads
 through backup and restore. A backup with a settled note needs the updated
@@ -127,8 +128,11 @@ that note once on the same booking without **Sync Now**. A signed probe then
 saved a successor through the iPhone’s normal note-save path while the Mac
 was closed. The exact iPhone revision was acknowledged and the Mac showed
 its text on the same booking on launch without **Sync Now**. The ordinary
-iPhone build was restored. Passive Mac delivery and signed competing note
-edits remain open.
+iPhone build was restored. In a separate passive run, the iPhone’s next
+fake note was acknowledged and the same revision appeared in the signed Mac
+store while SlotIt stayed open and inactive, without **Sync Now**. Both
+regular signed development builds were restored. Signed competing note
+edits and cellular delivery remain open.
 The shared receiver and verified first download now replay Snooze and Wake
 alongside booking changes. Tests preserve the exact edit while it waits for
 its booking, attendance, standing occurrence, or prior snooze. Competing
@@ -166,8 +170,9 @@ iPhone received that booking and moved the same visit to 11:15 a.m. The
 signed Mac displayed the revised time. The iPhone initially retained a
 pending upload after the Mac applied the move. After a signed relaunch,
 the corrected foreground read verified the exact outgoing record and the
-iPhone cleared the pending count. Offline, passive background, cellular,
-VoiceOver and signed account-switch checks remain open.
+iPhone cleared the pending count. A later note exercise verified passive
+Mac delivery. Offline visits, passive iPhone delivery, cellular, VoiceOver
+and signed account-switch checks remain open.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
