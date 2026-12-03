@@ -39,14 +39,16 @@ struct PhonePracticeWorkspaceSelection {
         return .cloud(selected, hasParkedLocalPractice: hasLocal)
     }
 
-    func createLocal(in store: PracticeStore) throws {
+    func createLocal(in store: PracticeStore, forDevelopmentSetup: Bool = false) throws {
         guard try read().cloud == nil else { throw SelectionError.selectionChanged }
-        try store.startLocalPractice()
+        if forDevelopmentSetup { try store.startPhoneDevelopmentSetupPractice() }
+        else { try store.startLocalPractice() }
     }
 
     /// Select an already-started local workspace. The separate cloud copy stays on disk.
     func openLocal(_ store: PracticeStore) throws {
         guard try store.hasStartedLocalPractice() else { throw SelectionError.localPracticeMissing }
+        guard try !store.syncInitializationStore.requiresVerifiedAccount() else { throw SelectionError.selectionChanged }
         if try read().cloud != nil { try write(.local) }
     }
 
@@ -60,9 +62,9 @@ struct PhonePracticeWorkspaceSelection {
         guard current == nil || current == binding else { throw SelectionError.selectionChanged }
         let keepsLocal = request.destination == .preserveLocalPractice
         guard try local.hasStartedLocalPractice() == keepsLocal else { throw SelectionError.selectionChanged }
-        let localBinding = try local.syncInitializationStore.initializationState(for: verifiedAccount).acceptedBinding
+        let localNeedsAccount = try local.syncInitializationStore.requiresVerifiedAccount()
         let adoptedBinding = try adopted.syncInitializationStore.initializationState(for: verifiedAccount).acceptedBinding
-        guard local !== adopted, localBinding == nil, adoptedBinding == binding else { throw SelectionError.downloadNotAdopted }
+        guard local !== adopted, !localNeedsAccount, adoptedBinding == binding else { throw SelectionError.downloadNotAdopted }
         if current != binding { try write(.downloaded(binding)) }
     }
 

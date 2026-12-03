@@ -5,7 +5,9 @@ import SwiftUI
 import UIKit
 
 struct PhoneDevelopmentTrial: View {
-    @State private var sync = DevelopmentSyncHost()
+    private let setupWorkspace: PhoneSetupDevelopmentWorkspace?
+    private let onOpenLocal: (() -> Void)?
+    @State private var sync: DevelopmentSyncHost
     @State private var practice: PhonePractice?
     @State private var localSample: PhoneDevelopmentFirstConnection.Sample?
     @State private var cloudChoice: PracticeSyncBinding?
@@ -20,7 +22,15 @@ struct PhoneDevelopmentTrial: View {
     @State private var attemptedReplacement: PracticeSyncBinding?
     @State private var preservedWork: PracticePreservedWorkSummary?
     @State private var showingPreservedWork = false
+    @State private var hasParkedSetupPractice = false
     @Environment(\.scenePhase) private var scenePhase
+
+    init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
+         onOpenLocal: (() -> Void)? = nil) {
+        self.setupWorkspace = setupWorkspace
+        self.onOpenLocal = onOpenLocal
+        _sync = State(initialValue: sync ?? DevelopmentSyncHost())
+    }
 
     static let isSelected: Bool = {
         let defaults = UserDefaults.standard
@@ -39,13 +49,17 @@ struct PhoneDevelopmentTrial: View {
                 .environment(\.timeZone, practice.calendar.timeZone)
             } else {
                 ContentUnavailableView {
-                    Label("Development Practice", systemImage: "icloud")
+                    Label(setupWorkspace == nil ? "Development Practice" : "Open Your Practice", systemImage: "icloud")
                 } description: {
-                    Text(DevelopmentSyncHost.includesClientProfiles
-                         ? "The sample practice syncs client profiles and dated solo visits."
-                         : "The sample practice syncs dated solo visits.")
+                    if setupWorkspace != nil {
+                        Text("Verify the iCloud account used to connect this practice.")
+                    } else {
+                        Text(DevelopmentSyncHost.includesClientProfiles
+                             ? "The sample practice syncs client profiles and dated solo visits."
+                             : "The sample practice syncs dated solo visits.")
+                    }
                 } actions: {
-                    if sync.access == nil || foregroundVerificationFailed {
+                    if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed {
                         Button("Verify iCloud Account") { Task { await open(download: false) } }
                     } else {
                         Button("Open iCloud Sample") { Task { await inspectCloud() } }
@@ -79,11 +93,13 @@ struct PhoneDevelopmentTrial: View {
         .sheet(isPresented: $showingPreservedWork) {
             if let preservedWork { PhonePreservedWorkView(summary: preservedWork) }
         }
-        .confirmationDialog("Publish this sample to iCloud?", isPresented: $showingPublish, titleVisibility: .visible) {
-            Button("Publish Sample Practice") { Task { await publishSample() } }
+        .confirmationDialog(setupWorkspace == nil ? "Publish this sample to iCloud?" : "Continue publishing this practice?",
+                            isPresented: $showingPublish, titleVisibility: .visible) {
+            Button(setupWorkspace == nil ? "Publish Sample Practice" : "Continue Publication") { Task { await publishSample() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("An empty Mac can open this sample using the same iCloud account.")
+            Text(setupWorkspace == nil ? "An empty Mac can open this sample using the same iCloud account."
+                 : "A Mac using the same iCloud account can open this practice after publication finishes.")
         }
         .confirmationDialog("Open the existing iCloud sample?", isPresented: Binding(get: { cloudChoice != nil }, set: {
             if !$0 { cloudChoice = nil }
@@ -168,6 +184,7 @@ struct PhoneDevelopmentTrial: View {
             practice = nil
             localSample = nil
             cloudChoice = nil
+            hasParkedSetupPractice = false
             showingPublish = false
             preservedWork = nil
             showingPreservedWork = false
@@ -203,7 +220,7 @@ struct PhoneDevelopmentTrial: View {
     }
 
     private var connection: PhoneDevelopmentFirstConnection {
-        PhoneDevelopmentFirstConnection(session: sync.session)
+        PhoneDevelopmentFirstConnection(session: sync.session, setupWorkspace: setupWorkspace)
     }
 
     private var status: some View {
@@ -216,6 +233,10 @@ struct PhoneDevelopmentTrial: View {
     private var controls: some View {
         if sync.access != nil, practice != nil {
             if sync.cachedBinding != nil {
+                if hasParkedSetupPractice {
+                    Button("Open This iPhone Practice") { Task { await openParkedSetupPractice() } }
+                        .disabled(loading || sync.session.isBusy)
+                }
                 if (preservedWork?.total ?? 0) > 0 {
                     Button("Preserved Work…") { Task { await refreshPreservedWork(show: true) } }
                         .disabled(loading || foregroundRequest != nil)
@@ -227,9 +248,11 @@ struct PhoneDevelopmentTrial: View {
                     Button("Sync Now") { Task { await sync.syncNow() } }.disabled(loading || sync.session.isBusy)
                 }
             } else {
-                Button(sampleNeedsRetry ? "Retry Publication…" : "Publish Sample Practice…") { showingPublish = true }
+                Button(sampleNeedsRetry || setupWorkspace != nil ? "Retry Publication…" : "Publish Sample Practice…") { showingPublish = true }
                     .disabled(loading)
-                if sync.failure != nil { Button("Open iCloud Sample") { Task { await inspectCloud() } }.disabled(loading) }
+                if setupWorkspace == nil, sync.failure != nil {
+                    Button("Open iCloud Sample") { Task { await inspectCloud() } }.disabled(loading)
+                }
             }
         }
     }
@@ -253,10 +276,12 @@ struct PhoneDevelopmentTrial: View {
         loading = true
         defer { loading = false }
         do {
-            if sync.access == nil || foregroundVerificationFailed { try await sync.verifyAccount() }
+            if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed { try await sync.verifyAccount() }
             guard let access = sync.access else { return }
             foregroundVerificationFailed = false
-            if let binding = sync.cachedBinding {
+            if let setupWorkspace {
+                try await openSetupWorkspace(setupWorkspace, access: access)
+            } else if let binding = sync.cachedBinding {
                 let location = try sync.cachedLocation.map { try JSONDecoder().decode(PhonePractice.DevelopmentLocation.self, from: $0) }
                 guard let opened = try connection.reopenSelected(binding: binding, location: location, access: access)
                 else { throw PracticeSyncError.headChanged }
@@ -281,6 +306,51 @@ struct PhoneDevelopmentTrial: View {
         } catch {
             sync.display(error)
         }
+    }
+
+    private func openSetupWorkspace(_ workspace: PhoneSetupDevelopmentWorkspace, access: DevelopmentPracticeSyncAccess) async throws {
+        try sync.session.verifyLocalAccess(access)
+        let local = try PhonePractice.openDevelopmentSetupLocal(workspace)
+        guard let selection = local.workspaceSelection else { throw PracticeSyncError.initializationUnavailable }
+        switch try selection.route(local: local.store, verifiedCloudAccount: access.account) {
+        case .cloud(let selected, let parked):
+            let location = PhonePractice.DevelopmentLocation.setupDownloaded(workspace.id, originalBinding: selected)
+            guard let opened = try connection.reopenSelected(binding: selected, location: location, access: access)
+            else { throw PracticeSyncError.headChanged }
+            try await connect(opened.practice, binding: opened.binding)
+            hasParkedSetupPractice = parked
+        case .verifyCloudAccount:
+            throw PracticeSyncError.wrongAccount
+        case .setup, .local:
+            let source = try sync.session.openPhoneSetupDevelopmentWorkspace(workspace, access: access)
+            let state = try source.initializationState()
+            let loaded = PhonePractice.openDevelopmentSample(source, location: .setupLocal(workspace.id))
+            if let binding = state.acceptedBinding {
+                try await connect(loaded, binding: binding)
+            } else if state.journal != nil {
+                localSample = source
+                sampleNeedsRetry = true
+                practice = loaded
+            } else {
+                throw PracticeSyncError.initializationUnavailable
+            }
+        }
+    }
+
+    private func openParkedSetupPractice() async {
+        guard !loading, !sync.session.isBusy, hasParkedSetupPractice, let setupWorkspace, let onOpenLocal,
+              let access = sync.access else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            try sync.session.verifyLocalAccess(access)
+            let local = try PhonePractice.openDevelopmentSetupLocal(setupWorkspace)
+            guard let selection = local.workspaceSelection else { throw PracticeSyncError.initializationUnavailable }
+            try selection.openLocal(local.store)
+            clearWorkspace()
+            await sync.session.stop()
+            onOpenLocal()
+        } catch { sync.display(error) }
     }
 
     private func considerReplacement() {
@@ -338,7 +408,8 @@ struct PhoneDevelopmentTrial: View {
         defer { loading = false }
         do {
             let binding = try await connection.publishConfirmedSample(localSample, access: access)
-            try await connect(PhonePractice.openDevelopmentSample(localSample), binding: binding)
+            let location = setupWorkspace.map { PhonePractice.DevelopmentLocation.setupLocal($0.id) } ?? .phoneFirst
+            try await connect(PhonePractice.openDevelopmentSample(localSample, location: location), binding: binding)
             await sync.syncNow()
         } catch {
             sampleNeedsRetry = (try? localSample.initializationState().journal) != nil

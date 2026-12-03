@@ -49,3 +49,35 @@ import Testing
     #expect(try restored.hasStartedLocalPractice())
     #expect(try restored.clients().isEmpty)
 }
+
+@Test func phoneDevelopmentCreationRetriesAndItsBackupDoesNotGrantPublication() throws {
+    let workspace = VacancyPractice()
+    let store = try workspace.open()
+    let inspection = try DatabaseQueue(path: workspace.database.path)
+    try inspection.write { db in
+        try db.execute(sql: """
+            CREATE TRIGGER fail_test_creation BEFORE UPDATE OF created_for_phone_development ON backup_state
+            BEGIN SELECT RAISE(ABORT, 'interrupted phone creation'); END
+            """)
+    }
+    #expect(throws: DatabaseError.self) { try store.startPhoneDevelopmentSetupPractice() }
+    #expect(try !workspace.open().hasStartedLocalPractice())
+    #expect(try !workspace.open().wasCreatedForPhoneDevelopmentSetup())
+
+    try inspection.write { try $0.execute(sql: "DROP TRIGGER fail_test_creation") }
+    try store.startPhoneDevelopmentSetupPractice()
+    try store.startPhoneDevelopmentSetupPractice()
+    #expect(try workspace.open().hasStartedLocalPractice())
+    #expect(try workspace.open().wasCreatedForPhoneDevelopmentSetup())
+    let backup = workspace.directory.appending(path: "Fake phone practice.json")
+    _ = try store.exportBackup(to: backup)
+
+    let receivingWorkspace = VacancyPractice()
+    let receiver = try receivingWorkspace.open()
+    try receiver.restoreBackup(receiver.previewRestore(from: backup))
+    let restored = try receivingWorkspace.open()
+    #expect(try restored.localPracticeID() == store.localPracticeID())
+    #expect(try restored.hasStartedLocalPractice())
+    #expect(try !restored.wasCreatedForPhoneDevelopmentSetup())
+    #expect(throws: PracticeBackupError.occupied) { try restored.startPhoneDevelopmentSetupPractice() }
+}

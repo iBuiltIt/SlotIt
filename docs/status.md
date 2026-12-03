@@ -107,9 +107,16 @@ VoiceOver and signed account-switch checks remain open.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
-The iPhone can prepare an isolated sample and offer first publication.
-The Mac can verify and open a separately stored iCloud sample. The signed
-Mac reopened its original accepted practice after the update. First
+The iPhone development setup can also start an empty practice through the
+normal Create screen and later offer to publish it from Settings. If a
+different cloud practice exists, opening it keeps the local copy in a
+separate workspace. Local checks cover retry after interrupted Create,
+restoring a backup with the same practice ID, and reopening a publication
+only under the verified owner account. The Simulator created and reopened
+an empty practice, then reached its iCloud connection choices from Settings.
+The Mac can verify and open a separately stored iCloud sample. An empty Mac
+checks again on activation and offers **Check iCloud Again**. The signed
+Mac reopened its original accepted practice after an update. First
 publication from iPhone still needs a signed development account without
 an existing cloud practice.
 The shared store can now review connected bookings that overlap after

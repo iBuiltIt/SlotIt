@@ -38,6 +38,7 @@ final class DevelopmentSyncHost {
     private(set) var cachedLocation: Data?
     private(set) var revision = 0
     private(set) var failure: String?
+    private let settingsDirectory: URL
     @ObservationIgnored private lazy var connectedSession = DevelopmentPracticeSyncSession { [weak self] event in
         guard let self else { return }
         switch event {
@@ -49,6 +50,8 @@ final class DevelopmentSyncHost {
         default: break
         }
     }
+
+    init(settingsDirectory: URL? = nil) { self.settingsDirectory = settingsDirectory ?? Self.directory }
 
     var session: DevelopmentPracticeSyncSession { connectedSession }
 
@@ -79,7 +82,7 @@ final class DevelopmentSyncHost {
     func verifyAccount() async throws {
         failure = nil
         #if os(iOS)
-        let settings = DevelopmentPracticeAccountSettings(directory: Self.directory)
+        let settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory)
         let verified = try await session.resolveAccount(cachedIdentity: settings.cachedIdentity())
         let selection = try settings.selection(for: verified.account)
         try settings.save(verifiedAccount: verified.account, identity: verified.cachedIdentity,
@@ -104,7 +107,7 @@ final class DevelopmentSyncHost {
         guard let access, access.account == binding.account else { throw PracticeSyncError.wrongAccount }
         let locator = location ?? (cachedBinding?.practiceID == binding.practiceID ? cachedLocation : nil)
         #if os(iOS)
-        let settings = DevelopmentPracticeAccountSettings(directory: Self.directory)
+        let settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory)
         try settings.save(verifiedAccount: access.account, identity: access.cachedIdentity, binding: binding, location: locator)
         #else
         try saveSettings(Settings(identity: access.cachedIdentity, binding: binding, location: locator))
@@ -183,7 +186,7 @@ final class DevelopmentSyncHost {
 
     #if os(macOS)
     private var settingsURL: URL {
-        Self.directory.appending(path: "SyncSettings.json", directoryHint: .notDirectory)
+        settingsDirectory.appending(path: "SyncSettings.json", directoryHint: .notDirectory)
     }
 
     private func loadSettings() throws -> Settings {

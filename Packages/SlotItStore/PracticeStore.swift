@@ -242,6 +242,8 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeClientAbsenceSync.migration, migrate: PracticeClientAbsenceSync.migrate)
         migrator.registerMigration(PracticeBookingSyncEngineState.replayBlockMigration,
                                     migrate: PracticeBookingSyncEngineState.migrateReplayBlock)
+        migrator.registerMigration(LocalPracticeRegistration.phoneDevelopmentMigration,
+                                    migrate: LocalPracticeRegistration.migratePhoneDevelopmentSetup)
         return migrator
     }()
 

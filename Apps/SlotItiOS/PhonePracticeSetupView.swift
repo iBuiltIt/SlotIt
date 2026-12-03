@@ -7,6 +7,7 @@ struct PhonePracticeSetupView: View {
         var checkCloud: (@MainActor () async throws -> PhonePracticeSetupCloud)?
         /// Recheck this account and generation before opening. A local practice can be parked in its own workspace.
         var openCloud: (@MainActor (PhonePracticeSetupOpenRequest) async throws -> Void)?
+        var publishLocal: (@MainActor (PracticeSyncAccount) async throws -> Void)?
         var keepLocal: @MainActor () -> Void = {}
         let didRestore: @MainActor () -> Void
     }
@@ -15,6 +16,7 @@ struct PhonePracticeSetupView: View {
     let context: PhonePracticeSetupContext
     let actions: Actions
 
+    @Environment(\.dismiss) private var dismiss
     @State private var decision = PhonePracticeSetupDecision.choose
     @State private var active: Activity?
     @State private var worker: Task<Void, Never>?
@@ -25,13 +27,14 @@ struct PhonePracticeSetupView: View {
     private enum Focus: Hashable { case heading, error }
 
     private enum Activity: Sendable {
-        case creating, checking, opening
+        case creating, checking, opening, publishing
 
         var progress: String {
             switch self {
             case .creating: "Creating practice…"
             case .checking: "Checking iCloud…"
             case .opening: "Opening the iCloud practice…"
+            case .publishing: "Publishing this practice…"
             }
         }
 
@@ -40,6 +43,7 @@ struct PhonePracticeSetupView: View {
             case .creating: "Couldn’t create a practice on this iPhone. Try again."
             case .checking: "Couldn’t check iCloud. Try again."
             case .opening: "Couldn’t open the iCloud practice. Try again."
+            case .publishing: "Couldn’t publish this practice. Check iCloud and try again."
             }
         }
     }
@@ -83,13 +87,28 @@ struct PhonePracticeSetupView: View {
         case .noCloudPractice:
             Section {
                 heading("No practice in iCloud", id: "practiceSetup.noCloud")
-                Text("Open a practice on your Mac and connect it to iCloud to use it here.")
+                Text(context == .fresh && actions.publishLocal != nil
+                     ? "Create a practice on this iPhone, then connect it to iCloud in Settings."
+                     : "Open a practice on your Mac and connect it to iCloud to use it here.")
                     .foregroundStyle(.secondary)
-                Button("Check Again", action: checkCloud)
+                Button("Check Again", systemImage: "arrow.clockwise", action: checkCloud)
                     .accessibilityIdentifier("practiceSetup.retryCloud")
             }
             if context == .fresh { offlineChoices }
             else { keepLocal }
+        case .confirmPublication(let account):
+            Section {
+                heading("Connect this practice to iCloud", id: "practiceSetup.publishReview")
+                Text("A Mac using the same iCloud account can open this practice after it’s published.")
+                    .foregroundStyle(.secondary)
+                if let publish = actions.publishLocal {
+                    Button("Publish This Practice", systemImage: "icloud.and.arrow.up") {
+                        run(.publishing) { try await publish(account) }
+                    }
+                    .accessibilityIdentifier("practiceSetup.publish")
+                }
+            }
+            keepLocal
         case .review(let request):
             Section {
                 if request.destination == .preserveLocalPractice {
@@ -105,7 +124,7 @@ struct PhonePracticeSetupView: View {
             if context == .local {
                 keepLocal
             } else {
-                Button("Back", action: resetReview)
+                Button("Back", systemImage: "chevron.left", action: resetReview)
                     .accessibilityIdentifier("practiceSetup.back")
             }
         }
@@ -151,8 +170,11 @@ struct PhonePracticeSetupView: View {
 
     private var keepLocal: some View {
         Section {
-            Button("Keep This iPhone Practice", action: actions.keepLocal)
-                .accessibilityIdentifier("practiceSetup.keepLocal")
+            Button("Keep This iPhone Practice", systemImage: "iphone") {
+                actions.keepLocal()
+                dismiss()
+            }
+            .accessibilityIdentifier("practiceSetup.keepLocal")
         } footer: {
             Text("Keep working on this iPhone with iCloud sync off.")
         }

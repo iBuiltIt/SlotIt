@@ -10,6 +10,8 @@ final class PhonePractice {
     enum DevelopmentLocation: Codable, Equatable, Sendable {
         case downloaded(originalBinding: PracticeSyncBinding)
         case phoneFirst
+        case setupLocal(UUID)
+        case setupDownloaded(UUID, originalBinding: PracticeSyncBinding)
     }
 
     let store: PracticeStore
@@ -38,6 +40,9 @@ final class PhonePractice {
     }
 
     static func open() throws -> PhonePractice {
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        if let workspace = try selectedDevelopmentSetupWorkspace() { return try openDevelopmentSetupLocal(workspace) }
+        #endif
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         let root = support.appending(path: "SlotIt", directoryHint: .isDirectory)
@@ -104,32 +109,64 @@ final class PhonePractice {
     }
 
     #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
-    static func openDevelopmentCopy(binding: PracticeSyncBinding, download: PracticeSyncDownload? = nil) throws -> PhonePractice {
+    static var requestsDevelopmentSetup: Bool { ProcessInfo.processInfo.arguments.contains("--development-setup-workspace") }
+
+    static func selectedDevelopmentSetupWorkspace() throws -> PhoneSetupDevelopmentWorkspace? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--development-setup-workspace") else { return nil }
+        let argument = arguments.index(after: index)
+        guard arguments.indices.contains(argument), let id = UUID(uuidString: arguments[argument]) else {
+            throw ScheduleError.invalidReference
+        }
+        return PhoneSetupDevelopmentWorkspace(id: id)
+    }
+
+    static func openDevelopmentSetupLocal(_ workspace: PhoneSetupDevelopmentWorkspace) throws -> PhonePractice {
+        let directory = workspace.practiceDirectory
+        try validateDevelopmentSetupDirectories(workspace, through: directory)
+        _ = try developmentDatabaseExists(in: directory)
+        let selection = PhonePracticeWorkspaceSelection(file: workspace.directory.appending(path: "Selection.json"),
+            allowedDevelopmentContainer: DevelopmentPracticeSyncSession.containerIdentifier)
+        return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
+                        workspaceSelection: selection, developmentLocation: .setupLocal(workspace.id))
+    }
+
+    static func openDevelopmentCopy(binding: PracticeSyncBinding, download: PracticeSyncDownload? = nil,
+                                    setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil) throws -> PhonePractice {
         guard let download else {
-            guard let reopened = try reopenDownloadedDevelopmentCopy(original: binding, selected: binding),
+            guard let reopened = try reopenDownloadedDevelopmentCopy(original: binding, selected: binding, setupWorkspace: setupWorkspace),
                   reopened.binding == binding else { throw PracticeSyncError.headChanged }
             return reopened.practice
         }
         guard download.binding == binding else { throw PracticeSyncError.headChanged }
-        let directory = try downloadedDevelopmentDirectory(for: binding)
+        let directory = try downloadedDevelopmentDirectory(for: binding, setupWorkspace: setupWorkspace)
         _ = try developmentDatabaseExists(in: directory)
         return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
-                        developmentLocation: .downloaded(originalBinding: binding), downloadedBinding: binding, download: download)
+                        developmentLocation: downloadLocation(original: binding, setupWorkspace: setupWorkspace),
+                        downloadedBinding: binding, download: download)
     }
 
-    static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample) -> PhonePractice {
+    static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample,
+                                      location: DevelopmentLocation = .phoneFirst) -> PhonePractice {
         PhonePractice(store: sample.store, reader: sample.reader, isFake: true, clock: Date.init,
-                      workspaceSelection: nil, developmentLocation: .phoneFirst)
+                      workspaceSelection: nil, developmentLocation: location)
     }
 
-    static func reopenDownloadedDevelopmentCopy(original: PracticeSyncBinding, selected: PracticeSyncBinding) throws
+    static func reopenDownloadedDevelopmentCopy(original: PracticeSyncBinding, selected: PracticeSyncBinding,
+                                                  setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil) throws
         -> (practice: PhonePractice, binding: PracticeSyncBinding)? {
         try requireSuccessor(selected, of: original)
-        let directory = try downloadedDevelopmentDirectory(for: original)
+        let directory = try downloadedDevelopmentDirectory(for: original, setupWorkspace: setupWorkspace)
         guard try developmentDatabaseExists(in: directory) else { return nil }
         let practice = try open(in: directory, zone: .current, isFake: true, clock: Date.init,
-                                developmentLocation: .downloaded(originalBinding: original))
+                                developmentLocation: downloadLocation(original: original, setupWorkspace: setupWorkspace))
         return (practice, try acceptedDevelopmentBinding(in: practice.store, selected: selected))
+    }
+
+    private static func downloadLocation(original: PracticeSyncBinding, setupWorkspace: PhoneSetupDevelopmentWorkspace?)
+        -> DevelopmentLocation {
+        if let setupWorkspace { return .setupDownloaded(setupWorkspace.id, originalBinding: original) }
+        return .downloaded(originalBinding: original)
     }
 
     static func acceptedDevelopmentBinding(in store: PracticeStore, selected: PracticeSyncBinding) throws -> PracticeSyncBinding {
@@ -148,9 +185,23 @@ final class PhonePractice {
                                      binding.generation.zone != selected.generation.zone) else { throw PracticeSyncError.headChanged }
     }
 
-    private static func downloadedDevelopmentDirectory(for binding: PracticeSyncBinding) throws -> URL {
+    private static func downloadedDevelopmentDirectory(for binding: PracticeSyncBinding,
+                                                       setupWorkspace: PhoneSetupDevelopmentWorkspace?) throws -> URL {
         try validateDevelopmentBinding(binding)
-        return DevelopmentSyncHost.directory.appending(path: binding.generation.zone.zoneName, directoryHint: .isDirectory)
+        let root = setupWorkspace?.directory.appending(path: "CloudCopies", directoryHint: .isDirectory) ?? DevelopmentSyncHost.directory
+        let directory = root.appending(path: binding.generation.zone.zoneName, directoryHint: .isDirectory)
+        if let setupWorkspace { try validateDevelopmentSetupDirectories(setupWorkspace, through: directory) }
+        return directory
+    }
+
+    private static func validateDevelopmentSetupDirectories(_ workspace: PhoneSetupDevelopmentWorkspace, through directory: URL) throws {
+        var path = directory
+        let verificationRoot = workspace.directory.deletingLastPathComponent().path
+        guard path.path.hasPrefix(verificationRoot + "/") else { throw PracticeSyncError.invalidHead }
+        while path.path != verificationRoot {
+            if let type = try typeOfDevelopmentItem(path), type != .typeDirectory { throw PracticeSyncError.invalidHead }
+            path.deleteLastPathComponent()
+        }
     }
 
     private static func validateDevelopmentBinding(_ binding: PracticeSyncBinding) throws {

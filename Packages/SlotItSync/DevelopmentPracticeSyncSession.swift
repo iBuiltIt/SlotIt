@@ -363,7 +363,7 @@ public final class DevelopmentPracticeSyncSession {
 
     #if os(iOS) && DEBUG
     /// Call only after explicit confirmation in the fake development workspace.
-    /// The source type cannot wrap the current local practice or a Files backup.
+    /// The source type only opens a managed verification database.
     public func publishFirstPractice(_ source: PhoneFirstPracticeSource, access request: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
         guard source.account == request.account else { throw PracticeSyncError.wrongAccount }
         guard try verify(request).canSync else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
@@ -616,9 +616,25 @@ public final class DevelopmentPracticeSyncSession {
 }
 
 #if os(iOS) && DEBUG
+/// A disposable practice opened through the normal iPhone setup steps.
+/// The UUID always resolves inside the dedicated verification directory.
+public struct PhoneSetupDevelopmentWorkspace: Equatable, Sendable {
+    public let id: UUID
+
+    public init(id: UUID) { self.id = id }
+
+    public var directory: URL {
+        URL.applicationSupportDirectory
+            .appending(path: "SlotIt/Verification/DevelopmentSetup", directoryHint: .isDirectory)
+            .appending(path: id.uuidString, directoryHint: .isDirectory)
+    }
+
+    public var practiceDirectory: URL { directory.appending(path: "Local", directoryHint: .isDirectory) }
+}
+
 extension DevelopmentPracticeSyncSession {
-    /// A publication source can only open the dedicated sample database. The
-    /// same file holds both the unpublished journal and the accepted binding.
+    /// A publication source can only open an isolated development database.
+    /// One file holds both the unpublished journal and the accepted binding.
     @MainActor
     public final class PhoneFirstPracticeSource {
         public let store: PracticeStore
@@ -634,6 +650,41 @@ extension DevelopmentPracticeSyncSession {
         public func initializationState() throws -> PracticeSyncInitializationState {
             try store.syncInitializationStore.initializationState(for: account)
         }
+    }
+
+    /// The normal setup route must already have deliberately created this disposable practice.
+    public func openPhoneSetupDevelopmentWorkspace(_ workspace: PhoneSetupDevelopmentWorkspace,
+                                                   access request: DevelopmentPracticeSyncAccess) throws -> PhoneFirstPracticeSource {
+        let current = try verify(request)
+        let files = FileManager.default
+        let directory = workspace.practiceDirectory
+        guard directory.resolvingSymlinksInPath().path == workspace.directory.deletingLastPathComponent()
+            .resolvingSymlinksInPath().appending(path: workspace.id.uuidString).appending(path: "Local").path else {
+            throw PracticeSyncError.initializationUnavailable
+        }
+        let url = directory.appending(path: "practice.sqlite", directoryHint: .notDirectory)
+        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        guard try files.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory,
+              try files.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeRegular else {
+            throw PracticeSyncError.initializationUnavailable
+        }
+        try files.setAttributes(protection, ofItemAtPath: directory.path)
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let path = url.path + suffix
+            do {
+                guard try files.attributesOfItem(atPath: path)[.type] as? FileAttributeType == .typeRegular else {
+                    throw PracticeSyncError.initializationUnavailable
+                }
+                try files.setAttributes(protection, ofItemAtPath: path)
+            } catch let error as CocoaError where !suffix.isEmpty && (error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile) {
+                continue
+            }
+        }
+        let source = try PhoneFirstPracticeSource(url: url, account: current.account)
+        guard try source.store.wasCreatedForPhoneDevelopmentSetup() else { throw PracticeSyncError.initializationUnavailable }
+        _ = try source.initializationState()
+        _ = try verify(request)
+        return source
     }
 
     /// Ask for an existing sample on relaunch. Only the explicit local-sample

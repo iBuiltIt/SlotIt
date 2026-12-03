@@ -1,12 +1,15 @@
 import SwiftUI
 import SlotItStore
+#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+import SlotItSync
+#endif
 
 @main
 struct SlotItiOSApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
-            if PhoneDevelopmentTrial.isSelected {
+            if !PhonePractice.requestsDevelopmentSetup, PhoneDevelopmentTrial.isSelected {
                 PhoneDevelopmentTrial()
             } else {
                 PhoneWorkspace()
@@ -23,63 +26,156 @@ private struct PhoneWorkspace: View {
     @State private var needsSetup = false
     @State private var openError: String?
     @State private var openAttempt = 0
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    @State private var setupWorkspace: PhoneSetupDevelopmentWorkspace?
+    @State private var setupSync: DevelopmentSyncHost?
+    @State private var showsConnectedWorkspace = false
+    #endif
 
     var body: some View {
         Group {
-            if let practice {
-                workspace(practice)
-                    .environment(\.calendar, practice.calendar)
-                    .environment(\.timeZone, practice.store.timeZone)
-            } else if let openError {
-                ContentUnavailableView {
-                    Label("Couldn’t open SlotIt", systemImage: "calendar.badge.exclamationmark")
-                } description: {
-                    Text(openError)
-                } actions: {
-                    Button("Try Again") { openAttempt += 1 }
-                }
-            } else {
-                ProgressView("Opening SlotIt…")
-            }
+            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            if showsConnectedWorkspace, let setupWorkspace, let setupSync {
+                PhoneDevelopmentTrial(setupWorkspace: setupWorkspace, sync: setupSync, onOpenLocal: reopen)
+            } else { localContent }
+            #else
+            localContent
+            #endif
         }
-        .task(id: openAttempt) {
-            openError = nil
-            do {
-                let opened = try PhonePractice.open()
-                if let selection = opened.workspaceSelection {
-                    switch try selection.route(local: opened.store) {
-                    case .setup: needsSetup = true
-                    case .local: needsSetup = false
-                    case .cloud, .verifyCloudAccount: throw PracticeSyncError.wrongAccount
+        .task(id: openAttempt) { open() }
+    }
+
+    @ViewBuilder
+    private var localContent: some View {
+        if let practice {
+            workspace(practice)
+                .environment(\.calendar, practice.calendar)
+                .environment(\.timeZone, practice.store.timeZone)
+        } else if let openError {
+            ContentUnavailableView {
+                Label("Couldn’t open SlotIt", systemImage: "calendar.badge.exclamationmark")
+            } description: {
+                Text(openError)
+            } actions: {
+                Button("Try Again") { openAttempt += 1 }
+            }
+        } else {
+            ProgressView("Opening SlotIt…")
+        }
+    }
+
+    private func open() {
+        openError = nil
+        do {
+            let opened = try PhonePractice.open()
+            if let selection = opened.workspaceSelection {
+                let route = try selection.route(local: opened.store)
+                #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+                if let fixture = try PhonePractice.selectedDevelopmentSetupWorkspace() {
+                    if setupWorkspace != fixture {
+                        setupWorkspace = fixture
+                        setupSync = DevelopmentSyncHost(settingsDirectory: fixture.directory.appending(path: "AccountSettings", directoryHint: .isDirectory))
+                    }
+                    if try opened.store.syncInitializationStore.requiresVerifiedAccount() {
+                        showConnectedWorkspace()
+                        return
+                    }
+                    if case .verifyCloudAccount = route {
+                        showConnectedWorkspace()
+                        return
                     }
                 }
-                practice = opened
-            } catch PracticeOpenError.newerPractice {
-                openError = "Update SlotIt to open this practice."
-            } catch {
-                openError = "Try opening your practice again."
+                #endif
+                switch route {
+                case .setup: needsSetup = true
+                case .local: needsSetup = false
+                case .cloud, .verifyCloudAccount: throw PracticeSyncError.wrongAccount
+                }
             }
+            practice = opened
+        } catch PracticeOpenError.newerPractice {
+            openError = "Update SlotIt to open this practice."
+        } catch {
+            openError = "Try opening your practice again."
         }
     }
 
     @ViewBuilder
     private func workspace(_ practice: PhonePractice) -> some View {
-        if needsSetup, let selection = practice.workspaceSelection {
-            PhonePracticeSetupView(practice: practice, context: .fresh, actions: .init(
-                createLocal: {
-                    try selection.createLocal(in: practice.store)
-                    needsSetup = false
-                },
-                didRestore: reopen
-            ))
+        if needsSetup {
+            setup(for: practice, context: .fresh)
         } else {
-            PhonePracticeTabs(practice: practice, didRestore: reopen)
+            PhonePracticeTabs(practice: practice, didRestore: reopen, cloudSetup: settingsSetup(for: practice))
                 .id(ObjectIdentifier(practice))
         }
     }
 
+    private func setup(for practice: PhonePractice, context: PhonePracticeSetupContext) -> PhonePracticeSetupView {
+        var actions = PhonePracticeSetupView.Actions(createLocal: {
+            guard let selection = practice.workspaceSelection else { throw PracticeSyncError.initializationUnavailable }
+            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            try selection.createLocal(in: practice.store, forDevelopmentSetup: setupWorkspace != nil)
+            #else
+            try selection.createLocal(in: practice.store)
+            #endif
+            needsSetup = false
+        }, didRestore: reopen)
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        if let workspace = setupWorkspace, let sync = setupSync {
+            let connection = PhoneDevelopmentFirstConnection(session: sync.session, setupWorkspace: workspace)
+            actions.checkCloud = {
+                let access = try await verifySetupAccount(sync)
+                return try await connection.checkSetupCloud(local: practice, access: access, previouslySelected: sync.cachedBinding)
+            }
+            actions.openCloud = { request in
+                let access = try await verifySetupAccount(sync)
+                try await connection.selectSetupCloud(request, workspace: workspace, local: practice, access: access)
+                showConnectedWorkspace()
+            }
+            actions.publishLocal = { account in
+                let access = try await verifySetupAccount(sync)
+                guard access.account == account else { throw PracticeSyncError.wrongAccount }
+                guard try await connection.checkSetupCloud(local: practice, access: access, previouslySelected: sync.cachedBinding)
+                    == .firstPublication(account)
+                else { throw PracticeSyncError.headChanged }
+                try Task.checkCancellation()
+                let source = try sync.session.openPhoneSetupDevelopmentWorkspace(workspace, access: access)
+                defer {
+                    if (try? source.store.syncInitializationStore.requiresVerifiedAccount()) != false { showConnectedWorkspace() }
+                }
+                _ = try await connection.publishConfirmedSample(source, access: access)
+            }
+        }
+        #endif
+        return PhonePracticeSetupView(practice: practice, context: context, actions: actions)
+    }
+
+    private func settingsSetup(for practice: PhonePractice) -> (() -> PhonePracticeSetupView)? {
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        if setupWorkspace != nil { return { setup(for: practice, context: .local) } }
+        #endif
+        return nil
+    }
+
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    private func verifySetupAccount(_ sync: DevelopmentSyncHost) async throws -> DevelopmentPracticeSyncAccess {
+        try await sync.verifyAccount()
+        guard let access = sync.access else { throw PhonePracticeSetupFailure.signInRequired }
+        guard access.canSync else { throw PhonePracticeSetupFailure.offline }
+        return access
+    }
+
+    private func showConnectedWorkspace() {
+        practice = nil
+        showsConnectedWorkspace = true
+    }
+    #endif
+
     private func reopen() {
         practice = nil
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        showsConnectedWorkspace = false
+        #endif
         openAttempt += 1
     }
 }
@@ -87,6 +183,7 @@ private struct PhoneWorkspace: View {
 private struct PhonePracticeTabs: View {
     let practice: PhonePractice
     let didRestore: () -> Void
+    var cloudSetup: (() -> PhonePracticeSetupView)?
     @State private var tab = Tab.calendar
     @State private var jump: PhoneCalendarJump?
     @State private var pendingClient: UUID?
@@ -119,7 +216,7 @@ private struct PhonePracticeTabs: View {
             .tabItem { Label("Overview", systemImage: "chart.bar") }
             .tag(Tab.overview)
             PhonePracticeSettings(practice: practice, history: scheduleHistory,
-                                  didChange: { dataRevision += 1 }, didRestore: didRestore)
+                                  didChange: { dataRevision += 1 }, didRestore: didRestore, cloudSetup: cloudSetup)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(Tab.settings)
         }

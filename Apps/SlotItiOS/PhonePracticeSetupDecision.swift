@@ -8,6 +8,7 @@ enum PhonePracticeSetupContext: Equatable, Sendable {
 enum PhonePracticeSetupCloud: Equatable, Sendable {
     /// A successful lookup for the verified account found no active practice.
     case noPractice
+    case firstPublication(PracticeSyncAccount)
     case available(PracticeSyncBinding)
 }
 
@@ -25,12 +26,15 @@ struct PhonePracticeSetupOpenRequest: Equatable, Sendable {
 enum PhonePracticeSetupDecision: Equatable, Sendable {
     case choose
     case noCloudPractice
+    case confirmPublication(PracticeSyncAccount)
     case review(PhonePracticeSetupOpenRequest)
 
     init(cloud: PhonePracticeSetupCloud, context: PhonePracticeSetupContext) {
         switch cloud {
         case .noPractice:
             self = .noCloudPractice
+        case .firstPublication(let account):
+            self = context == .local ? .confirmPublication(account) : .noCloudPractice
         case .available(let binding):
             let destination: PhonePracticeSetupOpenRequest.Destination = context == .fresh ? .emptyPractice : .preserveLocalPractice
             self = .review(PhonePracticeSetupOpenRequest(binding: binding, destination: destination))

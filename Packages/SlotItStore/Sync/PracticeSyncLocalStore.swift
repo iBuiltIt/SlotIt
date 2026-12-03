@@ -79,6 +79,11 @@ public struct PracticeSyncLocalStore: PracticeSyncInitializationStore {
         try db.read(Self.areEditsPaused(in:))
     }
 
+    /// An unfinished publication or accepted copy may only be opened by its verified owner.
+    public func requiresVerifiedAccount() throws -> Bool {
+        try db.read(Self.preventsLocalRestore(in:))
+    }
+
     static func areEditsPaused(in db: Database) throws -> Bool {
         try Bool.fetchOne(db, sql: "SELECT edits_paused FROM practice_sync_state WHERE id = 1") ?? false
     }

@@ -71,9 +71,7 @@ struct MacDevelopmentTrial: View {
             if sync.access == nil { forgetWorkspace() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, sync.access != nil, sync.cachedBinding != nil {
-                Task { await sync.syncNow() }
-            }
+            if phase == .active { checkCloudOnActivation() }
         }
         .onChange(of: sync.session.replacementRequired) { considerReplacement() }
         .onChange(of: sync.session.isBusy) { considerReplacement() }
@@ -107,6 +105,8 @@ struct MacDevelopmentTrial: View {
                     } else {
                         if let cloudChoice {
                             Button("Open iCloud Sample") { Task { await adopt(cloudChoice) } }
+                        } else {
+                            Button("Check iCloud Again") { Task { await verify() } }
                         }
                         Button(hasSeparateWorkspace ? "Keep This Mac Sample" : "Create Mac Sample", action: openLegacy)
                     }
@@ -180,6 +180,15 @@ struct MacDevelopmentTrial: View {
         cloudChoice = nil
     }
 
+    private func checkCloudOnActivation() {
+        guard sync.access != nil else { return }
+        if sync.cachedBinding != nil {
+            Task { await sync.syncNow() }
+        } else if !usesLegacyWorkspace, practice == nil {
+            Task { await verify() }
+        }
+    }
+
     private func verify() async {
         guard !choosing else { return }
         choosing = true
@@ -200,9 +209,8 @@ struct MacDevelopmentTrial: View {
                 openLegacy()
                 return
             }
-            if access.canSync, case .active(let binding) = try await sync.session.inspectHead(access: access) {
-                cloudChoice = binding
-            }
+            cloudChoice = nil
+            if access.canSync, case .active(let binding) = try await sync.session.inspectHead(access: access) { cloudChoice = binding }
         } catch { sync.display(error) }
     }
 

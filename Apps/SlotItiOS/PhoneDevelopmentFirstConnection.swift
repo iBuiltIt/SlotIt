@@ -8,6 +8,48 @@ struct PhoneDevelopmentFirstConnection {
     typealias Sample = DevelopmentPracticeSyncSession.PhoneFirstPracticeSource
 
     let session: DevelopmentPracticeSyncSession
+    let setupWorkspace: PhoneSetupDevelopmentWorkspace?
+
+    init(session: DevelopmentPracticeSyncSession, setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil) {
+        self.session = session
+        self.setupWorkspace = setupWorkspace
+    }
+
+    func checkSetupCloud(local: PhonePractice, access: DevelopmentPracticeSyncAccess,
+                        previouslySelected: PracticeSyncBinding?) async throws -> PhonePracticeSetupCloud {
+        guard let setupWorkspace, local.developmentLocation == .setupLocal(setupWorkspace.id)
+        else { throw PracticeSyncError.initializationUnavailable }
+        let cloud = try await checkCloud(access: access)
+        let practiceID = try local.store.localPracticeID()
+        let canPublish = try local.store.wasCreatedForPhoneDevelopmentSetup()
+        switch cloud {
+        case .absent:
+            guard previouslySelected == nil else { throw PracticeSyncError.missingHead }
+            return canPublish ? .firstPublication(access.account) : .noPractice
+        case .uninitialized(let id):
+            guard previouslySelected == nil else { throw PracticeSyncError.headChanged }
+            guard id == practiceID else { throw PhonePracticeSetupFailure.practiceChanging }
+            return canPublish ? .firstPublication(access.account) : .noPractice
+        case .active(let binding): return .available(binding)
+        case .staging, .cutover: throw PhonePracticeSetupFailure.practiceChanging
+        }
+    }
+
+    func selectSetupCloud(_ request: PhonePracticeSetupOpenRequest, workspace: PhoneSetupDevelopmentWorkspace,
+                          local: PhonePractice, access: DevelopmentPracticeSyncAccess) async throws {
+        guard access.canSync, access.account == request.binding.account else { throw PracticeSyncError.wrongAccount }
+        guard local.developmentLocation == .setupLocal(workspace.id), let selection = local.workspaceSelection else {
+            throw PracticeSyncError.initializationUnavailable
+        }
+        let download = try await session.downloadPractice(access: access, expectedPracticeID: request.binding.practiceID)
+        guard download.binding == request.binding else { throw PracticeSyncError.headChanged }
+        try await session.verifyDownloadForAdoption(download, access: access)
+        try Task.checkCancellation()
+        try session.verifyLocalAccess(access)
+        let cloud = try PhonePractice.openDevelopmentCopy(binding: request.binding, download: download, setupWorkspace: workspace)
+        try session.verifyLocalAccess(access)
+        try selection.openCloud(request, verifiedAccount: access.account, adopted: cloud.store, local: local.store)
+    }
 
     func checkCloud(access: DevelopmentPracticeSyncAccess) async throws -> DevelopmentPracticeCloudHead {
         try await session.inspectHead(access: access)
@@ -33,11 +75,22 @@ struct PhoneDevelopmentFirstConnection {
                               access: DevelopmentPracticeSyncAccess) throws -> (practice: PhonePractice, binding: PracticeSyncBinding)? {
         switch location {
         case .downloaded(let original):
+            guard setupWorkspace == nil else { throw PracticeSyncError.headChanged }
             return try PhonePractice.reopenDownloadedDevelopmentCopy(original: original, selected: binding)
         case .phoneFirst:
+            guard setupWorkspace == nil else { throw PracticeSyncError.headChanged }
             guard let sample = try existingSample(access: access) else { return nil }
             return try reopen(sample, selected: binding)
+        case .setupLocal(let id):
+            guard let setupWorkspace, setupWorkspace.id == id else { throw PracticeSyncError.headChanged }
+            let source = try session.openPhoneSetupDevelopmentWorkspace(setupWorkspace, access: access)
+            return try reopen(source, selected: binding, location: .setupLocal(id))
+        case .setupDownloaded(let id, let original):
+            guard let setupWorkspace, setupWorkspace.id == id else { throw PracticeSyncError.headChanged }
+            return try PhonePractice.reopenDownloadedDevelopmentCopy(original: original, selected: binding,
+                                                                      setupWorkspace: setupWorkspace)
         case nil:
+            guard setupWorkspace == nil else { throw PracticeSyncError.headChanged }
             let sample = try existingSample(access: access)
             let sampleBinding = try sample?.initializationState().acceptedBinding
             if let sample, sampleBinding == binding { return try reopen(sample, selected: binding) }
@@ -49,10 +102,10 @@ struct PhoneDevelopmentFirstConnection {
         }
     }
 
-    private func reopen(_ sample: Sample, selected: PracticeSyncBinding) throws
+    private func reopen(_ sample: Sample, selected: PracticeSyncBinding, location: PhonePractice.DevelopmentLocation = .phoneFirst) throws
         -> (practice: PhonePractice, binding: PracticeSyncBinding) {
         let accepted = try PhonePractice.acceptedDevelopmentBinding(in: sample.store, selected: selected)
-        return (PhonePractice.openDevelopmentSample(sample), accepted)
+        return (PhonePractice.openDevelopmentSample(sample, location: location), accepted)
     }
 
     /// This action prepares a local-only fixture. It can be edited before an
