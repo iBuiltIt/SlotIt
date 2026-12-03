@@ -131,6 +131,12 @@ approved development container and had ongoing delivery disabled. Both
 devices returned to the established shared sample on December 4. This
 trial verifies first publication and initial download.
 
+In a separate signed trial, the iPhone opened the existing iCloud sample
+from **Connect to iCloud**, then returned through **Open This iPhone
+Practice**. Its original local booking was still present after restart.
+The saved copies held separate client identities, and only the iCloud
+copy had an accepted sync binding. The iPhone returned to the shared sample.
+
 The closed recurring attendee receiver stages initial stops that arrive
 before their plan and exposes competing dates without choosing one. A local
 choice checks every reviewed date again and keeps its exact pending change.
