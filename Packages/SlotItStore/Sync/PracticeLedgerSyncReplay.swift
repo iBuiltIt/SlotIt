@@ -50,7 +50,10 @@ extension PracticeStore {
             if let clientID = entry.clientID, !clients.contains(clientID) { continue }
             switch entry.fact {
             case .outcome(let outcome):
-                if outcome.personalTransferSettlementID != nil, staged[id] != nil { continue }
+                if staged[id] != nil {
+                    if outcome.personalTransferSettlementID != nil { continue }
+                    if try PracticeSoloAttendanceConflictSync.hasTwoTypedParents(outcome, in: db) { continue }
+                }
                 guard soloAppointments.contains(outcome.appointmentID) else { continue }
                 if let id = outcome.decision?.policyRevision, let policy = known[id] {
                     guard case .billing(let revision) = policy.fact, case .practice = revision.change, policy.clientID == nil
@@ -74,7 +77,7 @@ extension PracticeStore {
 }
 
 enum PracticeLedgerSyncReplay {
-    fileprivate static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
+    static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
         for envelope in operations {
             try PracticeBookingSync.requireAddress(envelope, for: binding)
             let record = try PracticeLedgerSyncWire.decode(envelope)

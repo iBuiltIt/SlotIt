@@ -61,13 +61,17 @@ enum PracticeSoloAttendanceSyncWire {
               outcome.refundContext == nil, outcome.personalTransferSettlementID == nil, outcome.reviewedMoveClear == nil,
               outcome.observedBookingHeads == [proof.bookingCreateID],
               let decision = outcome.decision, decision.scheduled.end <= ledger.entry.recordedAt,
-              decision.kind == .noShow || (decision.kind == .attended && decision.noCharge == true),
-              decision.actual == nil, decision.reportedCancellation == nil, !decision.chargedMissedVisit,
-              decision.policyRevision == nil, decision.packagePayment == nil, decision.requiredPeople == nil,
-              decision.regularValue == 0, decision.guestValue == 0, decision.guestUsage == .none,
-              decision.quarterUnits == 0, decision.value == 0
+              isZeroEffect(decision)
         else { throw PracticeSyncImportError.unsupportedPayload }
         return Record(proof: proof, ledger: ledger, clientID: clientID, appointmentID: outcome.appointmentID,
                       decision: decision)
+    }
+
+    static func isZeroEffect(_ decision: AttendanceDecision) -> Bool {
+        (decision.kind == .noShow || (decision.kind == .attended && decision.noCharge == true)) &&
+            decision.actual == nil && decision.reportedCancellation == nil && !decision.chargedMissedVisit &&
+            decision.policyRevision == nil && decision.packagePayment == nil && decision.requiredPeople == nil &&
+            decision.regularValue == 0 && decision.guestValue == 0 && decision.guestUsage == .none &&
+            decision.quarterUnits == 0 && decision.value == 0
     }
 }

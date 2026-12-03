@@ -489,8 +489,11 @@ entries keep their original format. Closed Store checks gave each device the
 same unchanged solo booking. Both copies kept the exact no-charge and no-show
 outcomes and could select either through the shared attendance review without
 using prepaid credit. Duplicate delivery and a retry after reopen preserved
-both receipts. The receiver still needs to apply a choice delivered before
-its original outcomes. A separate closed receiver for the first
+both receipts. The closed receiver now keeps a choice that arrives ahead of
+its original outcomes across reopen, then applies it once both exact
+receipts arrive. A third outcome or a conflicting choice in the journal
+keeps settlement on hold. The ordinary receiver and signed transport for
+this pair remain open. A separate closed receiver for the first
 zero-charge outcome waits for the original booking creation and checks
 its exact bytes, client and time in the accepted generation. Checks in
 both arrival orders kept a proven competing move and the recorded outcome
