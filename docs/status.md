@@ -49,6 +49,8 @@ when it differs from the device. Simulator checks covered both dates and
 kept the return from Month to the selected booking working. The signed
 iPhone preserved both bookings and the time-zone label when the card was
 removed from December 4. Both updated signed apps reopened that practice.
+The iPhone update also kept the exact booking and recurrence history,
+notes, ledger and accepted iCloud practice, with empty booking queues.
 The iPhone 13 also showed both arrows and the full Overview range at that
 size. Device Hub verified the booking and availability actions on the same
 trailing edge, readable client rows, and Help search with the software keyboard.
