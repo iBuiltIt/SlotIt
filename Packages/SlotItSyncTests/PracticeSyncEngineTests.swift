@@ -94,6 +94,38 @@ import Testing
         #expect(PracticeSyncEngineScope.completedFetchDate(for: data, completed: alias, at: date) == date)
     }
 
+    @Test func failedOrdinaryApplyFencesSendsAndCheckpointsAcrossTheNextDelegateFetch() {
+        var replay = PracticeSyncEngineReplayGate()
+        let fetched = replay.beginOrdinaryApply()
+        #expect(!replay.canSend)
+        #expect(!replay.canPersistCheckpoint)
+
+        replay.finishOrdinaryApply(fetched, failed: true)
+        #expect(replay.needsReplay)
+        replay.beginFetch()
+        #expect(!replay.canSend)
+        #expect(!replay.canPersistCheckpoint)
+    }
+
+    @Test func successOrAnOldCompletionCannotReleaseAnotherOrdinaryApplyFence() {
+        var replay = PracticeSyncEngineReplayGate()
+        let first = replay.beginOrdinaryApply()
+        let second = replay.beginOrdinaryApply()
+        replay.finishOrdinaryApply(first, failed: false)
+        #expect(!replay.canSend)
+        #expect(!replay.canPersistCheckpoint)
+
+        replay = PracticeSyncEngineReplayGate()
+        let current = replay.beginOrdinaryApply()
+        replay.finishOrdinaryApply(second, failed: true)
+        #expect(!replay.needsReplay)
+        #expect(!replay.canSend)
+        #expect(!replay.canPersistCheckpoint)
+        replay.finishOrdinaryApply(current, failed: false)
+        #expect(replay.canSend)
+        #expect(replay.canPersistCheckpoint)
+    }
+
     @Test @MainActor func developmentAdapterChecksControlWhilePendingProfilesStayPaused() async throws {
         let source = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
         _ = try source.addClient(name: "Avery Example")

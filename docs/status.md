@@ -170,9 +170,11 @@ account after activation. A signed diagnostic found the exact operation in
 iCloud while the Mac SDK fetch completed without visiting its data zone.
 On reopening, the signed fix fetched the verified active practice and
 displayed Taylor without **Sync Now**. Repeating sync kept one profile.
-The fallback reads the verified baseline and later operations. Measure it
-with a representative cloud practice. Passive delivery and signed competing
-profile resolution still need checks.
+The fallback reads the verified baseline and later operations. Both fetch
+paths pause sends and checkpoint writes during replay. A failed apply holds
+them until replay is attempted again. Durable malformed-record evidence,
+representative cloud timing, passive delivery, and signed competing profile
+resolution still need checks.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.

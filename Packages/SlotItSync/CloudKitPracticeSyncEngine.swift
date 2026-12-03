@@ -17,14 +17,13 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     private var starting = false
     private var closed = false
     private var manualSync = false
-    private var needsReplay = false
+    private var replay = PracticeSyncEngineReplayGate()
     private var requiresCompatibleFetch = false
     private var mustVerifyZone = false
     private var cloudLoss: PracticeSyncError?
     private var hasOperationCollision = false
     private var submitted: [CKRecord.ID: PracticeSyncStoredOperation] = [:]
     private var fetch: Fetch?
-    private var latestFetchFailed = false
     private var lastFetch: Date?
     private var status = PracticeSyncEngineStatus.idle
 
@@ -92,10 +91,10 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         defer { manualSync = false }
         do {
             if let cloudLoss { throw cloudLoss }
-            if needsReplay {
+            if replay.needsReplay {
                 if !requiresCompatibleFetch { try await store.saveEngineCheckpoint(nil, for: binding) }
                 await cancelCurrentEngine()
-                needsReplay = false
+                replay = PracticeSyncEngineReplayGate()
             }
             try await start()
             guard let engine else { return }
@@ -105,14 +104,15 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             let fetchZones = PracticeSyncEngineScope.fetchZones(in: .all, allowed: [controlZone, dataZone])
             try await engine.fetchChanges(.init(scope: .zoneIDs(fetchZones)))
             try requireCurrent(engine)
-            guard !needsReplay, !latestFetchFailed else { return }
+            guard replay.canPersistCheckpoint else { return }
             if lastFetch == previousFetch { try await applyVerifiedTail(on: engine) }
-            guard !needsReplay, !requiresCompatibleFetch else { return }
+            guard replay.canSend, !requiresCompatibleFetch else { return }
             try await enqueuePending(on: engine)
+            guard replay.canSend, !requiresCompatibleFetch else { return }
             let sendZone = PracticeSyncEngineScope.sendZone(for: dataZone, tracking: engine.state.pendingRecordZoneChanges)
             try await engine.sendChanges(.init(scope: .zoneIDs([sendZone])))
             try requireCurrent(engine)
-            guard !needsReplay else { return }
+            guard replay.canSend else { return }
             try await reconcilePendingReceipts(on: engine)
             switch status {
             case .syncing, .pending: try await showPendingOrCaughtUp(on: engine)
@@ -136,20 +136,37 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             account: binding.account, expectedPracticeID: binding.practiceID)
         try await requireActiveHead(on: engine)
         guard download.binding == binding else { throw PracticeSyncError.headChanged }
-        if !download.laterOperations.isEmpty {
-            try await store.applyReceivedOperations(download.laterOperations, for: binding)
-            try requireCurrent(engine)
-            onEvent(.received(download.laterOperations.count))
-        }
+        try await applyOrdinaryOperations(download.laterOperations, on: engine)
         let blocked = try await store.isReplayBlocked(for: binding)
         try requireCurrent(engine)
-        requiresCompatibleFetch = blocked
         if blocked {
+            requiresCompatibleFetch = true
             show(.updateRequired)
-        } else {
+        } else if replay.canPersistCheckpoint {
+            requiresCompatibleFetch = false
             lastFetch = Date()
             try await showPendingOrCaughtUp(on: engine)
         }
+    }
+
+    private func applyOrdinaryOperations(_ operations: [PracticeSyncStoredOperation], on engine: CKSyncEngine) async throws {
+        guard !operations.isEmpty else { return }
+        try requireCurrent(engine)
+        let attempt = replay.beginOrdinaryApply()
+        do {
+            try await store.applyReceivedOperations(operations, for: binding)
+        } catch {
+            replay.finishOrdinaryApply(attempt, failed: true)
+            // Set the version fence before releasing this actor, so a send or
+            // checkpoint cannot slip in while the caller reports the error.
+            if self.engine === engine, case PracticeSyncImportError.unsupportedStream = error {
+                requiresCompatibleFetch = true
+            }
+            throw error
+        }
+        replay.finishOrdinaryApply(attempt, failed: false)
+        try requireCurrent(engine)
+        onEvent(.received(operations.count))
     }
 
     public func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext,
@@ -160,7 +177,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             do {
                 let paused = try await store.writeFence(for: binding)?.isRestorePending == true
                 try requireCurrent(syncEngine)
-                allowed = needsReplay || paused ? [controlZone] : [controlZone, dataZone]
+                allowed = replay.needsReplay || paused ? [controlZone] : [controlZone, dataZone]
             } catch {
                 report(error)
             }
@@ -179,7 +196,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
 
     public func nextRecordZoneChangeBatch(_ context: CKSyncEngine.SendChangesContext,
                                           syncEngine: CKSyncEngine) async -> CKSyncEngine.RecordZoneChangeBatch? {
-        guard engine === syncEngine, !needsReplay, !requiresCompatibleFetch, cloudLoss == nil else { return nil }
+        guard engine === syncEngine, replay.canSend, !requiresCompatibleFetch, cloudLoss == nil else { return nil }
         do {
             let pending = try await ordinaryPending(on: syncEngine)
             let selection = PracticeSyncEngineScope.selectSaves(syncEngine.state.pendingRecordZoneChanges,
@@ -199,7 +216,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 return try CloudKitPracticeRecordCodec.operationRecord(entry)
             }
             try requireCurrent(syncEngine)
-            guard !needsReplay, !requiresCompatibleFetch, cloudLoss == nil else { return nil }
+            guard replay.canSend, !requiresCompatibleFetch, cloudLoss == nil else { return nil }
             for record in records { submitted[record.recordID] = pending[record.recordID] }
             // The SDK queue may contain only alias IDs. Supply the already-bound
             // records directly so no queue-ID lookup can replace their owners.
@@ -217,9 +234,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             case .stateUpdate(let update):
                 if fetch != nil {
                     fetch?.checkpoint = update.stateSerialization
-                } else if !needsReplay, !latestFetchFailed, !requiresCompatibleFetch, cloudLoss == nil {
+                } else if replay.canPersistCheckpoint, !requiresCompatibleFetch, cloudLoss == nil {
                     try await requireAccount(on: syncEngine)
-                    guard fetch == nil, !needsReplay, !latestFetchFailed, !requiresCompatibleFetch, cloudLoss == nil else { return }
+                    guard fetch == nil else { return }
                     try await persist(update.stateSerialization, on: syncEngine)
                 }
             case .accountChange(let change):
@@ -227,8 +244,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 retireAccount()
             case .willFetchChanges:
                 fetch = Fetch()
-                latestFetchFailed = false
-                if !needsReplay, !requiresCompatibleFetch, cloudLoss == nil { show(.syncing) }
+                replay.beginFetch()
+                if replay.canSend, !requiresCompatibleFetch, cloudLoss == nil { show(.syncing) }
             case .fetchedDatabaseChanges(let changes):
                 for deletion in changes.deletions where isPracticeZone(deletion.zoneID) {
                     switch deletion.reason {
@@ -251,12 +268,11 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 let hasUnappliedRecords = fetch?.operations.isEmpty == false
                 do { try await finishFetch(on: syncEngine) }
                 catch {
-                    latestFetchFailed = true
-                    if hasUnappliedRecords { needsReplay = true }
+                    if engine === syncEngine { replay.failFetch(needsReplay: hasUnappliedRecords) }
                     throw error
                 }
             case .willSendChanges:
-                if !needsReplay, !requiresCompatibleFetch, cloudLoss == nil { show(.syncing) }
+                if replay.canSend, !requiresCompatibleFetch, cloudLoss == nil { show(.syncing) }
             case .sentRecordZoneChanges(let result):
                 try await acceptSendResults(result, on: syncEngine)
             case .didSendChanges:
@@ -268,10 +284,10 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 break
             }
         } catch {
+            guard engine === syncEngine else { return }
             switch event {
             case .fetchedRecordZoneChanges:
-                latestFetchFailed = true
-                needsReplay = true
+                replay.failFetch(needsReplay: true)
             default: break
             }
             report(error)
@@ -286,7 +302,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             CloudKitPracticeRecordCodec.receivedZone($0.recordID.zoneID, matches: controlZone)
         }
         if hasControlHint { self.fetch?.changedControlZone = true }
-        guard !needsReplay, fetch.issue == nil else { return }
+        guard !replay.needsReplay, fetch.issue == nil else { return }
         for deletion in changes.deletions {
             if isPracticeZone(deletion.recordID.zoneID) { throw PracticeSyncError.invalidBaseline }
         }
@@ -301,7 +317,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
 
     private func finishFetch(on engine: CKSyncEngine) async throws {
         guard let completed = fetch else { return }
-        defer { fetch = nil }
+        defer { if self.engine === engine { fetch = nil } }
         if completed.changedControlZone { try await requireActiveHead(on: engine) }
         if let issue = completed.issue {
             if let loss = Self.dataLoss(issue) { throw loss }
@@ -309,24 +325,23 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             if mustVerifyZone, !completed.changedControlZone { try await requireActiveHead(on: engine) }
             throw issue
         }
-        guard !needsReplay else { return }
+        guard !replay.needsReplay else { return }
         if !completed.changedControlZone, completed.completedDataZone != nil || !completed.operations.isEmpty {
             try await requireActiveHead(on: engine)
         }
-        if !completed.operations.isEmpty {
-            try await store.applyReceivedOperations(completed.operations, for: binding)
-            try requireCurrent(engine)
-            onEvent(.received(completed.operations.count))
-        }
+        try await applyOrdinaryOperations(completed.operations, on: engine)
         let wasBlocked = requiresCompatibleFetch
         let blocked = try await store.isReplayBlocked(for: binding)
         try requireCurrent(engine)
-        requiresCompatibleFetch = blocked
         if blocked {
+            requiresCompatibleFetch = true
             show(.updateRequired)
             return
         }
+        guard replay.canPersistCheckpoint else { return }
+        requiresCompatibleFetch = false
         if let checkpoint = completed.checkpoint { try await persist(checkpoint, on: engine) }
+        guard replay.canPersistCheckpoint else { return }
         if let date = PracticeSyncEngineScope.completedFetchDate(for: dataZone, completed: completed.completedDataZone, at: Date()) {
             lastFetch = date
         }
@@ -437,8 +452,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     }
 
     private func enqueuePending(on engine: CKSyncEngine) async throws {
-        guard !requiresCompatibleFetch else { return }
+        guard replay.canSend, !requiresCompatibleFetch else { return }
         let pending = try await ordinaryPending(on: engine)
+        guard replay.canSend, !requiresCompatibleFetch else { return }
         let tracked = Set(engine.state.pendingRecordZoneChanges.compactMap { change in
             if case .saveRecord(let id) = change { return PracticeSyncEngineScope.canonicalRecordID(id, in: dataZone) }
             return nil
@@ -494,6 +510,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     }
 
     private func persist(_ serialization: CKSyncEngine.State.Serialization, on engine: CKSyncEngine) async throws {
+        guard replay.canPersistCheckpoint, !requiresCompatibleFetch, cloudLoss == nil else { return }
+        try requireCurrent(engine)
         let checkpoint = try PracticeSyncEngineCheckpoint.encode(serialization, for: binding)
         try await store.saveEngineCheckpoint(checkpoint, for: binding)
         try requireCurrent(engine)
@@ -546,7 +564,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if case PracticeSyncImportError.unsupportedStream = error {
             // Keep the last accepted checkpoint and leave the outbox intact.
             // The newer build can read the rejected batch again.
-            needsReplay = true
+            replay.requireReplay()
             requiresCompatibleFetch = true
             show(.updateRequired)
         } else if let error = error as? CloudKitPracticeSyncError, case .accountUnavailable(let accountStatus) = error {
@@ -592,6 +610,35 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if cloud.code == .userDeletedZone { return .cloudDataPurged }
         if cloud.userInfo[CKErrorUserDidResetEncryptedDataKey] != nil { return .cloudEncryptionReset }
         return cloud.partialErrorsByItemID?.values.lazy.compactMap { dataLoss($0) }.first
+    }
+}
+
+struct PracticeSyncEngineReplayGate {
+    private(set) var needsReplay = false
+    private var latestFetchFailed = false
+    private var ordinaryApplies: Set<UUID> = []
+
+    var canSend: Bool { !needsReplay && ordinaryApplies.isEmpty }
+    var canPersistCheckpoint: Bool { canSend && !latestFetchFailed }
+
+    mutating func beginFetch() { latestFetchFailed = false }
+
+    mutating func failFetch(needsReplay: Bool) {
+        latestFetchFailed = true
+        if needsReplay { requireReplay() }
+    }
+
+    mutating func requireReplay() { needsReplay = true }
+
+    mutating func beginOrdinaryApply() -> UUID {
+        let attempt = UUID()
+        ordinaryApplies.insert(attempt)
+        return attempt
+    }
+
+    mutating func finishOrdinaryApply(_ attempt: UUID, failed: Bool) {
+        guard ordinaryApplies.remove(attempt) != nil else { return }
+        if failed { failFetch(needsReplay: true) }
     }
 }
 
