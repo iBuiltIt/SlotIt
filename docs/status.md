@@ -75,12 +75,13 @@ signed checks.
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
 stays empty. Restoring a verified backup records that choice in the same
-transaction as the restore. The restore planner checks the exact account and zone,
-retains allocation history, and authorizes retiring the prior generation
-only after confirmed cutover. Fake tests cover a staged abort, lost
-acknowledgments, and forward recovery after losing the initiating Mac.
-A damaged target after cutover stays paused. Live restore still needs the
-durable journal, scoped retirement, and atomic local adoption.
+transaction as the restore. The restore planner and mock-tested executor
+check the exact account and zone, journal the source and attempt, and
+authorize retiring the prior generation only after confirmed cutover.
+Tests cover staged abort, lost acknowledgments, and recovery after losing
+the initiating Mac. A damaged target after cutover stays paused. Live
+restore still needs the authenticated retirement transport, a write fence
+on the open practice, atomic adoption, and backup-to-baseline conversion.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can
