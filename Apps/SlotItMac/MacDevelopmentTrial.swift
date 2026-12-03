@@ -104,6 +104,7 @@ struct MacDevelopmentTrial: View {
             if sync.access != nil, usesLegacyWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
                                practice: $practice, openAttempt: $openAttempt)
+                    .environment(sync)
                     .environment(\.attendanceMoveTrialAccess, attendanceMoveTrialAccess)
                     .environment(\.sessionNoteComparisonAccess, noteComparisonAccess)
                     .environment(\.requiresVerifiedSessionNoteEditing, DevelopmentSyncHost.includesSessionNotes)

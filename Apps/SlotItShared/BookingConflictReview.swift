@@ -12,6 +12,9 @@ struct BookingConflictReview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS) && DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    @Environment(DevelopmentSyncHost.self) private var developmentSync: DevelopmentSyncHost?
+    #endif
     @State private var focus: UUID?
     @State private var relatedIDs: [UUID] = []
     @State private var snapshot: Snapshot?
@@ -248,6 +251,9 @@ struct BookingConflictReview: View {
         do {
             try store.resolveBookingConflict(appointmentID: edits.booking.id, expectedHeads: edits.booking.headIDs,
                                              choosing: selectedID)
+            #if os(macOS) && DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            developmentSync?.localEditCommitted()
+            #endif
             finish(related: edits.overlap?.bookings.map(\.id) ?? [])
         } catch {
             if conflictReviewIsStale(error) {

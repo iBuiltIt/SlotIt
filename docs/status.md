@@ -377,8 +377,14 @@ apps displayed the same choices. After the iPhone kept the cancellation,
 the Mac caught up on launch without a manual sync of the choice. Both
 copies had the same exact operation payloads, one resolution naming both
 parents, zero pending changes for the visit, and no ledger entry. The Mac
-used manual catch-up to show the comparison before settlement. The reverse
-handoff and a conflict run with the phone radios off remain open.
+used manual catch-up to show the comparison before settlement. In the
+reverse signed handoff, the Mac saved a move with SlotIt transport paused
+and closed. The iPhone cancelled the old time. Both apps showed both holds
+after the Mac reopened. Saving the cancellation on the Mac now wakes sync
+even when the appointment list stays the same. The open iPhone received the
+Mac choice without **Sync Now**. The saved records agreed on both parents
+and one resolution, with zero pending edits or ledger entries for the visit.
+A conflict run with the phone radios off remains open.
 Profile edits save their exact pending
 envelope with the edit. Local mixed-batch replay preserves competing
 profiles and unknown optional fields, and keeps a booking pending until
