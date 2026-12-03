@@ -1,4 +1,5 @@
 #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+import AppKit
 import SlotItDomain
 import SlotItStore
 import SlotItSync
@@ -50,11 +51,9 @@ struct MacDevelopmentTrial: View {
                 if scenePhase == .active { checkCloudOnActivation() }
             }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                reverifiedThisActivation = false
-                checkCloudOnActivation()
-            }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            reverifiedThisActivation = false
+            checkCloudOnActivation()
         }
         .onChange(of: sync.session.replacementRequired) { considerReplacement() }
         .onChange(of: sync.session.isBusy) { considerReplacement() }
@@ -238,6 +237,7 @@ struct MacDevelopmentTrial: View {
             reverifiedThisActivation = true
             Task { await verify() }
         } else if sync.cachedBinding != nil {
+            guard !sync.session.isBusy else { return }
             Task { await sync.syncNow() }
         } else if initialized, !usesLegacyWorkspace, practice == nil {
             Task { await verify() }

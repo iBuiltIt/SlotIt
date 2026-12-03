@@ -102,9 +102,10 @@ label above value at accessibility sizes. The signed iPhone showed all four
 labels at the largest text size. Selectable pricing plans now show the full
 name below the label at accessibility sizes. Simulator checks switched to a
 longer plan and verified the new quote in **Buy Sessions** and **Record
-Purchase** at standard and the largest text size. The updated picker builds
-and verifies with the development signature. Its hardware walkthrough is
-open. The **Record Purchase** title wraps in the form at accessibility
+Purchase** at standard and the largest text size. On the signed iPhone 13,
+**Buy Sessions** showed the complete plan name in the form and the picker
+at the largest text size. One fake purchase left one available session.
+The **Record Purchase** title wraps in the form at accessibility
 sizes. The largest-text Simulator check showed **Cancel** and **Record** at
 the top, changed the plan, and recorded one fake purchase. The Simulator
 saved a purchase at standard size and a payment-review
@@ -338,7 +339,14 @@ iPhone cleared the pending count. A later note exercise verified passive
 Mac delivery. A separate Mac note appeared on the signed iPhone when SlotIt
 returned to the foreground, without **Sync Now**. The exact note was absent
 while SlotIt stayed in the background for roughly four minutes. Passive
-iPhone delivery and spoken VoiceOver checks remain open.
+iPhone delivery and spoken VoiceOver checks remain open. A later signed
+booking remained absent on the background Mac for ten minutes after the
+iPhone saved it. Returning to the Mac window did not fetch it during the
+next 30 seconds. **Sync Now** retrieved it within seconds. The Mac now
+checks on application activation. In a signed retest the iPhone’s move
+was acknowledged while the open Mac still showed the old time. Returning
+to SlotIt showed the new time within 20 seconds without **Sync Now** or
+relaunching. Background delivery timing remains variable.
 With Wi-Fi off in Settings and 5G visible, the signed iPhone booked Casey
 on December 4 at 9 a.m. The exact booking was acknowledged and both iPhone
 booking queues were empty before Wi-Fi was restored. The Mac then showed
