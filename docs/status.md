@@ -216,10 +216,9 @@ and refused a stale review. A void preserved settled attendance and both
 sides of existing transfers. An unsent receipt can still be corrected on
 its own device. Transfers and compound payments still need live transport
 and conflict checks before personal receipts can be sent.
-The owner’s choice is pending for conflicting transfers that each funded
-an attendance with the same last prepaid session. The visit keeps its
-attendance. The open decision is whether payment can remain open for later
-review after the owner chooses which visit keeps the credit.
+For competing claims on the last prepaid session, the owner will choose
+which visit keeps the credit. Both attendance records stay saved and the
+other visit goes to payment review. The settlement still needs implementation.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
