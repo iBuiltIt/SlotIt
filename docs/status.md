@@ -13,7 +13,7 @@ and irreversible actions. Production CloudKit schema promotion and public
 release require separate approval. There are no Mac client records to
 carry forward. Email templates are future work.
 
-The first iPhone trial is installed and open on the owner’s iPhone 13.
+The first iPhone trial is installed on the owner’s iPhone 13.
 In **Sample practice**, choose **Available** or **Add**, select a fake
 client, and save a dated solo visit. The Simulator walkthrough verified
 date navigation, cancelling a draft, repeated Save, and reopening the
@@ -49,12 +49,17 @@ tests cover exact acknowledgments, replay in both orders, retained competing
 payloads and time holds, a paused restore, and an initial download carrying
 a later move.
 
-Both development app signatures carry the dedicated CloudKit container and
-development push entitlements. The signed Mac published its fake practice.
-The first verification read failed when CloudKit returned its current
-owner alias. The corrected build resumed the existing journal, verified
-all five operations and the manifest, and opened generation 1. Signed
-iPhone download and two-way delivery still need to be checked.
+Both signed development apps carry the dedicated CloudKit container and
+development push entitlements. The Mac resumed first publication after a
+CloudKit owner alias caused a failed verification read. The iPhone
+downloaded the practice with its original booked visit and weekly standing
+rule. The Mac later booked Robin Example at 10:15 a.m. on December 3. The
+iPhone received that booking and moved the same visit to 11:15 a.m. The
+signed Mac displayed the revised time. The iPhone retained a pending
+upload after the Mac applied the move. The foreground path now checks the
+exact outgoing record when its acknowledgment is missing. Recheck on the
+iPhone that the pending count clears. Offline, passive background,
+cellular, VoiceOver and signed account-switch checks remain open.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.

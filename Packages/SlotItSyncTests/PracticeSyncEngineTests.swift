@@ -59,6 +59,71 @@ import Testing
         }
     }
 
+    @Test func fetchScopeKeepsOneMatchingZoneAndHonorsAliasExclusions() throws {
+        let local = try binding(number: 1, account: account)
+        let replacement = try binding(number: 2, account: account)
+        let data = CloudKitPracticeRecordCodec.zoneID(local.generation.zone)
+        let control = CloudKitPracticeRecordCodec.headID(for: account).zoneID
+        let alias = CKRecordZone.ID(zoneName: data.zoneName, ownerName: CKCurrentUserDefaultName)
+        let controlAlias = CKRecordZone.ID(zoneName: control.zoneName, ownerName: CKCurrentUserDefaultName)
+        let foreign = CKRecordZone.ID(zoneName: data.zoneName, ownerName: "DifferentFakeOwner")
+        let otherGeneration = CloudKitPracticeRecordCodec.zoneID(replacement.generation.zone)
+
+        #expect(PracticeSyncEngineScope.fetchZones(in: .all, allowed: [control, data]) == [controlAlias, alias])
+        #expect(PracticeSyncEngineScope.fetchZones(in: .zoneIDs([alias, data, foreign, otherGeneration]),
+                                                   allowed: [control, data]) == [alias])
+        #expect(PracticeSyncEngineScope.fetchZones(in: .zoneIDs([data, alias]), allowed: [control, data]) == [data])
+        #expect(PracticeSyncEngineScope.fetchZones(in: .zoneIDs([foreign, otherGeneration]), allowed: [control, data]).isEmpty)
+        #expect(PracticeSyncEngineScope.fetchZones(in: .allExcluding([alias]), allowed: [control, data]) == [controlAlias])
+    }
+
+    @Test func aNoOpOrControlOnlyFetchCannotAdvanceTheVerifiedFetchTime() throws {
+        let local = try binding(number: 1, account: account)
+        let replacement = try binding(number: 2, account: account)
+        let data = CloudKitPracticeRecordCodec.zoneID(local.generation.zone)
+        let control = CloudKitPracticeRecordCodec.headID(for: account).zoneID
+        let other = CloudKitPracticeRecordCodec.zoneID(replacement.generation.zone)
+        let alias = CKRecordZone.ID(zoneName: data.zoneName, ownerName: CKCurrentUserDefaultName)
+        let foreign = CKRecordZone.ID(zoneName: data.zoneName, ownerName: "DifferentFakeOwner")
+        let date = Date(timeIntervalSince1970: 17)
+
+        for incomplete in [nil, control, other, foreign] {
+            #expect(PracticeSyncEngineScope.completedFetchDate(for: data, completed: incomplete, at: date) == nil)
+        }
+        #expect(PracticeSyncEngineScope.completedFetchDate(for: data, completed: data, at: date) == date)
+        #expect(PracticeSyncEngineScope.completedFetchDate(for: data, completed: alias, at: date) == date)
+    }
+
+    @Test func outboundAliasesSelectOneCanonicalSaveAndNeverRetargetForeignWork() throws {
+        let local = try binding(number: 1, account: account)
+        let replacement = try binding(number: 2, account: account)
+        let operationID = UUID()
+        let address = local.address(for: operationID)
+        let canonical = CloudKitPracticeRecordCodec.recordID(address)
+        let zone = canonical.zoneID
+        let alias = CKRecordZone.ID(zoneName: zone.zoneName, ownerName: CKCurrentUserDefaultName)
+        let queuedAlias = CKRecord.ID(recordName: canonical.recordName, zoneID: alias)
+        let unknownAlias = CKRecord.ID(recordName: UUID().uuidString, zoneID: alias)
+        let retired = CloudKitPracticeRecordCodec.recordID(replacement.address(for: operationID))
+        let foreign = CKRecord.ID(recordName: canonical.recordName,
+                                  zoneID: CKRecordZone.ID(zoneName: zone.zoneName, ownerName: "DifferentFakeOwner"))
+        let tracked: [CKSyncEngine.PendingRecordZoneChange] = [
+            .saveRecord(queuedAlias), .saveRecord(canonical), .saveRecord(unknownAlias), .deleteRecord(queuedAlias),
+            .saveRecord(retired), .saveRecord(foreign),
+        ]
+        let selected = PracticeSyncEngineScope.selectSaves(tracked, in: .zoneIDs([alias]), boundZone: zone, pending: [canonical])
+        #expect(selected.ids == [canonical])
+        #expect(selected.stale == [.saveRecord(unknownAlias), .deleteRecord(queuedAlias)])
+        #expect(PracticeSyncEngineScope.sendZone(for: zone, tracking: tracked) == alias)
+        #expect(PracticeSyncEngineScope.sendZone(for: zone, tracking: [.saveRecord(canonical)]) == zone)
+        #expect(PracticeSyncEngineScope.selectSaves(tracked, in: .recordIDs([queuedAlias]),
+                                                   boundZone: zone, pending: [canonical]).ids == [canonical])
+        #expect(PracticeSyncEngineScope.selectSaves(tracked, in: .allExcluding([alias]),
+                                                   boundZone: zone, pending: [canonical]).ids.isEmpty)
+        #expect(PracticeSyncEngineScope.canonicalRecordID(foreign, in: zone) == nil)
+        #expect(PracticeSyncEngineScope.canonicalRecordID(retired, in: zone) == nil)
+    }
+
     private func binding(number: Int, account: PracticeSyncAccount) throws -> PracticeSyncBinding {
         let baseline = try PracticeSyncBaseline(operations: [])
         let generation = PracticeSyncGeneration(number: number, zone: PracticeSyncZoneID(ownerName: account.userRecordName),

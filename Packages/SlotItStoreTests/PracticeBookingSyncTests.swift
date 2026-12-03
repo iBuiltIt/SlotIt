@@ -28,6 +28,17 @@ import Testing
         #expect(try pair.mac.db.read { try PracticeBookingSync.variants(for: operation.operation.id, in: $0) } == [operation])
     }
 
+    @Test func ordinaryFetchConfirmsAnExactLocalSaveAfterItsAcknowledgmentWasLost() throws {
+        let pair = try Pair()
+        let moved = try pair.mac.move(appointmentID: pair.original.id, to: pair.time(at: 720))
+        let operation = try #require(pair.mac.pendingBookingSyncOperations(for: pair.binding).only)
+        try pair.phone.applyReceivedBookingSyncOperations([operation], for: pair.binding)
+        try pair.mac.applyReceivedBookingSyncOperations([operation, operation], for: pair.binding)
+        #expect(try pair.mac.pendingBookingSyncOperations(for: pair.binding).isEmpty)
+        #expect(try pair.mac.appointments() == [moved])
+        #expect(try pair.phone.appointments() == [moved])
+    }
+
     @Test func delayedParentsAndOptionalFieldsReplayWithoutCreatingAnOutboxEntry() throws {
         let pair = try Pair()
         let visit = try pair.mac.book(clientID: pair.client.id, at: pair.time(at: 780))
@@ -58,7 +69,7 @@ import Testing
                                          recordedAt: prior.recordedAt)
         let remote = try PracticeBookingSyncWire.entry(for: different, binding: pair.binding)
 
-        try pair.mac.quarantineBookingSyncCollision(local: local, remote: remote, for: pair.binding)
+        try pair.mac.applyReceivedBookingSyncOperations([local, remote], for: pair.binding)
         try pair.mac.acknowledgeBookingSyncOperations([local.address], for: pair.binding)
         #expect(try pair.mac.pendingBookingSyncOperations(for: pair.binding).isEmpty)
         #expect(try pair.mac.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM appointment_outbox") } == 1)

@@ -31,7 +31,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         var operations: [PracticeSyncStoredOperation] = []
         var checkpoint: CKSyncEngine.State.Serialization?
         var issue: (any Error)?
-        var loadedDataZone = false
+        var completedDataZone: CKRecordZone.ID?
         var changedControlZone = false
     }
 
@@ -97,14 +97,20 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             guard let engine else { return }
             try await requireActiveHead(on: engine)
             show(.syncing)
-            try await engine.fetchChanges(.init(scope: .zoneIDs([controlZone, dataZone])))
+            let fetchZones = PracticeSyncEngineScope.fetchZones(in: .all, allowed: [controlZone, dataZone])
+            try await engine.fetchChanges(.init(scope: .zoneIDs(fetchZones)))
             try requireCurrent(engine)
             guard !needsReplay, !latestFetchFailed else { return }
-            lastFetch = Date()
             try await enqueuePending(on: engine)
-            try await engine.sendChanges(.init(scope: .zoneIDs([dataZone])))
+            let sendZone = PracticeSyncEngineScope.sendZone(for: dataZone, tracking: engine.state.pendingRecordZoneChanges)
+            try await engine.sendChanges(.init(scope: .zoneIDs([sendZone])))
             try requireCurrent(engine)
-            if !needsReplay, status == .syncing { try await showPendingOrCaughtUp(on: engine) }
+            guard !needsReplay else { return }
+            try await reconcilePendingReceipts(on: engine)
+            switch status {
+            case .syncing, .pending: try await showPendingOrCaughtUp(on: engine)
+            default: break
+            }
         } catch {
             report(error)
             throw error
@@ -119,8 +125,16 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     public func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext,
                                         syncEngine: CKSyncEngine) async -> CKSyncEngine.FetchChangesOptions {
         var options = context.options
-        let eligible = [controlZone, dataZone].filter { options.scope.contains($0) }
-        options.scope = .zoneIDs(engine === syncEngine && !needsReplay && cloudLoss == nil ? eligible : [])
+        let allowed = engine === syncEngine && !needsReplay && cloudLoss == nil ? [controlZone, dataZone] : []
+        let requested = PracticeSyncEngineScope.fetchZones(in: options.scope, allowed: allowed)
+        options.scope = .zoneIDs(requested)
+        let priorities = options.prioritizedZoneIDs
+        options.prioritizedZoneIDs = requested.filter { zone in
+            allowed.contains { bound in
+                CloudKitPracticeRecordCodec.receivedZone(zone, matches: bound) &&
+                    priorities.contains { CloudKitPracticeRecordCodec.receivedZone($0, matches: bound) }
+            }
+        }
         return options
     }
 
@@ -129,28 +143,21 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         guard engine === syncEngine, !needsReplay, cloudLoss == nil else { return nil }
         do {
             let pending = try await ordinaryPending(on: syncEngine)
-            let scope = context.options.scope
-            let changes = syncEngine.state.pendingRecordZoneChanges.filter { scope.contains($0) }
-            let ready = changes.filter { change in
-                guard case .saveRecord(let id) = change else { return false }
-                return pending[id] != nil
-            }
-            let valid = Set(ready)
-            let unwanted = changes.filter { !valid.contains($0) }
-            syncEngine.state.remove(pendingRecordZoneChanges: unwanted)
-            guard !ready.isEmpty else { return nil }
+            let selection = PracticeSyncEngineScope.selectSaves(syncEngine.state.pendingRecordZoneChanges,
+                in: context.options.scope, boundZone: dataZone, pending: Set(pending.keys))
+            syncEngine.state.remove(pendingRecordZoneChanges: selection.stale)
+            guard !selection.ids.isEmpty else { return nil }
             try await requireActiveHead(on: syncEngine)
-            let inputs = Array(ready.prefix(250))
-            var records: [CKRecord.ID: CKRecord] = [:]
-            for change in inputs {
-                guard case .saveRecord(let id) = change, let entry = pending[id] else { throw PracticeSyncError.invalidBaseline }
-                records[id] = try CloudKitPracticeRecordCodec.operationRecord(entry)
+            let records = try selection.ids.prefix(250).map { id in
+                guard let entry = pending[id] else { throw PracticeSyncError.invalidBaseline }
+                return try CloudKitPracticeRecordCodec.operationRecord(entry)
             }
-            let batch = await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: inputs) { [records] in records[$0] }
             try requireCurrent(syncEngine)
             guard !needsReplay, cloudLoss == nil else { return nil }
-            for record in batch?.recordsToSave ?? [] { submitted[record.recordID] = pending[record.recordID] }
-            return batch
+            for record in records { submitted[record.recordID] = pending[record.recordID] }
+            // The SDK queue may contain only alias IDs. Supply the already-bound
+            // records directly so no queue-ID lookup can replace their owners.
+            return CKSyncEngine.RecordZoneChangeBatch(recordsToSave: records, recordIDsToDelete: [], atomicByZone: false)
         } catch {
             report(error)
             return nil
@@ -191,7 +198,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             case .didFetchRecordZoneChanges(let result):
                 if isPracticeZone(result.zoneID), let error = result.error { fetch?.issue = error }
                 if CloudKitPracticeRecordCodec.receivedZone(result.zoneID, matches: dataZone), result.error == nil {
-                    fetch?.loadedDataZone = true
+                    fetch?.completedDataZone = result.zoneID
                 }
             case .didFetchChanges:
                 let hasUnappliedRecords = fetch?.operations.isEmpty == false
@@ -251,7 +258,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             throw issue
         }
         guard !needsReplay else { return }
-        if completed.loadedDataZone || completed.changedControlZone || !completed.operations.isEmpty {
+        if completed.completedDataZone != nil || completed.changedControlZone || !completed.operations.isEmpty {
             try await requireActiveHead(on: engine)
         }
         if !completed.operations.isEmpty {
@@ -260,7 +267,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             onEvent(.received(completed.operations.count))
         }
         if let checkpoint = completed.checkpoint { try await persist(checkpoint, on: engine) }
-        if completed.loadedDataZone { lastFetch = Date() }
+        if let date = PracticeSyncEngineScope.completedFetchDate(for: dataZone, completed: completed.completedDataZone, at: Date()) {
+            lastFetch = date
+        }
         if status == .syncing { try await showPendingOrCaughtUp(on: engine) }
     }
 
@@ -306,9 +315,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if !acknowledgments.isEmpty {
             try await store.acknowledgeOperations(acknowledgments, for: binding)
             try requireCurrent(engine)
-            engine.state.remove(pendingRecordZoneChanges: acknowledgments.map {
-                .saveRecord(CloudKitPracticeRecordCodec.recordID($0))
-            })
+            removeTrackedSaves(for: acknowledgments, on: engine)
         }
     }
 
@@ -317,10 +324,38 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if try PracticeSyncEngineRecords.receiptMatches(local, remote) { return true }
         try await store.quarantineCollision(local: local, remote: remote, for: binding)
         try requireCurrent(engine)
-        engine.state.remove(pendingRecordZoneChanges: [.saveRecord(CloudKitPracticeRecordCodec.recordID(local.address))])
+        removeTrackedSaves(for: [local.address], on: engine)
         hasOperationCollision = true
         show(.operationCollision)
         return false
+    }
+
+    private func reconcilePendingReceipts(on engine: CKSyncEngine) async throws {
+        let pending = try await ordinaryPending(on: engine)
+        let ids = Array(pending.keys.prefix(250))
+        guard !ids.isEmpty else { return }
+        let results = try await database.records(for: ids)
+        try await requireActiveHead(on: engine)
+        var acknowledgments: [PracticeSyncRecordAddress] = []
+        for id in ids {
+            guard let local = pending[id], let result = results[id] else { continue }
+            switch result {
+            case .success(let record):
+                guard CloudKitPracticeRecordCodec.receivedRecord(record.recordID, matches: id) else {
+                    throw PracticeSyncError.invalidBaseline
+                }
+                if try await resolveReceipt(local: local, remote: ordinaryEntry(from: record), on: engine) {
+                    acknowledgments.append(local.address)
+                }
+            case .failure(let error):
+                guard (error as? CKError)?.code == .unknownItem else { throw error }
+            }
+        }
+        if !acknowledgments.isEmpty {
+            try await store.acknowledgeOperations(acknowledgments, for: binding)
+            try requireCurrent(engine)
+            removeTrackedSaves(for: acknowledgments, on: engine)
+        }
     }
 
     private func ordinaryEntry(from record: CKRecord) throws -> PracticeSyncStoredOperation {
@@ -337,8 +372,11 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
 
     private func enqueuePending(on engine: CKSyncEngine) async throws {
         let pending = try await ordinaryPending(on: engine)
-        let tracked = Set(engine.state.pendingRecordZoneChanges)
-        let newChanges = pending.keys.map { CKSyncEngine.PendingRecordZoneChange.saveRecord($0) }.filter { !tracked.contains($0) }
+        let tracked = Set(engine.state.pendingRecordZoneChanges.compactMap { change in
+            if case .saveRecord(let id) = change { return PracticeSyncEngineScope.canonicalRecordID(id, in: dataZone) }
+            return nil
+        })
+        let newChanges = pending.keys.filter { !tracked.contains($0) }.map { CKSyncEngine.PendingRecordZoneChange.saveRecord($0) }
         if !newChanges.isEmpty { engine.state.add(pendingRecordZoneChanges: newChanges) }
         if !pending.isEmpty {
             switch status {
@@ -346,6 +384,16 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             default: break
             }
         }
+    }
+
+    private func removeTrackedSaves(for addresses: [PracticeSyncRecordAddress], on engine: CKSyncEngine) {
+        let ids = Set(addresses.map(CloudKitPracticeRecordCodec.recordID))
+        let tracked = engine.state.pendingRecordZoneChanges.filter { change in
+            guard case .saveRecord(let id) = change, let canonical = PracticeSyncEngineScope.canonicalRecordID(id, in: dataZone)
+            else { return false }
+            return ids.contains(canonical)
+        }
+        engine.state.remove(pendingRecordZoneChanges: tracked)
     }
 
     private func showPendingOrCaughtUp(on engine: CKSyncEngine) async throws {
@@ -370,7 +418,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         guard observation == .active else { throw SessionError.restoring }
         if mustVerifyZone {
             let zone = try await database.recordZone(for: dataZone)
-            guard zone.zoneID == dataZone else { throw PracticeSyncError.wrongAccount }
+            guard CloudKitPracticeRecordCodec.receivedZone(zone.zoneID, matches: dataZone)
+            else { throw PracticeSyncError.wrongAccount }
         }
         try await requireAccount(on: engine)
         mustVerifyZone = false
@@ -416,8 +465,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     }
 
     private func canonicalReceiptID(_ id: CKRecord.ID) -> CKRecord.ID {
-        guard CloudKitPracticeRecordCodec.receivedZone(id.zoneID, matches: dataZone) else { return id }
-        return CKRecord.ID(recordName: id.recordName, zoneID: dataZone)
+        PracticeSyncEngineScope.canonicalRecordID(id, in: dataZone) ?? id
     }
 
     private func show(_ next: PracticeSyncEngineStatus) {
@@ -495,6 +543,86 @@ enum PracticeSyncEngineRecords {
             guard pending.updateValue(entry, forKey: id) == nil else { throw PracticeSyncError.operationIdentityCollision }
         }
         return pending
+    }
+}
+
+enum PracticeSyncEngineScope {
+    static func fetchZones(in scope: CKSyncEngine.FetchChangesOptions.Scope,
+                           allowed: [CKRecordZone.ID]) -> [CKRecordZone.ID] {
+        switch scope {
+        case .all:
+            return allowed.map(currentOwnerZone)
+        case .allExcluding(let excluded):
+            return allowed.filter { zone in
+                !excluded.contains { CloudKitPracticeRecordCodec.receivedZone($0, matches: zone) }
+            }.map(currentOwnerZone)
+        case .zoneIDs(let requested):
+            return allowed.compactMap { zone in
+                requested.first { CloudKitPracticeRecordCodec.receivedZone($0, matches: zone) }
+            }
+        @unknown default:
+            return []
+        }
+    }
+
+    static func completedFetchDate(for dataZone: CKRecordZone.ID, completed: CKRecordZone.ID?, at date: Date) -> Date? {
+        guard let completed, CloudKitPracticeRecordCodec.receivedZone(completed, matches: dataZone) else { return nil }
+        return date
+    }
+
+    // The SDK may use the alias for its queue. The scope follows that spelling,
+    // while every record in the batch keeps its explicitly bound owner.
+    static func sendZone(for boundZone: CKRecordZone.ID, tracking changes: [CKSyncEngine.PendingRecordZoneChange]) -> CKRecordZone.ID {
+        let alias = currentOwnerZone(boundZone)
+        for change in changes {
+            if case .saveRecord(let id) = change, id.zoneID == alias { return alias }
+        }
+        return boundZone
+    }
+
+    static func selectSaves(_ changes: [CKSyncEngine.PendingRecordZoneChange], in scope: CKSyncEngine.SendChangesOptions.Scope,
+                            boundZone: CKRecordZone.ID, pending: Set<CKRecord.ID>) -> (ids: [CKRecord.ID], stale: [CKSyncEngine.PendingRecordZoneChange]) {
+        var ids: [CKRecord.ID] = []
+        var seen: Set<CKRecord.ID> = []
+        var stale: [CKSyncEngine.PendingRecordZoneChange] = []
+        for change in changes {
+            let raw: CKRecord.ID
+            switch change {
+            case .saveRecord(let id), .deleteRecord(let id): raw = id
+            @unknown default: continue
+            }
+            let canonical = canonicalRecordID(raw, in: boundZone)
+            guard includes(raw, normalized: canonical, in: scope) else { continue }
+            guard case .saveRecord = change, let canonical, pending.contains(canonical) else {
+                stale.append(change)
+                continue
+            }
+            if seen.insert(canonical).inserted { ids.append(canonical) }
+        }
+        return (ids, stale)
+    }
+
+    static func canonicalRecordID(_ id: CKRecord.ID, in boundZone: CKRecordZone.ID) -> CKRecord.ID? {
+        guard CloudKitPracticeRecordCodec.receivedZone(id.zoneID, matches: boundZone) else { return nil }
+        return CKRecord.ID(recordName: id.recordName, zoneID: boundZone)
+    }
+
+    private static func includes(_ raw: CKRecord.ID, normalized: CKRecord.ID?, in scope: CKSyncEngine.SendChangesOptions.Scope) -> Bool {
+        guard let normalized else { return scope.contains(raw) }
+        switch scope {
+        case .all: return true
+        case .allExcluding(let zones):
+            return !zones.contains { CloudKitPracticeRecordCodec.receivedZone($0, matches: normalized.zoneID) }
+        case .zoneIDs(let zones):
+            return zones.contains { CloudKitPracticeRecordCodec.receivedZone($0, matches: normalized.zoneID) }
+        case .recordIDs(let ids):
+            return ids.contains { CloudKitPracticeRecordCodec.receivedRecord($0, matches: normalized) }
+        @unknown default: return false
+        }
+    }
+
+    private static func currentOwnerZone(_ zone: CKRecordZone.ID) -> CKRecordZone.ID {
+        CKRecordZone.ID(zoneName: zone.zoneName, ownerName: CKCurrentUserDefaultName)
     }
 }
 

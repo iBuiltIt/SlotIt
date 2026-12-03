@@ -98,13 +98,18 @@ enum PracticeBookingSync {
         for address in addresses {
             guard let id = UUID(uuidString: address.recordName), binding.address(for: id) == address
             else { throw PracticeSyncError.headChanged }
-            guard let data = try Data.fetchOne(db, sql: "SELECT envelope FROM practice_sync_booking_outbox WHERE op_id = ?", arguments: [id])
+            guard let stored = try pendingEntry(id, in: db)
             else { continue }
-            guard try decode(data).address == address else { throw PracticeSyncError.headChanged }
+            guard stored.address == address else { throw PracticeSyncError.headChanged }
             if try !isQuarantined(id, in: db) {
                 try db.execute(sql: "DELETE FROM appointment_outbox WHERE op_id = ?", arguments: [id])
             }
         }
+    }
+
+    static func pendingEntry(_ id: UUID, in db: Database) throws -> PracticeSyncStoredOperation? {
+        try Data.fetchOne(db, sql: "SELECT envelope FROM practice_sync_booking_outbox WHERE op_id = ?", arguments: [id])
+            .map(decode)
     }
 
     static func variants(for id: UUID, in db: Database) throws -> [PracticeSyncStoredOperation] {
@@ -174,10 +179,16 @@ extension PracticeStore {
         let existing = try BookingRecords.operations(in: db)
         let stored = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
         var replay: [BookingOperation] = []
+        var confirmed: [PracticeSyncRecordAddress] = []
         for operation in operations {
             try PracticeBookingSync.requireAddress(operation, for: binding)
             let variants = try PracticeBookingSync.variants(for: operation.operation.id, in: db)
-            if variants.contains(operation) { continue }
+            if variants.contains(operation) {
+                if try PracticeBookingSync.pendingEntry(operation.operation.id, in: db) == operation {
+                    confirmed.append(operation.address)
+                }
+                continue
+            }
             if let conflict = variants.first {
                 try PracticeBookingSync.quarantine(conflict, and: operation, for: binding, in: db)
             } else if let storedOperation = stored[operation.operation.id] {
@@ -192,6 +203,8 @@ extension PracticeStore {
         // Keep divergent envelopes and project neither when both arrive in the same batch.
         let accepted = try replay.filter { try !PracticeBookingSync.isQuarantined($0.id, in: db) }
         if !accepted.isEmpty { try replayBookingOperations(accepted, in: db) }
+        // An exact fetch can confirm a save even if its original acknowledgment was lost.
+        try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
     }
 
     public func quarantineBookingSyncCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,
