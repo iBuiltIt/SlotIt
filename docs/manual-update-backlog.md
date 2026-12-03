@@ -9,4 +9,7 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
-There are no open items.
+- In [Quick reference](../manual/quick-reference.md#get-to-the-right-place),
+  add **SlotIt > About SlotIt** as the route to copying version information
+  and reading the terms, full Unlicense, and third-party notices. The existing
+  Navigate menu picture still matches its menu.

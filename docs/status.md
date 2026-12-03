@@ -9,8 +9,20 @@ attendance, and prepaid balances. Work on the Mac until the owner confirms
 that it meets the practice’s needs.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
-are complete. Continue Mac trials with fake clients. Owner acceptance of
-the Mac and signed-device verification remain open.
+are complete. Release 1 will be the local Mac app that practice owners can
+use with real records. The owner has yet to declare Release 1. Use fake
+clients in development.
+
+### About SlotIt
+
+The owner approved matching the SpentIt About window. Choose **SlotIt >
+About SlotIt** to copy the version and build or read the terms and third-party
+notices. The short **License and terms** page opens the complete bundled
+license through **Read full Unlicense…**. The isolated Mac walkthrough
+checked the short page without scrolling, the full license, and Back and
+Escape. It also checked clipboard contents and both dependency notices.
+The GRDB notice matched the pinned dependency’s license.
+[Help backlog](manual-update-backlog.md)
 
 ### Calendar position and current time
 
@@ -610,7 +622,7 @@ drop-in ready to try in the isolated Mac build.
   card despite a failed balance read.
   Day and balance views identify failed refreshes and offer retry while keeping
   the last information read successfully.
-- The universal Mac Release verification build and all 229 product and
+- The universal Mac Release verification build and all 234 product and
   77 prototype tests passed on December 2, including the opt-in
   representative practice check. Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
@@ -618,9 +630,10 @@ drop-in ready to try in the isolated Mac build.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the
   practice-midnight wake and a new payment issue while attendance was asleep.
-- Development data is disposable. Reset incompatible local databases and
-  use fake clients in separate development environments. Upgrade migrations
-  for existing databases begin when the owner declares SlotIt released.
+- Development data is disposable. When the owner declares Release 1,
+  retain a populated database and verified export from that build, using
+  fake clients. Use both to verify future upgrades and restore compatibility.
+  No Release 1 fixture is due yet.
 - iPhone design, development, and signed product sync are deferred until
   Mac acceptance. The signed prototype verified delivery in both
   directions to already-running apps after Mac foregrounding or iPhone
@@ -628,8 +641,10 @@ drop-in ready to try in the isolated Mac build.
   passed local restore, account isolation, and encrypted-payload tests.
   Its Mac and iPhone targets compile. Live rotating-zone recovery,
   background Mac delivery, and cellular-only iPhone delivery remain open. [Prototype evidence](PoC-findings.md)
-- Before real-client use, complete signed account isolation, conflict,
-  delivery, and rotating-zone recovery checks, including a verified export
-  and restore drill. Production schema promotion needs separate owner
-  authorization. Licensing and distribution are open.
+- Release 1 needs a Developer ID-signed, notarized package and a clean
+  install and replacement check. Use the tested local backup and restore.
+  Before enabling iCloud sync for real practices, verify signed account
+  isolation, conflict handling, delivery, rotating-zone recovery, and
+  first sync from a populated Release 1 practice. Production schema
+  promotion needs separate owner authorization.
   [Release acceptance](Phase-B-design.md#8-milestones-and-acceptance)

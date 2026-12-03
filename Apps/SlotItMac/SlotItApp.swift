@@ -21,6 +21,7 @@ struct SlotItApp: App {
         .defaultSize(width: 760, height: 540)
         .commands {
             WorkspaceCommands()
+            CommandGroup(replacing: .appInfo) { AboutCommand() }
             CommandGroup(replacing: .appTermination) {
                 Button("Quit SlotIt") { profileUndoMenu.profileDraftGuard.requestQuit() }
                     .keyboardShortcut("q")
@@ -32,6 +33,11 @@ struct SlotItApp: App {
             ProfileUndoCommands(menu: profileUndoMenu)
             CommandGroup(replacing: .help) { HelpCommand() }
         }
+
+        Window("About SlotIt", id: "about") {
+            AboutView()
+        }
+        .defaultSize(width: 540, height: 440)
 
         Window("SlotIt Help", id: "help") {
             HelpView()

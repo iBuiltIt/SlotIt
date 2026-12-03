@@ -273,7 +273,7 @@ Settle these choices when their slices come up.
 | Mac daily-use acceptance | Decide which remaining scheduling, renewal, reporting, or communication work the trainer needs. |
 | iPhone scope | Confirm dated schedule conflict resolution and the sign-out export flow. Keep purchases, refunds, and ledger disputes on Mac. |
 | Sync acceptance | Decide what background and cellular freshness the practice needs. Compare against signed measurements and the foreground catch-up path. |
-| Distribution | Choose licensing and distribution before iOS submission. See [ADR-001](ADR-001-shared-engine-persistence-and-sync.md#distribution-decisions). |
+| Distribution | Choose the iPhone distribution channel before submission. See [ADR-001](ADR-001-shared-engine-persistence-and-sync.md#distribution-decisions). |
 
 ## 8. Milestones and acceptance
 
@@ -287,13 +287,23 @@ signed product sync. Use physical devices, fake clients, and the
 dedicated development environment for signed checks. Complete signed account isolation and recovery before
 advancing the signed sync milestone.
 
-Before real-client use, demonstrate account isolation, device protection,
-and a verified export and restore through the app. Finish the signed
-cases below, including immutable operation transport, adoption without a
-deletion event, and independent schedule and ledger resolution. Compare
-background and cellular delivery with the owner’s freshness criteria.
-Use separate owner authorization for production schema promotion, then
-smoke-test the promoted environment with fake clients.
+Release 1 is the local Mac app for real practice records. Verify the
+distributed package on a clean Mac and check that replacing the app
+preserves a saved practice. Use device protection and verified exports for
+local recovery. When the owner declares Release 1, retain a populated
+Release 1 database and a verified export made with fake clients. Use both
+to check future upgrades and recovery. Append a migration when a change
+affects a shipped database.
+
+Before enabling iCloud sync for real practices, finish the signed cases
+below. Include first sync from a populated Release 1 practice. The Mac
+publishes the existing practice with its original IDs, and the iPhone
+shows the same bookings and balances. Check account isolation, recovery,
+immutable operation transport, adoption without a deletion event, and
+independent schedule and ledger resolution. Compare background and
+cellular delivery with the owner’s freshness criteria. Use separate owner
+authorization for production schema promotion, then smoke-test the
+promoted environment with fake clients.
 
 ### Automated domain and local-store cases
 

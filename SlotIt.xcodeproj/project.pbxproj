@@ -30,6 +30,9 @@
 		DD0000000000000000000028 /* YearCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000018 /* YearCalendarView.swift */; };
 		DD0000000000000000000029 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000019 /* AppIcon.icon */; };
 		DD0000000000000000000032 /* GRDB-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000022 /* GRDB-LICENSE.txt */; };
+		DD0000000000000000000033 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000023 /* AboutView.swift */; };
+		DD0000000000000000000034 /* SlotIt-Terms.txt in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000024 /* SlotIt-Terms.txt */; };
+		DD0000000000000000000035 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000025 /* LICENSE */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -56,6 +59,9 @@
 		AA0000000000000000000018 /* YearCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearCalendarView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000019 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		AA0000000000000000000022 /* GRDB-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "GRDB-LICENSE.txt"; sourceTree = "<group>"; };
+		AA0000000000000000000023 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000024 /* SlotIt-Terms.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "SlotIt-Terms.txt"; sourceTree = "<group>"; };
+		AA0000000000000000000025 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -75,7 +81,9 @@
 			children = (
 				AA0000000000000000000019 /* AppIcon.icon */,
 				AA0000000000000000000022 /* GRDB-LICENSE.txt */,
+				AA0000000000000000000024 /* SlotIt-Terms.txt */,
 				AA0000000000000000000001 /* SlotItApp.swift */,
+				AA0000000000000000000023 /* AboutView.swift */,
 				AA0000000000000000000003 /* CalendarView.swift */,
 				AA00000000000000000000B1 /* PracticeBackupCommands.swift */,
 				AA0000000000000000000021 /* PracticeOverviewView.swift */,
@@ -111,6 +119,7 @@
 			children = (
 				BB0000000000000000000001 /* SlotIt */,
 				AA0000000000000000000005 /* manual */,
+				AA0000000000000000000025 /* LICENSE */,
 				BB0000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -182,6 +191,8 @@
 			files = (
 				DD0000000000000000000015 /* manual in Resources */,
 				DD0000000000000000000032 /* GRDB-LICENSE.txt in Resources */,
+				DD0000000000000000000034 /* SlotIt-Terms.txt in Resources */,
+				DD0000000000000000000035 /* LICENSE in Resources */,
 				DD0000000000000000000029 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -209,6 +220,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DD0000000000000000000011 /* SlotItApp.swift in Sources */,
+				DD0000000000000000000033 /* AboutView.swift in Sources */,
 				DD0000000000000000000013 /* CalendarView.swift in Sources */,
 				DD00000000000000000000B1 /* PracticeBackupCommands.swift in Sources */,
 				DD0000000000000000000031 /* PracticeOverviewView.swift in Sources */,

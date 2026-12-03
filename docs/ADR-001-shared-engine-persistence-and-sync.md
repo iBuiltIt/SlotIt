@@ -426,10 +426,10 @@ The domain tests do not need logs. A failing reducer test is the alert during de
 
 ## Distribution decisions
 
-Licensing and distribution remain open. Until the owner chooses, develop
-for a source release. If a Mac binary is distributed in the meantime,
-use notarization and distribution outside the Mac App Store. Defer iOS
-App Store submission until the owner selects the license.
+SlotIt uses the [Unlicense](../LICENSE). The Mac app’s About window bundles
+SlotIt’s terms and the third-party notices. Distribute the first Mac binary
+outside the Mac App Store with Developer ID signing and notarization.
+The iPhone distribution channel remains open.
 
 ## References
 
