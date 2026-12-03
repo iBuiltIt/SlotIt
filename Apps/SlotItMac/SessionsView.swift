@@ -101,6 +101,10 @@ struct SessionsView: View {
     @State private var loadFailed = false
     @State private var draft: BookingDraft?
     @State private var attendance: GroupAttendanceSession?
+    @State private var conflictReview: MacVisitConflictReview?
+    @State private var attendeePlans: DayAttendeePlans?
+    @State private var attendeePlansUnavailable = true
+    @State private var soloAttendanceReviews: Set<UUID> = []
     @State private var noteRequest: SessionNoteRequest?
     @State private var payment: Appointment?
     @State private var deletion: SessionVisit?
@@ -194,6 +198,10 @@ struct SessionsView: View {
             .padding(.horizontal, 22).padding(.vertical, 9)
             Divider()
 
+            if visits != nil && attendeePlansUnavailable {
+                RefreshNotice(attendeePlans == nil ? "Planned attendees are unavailable." : "Planned attendees may be out of date.",
+                              action: "Retry Attendees", retry: reload)
+            }
             if loadFailed {
                 ContentUnavailableView {
                     Label("Couldn’t load sessions", systemImage: "calendar")
@@ -224,6 +232,7 @@ struct SessionsView: View {
                 try practice.recordAttendance(kind, for: session.appointment)
             }
         }
+        .sheet(item: $conflictReview, onDismiss: reload) { $0.content(practice: practice) }
         .sheet(item: $payment, onDismiss: reload) { appointment in
             VisitPaymentReview(practice: practice, appointment: appointment)
         }
@@ -501,11 +510,15 @@ struct SessionsView: View {
 
     @ViewBuilder
     private func actions(for row: SessionVisit, asOf now: Date) -> some View {
+        let attendeeConflict = attendeePlans?.conflicts.contains(row.id) == true
         if let request = sessionNoteRequest(for: row) {
             Button(request.title) { noteRequest = request }
         }
         switch row.source {
         case .proposal(let visit):
+            if attendeeConflict {
+                Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.proposal(visit)) }
+            }
             if !row.blackouts.isEmpty {
                 Button("Move Visit…") { draft = .edit(visit) }
                 Button("Skip This Visit…", role: .destructive) { deletion = row }
@@ -513,29 +526,46 @@ struct SessionsView: View {
                 Button("Edit Date & Time…") { draft = .edit(visit) }
                 Button("Delete…", role: .destructive) { deletion = row }
             } else {
-                Button("Planned Attendees…") { openAttendees(.proposal(visit), slot: visit.slot) }
+                if !attendeeConflict {
+                    Button("Planned Attendees…") { openAttendees(.proposal(visit), slot: visit.slot) }
+                }
                 Button("Book This Visit") { perform { try practice.bookStandingVisit(visit) } }
                 Button("Lock Time") { perform { try practice.lockTime(for: visit) } }
                 Button("Edit Date & Time…") { draft = .edit(visit) }
                 Button("Delete…", role: .destructive) { deletion = row }
             }
         case .booking(let booking):
+            let bookingConflict = row.issues.contains(.bookingConflict)
+            let soloConflict = soloAttendanceReviews.contains(booking.id)
+            if bookingConflict {
+                Button("Review Booking Conflict…") { conflictReview = .booking(booking.id) }
+            }
+            if soloConflict {
+                Button("Review Attendance Conflict…") { conflictReview = .attendance(booking.id) }
+            }
             if booking.phase == .cancelled {
                 restoreActions(for: booking, row: row)
             } else if let appointment = practice.appointments.first(where: { $0.id == booking.id }),
-                      booking.canEdit, !row.issues.contains(.bookingConflict) {
+                      booking.canEdit, !bookingConflict {
+                if attendeeConflict {
+                    Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.booking(appointment)) }
+                }
                 if !row.blackouts.isEmpty {
                     Button("Move Visit…") { perform { draft = try practice.blackoutMoveDraft(for: appointment) } }
                     Button("Cancel Without Charge…", role: .destructive) {
                         blackoutCancellation = .init(appointment: appointment,
                             revisionIDs: booking.headIDs.union(booking.confirmationIDs))
                     }
-                } else {
+                } else if !soloConflict && !attendeeConflict && !attendeePlansUnavailable {
                     attendanceActions(for: appointment, row: row)
+                } else if row.issues.contains(.needsPayment) || row.issues.contains(.overage) {
+                    if appointment.time.end <= now, practice.visitAttendance[appointment.id]?.hasPaymentIssue == true {
+                        Button("Review Payment…") { payment = appointment }
+                    }
                 }
                 if row.blackouts.isEmpty && !row.issues.contains(.attendanceReview) {
                     let slot = standingSlot(for: row)
-                    if PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
+                    if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
                                                      outcome: practice.visitAttendance[appointment.id]) {
                         Button("Planned Attendees…") { openAttendees(.booking(appointment), slot: slot) }
                     }
@@ -635,16 +665,40 @@ struct SessionsView: View {
 
     private func attendanceActions(for appointment: Appointment, row: SessionVisit) -> some View {
         let mayPay = row.issues.contains(.needsPayment) || row.issues.contains(.overage)
-        return visitAttendanceActions(for: appointment, outcome: practice.visitAttendance[appointment.id], hasAttendeePlan: false,
+        let hasPlan = attendeePlans?.away[appointment.id] != nil || attendeePlans?.dropIns[appointment.id] != nil
+        return visitAttendanceActions(for: appointment, outcome: practice.visitAttendance[appointment.id], hasAttendeePlan: hasPlan,
                                       hasSharedOutcome: practice.sharedAttendanceIDs.contains(appointment.id),
                                       hasSoloOutcome: practice.legacySoloAttendanceIDs.contains(appointment.id),
                                       corrections: { corrections[appointment.id] ?? [] },
-                                      record: { kind in perform { try practice.recordAttendance(kind, for: appointment) } },
-                                      openGroup: { _ in
-                                          perform { attendance = try practice.store.groupAttendanceSession(for: appointment) }
-                                      },
+                                      record: { recordAttendance($0, for: appointment) },
+                                      openGroup: { _ in openGroupAttendance(appointment) },
                                       correct: { preview, id in perform { try practice.correctAttendance(preview, id: id) } },
                                       reviewPayment: mayPay ? { payment = appointment } : nil, prefersEditor: true)
+    }
+
+    private func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) {
+        do {
+            try practice.recordAttendance(kind, for: appointment)
+            reload()
+        } catch AttendanceError.attendeesNeedReview {
+            openGroupAttendance(appointment)
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(.booking(appointment))
+        } catch {
+            self.error = saveMessage(error)
+            reload()
+        }
+    }
+
+    private func openGroupAttendance(_ appointment: Appointment) {
+        do {
+            attendance = try practice.store.groupAttendanceSession(for: appointment)
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(.booking(appointment))
+        } catch {
+            self.error = saveMessage(error)
+            reload()
+        }
     }
 
     private func restorableSkip(_ booking: BookingState, row: SessionVisit) -> StandingVisit? {
@@ -660,7 +714,13 @@ struct SessionsView: View {
     }
 
     private func openAttendees(_ target: PlannedAttendeesTarget, slot: StandingSlot?) {
-        perform { openPlanning(try PlannedAttendeesSheet.open(target, recurringSlot: slot, practice: practice)) }
+        do {
+            openPlanning(try PlannedAttendeesSheet.open(target, recurringSlot: slot, practice: practice))
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(target)
+        } catch {
+            self.error = saveMessage(error)
+        }
     }
 
     private func remove(_ row: SessionVisit) {
@@ -686,7 +746,7 @@ struct SessionsView: View {
 
     private func load(_ query: SessionRequest) async {
         do {
-            let (rows, menus) = try await practice.reader.read { store in
+            let (rows, menus, plans, conflicts) = try await practice.reader.read { store in
                 var days: [Date] = []
                 if query.daysAhead > 0 {
                     days = store.sessionProjectionDates(asOf: .now, daysAhead: query.daysAhead)
@@ -694,11 +754,20 @@ struct SessionsView: View {
                 }
                 let visits = try store.sessionVisits(for: query.clientID, projecting: days)
                 let recorded = Set(visits.filter { $0.outcome != nil }.map(\.id))
-                return (visits, try store.attendanceCorrectionMenus(for: recorded))
+                let soloConflicts = visits.compactMap { row -> UUID? in
+                    guard row.issues.contains(.attendanceReview), case .booking(let booking) = row.source,
+                          booking.group == nil, let review = try? store.attendanceReview(appointmentID: booking.id),
+                          review.hasLedgerConflict || review.hasPendingOutcome else { return nil }
+                    return booking.id
+                }
+                return (visits, try store.attendanceCorrectionMenus(for: recorded), try? store.dayAttendeePlans(), Set(soloConflicts))
             }
             guard !Task.isCancelled, query == request else { return }
             visits = rows
             corrections = menus
+            if let plans { attendeePlans = plans }
+            attendeePlansUnavailable = plans == nil
+            soloAttendanceReviews = conflicts
             loadFailed = false
         } catch {
             guard !Task.isCancelled, query == request else { return }

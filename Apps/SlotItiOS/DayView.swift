@@ -1,10 +1,16 @@
 import SwiftUI
 import SlotItDomain
+import SlotItStore
 
 struct DayView: View {
     let practice: PhonePractice
     let selectedVisit: UUID?
     let dataRevision: Int
+    let scheduleHistory: PhoneScheduleHistory?
+    let developmentSync: Bool
+    let writesEnabled: Bool
+    let onLocalEdit: () -> Void
+    let onOpenClient: (UUID) -> Void
     @Binding private var date: Date
     @State private var day: PhoneDay?
     @State private var dayFailed = false
@@ -12,14 +18,41 @@ struct DayView: View {
     @State private var draft: Draft?
     @State private var note: PhoneSessionNoteRequest?
     @State private var previousNote: PreviousNoteSheet?
-    @State private var attendance: Appointment?
+    @State private var visitSheet: VisitSheet?
+    @State private var lastAttendeePlans: DayAttendeePlans?
+    @State private var scheduleSheet: ScheduleSheet?
+    @State private var cancellation: Cancellation?
+    @State private var actionError = false
     @Environment(\.scenePhase) private var scenePhase
 
-    init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0) {
+    init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
+         scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
+         writesEnabled: Bool = true, onLocalEdit: @escaping () -> Void = {},
+         onOpenClient: @escaping (UUID) -> Void = { _ in }) {
         self.practice = practice
         self.selectedVisit = selectedVisit
         self.dataRevision = dataRevision
+        self.scheduleHistory = scheduleHistory
+        self.developmentSync = developmentSync
+        self.writesEnabled = writesEnabled
+        self.onLocalEdit = onLocalEdit
+        self.onOpenClient = onOpenClient
         _date = date
+    }
+
+    private struct VisitSheet: Identifiable {
+        enum Kind {
+            case soloAttendance(Appointment)
+            case groupAttendance(PlannedAttendeesTarget)
+            case plan(PlannedAttendeesTarget, StandingSlot?, PhoneAttendeeRosterState)
+            case payment(Appointment)
+            case bookingConflict(UUID)
+            case rosterConflict(PlannedAttendeesTarget)
+            case attendanceConflict(UUID)
+        }
+
+        let id = UUID()
+        let kind: Kind
     }
 
     private struct Load: Equatable {
@@ -38,13 +71,29 @@ struct DayView: View {
         let day: Date
         let opening: AppointmentTime?
         let clients: [Client]
+        let groups: [ClientGroup]
+    }
+
+    private struct ScheduleSheet: Identifiable {
+        enum Kind {
+            case edit(PhoneStandingTimeEditor.Purpose)
+            case end(StandingVisit)
+            case skip(StandingVisit)
+            case blackout(TrainerBlock.Occurrence?)
+        }
+        let id = UUID()
+        let kind: Kind
+    }
+
+    private struct Cancellation {
+        let appointment: Appointment
+        let revisions: Set<UUID>
     }
 
     var body: some View {
         ScrollViewReader { scroll in
             List {
                 Section {
-                    dateControls
                     TimelineView(.everyMinute) { _ in
                         let now = practice.now
                         if practice.calendar.isDate(now, inSameDayAs: date) { currentTime(now) }
@@ -63,16 +112,13 @@ struct DayView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Today") { date = practice.calendar.startOfDay(for: practice.now) }
-                    .accessibilityIdentifier("day.today")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Add", systemImage: "plus") { openEditor(at: currentDay?.firstOpening) }
                     .labelStyle(.titleAndIcon)
-                    .disabled(currentDay?.clients.isEmpty != false)
+                    .disabled(!writesEnabled || currentDay?.clients.isEmpty != false)
                     .accessibilityLabel("Add visit")
                     .accessibilityIdentifier("day.add")
+                if !developmentSync { scheduleMenu }
             }
         }
         .task(id: Load(date: date, reload: reload, dataRevision: dataRevision)) { await loadDay(for: date) }
@@ -80,17 +126,101 @@ struct DayView: View {
             if phase == .active { reload += 1 }
         }
         .sheet(item: $draft) { draft in
-            BookingEditor(practice: practice, clients: draft.clients, date: draft.day, opening: draft.opening) { saved in
+            BookingEditor(practice: practice, clients: draft.clients, groups: draft.groups, date: draft.day, opening: draft.opening,
+                          recording: { scheduleHistory?.record($0, title: "Book Visit") },
+                          recordingStanding: { scheduleHistory?.record($0, title: "Book Repeating Visit") },
+                          allowsRepeats: !developmentSync) { saved in
                 date = practice.calendar.startOfDay(for: saved.time.start)
-                reload += 1
+                didEdit()
             }
         }
         .sheet(item: $note) {
-            PhoneSessionNoteEditor(practice: practice, request: $0) { reload += 1 }
+            PhoneSessionNoteEditor(practice: practice, request: $0, didSave: didEdit)
         }
         .sheet(item: $previousNote) { PhonePreviousSessionNoteView(note: $0.note) }
-        .sheet(item: $attendance) {
-            PhoneSoloAttendanceEditor(practice: practice, appointment: $0) { reload += 1 }
+        .sheet(item: $visitSheet) { sheet in visitEditor(sheet.kind) }
+        .sheet(item: $scheduleSheet) { sheet in scheduleEditor(sheet.kind) }
+        .confirmationDialog("Cancel this visit?", isPresented: Binding(
+            get: { cancellation != nil }, set: { if !$0 { cancellation = nil } }
+        ), presenting: cancellation) { request in
+            Button("Cancel Visit", role: .destructive) { cancelVisit(request) }
+            Button("Keep Visit", role: .cancel) {}
+        } message: { request in
+            Text("\(request.appointment.displayName) will keep the cancelled visit in History.")
+        }
+        .alert("Couldn’t change the schedule", isPresented: $actionError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The visit or available time may have changed. Review the calendar and try again.")
+        }
+    }
+
+    @ViewBuilder
+    private func visitEditor(_ kind: VisitSheet.Kind) -> some View {
+        switch kind {
+        case .soloAttendance(let visit):
+            PhoneSoloAttendanceEditor(practice: practice, appointment: visit, didSave: didEdit)
+        case .groupAttendance(let target):
+            PhoneGroupAttendanceEditor(practice: practice, target: target, didSave: didEdit)
+        case .plan(let target, let standing, let roster):
+            PhonePlannedAttendeesEditor(practice: practice, target: target, recurringSlot: standing, lastRoster: roster,
+                onOpenClient: { client in
+                    visitSheet = nil
+                    onOpenClient(client)
+                }, onEdit: { scheduleHistory?.record($0) }, didSave: didEdit)
+        case .payment(let visit):
+            PhonePaymentReview(practice: practice, appointment: visit, onPurchaseEdit: { scheduleHistory?.record($0) }, didSave: didEdit)
+        case .bookingConflict(let id):
+            BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: id) {
+                scheduleHistory?.invalidate(bookings: [id])
+                didEdit()
+            }
+        case .rosterConflict(let target):
+            PlannedAttendeeConflictReview(store: practice.store, reader: practice.reader, target: target) {
+                scheduleHistory?.invalidate(attendeePlans: [target.id])
+                didEdit()
+            }
+        case .attendanceConflict(let id):
+            SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id, onResolved: didEdit)
+        }
+    }
+
+    private var scheduleMenu: some View {
+        Menu {
+            Button("New Standing Appointment…") {
+                guard let day = currentDay else { return }
+                scheduleSheet = ScheduleSheet(kind: .edit(.create(date: day.date, clients: day.clients,
+                                                                 opening: day.firstOpening)))
+            }
+            .disabled(currentDay?.clients.isEmpty != false)
+            Button("Add Blackout…") { scheduleSheet = ScheduleSheet(kind: .blackout(nil)) }
+            if let undo = scheduleHistory?.undoTitle {
+                Button("Undo \(undo)") { reverse(.undo) }
+            }
+            if let redo = scheduleHistory?.redoTitle {
+                Button("Redo \(redo)") { reverse(.redo) }
+            }
+        } label: {
+            Label("Calendar actions", systemImage: "ellipsis.circle")
+        }
+        .accessibilityIdentifier("day.schedule-actions")
+        .disabled(!writesEnabled)
+    }
+
+    @ViewBuilder
+    private func scheduleEditor(_ kind: ScheduleSheet.Kind) -> some View {
+        switch kind {
+        case .edit(let purpose):
+            PhoneStandingTimeEditor(practice: practice, purpose: purpose, onSave: apply)
+        case .end(let visit):
+            PhoneStandingEndReview(practice: practice, visit: visit, onSave: apply)
+        case .skip(let visit):
+            PhoneStandingSkipReview(practice: practice, action: .skip(visit), onSave: apply)
+        case .blackout(let occurrence):
+            PhoneBlackoutEditor(practice: practice, date: date, occurrence: occurrence, onSave: { day in
+                date = day
+                didEdit()
+            }, onVisitChange: apply)
         }
     }
 
@@ -108,29 +238,6 @@ struct DayView: View {
             default: false
             }
         }?.id
-    }
-
-    private var dateControls: some View {
-        HStack {
-            Button { shiftDay(by: -1) } label: {
-                Label("Previous day", systemImage: "chevron.left").labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("day.previous")
-
-            DatePicker("Practice date", selection: $date, displayedComponents: .date)
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("day.date")
-
-            Button { shiftDay(by: 1) } label: {
-                Label("Next day", systemImage: "chevron.right").labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("day.next")
-        }
     }
 
     private var zoneLabel: String? {
@@ -179,71 +286,220 @@ struct DayView: View {
         switch entry.kind {
         case .available(let time):
             Button { openEditor(at: time) } label: {
-                HStack {
+                trailingRow {
                     entryLabel("Available", time: entry.interval)
-                    Spacer()
-                    Image(systemName: "plus.circle")
+                        .foregroundStyle(Color.accentColor)
+                } action: {
+                    PhoneRowActionIcon(systemName: "plus.circle")
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityHint("Opens a new visit at this time.")
             .accessibilityIdentifier(entry.id)
+            .disabled(!writesEnabled)
         case .booked(let booking, let state):
-            let status = state?.overlappingBookingIDs.isEmpty == false ? "Time needs review" :
-                (state?.phase == .confirmed ? "Time locked" : "Booked")
+            let hasOverlap = state?.overlappingBookingIDs.isEmpty == false
+            let roster = attendeeRoster(for: booking.id)
+            let status = hasOverlap ? "Time needs review" : (state?.phase == .confirmed ? "Time locked" : "Booked")
             visitRow(entry, name: booking.displayName, status: status,
-                     noteRequest: PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
-                                                          time: booking.time, note: currentDay?.notes.current[booking.id]),
-                     attendanceVisit: booking.group == nil && practice.now >= booking.time.end ? booking : nil,
-                     visitID: booking.id)
+                     noteRequest: developmentSync || hasOverlap ? nil : PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
+                                     time: booking.time, note: currentDay?.notes.current[booking.id]),
+                     visitID: booking.id, roster: roster, group: booking.group) {
+                if hasOverlap {
+                    Button("Review Booking Conflict…") { visitSheet = VisitSheet(kind: .bookingConflict(booking.id)) }
+                } else if let state, state.canEdit {
+                    Button("Move Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveBooking(booking))) }
+                        .disabled(state.phase == .confirmed)
+                    Button(state.phase == .confirmed ? "Unlock Time" : "Lock Time") { setLock(for: booking, state: state) }
+                    Button("Cancel Visit…", role: .destructive) {
+                        cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
+                    }
+                    if !developmentSync { bookedVisitActions(booking, roster: roster) }
+                }
+            }
         case .standing(let visit, let needsNewTime):
-            let request = needsNewTime ? nil : visit.time.map {
+            let roster = attendeeRoster(for: visit.id)
+            let request = needsNewTime || developmentSync ? nil : visit.time.map {
                 PhoneSessionNoteRequest(target: .proposal(visit), name: visit.slot.displayName,
                                         time: $0, note: currentDay?.notes.current[visit.id])
             }
             visitRow(entry, name: visit.slot.displayName, status: needsNewTime ? "Needs a new time" : "Standing appointment",
-                     noteRequest: request, attendanceVisit: nil, visitID: visit.id)
+                     noteRequest: request, visitID: visit.id, roster: roster, group: visit.slot.group?.roster,
+                     showsActions: !developmentSync) {
+                if !developmentSync {
+                    Button("Move This Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveProposal(visit))) }
+                    Button("Edit This and Future Repeats…") { scheduleSheet = ScheduleSheet(kind: .edit(.revise(visit))) }
+                    Button("Skip This Visit…") { scheduleSheet = ScheduleSheet(kind: .skip(visit)) }
+                    Button("End Repeats…", role: .destructive) { scheduleSheet = ScheduleSheet(kind: .end(visit)) }
+                    attendeePlanAction(.proposal(visit), standing: visit.slot, roster: roster)
+                    if !needsNewTime, roster.canRecordAttendance,
+                       visit.slot.group != nil || !roster.dropIns.isEmpty,
+                       let time = visit.time, practice.now >= time.end {
+                        Button("Attendance…") { visitSheet = VisitSheet(kind: .groupAttendance(.proposal(visit))) }
+                    }
+                }
+            }
         case .blackout(let block):
             entryLabel(block.title ?? "Blackout", time: entry.interval,
                        status: block.title == nil ? nil : "Blackout")
                 .accessibilityIdentifier(entry.id)
-        case .hold(let name):
-            entryLabel(name, time: entry.interval, status: "Time held for review")
-                .accessibilityIdentifier(entry.id)
+                .contextMenu {
+                    if !developmentSync, writesEnabled, let occurrence = block.occurrence(on: date) {
+                        Button("Edit Blackout…") { scheduleSheet = ScheduleSheet(kind: .blackout(occurrence)) }
+                    }
+                }
+        case .hold(let state, let name):
+            Button { visitSheet = VisitSheet(kind: .bookingConflict(state.id)) } label: {
+                trailingRow {
+                    entryLabel(name, time: entry.interval, status: "Time held for review")
+                } action: {
+                    PhoneRowActionIcon(systemName: "exclamationmark.circle").accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Reviews the competing booking changes")
+            .accessibilityIdentifier(entry.id)
+            .disabled(!writesEnabled)
         }
     }
 
-    private func visitRow(_ entry: PhoneDay.Entry, name: String, status: String, noteRequest: PhoneSessionNoteRequest?,
-                          attendanceVisit: Appointment?, visitID: UUID) -> some View {
+    private func attendeeRoster(for visitID: UUID) -> PhoneAttendeeRosterState {
+        PhoneAttendeeRosterState.day(currentDay?.attendeePlans, lastSeen: lastAttendeePlans, for: visitID)
+    }
+
+    @ViewBuilder
+    private func bookedVisitActions(_ booking: Appointment, roster: PhoneAttendeeRosterState) -> some View {
+        let shared = currentDay?.attendance?.shared[booking.id]
+        let solo = currentDay?.attendance?.solo[booking.id]
+        let finished = practice.now >= booking.time.end
+        if roster.status == .disputed || (solo?.decision == nil && shared?.decision == nil) {
+            attendeePlanAction(.booking(booking), standing: nil, roster: roster)
+        }
+        if finished {
+            if solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true {
+                Button("Review Attendance Conflict…") { visitSheet = VisitSheet(kind: .attendanceConflict(booking.id)) }
+            } else if roster.canRecordAttendance, currentDay?.attendance != nil, shared?.needsReview != true {
+                let group = booking.group != nil || shared?.blocksBookingEdit == true || !roster.dropIns.isEmpty || !roster.away.isEmpty
+                Button("Attendance…") {
+                    visitSheet = VisitSheet(kind: group ? .groupAttendance(.booking(booking)) : .soloAttendance(booking))
+                }
+            }
+            if needsPayment(shared?.decision) || solo?.decision?.packagePayment == .needsPayment {
+                Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
+            }
+        }
+    }
+
+    private func needsPayment(_ decision: GroupAttendanceDecision?) -> Bool {
+        guard let decision else { return false }
+        if case .open = decision.overage { return true }
+        return decision.needsPayment || !decision.attendeesNeedingPayment.isEmpty
+    }
+
+    private func attendeePlanAction(_ target: PlannedAttendeesTarget, standing: StandingSlot?,
+                                    roster: PhoneAttendeeRosterState) -> some View {
+        Button(roster.status == .disputed ? "Review Attendee Plan…" : "Planned Attendees…") {
+            let choice: VisitSheet.Kind = roster.status == .disputed ? .rosterConflict(target) : .plan(target, standing, roster)
+            visitSheet = VisitSheet(kind: choice)
+        }
+    }
+
+    private func visitRow<Actions: View>(_ entry: PhoneDay.Entry, name: String, status: String,
+                                        noteRequest: PhoneSessionNoteRequest?, visitID: UUID, roster: PhoneAttendeeRosterState,
+                                        group: GroupRoster?, showsActions: Bool = true,
+                                        @ViewBuilder actions: () -> Actions) -> some View {
         let previous = currentDay?.notes.previous[visitID]
         let current = currentDay?.notes.current[visitID]?.text
-        return HStack {
-            entryLabel(name, time: entry.interval, status: status)
-                .accessibilityIdentifier(entry.id)
-                .accessibilityAddTraits(entry.id == selectedRowID ? .isSelected : [])
-            Spacer()
-            if noteRequest != nil || attendanceVisit != nil || previous != nil {
+        return trailingRow {
+            VStack(alignment: .leading, spacing: 4) {
+                entryLabel(name, time: entry.interval, status: status)
+                if !developmentSync {
+                    if let group, roster.status != .current || !roster.away.isEmpty || !roster.dropIns.isEmpty {
+                        PhoneAttendeeRosterSummary(state: roster, group: group,
+                                                   names: Dictionary(uniqueKeysWithValues: (currentDay?.clients ?? []).map { ($0.id, $0.name) }))
+                    } else if let label = roster.status.label {
+                        Text(label).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(entry.id)
+            .accessibilityAddTraits(entry.id == selectedRowID ? .isSelected : [])
+        } action: {
+            if (writesEnabled && showsActions) || previous != nil {
                 Menu {
-                    if let noteRequest {
+                    if writesEnabled { actions() }
+                    if writesEnabled, let noteRequest {
                         Button(current == nil ? "Add Note…" : "Edit Note…") { note = noteRequest }
                     }
                     if let previous {
                         Button("Previous Visit Note") { previousNote = PreviousNoteSheet(id: visitID, note: previous) }
                     }
-                    if let attendanceVisit {
-                        Button("Attendance…") { attendance = attendanceVisit }
-                    }
                 } label: {
-                    Image(systemName: current == nil ? "ellipsis.circle" : "note.text")
-                        .frame(minWidth: 44, minHeight: 44)
+                    PhoneRowActionIcon(systemName: current == nil ? "ellipsis.circle" : "note.text")
                 }
-                .buttonStyle(.borderless)
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Actions for \(name)")
                 .accessibilityIdentifier("visit-actions-\(visitID.uuidString)")
             }
         }
+    }
+
+    private func trailingRow<Content: View, Action: View>(@ViewBuilder content: () -> Content,
+                                                          @ViewBuilder action: () -> Action) -> some View {
+        HStack(spacing: 12) {
+            content().frame(maxWidth: .infinity, alignment: .leading)
+            action().frame(width: PhoneRowActionIcon.width)
+        }
+    }
+
+    private func setLock(for appointment: Appointment, state: BookingState) {
+        let lock = state.phase != .confirmed
+        do {
+            try practice.store.setBookingConfirmation(lock, for: appointment,
+                expectedRevisionIDs: state.headIDs.union(state.confirmationIDs)) {
+                scheduleHistory?.record($0, title: lock ? "Lock Time" : "Unlock Time")
+            }
+            didEdit()
+        } catch { actionError = true }
+    }
+
+    private func cancelVisit(_ request: Cancellation) {
+        do {
+            try practice.store.cancelUnrecordedBooking(request.appointment, expectedRevisionIDs: request.revisions,
+                                                       reason: "Cancelled by practice") {
+                scheduleHistory?.record($0, title: "Cancel Visit")
+            }
+            didEdit()
+        } catch { actionError = true }
+    }
+
+    private func reverse(_ direction: PhoneScheduleHistory.Direction) {
+        do {
+            if try scheduleHistory?.perform(direction, in: practice.store) == true { didEdit() }
+        } catch {
+            actionError = true
+            reload += 1
+        }
+    }
+
+    private func apply(_ change: PhoneStandingChange) {
+        switch change.receipt {
+        case .booking(let receipt): scheduleHistory?.record(receipt, title: change.title)
+        case .standing(let receipt): scheduleHistory?.record(receipt, title: change.title)
+        case nil: break
+        }
+        date = practice.calendar.startOfDay(for: change.date)
+        didEdit()
+    }
+
+    private func didEdit() {
+        reload += 1
+        onLocalEdit()
     }
 
     private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil) -> some View {
@@ -264,27 +520,36 @@ struct DayView: View {
             : "\(span.lowerBound.formatted(format)) – \(span.upperBound.formatted(format))"
     }
 
-    private func shiftDay(by amount: Int) {
-        if let shifted = practice.calendar.date(byAdding: .day, value: amount, to: date) {
-            date = shifted
-        }
-    }
-
     private func openEditor(at opening: AppointmentTime?) {
         guard let day = currentDay else { return }
-        draft = Draft(day: day.date, opening: opening, clients: day.clients)
+        draft = Draft(day: day.date, opening: opening, clients: day.clients, groups: developmentSync ? [] : day.groups)
     }
 
     private func loadDay(for requestedDate: Date) async {
         dayFailed = false
         do {
-            let loaded = try await practice.day(on: requestedDate)
+            let loaded = try await practice.day(on: requestedDate, includesVisitDetails: !developmentSync)
             try Task.checkCancellation()
+            if let plans = loaded.attendeePlans { lastAttendeePlans = plans }
             day = loaded
         } catch is CancellationError {
             return
         } catch {
             if !Task.isCancelled { dayFailed = true }
         }
+    }
+}
+
+struct PhoneRowActionIcon: View {
+    static let width: CGFloat = 44
+    let systemName: String
+    var tint: Color = .accentColor
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.body)
+            .foregroundStyle(tint)
+            .frame(width: Self.width, height: Self.width)
+            .contentShape(Rectangle())
     }
 }

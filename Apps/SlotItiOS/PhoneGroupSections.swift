@@ -1,0 +1,339 @@
+import SlotItDomain
+import SlotItStore
+import SwiftUI
+
+struct PhoneGroupSections: View {
+    let practice: PhonePractice
+    let client: Client
+    let dataRevision: Int
+    let createGroup: () -> Void
+    let onOpenClient: (UUID) -> Void
+    let onOpenVisit: (UUID, Date) -> Void
+    let onGroupEdit: (String, GroupEditReceipt) -> Void
+    let didChange: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var active: [ClientGroup] = []
+    @State private var past: [ClientGroup] = []
+    @State private var loaded = false
+    @State private var failed = false
+    @State private var refresh = 0
+
+    var body: some View {
+        Section("Groups") {
+            if failed {
+                Text("Couldn’t load groups.").foregroundStyle(.secondary)
+                Button("Try Again") { refresh += 1 }
+            } else if !loaded {
+                ProgressView("Loading groups")
+            }
+            ForEach(active) { group in groupLink(group, past: false) }
+            if loaded && canCreate {
+                Button("Create Group…", systemImage: "person.2.badge.plus", action: createGroup)
+                    .accessibilityIdentifier("create-group")
+            }
+        }
+        .task(id: refresh) { await loadGroups() }
+        .onChange(of: dataRevision) { refresh += 1 }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
+        }
+        if !past.isEmpty {
+            Section("Past Groups") {
+                ForEach(past) { group in groupLink(group, past: true) }
+            }
+        }
+    }
+
+    private var canCreate: Bool {
+        client.isActive(on: AppointmentTime.dayKey(practice.now, in: practice.calendar))
+    }
+
+    private func groupLink(_ group: ClientGroup, past: Bool) -> some View {
+        NavigationLink {
+            PhoneGroupDetails(practice: practice, initial: group, client: client, past: past, canChange: canCreate,
+                              onOpenClient: onOpenClient, onOpenVisit: onOpenVisit, onGroupEdit: onGroupEdit,
+                              didChange: groupChanged)
+        } label: {
+            Text(group.roster.name)
+        }
+        .accessibilityIdentifier("group-\(group.id.uuidString)")
+    }
+
+    private func groupChanged() {
+        refresh += 1
+        didChange()
+    }
+
+    private func loadGroups() async {
+        let clientID = client.id
+        let request = refresh
+        do {
+            let (current, disbanded) = try await practice.reader.read { store in
+                let active = try store.clientGroups().filter { $0.members.contains { $0.id == clientID } }
+                let past = try store.disbandedClientGroups().filter { $0.members.contains { $0.id == clientID } }
+                return (active, past)
+            }
+            guard !Task.isCancelled, request == refresh else { return }
+            active = current
+            past = disbanded
+            loaded = true
+            failed = false
+        } catch {
+            guard !Task.isCancelled, request == refresh else { return }
+            failed = true
+        }
+    }
+}
+
+private struct PhoneGroupDetails: View {
+    let practice: PhonePractice
+    let client: Client
+    let past: Bool
+    let canChange: Bool
+    let onOpenClient: (UUID) -> Void
+    let onOpenVisit: (UUID, Date) -> Void
+    let onGroupEdit: (String, GroupEditReceipt) -> Void
+    let didChange: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var snapshot: Snapshot
+    @State private var refresh = 0
+    @State private var loadFailed = false
+    @State private var sheet: Sheet?
+    @State private var disbanded = false
+
+    private enum Sheet: String, Identifiable {
+        case edit, ownership, disband, assign
+        var id: Self { self }
+    }
+
+    private struct Snapshot: Sendable {
+        let group: ClientGroup
+        var profiles: [ClientProfile] = []
+        var unassigned: [GroupPackage: Int] = [:]
+    }
+
+    init(practice: PhonePractice, initial: ClientGroup, client: Client, past: Bool, canChange: Bool,
+         onOpenClient: @escaping (UUID) -> Void, onOpenVisit: @escaping (UUID, Date) -> Void,
+         onGroupEdit: @escaping (String, GroupEditReceipt) -> Void, didChange: @escaping () -> Void) {
+        self.practice = practice
+        self.client = client
+        self.past = past
+        self.canChange = canChange
+        self.onOpenClient = onOpenClient
+        self.onOpenVisit = onOpenVisit
+        self.onGroupEdit = onGroupEdit
+        self.didChange = didChange
+        _snapshot = State(initialValue: Snapshot(group: initial))
+    }
+
+    private var group: ClientGroup { snapshot.group }
+    private var mayEdit: Bool { !past && canChange && !loadFailed }
+    private var ownerCandidates: [Client] {
+        let today = AppointmentTime.dayKey(practice.now, in: practice.calendar)
+        return group.members.filter { $0.id != group.ownerID && $0.isActive(on: today) }
+    }
+
+    var body: some View {
+        List {
+            if loadFailed {
+                Section {
+                    Text("Couldn’t refresh this group.").foregroundStyle(.secondary)
+                    Button("Try Again") { refresh += 1 }
+                }
+            }
+            Section("Group Details") {
+                if past { Text("Disbanded group").foregroundStyle(.secondary) }
+                LabeledContent("Owner", value: group.owner?.name ?? "Choose an owner")
+                LabeledContent("Default session length", value: "\(group.defaults.duration) minutes")
+                if (mayEdit || (past && group.ownerID == nil)) && !loadFailed && !ownerCandidates.isEmpty {
+                    Button(group.ownerID == nil ? "Choose Owner" : "Transfer Ownership…") { sheet = .ownership }
+                        .accessibilityIdentifier("transfer-group-ownership")
+                }
+            }
+            Section("Members") {
+                let identities = phoneGroupIdentities(snapshot.profiles)
+                ForEach(group.members) { member in
+                    Button { onOpenClient(member.id) } label: {
+                        PhoneGroupPersonLabel(client: member, detail: identities[member.id])
+                    }
+                    .accessibilityHint("Opens the client’s profile")
+                }
+            }
+            if !snapshot.unassigned.isEmpty {
+                Section("Unassigned Sessions") {
+                    ForEach(sortedPhoneGroupPackages(snapshot.unassigned), id: \.self) { package in
+                        LabeledContent(phoneGroupPackageLabel(package), value: snapshot.unassigned[package, default: 0].formatted())
+                    }
+                    Button("Assign Existing Group Sessions…") { sheet = .assign }
+                        .disabled(loadFailed)
+                }
+            }
+            if mayEdit {
+                Section {
+                    Button("Disband Group…", role: .destructive) { sheet = .disband }
+                        .accessibilityIdentifier("review-disband-group")
+                }
+            }
+        }
+        .navigationTitle(group.roster.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                if mayEdit {
+                    Button("Edit Group") { sheet = .edit }
+                        .accessibilityIdentifier("edit-group")
+                }
+            }
+        }
+        .sheet(item: $sheet, onDismiss: finishSheet) { action in
+            switch action {
+            case .edit:
+                PhoneGroupEditor(practice: practice, client: client, group: group, onGroupEdit: onGroupEdit) { saved in
+                    apply(saved)
+                }
+            case .ownership:
+                PhoneGroupOwnershipEditor(practice: practice, group: group, choices: ownerCandidates,
+                                         profiles: snapshot.profiles, onGroupEdit: onGroupEdit, didSave: apply)
+            case .disband:
+                PhoneGroupDisbandReview(practice: practice, groupID: group.id, profiles: snapshot.profiles,
+                                        onOpenVisit: { id, date in
+                    sheet = nil
+                    onOpenVisit(id, date)
+                }, onAssign: didChange, didDisband: { disbanded = true })
+            case .assign:
+                PhoneGroupCreditAssignment(practice: practice, groupID: group.id, balances: snapshot.unassigned,
+                                           profiles: snapshot.profiles, didSave: didChange)
+            }
+        }
+        .task(id: refresh) { await load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
+        }
+        .refreshable { await load() }
+    }
+
+    private func apply(_ saved: ClientGroup) {
+        snapshot = Snapshot(group: saved, profiles: snapshot.profiles, unassigned: snapshot.unassigned)
+        didChange()
+    }
+
+    private func finishSheet() {
+        if disbanded {
+            dismiss()
+            didChange()
+        } else {
+            refresh += 1
+        }
+    }
+
+    private func load() async {
+        let groupID = group.id
+        let past = past
+        let request = refresh
+        do {
+            let read = try await practice.reader.read { store in
+                let groups = try past ? store.disbandedClientGroups() : store.clientGroups()
+                guard let group = groups.first(where: { $0.id == groupID }) else {
+                    throw ClientGroupError.groupChanged
+                }
+                let balances = try store.groupPackages(groupID: groupID).balances
+                return Snapshot(group: group, profiles: try store.clientProfiles(),
+                                unassigned: balances.filter { $0.value > 0 })
+            }
+            guard !Task.isCancelled, request == refresh else { return }
+            snapshot = read
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled, request == refresh else { return }
+            loadFailed = true
+        }
+    }
+}
+
+private struct PhoneGroupOwnershipEditor: View {
+    let practice: PhonePractice
+    let group: ClientGroup
+    let choices: [Client]
+    let profiles: [ClientProfile]
+    let onGroupEdit: (String, GroupEditReceipt) -> Void
+    let didSave: (ClientGroup) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: UUID?
+    @State private var requestID = UUID()
+    @State private var saving = false
+    @State private var stale = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    let identities = phoneGroupIdentities(profiles)
+                    Picker("Owner", selection: $selection) {
+                        Text("Choose a member").tag(nil as UUID?)
+                        ForEach(choices) { member in
+                            let text = identities[member.id].map { "\(member.name) (\($0))" } ?? member.name
+                            Text(text).tag(Optional(member.id))
+                        }
+                    }
+                } header: {
+                    Text(group.roster.name)
+                } footer: {
+                    Text("The owner pays for group visits that don’t have a payer yet.")
+                }
+                if let error {
+                    Text(error).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle(group.ownerID == nil ? "Choose Group Owner" : "Transfer Ownership")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(group.ownerID == nil ? "Set Owner" : "Transfer", action: save)
+                        .keyboardShortcut("s", modifiers: .command)
+                        .disabled(selection == nil || saving || stale)
+                        .accessibilityIdentifier("save-group-owner")
+                }
+            }
+        }
+        .task {
+            guard group.ownerID == nil else { return }
+            let groupID = group.id
+            if let candidate = try? await practice.reader.read({ try $0.suggestedGroupOwnerID(for: groupID) }),
+               !Task.isCancelled, selection == nil, choices.contains(where: { $0.id == candidate }) {
+                selection = candidate
+            }
+        }
+        .onChange(of: selection) { _, _ in
+            requestID = UUID()
+            if !stale { error = nil }
+        }
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func save() {
+        guard let selection, !saving, !stale else { return }
+        saving = true
+        do {
+            let saved = try practice.store.transferGroupOwnership(groupID: group.id,
+                expectedRevisionID: group.revisionID, to: selection, id: requestID) { receipt in
+                    onGroupEdit("Transfer Group Ownership", receipt)
+                }
+            didSave(saved)
+            dismiss()
+        } catch {
+            saving = false
+            stale = (error as? ClientGroupError) == .groupChanged
+            self.error = stale ? "This group changed. Close this sheet and review the group again." : phoneGroupError(error)
+        }
+    }
+}

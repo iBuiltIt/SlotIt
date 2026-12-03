@@ -1,0 +1,417 @@
+import SlotItDomain
+import SlotItStore
+import SwiftUI
+
+struct PhonePurchaseSection: View {
+    let practice: PhonePractice
+    let client: Client
+    let dataRevision: Int
+    let buy: () -> Void
+    let transfer: () -> Void
+    let onEdit: (PhonePurchaseEditReceipt) -> Void
+    let didChange: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
+    @State private var snapshot: Balances?
+    @State private var loadFailed = false
+    @State private var refresh = 0
+
+    private struct Balances: Sendable {
+        let packages: [GroupPackage: Int]
+        let earlier: Int
+    }
+
+    var body: some View {
+        Section("Purchases") {
+            NavigationLink("Purchase History") {
+                PhonePurchaseHistory(practice: practice, client: client, onEdit: onEdit, didChange: changed)
+            }
+            .accessibilityIdentifier("open-purchase-history")
+            Button("Buy Sessions", systemImage: "cart.badge.plus", action: buy)
+                .disabled(client.isArchived(on: today))
+                .accessibilityIdentifier("buy-sessions")
+            if !phonePurchaseAvailablePackages(snapshot?.packages ?? [:]).isEmpty {
+                Button("Transfer Sessions…", systemImage: "arrow.left.arrow.right", action: transfer)
+                    .disabled(loadFailed)
+                    .accessibilityIdentifier("transfer-sessions")
+            }
+        }
+        Section("Available Sessions") {
+            if loadFailed {
+                Text(snapshot == nil ? "Session balances are unavailable." : "These balances may be out of date.")
+                    .foregroundStyle(.secondary)
+                Button("Try Again") { refresh += 1 }
+            }
+            if let snapshot {
+                let packages = phonePurchaseAvailablePackages(snapshot.packages)
+                ForEach(packages, id: \.self) { package in
+                    LabeledContent(phonePurchasePackageLabel(package), value: snapshot.packages[package, default: 0].formatted(.number.locale(locale)))
+                }
+                if snapshot.earlier > 0 {
+                    let earlier = Decimal(snapshot.earlier) / 4
+                    LabeledContent("Earlier sessions", value: earlier.formatted(.number.locale(locale)))
+                } else if packages.isEmpty && !loadFailed {
+                    Text("No available sessions").foregroundStyle(.secondary)
+                }
+            } else if !loadFailed {
+                ProgressView("Loading sessions")
+            }
+        }
+        .task(id: refresh) { await load() }
+        .onChange(of: dataRevision) { refresh += 1 }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
+        }
+    }
+
+    private var today: String { AppointmentTime.dayKey(practice.now, in: practice.calendar) }
+
+    private func changed() {
+        refresh += 1
+        didChange()
+    }
+
+    private func load() async {
+        let clientID = client.id
+        let request = refresh
+        do {
+            let balances = try await practice.reader.read { store in
+                Balances(packages: try store.soloPackages(clientID: clientID).balances,
+                         earlier: try store.sessionBalance(for: clientID).remainingQuarterUnits)
+            }
+            guard !Task.isCancelled, request == refresh else { return }
+            snapshot = balances
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled, request == refresh else { return }
+            loadFailed = true
+        }
+    }
+}
+
+struct PhonePurchaseHistory: View {
+    let practice: PhonePractice
+    let client: Client
+    let onEdit: (PhonePurchaseEditReceipt) -> Void
+    let didChange: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
+    @State private var items: [PurchaseHistoryItem]?
+    @State private var loadFailed = false
+    @State private var refresh = 0
+
+    var body: some View {
+        List {
+            if loadFailed {
+                Section {
+                    Text("Couldn’t load the latest purchases.").foregroundStyle(.secondary)
+                    Button("Try Again") { refresh += 1 }
+                }
+            }
+            if let items {
+                Section {
+                    if items.isEmpty && !loadFailed {
+                        ContentUnavailableView("No purchases recorded", systemImage: "list.bullet")
+                    }
+                    ForEach(items) { item in
+                        if let receipt = item.receipt, case .transaction(let id) = item.id {
+                            NavigationLink {
+                                PhonePurchaseDetails(practice: practice, purchaseID: id, initial: receipt,
+                                    needsReview: item.needsReview, buyerName: client.name, onEdit: onEdit) {
+                                        refresh += 1
+                                        didChange()
+                                    }
+                            } label: {
+                                row(item)
+                            }
+                            .accessibilityIdentifier("purchase-receipt-\(id.uuidString)")
+                        } else {
+                            row(item)
+                        }
+                    }
+                } header: {
+                    Text(client.name)
+                }
+            } else if !loadFailed {
+                ProgressView("Loading purchase history")
+            }
+        }
+        .navigationTitle("Purchases")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task(id: refresh) { await load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
+        }
+    }
+
+    private func row(_ item: PurchaseHistoryItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.title).font(.headline)
+                Spacer()
+                if let amount = item.amount {
+                    Text(phonePurchaseMoney(amount.units, currency: amount.currency, locale: locale))
+                        .monospacedDigit()
+                } else if item.showsNoPayment {
+                    Text("—").accessibilityLabel("No money changed hands")
+                }
+            }
+            let date = dateLabel(item.date)
+            Text(detail(for: item, date: date)).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .padding(.vertical, 2)
+    }
+
+    private func detail(for item: PurchaseHistoryItem, date: String) -> String {
+        let count = item.sessions.map { value in value == 1 ? "1 session" : "\(value.formatted(.number.locale(locale))) sessions" }
+        let package = item.package.map { phonePurchasePackageLabel($0, previousPeople: item.previousPeople) }
+        return [date, count, package].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func dateLabel(_ civilDate: String) -> String {
+        phonePurchaseDateLabel(civilDate, calendar: practice.calendar, locale: locale)
+    }
+
+    private func load() async {
+        let clientID = client.id
+        let request = refresh
+        do {
+            let entries = try await practice.reader.read { try $0.sessionLog(for: clientID, includingCharges: true) }
+            guard !Task.isCancelled, request == refresh else { return }
+            items = entries.compactMap { PurchaseHistoryItem($0, clientID: clientID) }
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled, request == refresh else { return }
+            loadFailed = true
+        }
+    }
+}
+
+private struct PurchaseHistoryItem: Identifiable {
+    let id: SessionLogEntry.ID
+    let date: String
+    let title: String
+    var sessions: Int?
+    var package: GroupPackage?
+    var previousPeople: Int?
+    var amount: (units: Int, currency: BillingCurrency)?
+    var receipt: GroupPackagePurchase?
+    var needsReview = false
+    var showsNoPayment = false
+
+    init?(_ entry: SessionLogEntry, clientID: UUID) {
+        id = entry.id
+        date = entry.date
+        switch entry.activity {
+        case .purchase(let purchase):
+            title = "Purchase"
+            sessions = purchase.sessions
+            amount = (purchase.amount, .canadianDollar)
+        case .refund(let refund):
+            title = "Refund"
+            sessions = refund.sessions
+            amount = (refund.amount, .canadianDollar)
+        case .packagePurchase(let purchase), .packagePurchaseNeedsReview(let purchase):
+            if case .packagePurchaseNeedsReview = entry.activity { needsReview = true }
+            title = needsReview ? "Purchase needs review" : "Purchase"
+            sessions = purchase.sessions
+            package = purchase.package
+            amount = (purchase.charge, purchase.currency)
+            receipt = purchase
+        case .packageCreditMove(let move, let applied):
+            let direction: String
+            if move.sourceGroupID != nil {
+                direction = "Assigned from \(move.sourceName)"
+            } else if clientID == move.recipientID {
+                direction = "Transfer from \(move.sourceName)"
+            } else {
+                direction = "Transfer to \(move.recipientName)"
+            }
+            title = applied ? direction : "Needs review · \(direction)"
+            sessions = move.sessions
+            package = move.package
+            showsNoPayment = true
+        case .sessionUpgrade(let upgrade):
+            let quote = upgrade.quote
+            title = "Session Upgrade"
+            sessions = quote.sessions
+            package = quote.package
+            previousPeople = upgrade.base.people
+            amount = (quote.charge, quote.currency)
+        case .sessionCharge(let name, let billed, let payment, let needsReview):
+            let status = if needsReview { "Charge needs review" }
+                else if payment == .needsPayment { "Needs Payment" }
+                else { "Session used" }
+            title = "\(status) · \(name)"
+            package = billed
+            sessions = payment.purchaseID == nil ? nil : 1
+        case .visit, .groupVisit, .groupOverageAdjustment:
+            return nil
+        }
+    }
+}
+
+private struct PhonePurchaseDetails: View {
+    let practice: PhonePractice
+    let purchaseID: UUID
+    let initial: GroupPackagePurchase
+    let needsReview: Bool
+    let buyerName: String
+    let onEdit: (PhonePurchaseEditReceipt) -> Void
+    let didChange: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
+    @State private var revision: PhonePurchaseRevisionRequest?
+    @State private var edit: PhonePurchaseRevisionRequest?
+    @State private var deletion: PhonePurchaseRevisionRequest?
+    @State private var loadFailed = false
+    @State private var pricingUnavailable = false
+    @State private var removed = false
+    @State private var refresh = 0
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            if removed {
+                ContentUnavailableView("This purchase was removed", systemImage: "receipt")
+            } else {
+                let purchase = revision?.purchase ?? initial
+                if loadFailed {
+                    Section {
+                        Text("Couldn’t refresh this receipt.").foregroundStyle(.secondary)
+                        Button("Try Again") { refresh += 1 }
+                    }
+                }
+                Section {
+                    LabeledContent("Purchase date", value: dateLabel(purchase))
+                    LabeledContent("Pricing plan", value: purchase.planName)
+                    LabeledContent("Package", value: phonePurchasePackageLabel(purchase.package))
+                    LabeledContent("Price per Session", value: money(purchase.sessionPrice, purchase))
+                    LabeledContent("Sessions", value: purchase.sessions.formatted(.number.locale(locale)))
+                    LabeledContent("Subtotal", value: money(purchase.subtotal, purchase))
+                    LabeledContent("Discount", value: money(purchase.discount, purchase))
+                    if revision?.version.needsReview ?? needsReview {
+                        Label("Purchase needs review", systemImage: "exclamationmark.circle")
+                    }
+                } header: {
+                    Text(buyerName)
+                }
+                PhonePurchaseTotals(quote: purchase, currency: purchase.currency,
+                                    taxRate: purchase.taxBasisPoints, taxIncluded: purchase.taxIncludedInPrice)
+                Section {
+                    Button("Edit Purchase…") { edit = revision }
+                        .disabled(pricingUnavailable)
+                        .accessibilityIdentifier("edit-purchase")
+                    Button("Delete Purchase…", role: .destructive) { deletion = revision }
+                        .accessibilityIdentifier("delete-purchase")
+                    if pricingUnavailable {
+                        Text("Review Pricing Settings before editing this purchase.").foregroundStyle(.secondary)
+                        Button("Try Again") { refresh += 1 }
+                    }
+                }
+                .disabled(loadFailed || revision == nil)
+            }
+        }
+        .navigationTitle("Purchase Details")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: refresh) { await load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
+        }
+        .sheet(item: $edit) { request in
+            PhonePurchaseEditor(practice: practice, receipt: request, onEdit: onEdit) {
+                refresh += 1
+                didChange()
+            }
+        }
+        .alert("Delete purchase?", isPresented: Binding(
+            get: { deletion != nil }, set: { if !$0 { deletion = nil } }
+        ), presenting: deletion) { request in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Purchase", role: .destructive) { delete(request) }
+        } message: { request in
+            let purchase = request.purchase
+            let quantity = purchase.sessions == 1 ? "1 session" : "\(purchase.sessions.formatted(.number.locale(locale))) sessions"
+            Text("Remove the \(dateLabel(purchase)) purchase of \(quantity) for \(money(purchase.charge, purchase)).")
+        }
+        .alert("Couldn’t delete the purchase", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    private func dateLabel(_ purchase: GroupPackagePurchase) -> String {
+        phonePurchaseDateLabel(purchase.date, calendar: practice.calendar, locale: locale)
+    }
+
+    private func money(_ amount: Int, _ purchase: GroupPackagePurchase) -> String {
+        phonePurchaseMoney(amount, currency: purchase.currency, locale: locale)
+    }
+
+    private func load() async {
+        let id = purchaseID
+        let request = refresh
+        do {
+            let (version, pricing) = try await practice.reader.read { store in
+                (try store.packagePurchaseVersion(id: id), try? store.sessionPricing().settings)
+            }
+            guard !Task.isCancelled, request == refresh else { return }
+            if let purchase = version.purchase {
+                revision = PhonePurchaseRevisionRequest(id: id, version: version, purchase: purchase,
+                                                       pricing: pricing ?? SessionPricing(), buyerName: buyerName)
+            } else {
+                revision = nil
+            }
+            removed = version.purchase == nil
+            pricingUnavailable = pricing == nil
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled, request == refresh else { return }
+            loadFailed = true
+        }
+    }
+
+    private func delete(_ request: PhonePurchaseRevisionRequest) {
+        do {
+            let deleted = try practice.store.revisePackagePurchase(id: purchaseID, to: nil, ifCurrent: request.version)
+            if deleted != request.version {
+                onEdit(PhonePurchaseEditReceipt(title: "Delete Purchase", purchaseID: purchaseID,
+                                              before: request.version, after: deleted))
+            }
+            didChange()
+            dismiss()
+        } catch {
+            if (error as? GroupPurchaseEditError) == .sessionsInUse {
+                self.error = "Sessions from this purchase have already been used or transferred."
+            } else {
+                self.error = phonePurchaseError(error)
+                refresh += 1
+            }
+        }
+    }
+}
+
+func phonePurchaseAvailablePackages(_ balances: [GroupPackage: Int]) -> [GroupPackage] {
+    balances.filter { $0.value > 0 }.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }
+}
+
+func phonePurchasePackageLabel(_ package: GroupPackage, previousPeople: Int? = nil) -> String {
+    if let previousPeople { return "\(package.duration) min · \(previousPeople) to \(package.people) people" }
+    let count = package.people == 1 ? "1 person" : "\(package.people) people"
+    return "\(package.duration) min · \(count)"
+}
+
+func phonePurchaseDateLabel(_ civilDate: String, calendar: Calendar, locale: Locale) -> String {
+    let zone = calendar.timeZone
+    let format = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).month(.abbreviated).day().year()
+    return phonePurchaseDate(civilDate, zone: zone)?.formatted(format) ?? civilDate
+}

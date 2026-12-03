@@ -15,6 +15,7 @@ struct PhoneCalendarView<DayContent: View>: View {
     let practice: PhonePractice
     let pendingJump: PhoneCalendarJump?
     let dataRevision: Int
+    private let onReturnToOverview: (() -> Void)?
     private let dayContent: (PhoneCalendarDaySelection) -> DayContent
 
     @State private var page: Page
@@ -55,10 +56,12 @@ struct PhoneCalendarView<DayContent: View>: View {
     }
 
     init(practice: PhonePractice, pendingJump: PhoneCalendarJump? = nil, dataRevision: Int = 0,
+         onReturnToOverview: (() -> Void)? = nil,
          @ViewBuilder dayContent: @escaping (PhoneCalendarDaySelection) -> DayContent) {
         self.practice = practice
         self.pendingJump = pendingJump
         self.dataRevision = dataRevision
+        self.onReturnToOverview = onReturnToOverview
         self.dayContent = dayContent
         _page = State(initialValue: Page(period: .day, date: practice.calendar.startOfDay(for: practice.now)))
     }
@@ -71,7 +74,7 @@ struct PhoneCalendarView<DayContent: View>: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         picker
-                        if page.period != .day { controls }
+                        controls
                         if failure == key && displayedKey == key { retryRow }
                     }
                 }
@@ -89,10 +92,15 @@ struct PhoneCalendarView<DayContent: View>: View {
                                 .accessibilityIdentifier("calendar.forward")
                         }
                     }
-                    if page.period != .day {
-                        ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        if let onReturnToOverview {
+                            Button(action: onReturnToOverview) {
+                                Label("Back to Overview", systemImage: "chevron.backward")
+                            }
+                            .accessibilityIdentifier("calendar.backToOverview")
+                        } else {
                             Button("Today", action: showToday)
-                                .accessibilityIdentifier("calendar.today")
+                                .accessibilityIdentifier(pagingID("today"))
                         }
                     }
                     if page.period == .week || page.period == .month {
@@ -148,11 +156,11 @@ struct PhoneCalendarView<DayContent: View>: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
             .keyboardShortcut(.leftArrow, modifiers: .option)
-            .accessibilityIdentifier("calendar.previous")
+            .accessibilityIdentifier(pagingID("previous"))
             Spacer()
             DatePicker("Practice date", selection: Binding(get: { page.date }, set: selectDateAndReveal), displayedComponents: .date)
                 .labelsHidden()
-                .accessibilityIdentifier("calendar.date")
+                .accessibilityIdentifier(pagingID("date"))
             Spacer()
             Button { shift(by: 1) } label: {
                 Label("Next \(page.period.rawValue.lowercased())", systemImage: "chevron.right")
@@ -160,10 +168,14 @@ struct PhoneCalendarView<DayContent: View>: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
             .keyboardShortcut(.rightArrow, modifiers: .option)
-            .accessibilityIdentifier("calendar.next")
+            .accessibilityIdentifier(pagingID("next"))
         }
         .padding(.horizontal)
         .background(.regularMaterial)
+    }
+
+    private func pagingID(_ control: String) -> String {
+        (page.period == .day ? "day." : "calendar.") + control
     }
 
     private var retryRow: some View {

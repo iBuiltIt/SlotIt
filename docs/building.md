@@ -84,6 +84,30 @@ device build needs an authorized Apple Development team and a profile for
 that identifier. Follow the [development plan](ios-development-plan.md)
 for signed iCloud checks using fake practices.
 
+### Signed iCloud trial
+
+Use the approved Apple Development team and the dedicated
+`iCloud.dev.slotit.SlotItDevelopment` container. Pass
+`-xcconfig Apps/SlotItDevelopment/DevelopmentSync.xcconfig` to both Debug
+builds. For Mac use the **SlotIt** scheme and a `platform=macOS` destination.
+The configuration keeps the isolated Mac identifier
+`dev.slotit.KeyboardVerification`. For iPhone use **SlotIt iPhone** and
+`platform=iOS,id=DEVICE_ID`. Verify the signed app's CloudKit entitlement,
+Development environment and push entitlement on both platforms.
+
+Launch the isolated Mac build with `--development-sync`. In the bottom bar
+choose **Publish Sample Practice** after creating the Mac sample, then
+wait for **Sync Now** to appear. Launch the signed iPhone build with
+`--development-sync` and choose **Open iCloud Sample**. The phone keeps the
+trial mode after relaunch.
+Launch with `--fake-practice` to return to the independent phone sample.
+Both samples stay in their own local directories.
+
+For a foreground transfer check, book a dated solo visit on the Mac and
+choose **Sync Now**. Open the same date on iPhone, use **Sync Now** if needed,
+and check the visit. Edit that visit on iPhone, then verify its new time on
+the Mac. Check offline, passive background, and cellular delivery separately.
+
 ## Representative practice verification
 
 Run the opt-in end-to-end SQLite scenario in Release for performance

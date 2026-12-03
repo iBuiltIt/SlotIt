@@ -2,6 +2,36 @@ import CloudKit
 import Foundation
 import Observation
 import SlotItStore
+#if os(iOS) && DEBUG
+import CryptoKit
+#endif
+
+public enum DevelopmentPracticeCloudHead: Equatable, Sendable {
+    case absent
+    case uninitialized(practiceID: UUID)
+    case staging(practiceID: UUID)
+    case cutover(practiceID: UUID)
+    case active(PracticeSyncBinding)
+
+    init(_ revision: PracticeSyncHeadRevision?, for account: PracticeSyncAccount) throws {
+        guard let revision else { self = .absent; return }
+        try revision.verify(for: account)
+        let head = revision.head
+        switch head.phase {
+        case .uninitialized:
+            self = .uninitialized(practiceID: head.practiceID)
+        case .staging(let attempt), .cutover(let attempt):
+            guard attempt.target.zone.ownerName == account.userRecordName,
+                  attempt.prior.map({ $0.zone.ownerName == account.userRecordName }) ?? true
+            else { throw PracticeSyncError.wrongAccount }
+            if case .staging = head.phase { self = .staging(practiceID: head.practiceID) }
+            else { self = .cutover(practiceID: head.practiceID) }
+        case .active(let generation):
+            guard generation.zone.ownerName == account.userRecordName else { throw PracticeSyncError.wrongAccount }
+            self = .active(PracticeSyncBinding(account: account, practiceID: head.practiceID, generation: generation))
+        }
+    }
+}
 
 /// Connects one development practice to the product sync engine. The host
 /// selects the isolated store, persists the identity cache, and owns its UI.
@@ -138,9 +168,47 @@ public final class DevelopmentPracticeSyncSession {
         await previous?.disconnect()
     }
 
+    #if DEBUG
+    /// A read-only look at the current control record. An Active head still
+    /// needs baseline verification before adopting it into a local store.
+    public func inspectHead(access request: DevelopmentPracticeSyncAccess) async throws -> DevelopmentPracticeCloudHead {
+        try beginCommand()
+        defer { isBusy = false }
+        do {
+            guard try verify(request).canSync else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
+            let transport = try developmentTransport()
+            try await verifyOnline(request, using: transport)
+            let revision = try await transport.head(for: request.account)
+            _ = try verify(request)
+            try Task.checkCancellation()
+            return try DevelopmentPracticeCloudHead(revision, for: request.account)
+        } catch {
+            report(error)
+            throw error
+        }
+    }
+    #endif
+
     #if os(macOS)
     /// Call only from the explicit first-publication action on a fake Mac practice.
     public func publishFirstPractice(_ store: PracticeStore, access request: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
+        try await publishFirstPractice(from: store, access: request)
+    }
+    #endif
+
+    #if os(iOS) && DEBUG
+    /// Call only after explicit confirmation in the fake development workspace.
+    /// The source type cannot wrap the current local practice or a Files backup.
+    public func publishFirstPractice(_ source: PhoneFirstPracticeSource, access request: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
+        guard source.account == request.account else { throw PracticeSyncError.wrongAccount }
+        guard try verify(request).canSync else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
+        guard binding == nil else { throw PracticeSyncError.initializationUnavailable }
+        return try await publishFirstPractice(from: source.store, access: request)
+    }
+    #endif
+
+    #if os(macOS) || (os(iOS) && DEBUG)
+    private func publishFirstPractice(from store: PracticeStore, access request: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
         try beginCommand()
         defer { isBusy = false }
         do {
@@ -152,6 +220,7 @@ public final class DevelopmentPracticeSyncSession {
             let source = try state.journal == nil ? store.captureInitialSyncSource() : nil
             guard let practiceID = state.journal?.stagingHead.practiceID ?? source?.practiceID
             else { throw PracticeSyncError.wrongPractice }
+            try Task.checkCancellation()
             show(.syncing)
             let initializer = PracticeSyncInitializer(transport: transport, store: journalStore)
             let published = try await initializer.publish(account: request.account, practiceID: practiceID,
@@ -368,6 +437,55 @@ public final class DevelopmentPracticeSyncSession {
         } else if !(error is DevelopmentPracticeSyncSessionError) { show(.failed(code: nil)) }
     }
 }
+
+#if os(iOS) && DEBUG
+extension DevelopmentPracticeSyncSession {
+    /// A publication source can only open the dedicated sample database. The
+    /// same file holds both the unpublished journal and the accepted binding.
+    @MainActor
+    public final class PhoneFirstPracticeSource {
+        public let store: PracticeStore
+        public let reader: PracticeReader
+        fileprivate let account: PracticeSyncAccount
+
+        fileprivate init(url: URL, account: PracticeSyncAccount) throws {
+            self.account = account
+            store = try PracticeStore(url: url)
+            reader = try PracticeReader(url: url)
+        }
+
+        public func initializationState() throws -> PracticeSyncInitializationState {
+            try store.syncInitializationStore.initializationState(for: account)
+        }
+    }
+
+    /// Ask for an existing sample on relaunch. Only the explicit local-sample
+    /// creation action should pass `createIfMissing: true`.
+    public func openPhoneFirstSample(access request: DevelopmentPracticeSyncAccess,
+                                     createIfMissing: Bool = false) throws -> PhoneFirstPracticeSource? {
+        let current = try verify(request)
+        let files = FileManager.default
+        let accountKey = SHA256.hash(data: Data(current.account.userRecordName.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let directory = URL.applicationSupportDirectory
+            .appending(path: "SlotIt/Verification/PhoneFirstDevelopmentSync", directoryHint: .isDirectory)
+            .appending(path: accountKey, directoryHint: .isDirectory)
+        let url = directory.appending(path: "practice.sqlite", directoryHint: .notDirectory)
+        let exists = files.fileExists(atPath: url.path)
+        guard exists || createIfMissing else { return nil }
+        guard exists || current.canSync else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
+        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: protection)
+        try files.setAttributes(protection, ofItemAtPath: directory.path)
+        for suffix in ["", "-wal", "-shm", "-journal"] where files.fileExists(atPath: url.path + suffix) {
+            try files.setAttributes(protection, ofItemAtPath: url.path + suffix)
+        }
+        let source = try PhoneFirstPracticeSource(url: url, account: current.account)
+        _ = try source.initializationState()
+        return source
+    }
+}
+#endif
 
 private final class PracticeIdentityObservation {
     let center: NotificationCenter

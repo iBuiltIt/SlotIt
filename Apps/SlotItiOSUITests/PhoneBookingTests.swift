@@ -2,6 +2,136 @@ import XCTest
 
 final class PhoneBookingTests: XCTestCase {
     @MainActor
+    func testCreatesAndBooksAGroupFromTheClientProfile() {
+        let app = launchSamplePractice(priced: true)
+        labelled("Clients", in: app).tap()
+        let owner = labelled("Avery Example", in: app)
+        XCTAssertTrue(owner.waitForExistence(timeout: 10))
+        owner.tap()
+        let create = element("create-group", in: app)
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
+        let member = element("add-group-member", in: app)
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        member.tap()
+        let robin = labelled("Robin Example", in: app)
+        XCTAssertTrue(robin.waitForExistence(timeout: 5))
+        robin.tap()
+        let name = app.textFields["Group name (optional)"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Example Pair")
+        app.buttons["save-group"].tap()
+        XCTAssertTrue(labelled("Example Pair", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        keepScreenshot(app, named: "Client with group and purchase actions")
+        labelled("Calendar", in: app).tap()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Example Pair", in: app)
+        app.buttons["booking.save"].tap()
+        let groupVisit = visits(in: app)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Example Pair")).firstMatch
+        XCTAssertTrue(groupVisit.waitForExistence(timeout: 10), app.debugDescription)
+        keepScreenshot(app, named: "Booked pair in Day")
+        let id = String(groupVisit.identifier.dropFirst("day.visit.".count))
+        let actions = element("visit-actions-\(id)", in: app)
+        actions.tap()
+        let attendance = labelled("Attendance…", in: app)
+        XCTAssertTrue(attendance.waitForExistence(timeout: 5), app.debugDescription)
+        attendance.tap()
+        let saveAttendance = element("save-group-attendance", in: app)
+        XCTAssertTrue(saveAttendance.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(saveAttendance.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        keepScreenshot(app, named: "Pair attendance and charges")
+        saveAttendance.tap()
+        XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 10), app.debugDescription)
+        actions.tap()
+        XCTAssertTrue(labelled("Review Payment…", in: app).waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
+    func testAnIntentionallyEmptyLocalPracticeStaysOpenAfterRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--local-verification-workspace", UUID().uuidString]
+        if app.state != .notRunning { app.terminate() }
+        app.launch()
+        let create = element("practiceSetup.create", in: app)
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        keepScreenshot(app, named: "Fresh iPhone practice setup")
+        create.tap()
+        let clients = labelled("Clients", in: app)
+        XCTAssertTrue(clients.waitForExistence(timeout: 5))
+        clients.tap()
+        XCTAssertTrue(labelled("No active clients", in: app).waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(clients.waitForExistence(timeout: 10))
+        XCTAssertFalse(create.exists)
+    }
+
+    @MainActor
+    func testOverviewReturnsToTheExpandedVisit() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let dayVisit = visits(in: app).firstMatch
+        XCTAssertTrue(dayVisit.waitForExistence(timeout: 5))
+        let dayVisitID = dayVisit.identifier
+        labelled("Overview", in: app).tap()
+        let subtotal = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "overview.subject.")).firstMatch
+        XCTAssertTrue(subtotal.waitForExistence(timeout: 10), app.debugDescription)
+        subtotal.tap()
+        let visit = element(dayVisitID.replacingOccurrences(of: "day.visit.", with: "overview.visit."), in: app)
+        XCTAssertTrue(visit.waitForExistence(timeout: 5))
+        keepScreenshot(app, named: "Overview with expanded visit")
+        visit.tap()
+        XCTAssertTrue(element(dayVisitID, in: app).waitForExistence(timeout: 5))
+        element("calendar.backToOverview", in: app).tap()
+        XCTAssertTrue(visit.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testSettingsOpenBundledHelpNoticesAndBackup() {
+        let app = launchSamplePractice()
+        labelled("Settings", in: app).tap()
+        labelled("Help", in: app).tap()
+        let search = app.textFields["help.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Blackout")
+        let result = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "help.result.")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5), app.debugDescription)
+        result.tap()
+        XCTAssertTrue(element("help.results", in: app).waitForExistence(timeout: 5))
+        keepScreenshot(app, named: "Bundled Help match")
+        element("help.close", in: app).tap()
+
+        labelled("About SlotIt", in: app).tap()
+        XCTAssertTrue(element("about.version", in: app).waitForExistence(timeout: 5))
+        element("about.copyVersion", in: app).tap()
+        XCTAssertTrue(element("about.copied", in: app).waitForExistence(timeout: 5))
+        element("about.terms", in: app).tap()
+        element("about.unlicense", in: app).tap()
+        let license = element("about.notice", in: app)
+        XCTAssertTrue(license.waitForExistence(timeout: 5))
+        XCTAssertTrue(license.label.contains("public domain"))
+        keepScreenshot(app, named: "Bundled Unlicense")
+        element("about.close", in: app).tap()
+
+        labelled("Practice Backup", in: app).tap()
+        XCTAssertTrue(element("backup.export", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("backup.import", in: app).exists)
+        keepScreenshot(app, named: "Practice Backup")
+    }
+
+    @MainActor
     func testDayBookingSurvivesRelaunch() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)
@@ -34,6 +164,7 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(booked.label.contains("Avery Example"))
         XCTAssertTrue(element("day.open.600", in: app).exists)
         XCTAssertEqual(visits(in: app).count, 1)
+        keepScreenshot(app, named: "Day action column")
         let bookingID = booked.identifier
 
         app.terminate()
@@ -60,10 +191,12 @@ final class PhoneBookingTests: XCTestCase {
         let id = String(booked.identifier.dropFirst("day.visit.".count))
         app.buttons["day.today"].tap()
         labelled("Clients", in: app).tap()
+        keepScreenshot(app, named: "Clients")
         labelled("Avery Example", in: app).tap()
         element("open-client-history", in: app).tap()
         element("session-log-filter", in: app).tap()
         labelled("Scheduled", in: app).tap()
+        keepScreenshot(app, named: "Client history")
         element("history-visit-\(id)", in: app).tap()
 
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
@@ -158,10 +291,12 @@ final class PhoneBookingTests: XCTestCase {
         let december = element("calendar.year.month.12", in: app)
         for _ in 0..<3 where !december.isHittable { app.swipeUp() }
         XCTAssertTrue(december.waitForExistence(timeout: 5))
+        keepScreenshot(app, named: "Year grid")
         december.tap()
         let third = element("calendar.month.day.2026-12-03", in: app)
         XCTAssertTrue(third.waitForExistence(timeout: 10))
         third.tap()
+        keepScreenshot(app, named: "Month grid")
         element("calendar.month.openDay", in: app).tap()
         XCTAssertTrue(element(visitID, in: app).waitForExistence(timeout: 5))
 
@@ -170,10 +305,79 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(third.waitForExistence(timeout: 5))
         back.tap()
         XCTAssertTrue(december.waitForExistence(timeout: 5))
+        labelled("Week", in: app).tap()
+        XCTAssertTrue(element("calendar.week.day.2026-12-03", in: app).waitForExistence(timeout: 5))
+        keepScreenshot(app, named: "Week")
     }
 
     @MainActor
-    private func launchSamplePractice() -> XCUIApplication {
+    func testDatedVisitMoveSupportsUndoAndRedo() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 5))
+        let visitID = visit.identifier
+        let originalLabel = visit.label
+        let id = String(visitID.dropFirst("day.visit.".count))
+        element("visit-actions-\(id)", in: app).tap()
+        labelled("Move Visit…", in: app).tap()
+        let duration = app.textFields["standing.duration"]
+        XCTAssertTrue(duration.waitForExistence(timeout: 5))
+        duration.tap()
+        duration.typeText("1")
+        XCTAssertEqual(duration.value as? String, "160")
+        keepScreenshot(app, named: "Visit editor")
+        element("standing.save", in: app).tap()
+        XCTAssertTrue(duration.waitForNonExistence(timeout: 5), app.debugDescription)
+        let changedVisit = element(visitID, in: app)
+        let moved = app.descendants(matching: .any).matching(identifier: visitID)
+            .matching(NSPredicate(format: "label != %@", originalLabel)).firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 5))
+        let changedLabel = changedVisit.label
+        XCTAssertNotEqual(changedLabel, originalLabel)
+
+        let schedule = element("day.schedule-actions", in: app)
+        schedule.tap()
+        labelled("Undo Move Visit", in: app).tap()
+        XCTAssertTrue(changedVisit.wait(for: \.label, toEqual: originalLabel, timeout: 5))
+        schedule.tap()
+        labelled("Redo Move Visit", in: app).tap()
+        XCTAssertTrue(changedVisit.wait(for: \.label, toEqual: changedLabel, timeout: 5))
+    }
+
+    @MainActor
+    func testDayActionColumnAtAccessibilityTextSize() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 5))
+        let bookedID = visit.identifier
+
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        XCTAssertTrue(element(bookedID, in: app).waitForExistence(timeout: 10))
+        keepScreenshot(app, named: "Day accessibility text")
+    }
+
+    @MainActor
+    private func keepScreenshot(_ app: XCUIApplication, named title: String) {
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = title
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
+    @MainActor
+    private func launchSamplePractice(priced: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
@@ -181,6 +385,7 @@ final class PhoneBookingTests: XCTestCase {
             "--verification-workspace", UUID().uuidString,
             "--verification-date", "2026-12-03",
         ]
+        if priced { app.launchArguments.append("--verification-pricing") }
         if app.state != .notRunning { app.terminate() }
         app.launch()
         return app

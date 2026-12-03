@@ -116,6 +116,38 @@ struct BookingDraft: Identifiable {
     }
 }
 
+enum MacVisitConflictReview: Identifiable {
+    case booking(UUID)
+    case attendees(PlannedAttendeesTarget)
+    case attendance(UUID)
+
+    var id: String {
+        switch self {
+        case .booking(let id): "booking-\(id)"
+        case .attendees(let target): "attendees-\(target.id)"
+        case .attendance(let id): "attendance-\(id)"
+        }
+    }
+
+    @MainActor @ViewBuilder
+    func content(practice: CalendarPractice) -> some View {
+        switch self {
+        case .booking(let id):
+            BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: id) {
+                practice.refreshAfterSessionBookingEdit()
+            }
+        case .attendees(let target):
+            PlannedAttendeeConflictReview(store: practice.store, reader: practice.reader, target: target) {
+                practice.visitPlanningChanged()
+            }
+        case .attendance(let id):
+            SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id) {
+                practice.refreshPackageBalances()
+            }
+        }
+    }
+}
+
 struct CalendarView: View {
     private struct GroupAttendanceSheet: Identifiable {
         let session: GroupAttendanceSession
@@ -128,6 +160,18 @@ struct CalendarView: View {
         let day: Date
         let planningRevision: Int
         let retry: Int
+    }
+
+    private struct ConflictQuery: Equatable {
+        let interval: DateInterval
+        let planningRevision: Int
+        let retry: Int
+    }
+
+    private struct BookingHold: Identifiable, Sendable {
+        let id: UUID
+        let name: String
+        let times: [AppointmentTime]
     }
 
     let practice: CalendarPractice
@@ -147,15 +191,22 @@ struct CalendarView: View {
     @State private var error: String?
     @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
+    @State private var conflictReview: MacVisitConflictReview?
+    @State private var bookingHolds: (interval: DateInterval, rows: [BookingHold])?
+    @State private var holdRetry = 0
+    @State private var holdsFailed = false
     @State private var groupAttendance: GroupAttendanceSheet?
     @State private var paymentAppointment: Appointment?
     @State private var noteRequest: SessionNoteRequest?
     @State private var sessionNotes: CalendarSessionNotes?
     @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
+    @State private var soloAttendanceReviews: Set<UUID> = []
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
     @State private var attendeeRetry = 0
+    @State private var lastKnownAway: [UUID: Set<PlannedAttendeeID>] = [:]
+    @State private var lastKnownDropIns: [UUID: [PlannedDropIn]] = [:]
     private var attendeePlans: DayAttendeePlans? { practice.dayAttendeePlans }
     @State private var blackout: BlackoutPresentation?
     @State private var blackoutCancellation: Appointment?
@@ -233,13 +284,26 @@ struct CalendarView: View {
         }
         .task(id: [practice.visitPlanningRevision, attendeeRetry]) {
             await practice.refreshDayAttendees()
+            if let attendeePlans, !Task.isCancelled, !practice.attendeePlansFailed {
+                let disputed = attendeePlans.conflicts
+                lastKnownAway = lastKnownAway.filter { disputed.contains($0.key) }.merging(attendeePlans.away) { _, updated in updated }
+                lastKnownDropIns = lastKnownDropIns.filter { disputed.contains($0.key) }.merging(attendeePlans.dropIns) { _, updated in updated }
+            }
         }
         .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.ledgerRevision,
                                   planning: practice.visitPlanningRevision)) {
-            let ids = Set(dayAppointments.map(\.id))
-            let menus = try? await practice.reader.read { try $0.attendanceCorrectionMenus(for: ids) }
+            let ids = Set(dayAppointments.filter { $0.group == nil }.map(\.id))
+            let review = try? await practice.reader.read { store in
+                let reviews = ids.isEmpty ? [:] : (try? store.attendanceReviews()) ?? [:]
+                let disputed = ids.filter { id in
+                    guard let review = reviews[id] else { return false }
+                    return review.hasLedgerConflict || review.hasPendingOutcome
+                }
+                return (try store.attendanceCorrectionMenus(for: ids), disputed)
+            }
             guard !Task.isCancelled else { return }
-            corrections = menus ?? [:]
+            corrections = review?.0 ?? [:]
+            soloAttendanceReviews = review?.1 ?? []
         }
         .task(id: BookedStartsQuery(appointments: dayAppointments, slots: practice.standingSlots)) {
             await loadBookedStandingStarts(for: dayAppointments)
@@ -247,6 +311,7 @@ struct CalendarView: View {
         .sheet(item: $groupAttendance) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode, recordSolo: sheet.recordSolo)
         }
+        .sheet(item: $conflictReview) { $0.content(practice: practice) }
         .sheet(item: $seriesEnd) { preview in
             StandingSeriesEndReview(preview: preview) {
                 try practice.deleteStandingSchedule(preview, id: seriesEndID)
@@ -289,7 +354,14 @@ struct CalendarView: View {
         let calendar = practice.calendar
         let query = DayQuery(day: calendar.startOfDay(for: day), planningRevision: practice.visitPlanningRevision,
                              retry: previewAttempt)
+        let interval = calendar.dateInterval(of: .day, for: day)
+        let conflictQuery = interval.map { ConflictQuery(interval: $0, planningRevision: practice.visitPlanningRevision, retry: holdRetry) }
+        let holds = bookingHolds?.interval == interval ? bookingHolds?.rows ?? [] : []
         VStack(spacing: 0) {
+            if holdsFailed {
+                RefreshNotice("Couldn’t check the latest booking conflicts.", action: "Retry Conflicts") { holdRetry += 1 }
+            }
+            if !holds.isEmpty { bookingHoldList(holds) }
             if dayAppointments.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
                 ContentUnavailableView {
                     Label("No appointments", systemImage: "calendar")
@@ -297,9 +369,10 @@ struct CalendarView: View {
                     Button("Create your first client", action: createClient)
                 }
                 .contextMenu { backgroundActions }
-            } else if let interval = calendar.dateInterval(of: .day, for: day),
+            } else if let interval,
                       let previews = dayPreviews, previews.query.day == interval.start {
-                timeline(interval, appointments: dayAppointments, proposals: previews.visits, blackouts: blackouts)
+                timeline(interval, appointments: dayAppointments, proposals: previews.visits, blackouts: blackouts,
+                         conflictIDs: Set(holds.map(\.id)))
                     .task(id: [previews.query.planningRevision, practice.sessionNotesRevision, practice.ledgerRevision]) {
                         await loadSessionNotes(for: dayAppointments, proposals: previews.visits.map(\.visit))
                     }
@@ -307,9 +380,67 @@ struct CalendarView: View {
             }
         }
         .task(id: query) { await loadDayPreviews(query) }
+        .task(id: conflictQuery) {
+            if let conflictQuery { await loadBookingHolds(conflictQuery) }
+        }
         .alert("Couldn’t load repeating visits", isPresented: $dayPreviewFailed) {
             Button("Try again") { previewAttempt += 1 }
             Button("Close", role: .cancel) {}
+        }
+    }
+
+    private func bookingHoldList(_ holds: [BookingHold]) -> some View {
+        ViewThatFits(in: .vertical) {
+            bookingHoldRows(holds).fixedSize(horizontal: false, vertical: true)
+            ScrollView { bookingHoldRows(holds) }
+        }
+        .frame(maxHeight: 156)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.10))
+        .accessibilityIdentifier("schedule-conflict-holds")
+    }
+
+    private func bookingHoldRows(_ holds: [BookingHold]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Booking conflicts", systemImage: "exclamationmark.triangle")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(holds) { hold in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hold.name)
+                        Text(hold.times.map { conflictTimeLabel($0, locale: .current) }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Review Conflict…") { conflictReview = .booking(hold.id) }
+                        .accessibilityLabel("Review booking conflict for \(hold.name)")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func loadBookingHolds(_ query: ConflictQuery) async {
+        do {
+            let holds = try await practice.reader.read { store in
+                let states = try store.bookingStates().filter { $0.phase == .conflict || !$0.overlappingBookingIDs.isEmpty }
+                guard !states.isEmpty else { return [BookingHold]() }
+                let names = Dictionary(uniqueKeysWithValues: try store.clients().map { ($0.id, $0.name) })
+                return states.compactMap { state -> BookingHold? in
+                    let times = state.occupiedTimes.filter { $0.start < query.interval.end && $0.end > query.interval.start }
+                        .sorted { $0.start < $1.start }
+                    guard !times.isEmpty else { return nil }
+                    return BookingHold(id: state.id, name: state.group?.name ?? names[state.clientID] ?? "Booking", times: times)
+                }.sorted { ($0.times[0].start, $0.id.uuidString) < ($1.times[0].start, $1.id.uuidString) }
+            }
+            guard !Task.isCancelled else { return }
+            bookingHolds = (query.interval, holds)
+            holdsFailed = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            holdsFailed = true
         }
     }
 
@@ -336,7 +467,7 @@ struct CalendarView: View {
     }
 
     private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingBookingPreview],
-                          blackouts: [TrainerBlock.Occurrence]) -> DayTimeline {
+                          blackouts: [TrainerBlock.Occurrence], conflictIDs: Set<UUID>) -> DayTimeline {
         let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
             draft = .new(day: day, startMinute: startMinute)
         }
@@ -344,9 +475,11 @@ struct CalendarView: View {
                            appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
                            repeatingBookingIDs: practice.repeatingBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
-                           legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs,
+                           legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs, soloAttendanceReviews: soloAttendanceReviews,
                            plannedVisitIDs: Set((attendeePlans?.dropIns ?? [:]).keys).union((attendeePlans?.away ?? [:]).keys),
                            conflictedPlans: attendeePlans?.conflicts ?? [],
+                           attendeePlansUnavailable: practice.attendeePlansFailed || attendeePlans == nil,
+                           conflictIDs: conflictIDs, reviewConflict: { conflictReview = $0 },
                            sessionsRemaining: practice.sessionsRemaining,
                            dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
                            bookedStandingStarts: bookedStandingStarts,
@@ -548,6 +681,8 @@ struct CalendarView: View {
             let session = try practice.store.groupAttendanceSession(for: appointment)
             groupAttendance = GroupAttendanceSheet(session: session, mode: mode,
                 recordSolo: { kind in try practice.recordAttendance(kind, for: appointment) })
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(.booking(appointment))
         } catch {
             self.error = saveMessage(error)
         }
@@ -558,6 +693,8 @@ struct CalendarView: View {
             let session = try practice.store.groupAttendanceSession(for: visit)
             groupAttendance = GroupAttendanceSheet(session: session, mode: mode,
                 recordSolo: { kind in try practice.recordAttendance(kind, for: visit) })
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(.proposal(visit))
         } catch {
             self.error = saveMessage(error)
         }
@@ -568,6 +705,8 @@ struct CalendarView: View {
             try practice.recordAttendance(kind, for: appointment)
         } catch AttendanceError.attendeesNeedReview {
             openGroupAttendance(appointment, mode: .attendance)
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(.booking(appointment))
         } catch {
             self.error = saveMessage(error)
         }
@@ -578,6 +717,8 @@ struct CalendarView: View {
             try practice.recordAttendance(kind, for: visit)
         } catch AttendanceError.attendeesNeedReview {
             openGroupAttendance(visit, mode: .attendance)
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(.proposal(visit))
         } catch {
             self.error = saveMessage(error)
         }
@@ -662,18 +803,19 @@ struct CalendarView: View {
 
     private func dropIns(for id: UUID, roster: GroupRoster?) -> [PlannedDropIn] {
         guard let roster else { return [] }
-        return PlannedDropIn.attendees(oneTime: attendeePlans?.dropIns[id] ?? [], recurring: [], roster: roster)
+        let earlier = attendeePlans?.conflicts.contains(id) == true ? lastKnownDropIns[id] : nil
+        return PlannedDropIn.attendees(oneTime: attendeePlans?.dropIns[id] ?? earlier ?? [], recurring: [], roster: roster)
     }
 
     private func dropInNames(_ id: UUID, roster: GroupRoster?) -> String? {
-        let away = attendeePlans?.away[id] ?? []
+        let away = plannedAway(for: id) ?? []
         let people = dropIns(for: id, roster: roster).filter { !away.contains($0.attendeeID) }
         guard !people.isEmpty else { return nil }
         return people.map { practice.dropInName($0.person) }.joined(separator: ", ")
     }
 
     private func awayNames(_ id: UUID, roster: GroupRoster?) -> String? {
-        guard let away = attendeePlans?.away[id] else { return nil }
+        guard let away = plannedAway(for: id) else { return nil }
         let regulars = roster?.members.filter { away.contains(.client($0.id)) }
             .map { practice.dropInName(.client($0.id)) } ?? []
         let incoming = dropIns(for: id, roster: roster)
@@ -686,9 +828,16 @@ struct CalendarView: View {
         return names.isEmpty ? nil : names.joined(separator: ", ")
     }
 
+    private func plannedAway(for id: UUID) -> Set<PlannedAttendeeID>? {
+        let earlier = attendeePlans?.conflicts.contains(id) == true ? lastKnownAway[id] : nil
+        return attendeePlans?.away[id] ?? earlier
+    }
+
     private func openPlannedAttendees(_ target: PlannedAttendeesTarget, recurringSlot: StandingSlot?) {
         do {
             openPlanning(try PlannedAttendeesSheet.open(target, recurringSlot: recurringSlot, practice: practice))
+        } catch PracticeRevisionConflict.attendees {
+            conflictReview = .attendees(target)
         } catch let conflict as PracticeRevisionConflict {
             error = conflict.localizedDescription
         } catch BookingError.visitHasRecordedOutcome {
@@ -710,8 +859,12 @@ private struct DayTimeline: View {
     let attendance: [UUID: VisitAttendance]
     let sharedAttendanceIDs: Set<UUID>
     let legacySoloAttendanceIDs: Set<UUID>
+    let soloAttendanceReviews: Set<UUID>
     let plannedVisitIDs: Set<UUID>
     let conflictedPlans: Set<UUID>
+    let attendeePlansUnavailable: Bool
+    let conflictIDs: Set<UUID>
+    let reviewConflict: (MacVisitConflictReview) -> Void
     let sessionsRemaining: (UUID?, GroupRoster?, Int?) -> Int?
     let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
@@ -1136,10 +1289,11 @@ private struct DayTimeline: View {
                                    bounds: DateInterval) -> some View {
         let outcome = attendance[card.id]
         let confirmed = confirmedIDs.contains(card.id)
-        let canEdit = !confirmed && outcome == nil && !card.isBumped
+        let scheduleConflict = conflictIDs.contains(card.id)
+        let canEdit = !confirmed && outcome == nil && !card.isBumped && !scheduleConflict
         let repeats = card.proposal != nil || bookedStandingStarts[card.id].map { $0.slot.deletedOn == nil } == true
-        let canOpenEditor = outcome == nil && (canEdit || repeats || card.isBumped)
-        let canDelete = outcome == nil || repeats
+        let canOpenEditor = !scheduleConflict && outcome == nil && (canEdit || repeats || card.isBumped)
+        let canDelete = !scheduleConflict && (outcome == nil || repeats)
         let blackoutVisit = card.proposal.map(BlackoutVisit.proposal) ?? .booking(appointment)
         let editDate = {
             selectedID = card.id
@@ -1149,7 +1303,8 @@ private struct DayTimeline: View {
         }
         let remove = {
             selectedID = card.id
-            if card.isBumped { cancelBlackoutVisit(blackoutVisit) }
+            if scheduleConflict { reviewConflict(.booking(card.id)) }
+            else if card.isBumped { cancelBlackoutVisit(blackoutVisit) }
             else if let visit = card.proposal { deleteProposal(visit) }
             else { deleteBooking(appointment) }
         }
@@ -1166,6 +1321,9 @@ private struct DayTimeline: View {
                     TapGesture(count: 2).onEnded { editDate() }
                         .exclusively(before: TapGesture().onEnded { selectedID = card.id })
                 ))
+            } else if scheduleConflict {
+                face.gesture(TapGesture(count: 2).onEnded { reviewConflict(.booking(card.id)) }
+                    .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
             } else if card.isBumped {
                 face.gesture(TapGesture(count: 2).onEnded { editDate() }
                     .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
@@ -1174,6 +1332,10 @@ private struct DayTimeline: View {
             }
         }
         .onKeyPress(.return) {
+            if scheduleConflict {
+                reviewConflict(.booking(card.id))
+                return .handled
+            }
             guard canOpenEditor else { return .ignored }
             editDate()
             return .handled
@@ -1184,13 +1346,13 @@ private struct DayTimeline: View {
         .accessibilityAction { selectedID = card.id }
         .accessibilityActions {
             noteAction(for: card)
-            if !card.isBumped { visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome) }
+            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
             if canOpenEditor { Button(card.isBumped ? "Move Visit" : "Edit Date & Time", action: editDate) }
             if canDelete { Button(removalTitle(for: card), action: remove) }
         }
         .contextMenu {
             noteAction(for: card)
-            if !card.isBumped { visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome) }
+            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
             if canOpenEditor { Button(card.isBumped ? "Move Visit…" : "Edit Date & Time…", action: editDate) }
             Divider()
             Button(removalTitle(for: card), role: .destructive, action: remove)
@@ -1200,6 +1362,7 @@ private struct DayTimeline: View {
     }
 
     private func bookingHelp(for card: Card, canEdit: Bool) -> String {
+        if conflictIDs.contains(card.id) { return "Double-click or press Return to review the booking conflict." }
         let actions = canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select."
         return isRepeating(card) ? "Repeating appointment. \(actions)" : actions
     }
@@ -1242,24 +1405,50 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
+        let scheduleConflict = conflictIDs.contains(card.id)
+        let attendeeConflict = conflictedPlans.contains(card.id)
+        if scheduleConflict {
+            Button("Review Booking Conflict…") { reviewConflict(.booking(card.id)) }
+        }
         if let visit = card.proposal {
-            if card.proposalIssue == nil {
+            if attendeeConflict {
+                Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.proposal(visit))) }
+            }
+            if !card.isBumped && !attendeeConflict && !attendeePlansUnavailable && card.proposalIssue == nil {
                 visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
                                        corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
                                        openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance,
                                        prefersEditor: true)
             }
-            Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
-            if card.proposalIssue == nil {
-                Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
+            if !card.isBumped {
+                if !attendeeConflict {
+                    Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
+                }
+                if card.proposalIssue == nil {
+                    Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
+                }
             }
         } else {
-            attendanceActions(for: appointment)
-            let recurringSlot = bookedStandingStarts[appointment.id]?.slot
-            if PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: recurringSlot, outcome: outcome) {
-                Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
+            let soloReview = soloAttendanceReviews.contains(appointment.id) && !sharedAttendanceIDs.contains(appointment.id)
+            if soloReview {
+                Button("Review Attendance Conflict…") { reviewConflict(.attendance(appointment.id)) }
             }
-            confirmationAction(for: appointment, confirm: !confirmed)
+            if attendeeConflict {
+                Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.booking(appointment))) }
+            }
+            let ordinaryAttendance = !card.isBumped && !scheduleConflict && !soloReview && !attendeeConflict && !attendeePlansUnavailable
+            if ordinaryAttendance {
+                attendanceActions(for: appointment)
+            } else if !card.isBumped && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
+                Button("Review Payment…") { reviewPayment(appointment) }
+            }
+            let recurringSlot = bookedStandingStarts[appointment.id]?.slot
+            if !card.isBumped && !scheduleConflict {
+                if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: recurringSlot, outcome: outcome) {
+                    Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
+                }
+                confirmationAction(for: appointment, confirm: !confirmed)
+            }
         }
     }
 
@@ -1310,9 +1499,12 @@ private struct DayTimeline: View {
     }
 
     private func bookingStatusLabels(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> [String] {
-        let scheduling: String? = card.isBumped || card.proposalIssue != nil ? "Needs a new time" : (confirmed ? "Time locked" : nil)
+        let scheduling: String?
+        if conflictIDs.contains(card.id) { scheduling = "Booking conflict" }
+        else if card.isBumped || card.proposalIssue != nil { scheduling = "Needs a new time" }
+        else { scheduling = confirmed ? "Time locked" : nil }
         let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
-        let plan = outcome == nil && conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
+        let plan = conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
         return [scheduling, plan, attendance].compactMap { $0 }
     }
 

@@ -6,7 +6,10 @@ struct PhoneClientsView: View {
     let practice: PhonePractice
     let onProfileEdit: (PhoneProfileEditReceipt) -> Void
     let onOpenVisit: (UUID, Date) -> Void
+    let didChangeWorkspace: () -> Void
     let dataRevision: Int
+    let pendingClient: UUID?
+    let history: PhoneScheduleHistory?
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var list = ClientList.active
@@ -16,6 +19,7 @@ struct PhoneClientsView: View {
     @State private var pricing: SessionPricing?
     @State private var loadFailed = false
     @State private var showingNewClient = false
+    @State private var relatedClient: RelatedClient?
     @State private var refresh = 0
 
     private enum ClientList: String, CaseIterable {
@@ -23,12 +27,23 @@ struct PhoneClientsView: View {
         case archived = "Archived"
     }
 
-    init(practice: PhonePractice, dataRevision: Int = 0, onProfileEdit: @escaping (PhoneProfileEditReceipt) -> Void = { _ in },
+    private struct RelatedClient: Identifiable {
+        let profile: ClientProfile
+        var id: UUID { profile.client.id }
+    }
+
+    init(practice: PhonePractice, dataRevision: Int = 0, pendingClient: UUID? = nil,
+         history: PhoneScheduleHistory? = nil,
+         onProfileEdit: @escaping (PhoneProfileEditReceipt) -> Void = { _ in },
+         didChangeWorkspace: @escaping () -> Void = {},
          onOpenVisit: @escaping (UUID, Date) -> Void) {
         self.practice = practice
         self.onProfileEdit = onProfileEdit
         self.onOpenVisit = onOpenVisit
         self.dataRevision = dataRevision
+        self.didChangeWorkspace = didChangeWorkspace
+        self.pendingClient = pendingClient
+        self.history = history
     }
 
     var body: some View {
@@ -70,8 +85,21 @@ struct PhoneClientsView: View {
                     search = ""
                 }
             }
+            .sheet(item: $relatedClient) { member in
+                NavigationStack {
+                    details(member.profile)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { relatedClient = nil }
+                            }
+                        }
+                }
+            }
             .task(id: refresh) { await load() }
             .onChange(of: dataRevision) { refresh += 1 }
+            .onChange(of: pendingClient, initial: true) {
+                if let pendingClient { openRelated(pendingClient) }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { refresh += 1 }
             }
@@ -83,11 +111,11 @@ struct PhoneClientsView: View {
     private func profileRows(_ profiles: [ClientProfile]) -> some View {
         let today = AppointmentTime.dayKey(practice.now, in: practice.calendar)
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let details = phoneClientIdentityLabels(profiles)
+        let identities = phoneClientIdentityLabels(profiles)
         let listed = profiles.filter { profile in
             let client = profile.client
             return client.isArchived(on: today) == (list == .archived) &&
-                (query.isEmpty || client.matchesName(query) || details[client.id]?.localizedStandardContains(query) == true)
+                (query.isEmpty || client.matchesName(query) || identities[client.id]?.localizedStandardContains(query) == true)
         }
         if listed.isEmpty && !loadFailed {
             let title = query.isEmpty ? (list == .active ? "No active clients" : "No archived clients") : "No matching clients"
@@ -97,14 +125,12 @@ struct PhoneClientsView: View {
             let id = profile.client.id
             let needsAttention = attention.contains(id)
             NavigationLink {
-                PhoneClientDetailView(practice: practice, initialProfile: profile, identity: details[id],
-                                      pricing: pricing, needsAttention: needsAttention, onOpenVisit: onOpenVisit,
-                                      didChange: update, didChangeAttention: { refresh += 1 })
+                details(profile)
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(profile.client.name)
-                        if let detail = details[id] {
+                        if let detail = identities[id] {
                             Text(detail).font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -122,13 +148,39 @@ struct PhoneClientsView: View {
         }
     }
 
+    private func details(_ profile: ClientProfile) -> some View {
+        let id = profile.client.id
+        return PhoneClientDetailView(practice: practice, initialProfile: profile,
+                                     identity: phoneClientIdentityLabels(profiles ?? [profile])[id],
+                                     pricing: pricing, needsAttention: attention.contains(id), history: history,
+                                     dataRevision: dataRevision,
+                                     onOpenVisit: { id, date in
+            relatedClient = nil
+            onOpenVisit(id, date)
+        }, onOpenClient: openRelated, didChange: update, didChangeRelatedData: changed)
+    }
+
+    private func openRelated(_ id: UUID) {
+        if let member = profiles?.first(where: { $0.client.id == id }) {
+            relatedClient = RelatedClient(profile: member)
+        }
+    }
+
+    private func changed() {
+        refresh += 1
+        didChangeWorkspace()
+    }
+
     private func update(_ saved: ClientProfile, receipt: PhoneProfileEditReceipt?) {
         var current = profiles ?? []
         current.removeAll { $0.client.id == saved.client.id }
         current.append(saved)
         profiles = sorted(current)
-        refresh += 1
-        if let receipt { onProfileEdit(receipt) }
+        changed()
+        if let receipt {
+            history?.record(receipt)
+            onProfileEdit(receipt)
+        }
     }
 
     private func load() async {
@@ -138,9 +190,11 @@ struct PhoneClientsView: View {
                 (try store.clientProfiles(), try? store.sessionPricing().settings)
             }
             guard !Task.isCancelled, request == refresh else { return }
+            let opening = profiles == nil
             self.profiles = sorted(loaded)
             self.pricing = pricing
             loadFailed = false
+            if opening, let pendingClient { openRelated(pendingClient) }
         } catch {
             guard !Task.isCancelled, request == refresh else { return }
             loadFailed = true
@@ -166,29 +220,42 @@ private struct PhoneClientDetailView: View {
     let identity: String?
     let pricing: SessionPricing?
     let onOpenVisit: (UUID, Date) -> Void
+    let onOpenClient: (UUID) -> Void
     let didChange: (ClientProfile, PhoneProfileEditReceipt?) -> Void
-    let didChangeAttention: () -> Void
+    let didChangeRelatedData: () -> Void
+    let history: PhoneScheduleHistory?
+    let dataRevision: Int
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @State private var profile: ClientProfile
     @State private var needsAttention: Bool
-    @State private var balance: SessionBalance?
-    @State private var showingEditor = false
+    @State private var sheet: ClientSheet?
+    @State private var relatedRevision = 0
     @State private var showingArchive = false
     @State private var loadFailed = false
     @State private var actionMessage: String?
     @State private var refresh = 0
 
+    private enum ClientSheet: String, Identifiable {
+        case profile, profileConflict, group, purchase, transfer
+        var id: Self { self }
+    }
+
     init(practice: PhonePractice, initialProfile: ClientProfile, identity: String?, pricing: SessionPricing?,
-         needsAttention: Bool, onOpenVisit: @escaping (UUID, Date) -> Void,
-         didChange: @escaping (ClientProfile, PhoneProfileEditReceipt?) -> Void, didChangeAttention: @escaping () -> Void) {
+         needsAttention: Bool, history: PhoneScheduleHistory?, dataRevision: Int,
+         onOpenVisit: @escaping (UUID, Date) -> Void,
+         onOpenClient: @escaping (UUID) -> Void,
+         didChange: @escaping (ClientProfile, PhoneProfileEditReceipt?) -> Void, didChangeRelatedData: @escaping () -> Void) {
         self.practice = practice
         self.identity = identity
         self.pricing = pricing
         self.onOpenVisit = onOpenVisit
+        self.onOpenClient = onOpenClient
         self.didChange = didChange
-        self.didChangeAttention = didChangeAttention
+        self.didChangeRelatedData = didChangeRelatedData
+        self.history = history
+        self.dataRevision = dataRevision
         _profile = State(initialValue: initialProfile)
         _needsAttention = State(initialValue: needsAttention)
     }
@@ -205,13 +272,14 @@ private struct PhoneClientDetailView: View {
                 if let identity {
                     Text(identity).foregroundStyle(.secondary)
                 }
-                if let balance {
-                    LabeledContent("Sessions left", value: phoneSessionCount(balance.remainingQuarterUnits))
+                if profile.client.hasProfileConflict {
+                    Button("Review Profile Conflict", systemImage: "exclamationmark.triangle") { sheet = .profileConflict }
+                        .accessibilityIdentifier("review-profile-conflict")
                 }
                 NavigationLink {
                     PhoneClientHistoryView(practice: practice, client: profile.client, onOpenVisit: onOpenVisit) {
                         refresh += 1
-                        didChangeAttention()
+                    didChangeRelatedData()
                     }
                 } label: {
                     Label("History", systemImage: needsAttention ? "exclamationmark.circle.fill" : "clock")
@@ -220,6 +288,14 @@ private struct PhoneClientDetailView: View {
                 .accessibilityIdentifier("open-client-history")
             }
             profileSections
+            if !profile.client.hasProfileConflict {
+                PhoneGroupSections(practice: practice, client: profile.client, dataRevision: relatedRevision,
+                                   createGroup: { sheet = .group }, onOpenClient: onOpenClient,
+                                   onOpenVisit: onOpenVisit, onGroupEdit: { history?.record($0, $1) }, didChange: didChangeRelatedData)
+                PhonePurchaseSection(practice: practice, client: profile.client, dataRevision: relatedRevision,
+                                     buy: { sheet = .purchase }, transfer: { sheet = .transfer },
+                                     onEdit: { history?.record($0) }, didChange: didChangeRelatedData)
+            }
             Section {
                 if archived {
                     Button("Restore Client") { changeArchive(false) }
@@ -234,17 +310,11 @@ private struct PhoneClientDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if !archived && !profile.client.hasProfileConflict {
-                    Button("Edit Profile") { showingEditor = true }
+                    Button("Edit Profile") { sheet = .profile }
                 }
             }
         }
-        .sheet(isPresented: $showingEditor) {
-            PhoneClientProfileEditor(practice: practice, profile: profile, pricing: pricing) { saved, receipt in
-                profile = saved
-                didChange(saved, receipt)
-                refresh += 1
-            }
-        }
+        .sheet(item: $sheet) { selection in clientEditor(selection) }
         .alert("Archive \(profile.client.name)?", isPresented: $showingArchive) {
             Button("Cancel", role: .cancel) {}
             Button("Archive Client", role: .destructive) { changeArchive(true) }
@@ -259,10 +329,46 @@ private struct PhoneClientDetailView: View {
             Text(actionMessage ?? "")
         }
         .task(id: refresh) { await load() }
+        .onChange(of: dataRevision) {
+            refresh += 1
+            relatedRevision += 1
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh += 1 }
         }
         .refreshable { await load() }
+    }
+
+    @ViewBuilder
+    private func clientEditor(_ selection: ClientSheet) -> some View {
+        switch selection {
+        case .profile:
+            PhoneClientProfileEditor(practice: practice, profile: profile, pricing: pricing) { saved, receipt in
+                profile = saved
+                didChange(saved, receipt)
+                refresh += 1
+            }
+        case .profileConflict:
+            ClientProfileConflictReview(store: practice.store, reader: practice.reader, clientID: profile.client.id) {
+                history?.invalidate(profiles: [profile.client.id])
+                refresh += 1
+                didChangeRelatedData()
+            }
+        case .group:
+            PhoneGroupEditor(practice: practice, client: profile.client, group: nil, onGroupEdit: { history?.record($0, $1) }) { _ in
+                relatedDataChanged()
+            }
+        case .purchase:
+            PhonePurchaseEditor(practice: practice, account: .personal(profile.client.id),
+                                onEdit: { history?.record($0) }, didSave: relatedDataChanged)
+        case .transfer:
+            PhonePurchaseTransferEditor(practice: practice, client: profile.client, didSave: relatedDataChanged)
+        }
+    }
+
+    private func relatedDataChanged() {
+        relatedRevision += 1
+        didChangeRelatedData()
     }
 
     private var archived: Bool {
@@ -353,12 +459,9 @@ private struct PhoneClientDetailView: View {
         let id = profile.client.id
         let request = refresh
         do {
-            let (latest, balance) = try await practice.reader.read {
-                (try $0.clientProfile(id: id), try $0.sessionBalance(for: id))
-            }
+            let latest = try await practice.reader.read { try $0.clientProfile(id: id) }
             guard !Task.isCancelled, request == refresh else { return }
             profile = latest
-            self.balance = balance
             loadFailed = false
         } catch {
             guard !Task.isCancelled, request == refresh else { return }

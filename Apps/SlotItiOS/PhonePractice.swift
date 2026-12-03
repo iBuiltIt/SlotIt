@@ -7,6 +7,7 @@ final class PhonePractice {
     let store: PracticeStore
     let reader: PracticeReader
     let isFake: Bool
+    let workspaceSelection: PhonePracticeWorkspaceSelection?
     private let clock: @Sendable () -> Date
 
     var now: Date { clock() }
@@ -17,11 +18,13 @@ final class PhonePractice {
         return calendar
     }
 
-    private init(store: PracticeStore, reader: PracticeReader, isFake: Bool, clock: @escaping @Sendable () -> Date) {
+    private init(store: PracticeStore, reader: PracticeReader, isFake: Bool, clock: @escaping @Sendable () -> Date,
+                 workspaceSelection: PhonePracticeWorkspaceSelection?) {
         self.store = store
         self.reader = reader
         self.isFake = isFake
         self.clock = clock
+        self.workspaceSelection = workspaceSelection
     }
 
     static func open() throws -> PhonePractice {
@@ -29,6 +32,16 @@ final class PhonePractice {
                                                   appropriateFor: nil, create: true)
         let root = support.appending(path: "SlotIt", directoryHint: .isDirectory)
         #if DEBUG
+        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--local-verification-workspace") {
+            let arguments = ProcessInfo.processInfo.arguments
+            let next = index + 1
+            guard arguments.indices.contains(next), let id = UUID(uuidString: arguments[next]) else {
+                throw ScheduleError.invalidReference
+            }
+            let directory = root.appending(path: "Verification", directoryHint: .isDirectory)
+                .appending(path: id.uuidString, directoryHint: .isDirectory)
+            return try openLocal(in: directory)
+        }
         if let fixture = try PhoneVerificationPractice.selected() {
             let directory = root.appending(path: "Verification", directoryHint: .isDirectory)
                 .appending(path: fixture.workspace, directoryHint: .isDirectory)
@@ -37,19 +50,26 @@ final class PhonePractice {
             return practice
         }
         #endif
-        return try open(in: root.appending(path: "Practice", directoryHint: .isDirectory),
-                        zone: .current, isFake: false, clock: Date.init)
+        return try openLocal(in: root.appending(path: "Practice", directoryHint: .isDirectory))
     }
 
-    func day(on date: Date) async throws -> PhoneDay {
+    func day(on date: Date, includesVisitDetails: Bool = true) async throws -> PhoneDay {
         let calendar = calendar
         return try await reader.read { store in
-            try PhoneDay.read(date, calendar: calendar, from: store)
+            try PhoneDay.read(date, calendar: calendar, from: store, includesVisitDetails: includesVisitDetails)
         }
     }
 
+    private static func openLocal(in directory: URL) throws -> PhonePractice {
+        let selection = PhonePracticeWorkspaceSelection(file: directory.appending(path: "Selection.json"))
+        return try open(in: directory, zone: .current, isFake: false, clock: Date.init, workspaceSelection: selection)
+    }
+
     private static func open(in directory: URL, zone: TimeZone, isFake: Bool,
-                             clock: @escaping @Sendable () -> Date) throws -> PhonePractice {
+                             clock: @escaping @Sendable () -> Date,
+                             workspaceSelection: PhonePracticeWorkspaceSelection? = nil,
+                             downloadedBinding: PracticeSyncBinding? = nil,
+                             download: PracticeSyncDownload? = nil) throws -> PhonePractice {
         let files = FileManager.default
         let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: protection)
@@ -59,9 +79,31 @@ final class PhonePractice {
             try files.setAttributes(protection, ofItemAtPath: url.path + suffix)
         }
         let store = try PracticeStore(url: url, initialTimeZone: zone, now: clock)
+        if let binding = downloadedBinding {
+            let state = try store.syncInitializationStore.initializationState(for: binding.account)
+            if state.acceptedBinding == nil, let download {
+                try store.importInitialSyncDownload(download)
+            } else if state.acceptedBinding != binding {
+                throw PracticeSyncError.headChanged
+            }
+        }
         let reader = try PracticeReader(url: url, now: clock)
-        return PhonePractice(store: store, reader: reader, isFake: isFake, clock: clock)
+        return PhonePractice(store: store, reader: reader, isFake: isFake, clock: clock,
+                             workspaceSelection: workspaceSelection)
     }
+
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    static func openDevelopmentCopy(binding: PracticeSyncBinding, download: PracticeSyncDownload? = nil) throws -> PhonePractice {
+        let directory = DevelopmentSyncHost.directory.appending(path: binding.generation.zone.zoneName, directoryHint: .isDirectory)
+        return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
+                        downloadedBinding: binding, download: download)
+    }
+
+    static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample) -> PhonePractice {
+        PhonePractice(store: sample.store, reader: sample.reader, isFake: true, clock: Date.init,
+                      workspaceSelection: nil)
+    }
+    #endif
 }
 
 #if DEBUG
@@ -71,6 +113,7 @@ private struct PhoneVerificationPractice {
 
     let workspace: String
     let clock: @Sendable () -> Date
+    var includesPricing = false
     var zone: TimeZone { Self.zone }
 
     static func selected() throws -> Self? {
@@ -103,7 +146,8 @@ private struct PhoneVerificationPractice {
         if workspace == "Tryout" {
             preferences.set(true, forKey: enabledKey)
         }
-        return Self(workspace: workspace, clock: clock)
+        return Self(workspace: workspace, clock: clock,
+                    includesPricing: workspace != "Tryout" && arguments.contains("--verification-pricing"))
     }
 
     func prepare(_ store: PracticeStore, in directory: URL) throws {
@@ -116,6 +160,15 @@ private struct PhoneVerificationPractice {
         }
         for weekday in 1...7 {
             try store.setPracticeHours(weekday: weekday, windows: [540..<1080])
+        }
+        if includesPricing, try store.sessionPricing().revisionID == nil {
+            let plan = SessionPricing.Plan(name: "Example Rates", prices: [
+                .init(duration: 60, people: 1, cents: 6_000),
+                .init(duration: 60, people: 2, cents: 9_000),
+                .init(duration: 60, people: 3, cents: 12_000),
+            ])
+            let pricing = SessionPricing(durations: [60], maximumPeople: 3, plans: [plan], defaultPlanID: plan.id)
+            _ = try store.saveSessionPricing(pricing, expectedRevisionID: nil)
         }
         try Data().write(to: marker, options: .atomic)
     }

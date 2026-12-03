@@ -29,13 +29,22 @@ visit to the same Day booking and returned to the previous History list.
 It also terminated SlotIt with an unfinished new profile and an unfinished
 visit note, reopened each draft, and saved it. The shared store checked
 that an interrupted note save retains its draft and a completed save
-consumes it once. The signed client and note build is installed on the
-owner’s iPhone and reopened with the existing sample practice.
-The Simulator also opened the same dated booking from Year through Month
-and Day, then retraced the date drill-down. The Week projection was checked
-with a shared-store fixture for overnight visits, blackouts, filtering and
-daylight saving. The native Week walkthrough, full attendance, and
-schedule edits remain open.
+consumes it once. The Simulator opened the same dated booking from Year
+through Month and Day, then retraced the date drill-down. It also opened
+Week and verified moving a dated visit, Undo, and Redo. The shared Week
+fixture covers overnight visits, blackouts, filtering and daylight saving.
+Rendered Day captures show the booked ellipsis and Available plus on the
+same centerline at standard and large text sizes.
+
+The iPhone local workspace has Clients, Calendar, Overview, and Settings.
+The Simulator created an empty practice and reopened it after termination.
+It created and booked a pair, recorded attendance and found its unpaid
+visit in payment review. It returned from a booked visit to its expanded
+Overview subtotal. It searched bundled Help, copied version information,
+opened and closed the full license, and reached the Files backup actions.
+The full purchase and Files workflows still need native checks. The
+iPhone icon uses the shared artwork with an iOS 17 fallback and a dark
+rendition.
 
 The first-publish and initial-download foundations have local coverage.
 The tests cover account and generation checks, a durable publication
@@ -63,6 +72,11 @@ VoiceOver and signed account-switch checks remain open.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
+The iPhone can prepare an isolated sample and offer first publication.
+The Mac can verify and open a separately stored iCloud sample. The signed
+Mac reopened its original accepted practice after the update. First
+publication from iPhone still needs a signed development account without
+an existing cloud practice.
 The shared store can now review connected bookings that overlap after
 delivery, recheck every visible hold and the new time before saving, and
 move or cancel an eligible booking. Profile edits save their exact pending
@@ -151,8 +165,8 @@ pictures. The Navigate picture keeps the menu’s light colors and has
 transparent rounded corners. The walkthrough checked the new
 repeat and blackout controls, calendar jumps, Month overflow, the History
 jump, and the Overview totals.
-The original fake practice is back in place. The
-[Help backlog](manual-update-backlog.md) is clear.
+The original Mac fake practice is back in place.
+[Help backlog](manual-update-backlog.md)
 
 The owner approved smaller picture previews in Mac Help. The isolated
 build checked the tall Navigate menu and the wide Week calendar. Both
@@ -702,8 +716,9 @@ drop-in ready to try in the isolated Mac build.
   rollback between purchase and application. Sleep tests checked the
   practice-midnight wake and a new payment issue while attendance was asleep.
 - The iPhone app builds with an iOS 17 deployment target. The sample
-  practice ran in the iOS 27.2 simulator and launched on a signed iPhone.
-  Product sync on signed devices remains open.
+  practice ran in the iOS 27.2 simulator. Both signed devices passed the
+  fake-practice foreground booking round trip. The other signed sync
+  scenarios remain open.
 - Development data is disposable. When the owner declares Release 1,
   retain a populated database and verified export from that build, using
   fake clients. Use both to verify future upgrades and restore compatibility.

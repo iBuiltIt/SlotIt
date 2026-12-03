@@ -126,18 +126,24 @@ struct PhoneCalendarMonthView: View {
                 Text("\(calendar.component(.day, from: day.date))")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(isToday ? Color.red : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .padding(.horizontal, 3)
                     .overlay {
                         if isToday { Capsule().strokeBorder(.red, lineWidth: 1).padding(-1) }
                     }
-                HStack(spacing: 2) {
-                    if !day.blackouts.isEmpty {
-                        Image(systemName: "nosign").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    if !day.visits.isEmpty {
-                        Text("\(day.visits.count)").font(.caption2.monospacedDigit()).foregroundStyle(Color.accentColor)
+                ZStack {
+                    Text("0").hidden().accessibilityHidden(true)
+                    HStack(spacing: 2) {
+                        if !day.blackouts.isEmpty {
+                            Image(systemName: "nosign").foregroundStyle(.secondary)
+                        }
+                        if !day.visits.isEmpty {
+                            Text("\(day.visits.count)").foregroundStyle(Color.accentColor)
+                        }
                     }
                 }
+                .font(.caption2.monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
             }
@@ -252,7 +258,7 @@ struct PhoneCalendarYearView: View {
         let days = PhoneCalendarPeriod.month.days(containing: month, calendar: calendar)
         let leading = calendar.component(.weekday, from: month) - 1
         return LazyVGrid(columns: columns, spacing: 2) {
-            ForEach(0..<leading, id: \.self) { _ in Color.clear }
+            ForEach(0..<leading, id: \.self) { _ in blankMiniDay }
             ForEach(days, id: \.self) { date in
                 let isToday = calendar.isDate(now, inSameDayAs: date)
                 let isSelected = calendar.isDate(selected, inSameDayAs: date)
@@ -269,7 +275,12 @@ struct PhoneCalendarYearView: View {
                         if isToday { Circle().strokeBorder(.red, lineWidth: 1) }
                     }
             }
+            ForEach(0..<(42 - leading - days.count), id: \.self) { _ in blankMiniDay }
         }
+    }
+
+    private var blankMiniDay: some View {
+        Text("0").font(.caption2.monospacedDigit()).lineLimit(1).padding(1).hidden()
     }
 }
 

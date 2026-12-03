@@ -444,6 +444,11 @@ struct ClientsView: View {
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     if needsAttention { AttentionDot() }
+                                    if client.hasProfileConflict {
+                                        Image(systemName: "exclamationmark.triangle")
+                                            .foregroundStyle(.orange)
+                                            .accessibilityHidden(true)
+                                    }
                                     if hasDraft {
                                         Image(systemName: "pencil")
                                             .foregroundStyle(.secondary)
@@ -465,7 +470,8 @@ struct ClientsView: View {
                                 }
                             }
                             .accessibilityAddTraits(client.id == clientID ? .isSelected : [])
-                            .accessibilityValue([needsAttention ? "Needs Attention" : nil, hasDraft ? "Profile edit open" : nil]
+                            .accessibilityValue([needsAttention ? "Needs Attention" : nil, hasDraft ? "Profile edit open" : nil,
+                                                 client.hasProfileConflict ? "Profile conflict" : nil]
                                 .compactMap { $0 }.joined(separator: ", "))
                             .accessibilityActions {
                                 if let destinationID = groupEdits.destinationID, let destination = groupEdits.destination {
@@ -650,11 +656,13 @@ private struct ClientProfileView: View {
     @State private var loadFailed = false
     @State private var confirmingArchive = false
     @State private var confirmingDiscard = false
+    @State private var reviewingConflict = false
     @State private var error: String?
     @State private var referenceError: String?
 
     private var groups: [ClientGroup] { practice.groups(for: client.id) }
     private var isSolo: Bool { groups.isEmpty }
+    private var hasConflict: Bool { client.hasProfileConflict || profile?.client.hasProfileConflict == true }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -674,6 +682,11 @@ private struct ClientProfileView: View {
         }
         .sheet(isPresented: $confirmingDiscard) {
             discardWarning
+        }
+        .sheet(isPresented: $reviewingConflict) {
+            ClientProfileConflictReview(store: practice.store, reader: practice.reader, clientID: client.id) {
+                refreshResolvedProfile()
+            }
         }
         .referenceOpenAlert($referenceError)
         .saveError($error)
@@ -711,6 +724,15 @@ private struct ClientProfileView: View {
                 if let identity = practice.clientSidebarDetails[client.id] {
                     Text(identity).font(.callout).foregroundStyle(.secondary)
                 }
+                if hasConflict {
+                    HStack {
+                        Label("Profile conflict", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Review Profile Conflict…") { reviewingConflict = true }
+                            .accessibilityIdentifier("open-profile-conflict")
+                    }
+                }
                 GroupPackagesView(practice: practice, group: nil, memberID: client.id, archived: archived,
                                   openPurchaseHistory: openPurchaseHistory,
                                   openSessionLog: { openSessions(client.id) })
@@ -736,9 +758,9 @@ private struct ClientProfileView: View {
                     HStack {
                         Text("Profile").font(.headline).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        if archived {
+                        if archived && !hasConflict {
                             Button("Restore") { changeArchive(false, profile: profile) }
-                        } else if draft == nil {
+                        } else if draft == nil && !hasConflict {
                             Button("Edit Profile") { edit(profile) }
                                 .help("Edit Profile (⌘E)")
                         }
@@ -756,10 +778,10 @@ private struct ClientProfileView: View {
                                 .help("Cancel edit (Esc)")
                             Button("Save Profile") { if let draft { save(draft) } }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(!fields.canSave)
+                                .disabled(!fields.canSave || hasConflict)
                         }
                         Divider()
-                        Button("Archive…") { confirmingArchive = true }
+                        Button("Archive…") { confirmingArchive = true }.disabled(hasConflict)
                     } else {
                         profileDetails(profile.details)
                     }
@@ -778,12 +800,12 @@ private struct ClientProfileView: View {
     }
 
     private var editCommand: (() -> Void)? {
-        guard canEditUsingShortcut, !archived, draft == nil, let profile else { return nil }
+        guard canEditUsingShortcut, !archived, !hasConflict, draft == nil, let profile else { return nil }
         return { edit(profile) }
     }
 
     private var saveCommand: (() -> Void)? {
-        guard !archived, let draft, draft.canSave else { return nil }
+        guard !archived, !hasConflict, let draft, draft.canSave else { return nil }
         return { save(draft) }
     }
 
@@ -872,6 +894,19 @@ private struct ClientProfileView: View {
     private func load() {
         profile = try? practice.store.clientProfile(id: client.id)
         loadFailed = profile == nil
+    }
+
+    private func refreshResolvedProfile() {
+        do {
+            try practice.refreshResolvedProfile(client.id)
+            load()
+            if let profile, practice.isArchived(profile.client) != archived {
+                reviewingConflict = false
+                didChangeArchive(practice.isArchived(profile.client))
+            }
+        } catch {
+            self.error = "The profile was resolved. Reopen the client list to refresh it."
+        }
     }
 
     private func save(_ draft: ClientProfileDraft) {

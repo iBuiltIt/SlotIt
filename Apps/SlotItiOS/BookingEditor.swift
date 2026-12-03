@@ -5,17 +5,28 @@ import SlotItStore
 struct BookingEditor: View {
     let practice: PhonePractice
     let clients: [Client]
+    let groups: [ClientGroup]
+    let recording: ((BookingEditReceipt) -> Void)?
+    let recordingStanding: ((StandingEditReceipt) -> Void)?
+    let allowsRepeats: Bool
     let onSave: (Appointment) -> Void
 
     @State private var date: Date
     @State private var clockTime: Date
     @State private var duration: String
-    @State private var clientID: UUID?
+    @State private var subject: Subject?
+    @State private var recurrence: StandingRecurrence?
+    @State private var requestID = UUID()
     @State private var saveError: String?
     @State private var saving = false
     @State private var saved = false
     @AccessibilityFocusState private var errorFocused: Bool
     @Environment(\.dismiss) private var dismiss
+
+    private enum Subject: Hashable {
+        case client(UUID)
+        case group(UUID)
+    }
 
     // Keep the time picker independent of daylight-saving transitions on the selected date.
     // AppointmentTime combines the two choices and checks the practice-local wall time.
@@ -25,10 +36,16 @@ struct BookingEditor: View {
         return calendar
     }()
 
-    init(practice: PhonePractice, clients: [Client], date: Date, opening: AppointmentTime?,
+    init(practice: PhonePractice, clients: [Client], groups: [ClientGroup] = [], date: Date, opening: AppointmentTime?,
+         recording: ((BookingEditReceipt) -> Void)? = nil,
+         recordingStanding: ((StandingEditReceipt) -> Void)? = nil, allowsRepeats: Bool = true,
          onSave: @escaping (Appointment) -> Void) {
         self.practice = practice
         self.clients = clients
+        self.groups = groups
+        self.recording = recording
+        self.recordingStanding = recordingStanding
+        self.allowsRepeats = allowsRepeats
         self.onSave = onSave
         _date = State(initialValue: date)
         _clockTime = State(initialValue: Date(timeIntervalSince1970: TimeInterval((opening?.minuteOfDay ?? 540) * 60)))
@@ -39,16 +56,25 @@ struct BookingEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Client", selection: $clientID) {
-                        Text("Choose a client").tag(nil as UUID?)
+                    Picker(activeGroups.isEmpty ? "Client" : "Client or Group", selection: $subject) {
+                        Text(activeGroups.isEmpty ? "Choose a client" : "Choose a client or group").tag(nil as Subject?)
                         ForEach(activeClients) { client in
-                            Text(client.name).tag(Optional(client.id))
+                            Text(client.name).tag(Optional(Subject.client(client.id)))
+                        }
+                        ForEach(activeGroups) { group in
+                            Label(group.roster.name, systemImage: "person.2").tag(Optional(Subject.group(group.id)))
                         }
                     }
                     .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("booking.client")
                 } footer: {
                     if activeClients.isEmpty { Text("There are no active clients on this date.") }
+                }
+
+                if allowsRepeats {
+                    Section {
+                        PhoneStandingRepeatFields(recurrence: $recurrence, date: date, calendar: practice.calendar, allowsNever: true)
+                    }
                 }
 
                 Section {
@@ -89,26 +115,41 @@ struct BookingEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(clientID == nil || saving || saved)
+                        .disabled(subject == nil || saving || saved)
                         .accessibilityIdentifier("booking.save")
                 }
             }
         }
         .onChange(of: date) {
-            if let clientID, !activeClients.contains(where: { $0.id == clientID }) {
-                self.clientID = nil
+            switch subject {
+            case .client(let id) where !activeClients.contains(where: { $0.id == id }): subject = nil
+            case .group(let id) where !activeGroups.contains(where: { $0.id == id }): subject = nil
+            default: break
             }
             saveError = nil
         }
-        .onChange(of: clientID) { saveError = nil }
+        .onChange(of: subject) {
+            if case .group(let id) = subject, let group = activeGroups.first(where: { $0.id == id }) {
+                duration = String(group.defaults.duration)
+            }
+            saveError = nil
+        }
         .onChange(of: clockTime) { saveError = nil }
         .onChange(of: duration) { saveError = nil }
+        .onChange(of: recurrence) { saveError = nil }
     }
 
     private var activeClients: [Client] {
         let civilDate = AppointmentTime.dayKey(date, in: practice.calendar)
         return clients.filter { $0.isActive(on: civilDate) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private var activeGroups: [ClientGroup] {
+        let civilDate = AppointmentTime.dayKey(date, in: practice.calendar)
+        return groups.filter { group in
+            !group.members.isEmpty && group.members.allSatisfy { $0.isActive(on: civilDate) && !$0.hasProfileConflict }
+        }.sorted { $0.roster.name.localizedStandardCompare($1.roster.name) == .orderedAscending }
     }
 
     private var minutes: Int? {
@@ -119,7 +160,7 @@ struct BookingEditor: View {
     }
 
     private func save() {
-        guard !saving, !saved, let clientID else { return }
+        guard !saving, !saved, let subject else { return }
         saving = true
         defer { saving = false }
         do {
@@ -127,7 +168,25 @@ struct BookingEditor: View {
             let clock = Self.clockCalendar.dateComponents([.hour, .minute], from: clockTime)
             let time = try AppointmentTime(day: date, minuteOfDay: (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
                                            zone: practice.store.timeZone, duration: minutes)
-            let booking = try practice.store.book(clientID: clientID, at: time)
+            let booking: Appointment
+            switch subject {
+            case .client(let id):
+                if let recurrence {
+                    booking = try practice.store.bookRepeatingAppointment(clientID: id, startingAt: time,
+                        recurrence: recurrence, id: requestID, capture: recordingStanding).firstVisit
+                } else {
+                    booking = try practice.store.book(clientID: id, at: time, recording: recording)
+                }
+            case .group(let id):
+                guard let group = activeGroups.first(where: { $0.id == id }) else { throw ClientGroupError.groupChanged }
+                if let recurrence {
+                    booking = try practice.store.bookRepeatingAppointment(groupID: id, expectedRevisionID: group.revisionID,
+                        startingAt: time, recurrence: recurrence, id: requestID, capture: recordingStanding).firstVisit
+                } else {
+                    booking = try practice.store.book(groupID: id, expectedRevisionID: group.revisionID,
+                                                      at: time, id: requestID, recording: recording)
+                }
+            }
             saved = true
             onSave(booking)
             dismiss()
@@ -149,6 +208,8 @@ struct BookingEditor: View {
             "This time is blocked. Choose a different time."
         case ScheduleError.clientInactive, ScheduleError.clientUnavailable, PracticeRevisionConflict.client:
             "This client is unavailable on that date. Choose another date or client."
+        case ClientGroupError.groupChanged, ClientGroupError.memberUnavailable:
+            "This group changed. Reopen the booking to check its members."
         case ScheduleError.invalidDuration:
             "Enter a duration from 1 to 1,440 minutes."
         case ScheduleError.invalidTime:

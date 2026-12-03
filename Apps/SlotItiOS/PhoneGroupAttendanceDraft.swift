@@ -1,0 +1,99 @@
+import Foundation
+import SlotItDomain
+import SlotItStore
+
+struct PhoneGroupAttendanceDraft: Equatable {
+    static let maximumGuests = 1_000_000
+
+    struct Selection: Equatable, Sendable {
+        let attendees: Set<UUID>?
+        let guests: Int
+        let smallerPackage: Bool?
+        let personalDropIns: Set<UUID>
+        let personalMembers: Set<UUID>?
+    }
+
+    var attendees: Set<UUID>
+    var scheduledGuests: Set<UUID>
+    var additionalGuests: Int
+    var personalDropIns: Set<UUID> = []
+    var personalMembers: Set<UUID>
+    var clearing = false
+    var smallerPackage: Bool?
+
+    init(session: GroupAttendanceSession) {
+        let saved = session.review?.decision
+        let expected = session.roster.members.filter { !session.plannedAway.contains(.client($0.id)) }
+        attendees = saved?.attendeeIDs ?? Set(expected.map(\.id))
+        let planned = session.scheduledDropIns.filter { $0.person == .guest }
+        let savedGuestCount = saved?.guestCount ?? 0
+        scheduledGuests = Set(planned.prefix(savedGuestCount).map(\.id))
+        additionalGuests = savedGuestCount - scheduledGuests.count
+        personalMembers = Set(session.roster.members.compactMap { member -> UUID? in
+            guard let payment = saved?.attendeePayments[member.id], payment != .noCharge else { return nil }
+            return member.id
+        })
+    }
+
+    var guestCount: Int { additionalGuests + scheduledGuests.count }
+
+    func selection(for session: GroupAttendanceSession) -> Selection {
+        Selection(attendees: clearing ? nil : attendees,
+                  guests: clearing ? 0 : guestCount,
+                  smallerPackage: clearing ? nil : smallerPackage,
+                  personalDropIns: clearing ? [] : personalDropIns.intersection(attendees),
+                  personalMembers: session.appointment.group == nil ? nil : (clearing ? [] : personalMembers.intersection(attendees)))
+    }
+
+    func showsSmallerPackage(for session: GroupAttendanceSession) -> Bool {
+        if let smallerPackage { return smallerPackage }
+        guard let previous = session.review?.decision, previous.attendeeIDs == attendees,
+              previous.guestCount ?? 0 == guestCount else { return false }
+        if case .open = previous.overage { return true }
+        return false
+    }
+
+    mutating func setAttending(_ id: UUID, attending: Bool) {
+        if attending { attendees.insert(id) }
+        else { attendees.remove(id) }
+        smallerPackage = nil
+    }
+
+    mutating func setScheduledGuest(_ id: UUID, attending: Bool) {
+        if attending {
+            guard guestCount < Self.maximumGuests else { return }
+            scheduledGuests.insert(id)
+        }
+        else { scheduledGuests.remove(id) }
+        smallerPackage = nil
+    }
+
+    mutating func setPersonalMember(_ id: UUID, paying: Bool) {
+        if paying { personalMembers.insert(id) }
+        else { personalMembers.remove(id) }
+        smallerPackage = nil
+    }
+
+    mutating func setPersonalDropIn(_ id: UUID, paying: Bool) {
+        if paying { personalDropIns.insert(id) }
+        else { personalDropIns.remove(id) }
+    }
+
+    mutating func addGuest() {
+        guard guestCount < Self.maximumGuests else { return }
+        additionalGuests += 1
+        smallerPackage = nil
+    }
+
+    mutating func removeGuest() {
+        guard additionalGuests > 0 else { return }
+        additionalGuests -= 1
+        smallerPackage = nil
+    }
+
+    static func isPlainSolo(_ draft: Self, session: GroupAttendanceSession) -> Bool {
+        session.appointment.group == nil && session.review?.blocksBookingEdit != true &&
+            session.scheduledDropIns.isEmpty && session.plannedAway.isEmpty &&
+            draft.guestCount == 0 && draft.attendees.isSubset(of: [session.appointment.client.id])
+    }
+}

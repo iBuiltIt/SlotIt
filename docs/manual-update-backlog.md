@@ -17,6 +17,10 @@ and pictures have been checked in bundled Help. Follow the
   Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
   showing the Month day preview with its route to Day. Use fake clients.
   The Mac pictures still show the Mac workflow.
+- Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for a
+  repeating visit, its time
+  lock, and the Day schedule actions. Add `ios-move-visit.png` and
+  `ios-schedule-actions.png` showing the date and time editor and Undo/Redo.
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.
@@ -26,6 +30,22 @@ and pictures have been checked in bundled Help. Follow the
   reading the previous eligible visit note, and resuming an unfinished
   note after relaunch. Add `ios-visit-actions.png` and
   `ios-resumed-note.png` with fake data.
+- Add iPhone steps to [Groups](../manual/groups.md), [Purchases](../manual/purchases.md),
+  and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
+  for the group and purchase actions, `ios-group-attendance.png` for
+  reviewing payer and credit, and `ios-overview-visit.png` for opening a
+  visit from the selected subtotal and returning to it.
+- Add iPhone steps to [Practice setup](../manual/practice-setup.md) and
+  [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
+  creating a local practice and `ios-files-restore-preview.png` for choosing
+  a backup and reviewing it before restoring to the empty practice.
+- Add the booking, profile, attendee-plan, and solo attendance review
+  routes to [Day Calendar](../manual/day-calendar.md),
+  [Clients and History](../manual/client-history.md),
+  [Groups](../manual/groups.md), and [Attendance and notes](../manual/attendance.md).
+  Keep `calendar-move.png`, `client-history.png`, and `planned-attendees.png`
+  with their settled examples. Capture `mac-booking-conflict.png` and
+  `ios-booking-conflict.png` to show where held times are reviewed.
 - In [Quick reference](../manual/quick-reference.md#get-to-the-right-place),
   add **SlotIt > About SlotIt** as the route to copying version information
   and reading the terms, full Unlicense, and third-party notices. The existing

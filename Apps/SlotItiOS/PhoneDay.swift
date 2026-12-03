@@ -5,8 +5,11 @@ import SlotItStore
 struct PhoneDay: Sendable {
     let date: Date
     let clients: [Client]
+    let groups: [ClientGroup]
     let entries: [Entry]
     let notes: CalendarSessionNotes
+    let attendeePlans: DayAttendeePlans?
+    let attendance: PracticeAttendanceSnapshot?
 
     var firstOpening: AppointmentTime? {
         for entry in entries {
@@ -21,7 +24,7 @@ struct PhoneDay: Sendable {
             case booked(Appointment, BookingState?)
             case standing(StandingVisit, needsNewTime: Bool)
             case blackout(TrainerBlock)
-            case hold(String)
+            case hold(BookingState, name: String)
         }
 
         let id: String
@@ -29,7 +32,7 @@ struct PhoneDay: Sendable {
         let kind: Kind
     }
 
-    static func read(_ date: Date, calendar: Calendar, from store: PracticeStore) throws -> Self {
+    static func read(_ date: Date, calendar: Calendar, from store: PracticeStore, includesVisitDetails: Bool = true) throws -> Self {
         guard let day = calendar.dateInterval(of: .day, for: date) else { throw ScheduleError.invalidTime }
         let span = day.start..<day.end
         let clients = try store.clients()
@@ -52,7 +55,7 @@ struct PhoneDay: Sendable {
             for time in state.heldTimes {
                 guard let visible = clipped(time.start..<time.end, to: span) else { continue }
                 entries.append(Entry(id: "day.hold.\(state.id).\(time.start.timeIntervalSinceReferenceDate).\(time.duration)",
-                                     interval: visible, kind: .hold(name)))
+                                     interval: visible, kind: .hold(state, name: name)))
             }
         }
         for (visits, needsNewTime) in [(proposals, false), (blockedProposals, true)] {
@@ -80,7 +83,11 @@ struct PhoneDay: Sendable {
             return time.start < day.end && day.start < time.end
         }
         let notes = try store.calendarSessionNotes(for: visibleBookings, proposals: visibleProposals)
-        return Self(date: day.start, clients: clients, entries: entries, notes: notes)
+        let groups = includesVisitDetails ? try store.clientGroups() : []
+        let attendeePlans = includesVisitDetails ? try? store.dayAttendeePlans() : nil
+        let attendance = includesVisitDetails ? try? store.attendanceSnapshot() : nil
+        return Self(date: day.start, clients: clients, groups: groups, entries: entries, notes: notes,
+                    attendeePlans: attendeePlans, attendance: attendance)
     }
 
     private static func openings(in day: DateInterval, calendar: Calendar, hours: PracticeHours,

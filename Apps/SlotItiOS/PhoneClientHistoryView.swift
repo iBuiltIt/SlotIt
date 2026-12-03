@@ -18,6 +18,11 @@ struct PhoneClientHistoryView: View {
     @State private var refresh = 0
     @State private var sleepRequest: SleepRequest?
     @State private var visitNote: VisitNote?
+    @State private var reviewRequest: ReviewRequest?
+    @State private var visitReview: VisitReview?
+    @State private var reviewAvailability = ReviewAvailability()
+    @State private var loadedRequest: Request?
+    @State private var reviewMessage: String?
     @State private var actionMessage: String?
 
     private enum Filter: String, CaseIterable {
@@ -57,6 +62,36 @@ struct PhoneClientHistoryView: View {
         let text: String
     }
 
+    private struct ReviewAvailability: Sendable {
+        var attendeePlans: Set<UUID> = []
+        var attendance: Set<UUID> = []
+    }
+
+    private struct ReviewRequest: Identifiable, Sendable {
+        enum Kind: Sendable { case payment, booking, attendeePlan, attendance }
+
+        let id = UUID()
+        let kind: Kind
+        let visit: SessionVisit
+        let history: Request
+    }
+
+    private enum VisitReview: Identifiable, Sendable {
+        case payment(Appointment)
+        case booking(UUID)
+        case attendeePlan(PlannedAttendeesTarget)
+        case attendance(UUID)
+
+        var id: String {
+            switch self {
+            case .payment(let visit): "payment-\(visit.id)"
+            case .booking(let id): "booking-\(id)"
+            case .attendeePlan(let target): "roster-\(target.id)"
+            case .attendance(let id): "attendance-\(id)"
+            }
+        }
+    }
+
     var body: some View {
         TimelineView(.everyMinute) { _ in
             historyList(asOf: practice.now)
@@ -65,6 +100,9 @@ struct PhoneClientHistoryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "Search sessions")
         .task(id: request) { await load(request) }
+        .task(id: reviewRequest?.id) {
+            if let reviewRequest { await openReview(reviewRequest) }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh += 1 }
         }
@@ -89,6 +127,16 @@ struct PhoneClientHistoryView: View {
                     }
                 }
             }
+        }
+        .sheet(item: $visitReview) { review in
+            reviewSheet(review)
+        }
+        .alert("Couldn’t open review", isPresented: Binding(
+            get: { reviewMessage != nil }, set: { if !$0 { reviewMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(reviewMessage ?? "")
         }
         .alert("Couldn’t update attention", isPresented: Binding(
             get: { actionMessage != nil }, set: { if !$0 { actionMessage = nil } }
@@ -163,7 +211,7 @@ struct PhoneClientHistoryView: View {
         let time = visit.time.start.formatted(format.hour().minute())
         let statuses = statusLabels(for: visit, asOf: now)
         let expected = categories(of: visit, asOf: now).contains(.scheduled)
-        return HStack(alignment: .top, spacing: 12) {
+        return HStack(spacing: 12) {
             Button {
                 showInCalendar(visit)
             } label: {
@@ -200,18 +248,136 @@ struct PhoneClientHistoryView: View {
                 if let text = visit.note?.text {
                     Button("Read Note") { visitNote = VisitNote(id: visit.id, text: text) }
                 }
+                reviewActions(visit, asOf: now)
                 if filter == .attention || filter == .all {
                     attentionActions(visit, asOf: now)
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-                    .frame(minWidth: 44, minHeight: 44)
+                PhoneRowActionIcon(systemName: "ellipsis.circle")
             }
-            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
             .accessibilityLabel("Actions for \(date), \(time)")
         }
         .padding(.vertical, 3)
+    }
+
+    @ViewBuilder
+    private func reviewActions(_ visit: SessionVisit, asOf now: Date) -> some View {
+        if loadedRequest == request, !loadFailed {
+            if case .booking(let booking) = visit.source {
+                if booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
+                    reviewButton("Review Booking Conflict", kind: .booking, visit: visit)
+                }
+                if reviewAvailability.attendance.contains(visit.id) {
+                    reviewButton("Review Attendance Conflict", kind: .attendance, visit: visit)
+                }
+                if booking.canEdit, booking.overlappingBookingIDs.isEmpty, let time = booking.time,
+                   time.end <= now, visit.outcome == .attended,
+                   visit.issues.contains(.needsPayment) || visit.issues.contains(.overage) {
+                    reviewButton("Review Payment", kind: .payment, visit: visit)
+                }
+            }
+            if reviewAvailability.attendeePlans.contains(visit.id), canReviewAttendeePlan(visit) {
+                reviewButton("Review Attendee Plan Conflict", kind: .attendeePlan, visit: visit)
+            }
+        }
+    }
+
+    private func canReviewAttendeePlan(_ visit: SessionVisit) -> Bool {
+        switch visit.source {
+        case .booking(let booking): booking.canEdit && booking.time != nil
+        case .proposal(let standing): standing.time != nil
+        }
+    }
+
+    private func reviewButton(_ title: String, kind: ReviewRequest.Kind, visit: SessionVisit) -> some View {
+        Button(title) {
+            guard reviewRequest == nil, loadedRequest == request, !loadFailed else { return }
+            reviewRequest = ReviewRequest(kind: kind, visit: visit, history: request)
+        }
+        .disabled(reviewRequest != nil)
+    }
+
+    @ViewBuilder
+    private func reviewSheet(_ review: VisitReview) -> some View {
+        switch review {
+        case .payment(let appointment):
+            PhonePaymentReview(practice: practice, appointment: appointment, onPurchaseEdit: { _ in }, didSave: reviewSaved)
+        case .booking(let id):
+            BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: id, onResolved: reviewSaved)
+        case .attendeePlan(let target):
+            PlannedAttendeeConflictReview(store: practice.store, reader: practice.reader, target: target, onResolved: reviewSaved)
+        case .attendance(let id):
+            SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id, onResolved: reviewSaved)
+        }
+    }
+
+    private func reviewSaved() {
+        refresh += 1
+        didChangeAttention()
+    }
+
+    private func openReview(_ selected: ReviewRequest) async {
+        defer {
+            if reviewRequest?.id == selected.id { reviewRequest = nil }
+        }
+        do {
+            let current = try await practice.reader.read { try Self.prepareReview(selected, in: $0) }
+            guard !Task.isCancelled, selected.history == request, reviewRequest?.id == selected.id else { return }
+            guard let current else {
+                reviewMessage = "This visit changed. Check the updated session and try again."
+                refresh += 1
+                return
+            }
+            visitReview = current
+        } catch {
+            guard !Task.isCancelled, selected.history == request, reviewRequest?.id == selected.id else { return }
+            if selected.kind == .payment {
+                reviewMessage = phonePaymentError(error)
+            } else {
+                reviewMessage = "SlotIt couldn’t check the latest visit records. Try again."
+            }
+            refresh += 1
+        }
+    }
+
+    private nonisolated static func prepareReview(_ selected: ReviewRequest, in store: PracticeStore) throws -> VisitReview? {
+        let visit = selected.visit
+        let booking = try store.bookingStates().first { $0.id == visit.id }
+        if case .booking(let expected) = visit.source, booking != expected { return nil }
+        switch selected.kind {
+        case .payment:
+            guard let booking, let appointment = try currentAppointment(for: booking, in: store),
+                  try store.reviewVisitPayment(for: appointment).contains(where: { $0.status == .needsPayment || $0.status == .overage })
+            else { return nil }
+            return .payment(appointment)
+        case .booking:
+            guard let booking, booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty else { return nil }
+            return .booking(visit.id)
+        case .attendeePlan:
+            guard try store.dayAttendeePlans().conflicts.contains(visit.id) else { return nil }
+            switch visit.source {
+            case .booking:
+                guard let booking, let appointment = try currentAppointment(for: booking, in: store) else { return nil }
+                return .attendeePlan(.booking(appointment))
+            case .proposal(let proposal):
+                guard booking == nil, let date = proposal.time?.start,
+                      try store.standingSlots().first(where: { $0.id == proposal.slot.id })?.visit(on: date) == proposal else { return nil }
+                return .attendeePlan(.proposal(proposal))
+            }
+        case .attendance:
+            guard let booking, booking.group == nil else { return nil }
+            let attendance = try store.attendanceReview(appointmentID: visit.id)
+            guard attendance.hasLedgerConflict || attendance.hasPendingOutcome else { return nil }
+            return .attendance(visit.id)
+        }
+    }
+
+    private nonisolated static func currentAppointment(for booking: BookingState, in store: PracticeStore) throws -> Appointment? {
+        try store.appointments().first {
+            $0.id == booking.id && $0.time == booking.time && $0.client.id == booking.clientID && $0.group == booking.group
+        }
     }
 
     @ViewBuilder
@@ -327,7 +493,7 @@ struct PhoneClientHistoryView: View {
         let cutoff = practice.now
         let clientID = client.id
         do {
-            let (visits, balance) = try await practice.reader.read { store in
+            let (visits, balance, availability) = try await practice.reader.read { store in
                 var days: [Date] = []
                 if request.daysAhead > 0 {
                     days = store.sessionProjectionDates(asOf: cutoff, daysAhead: request.daysAhead)
@@ -335,11 +501,22 @@ struct PhoneClientHistoryView: View {
                         days.append(date)
                     }
                 }
-                return (try store.sessionVisits(for: clientID, projecting: days), try store.sessionBalance(for: clientID))
+                let visits = try store.sessionVisits(for: clientID, projecting: days)
+                let plans = visits.isEmpty ? [] : (try? store.dayAttendeePlans().conflicts) ?? []
+                let conflicts = visits.compactMap { visit -> UUID? in
+                    guard visit.issues.contains(.attendanceReview), case .booking(let booking) = visit.source,
+                          booking.group == nil, let review = try? store.attendanceReview(appointmentID: visit.id),
+                          review.hasLedgerConflict || review.hasPendingOutcome else { return nil }
+                    return visit.id
+                }
+                return (visits, try store.sessionBalance(for: clientID),
+                        ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts)))
             }
             guard !Task.isCancelled, request == self.request else { return }
             self.visits = visits
             self.balance = balance
+            reviewAvailability = availability
+            loadedRequest = request
             loadFailed = false
         } catch {
             guard !Task.isCancelled, request == self.request else { return }

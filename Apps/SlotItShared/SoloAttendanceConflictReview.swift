@@ -1,0 +1,300 @@
+import SlotItDomain
+import SlotItStore
+import SwiftUI
+
+struct SoloAttendanceConflictReview: View {
+    let store: PracticeStore
+    let reader: PracticeReader
+    let bookingID: UUID
+    let onResolved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var snapshot: Snapshot?
+    @State private var selected: UUID?
+    @State private var attempt = 0
+    @State private var checking = false
+    @State private var loadFailed = false
+    @State private var saving = false
+    @State private var confirming = false
+    @State private var message: String?
+    @State private var error: String?
+
+    private struct Snapshot: Equatable, Sendable {
+        let name: String
+        let bookedTime: AppointmentTime?
+        let timezone: TimeZone
+        let review: AttendanceReview?
+        let eligibleHeads: Set<UUID>
+        let choices: [Choice]
+        let exactConflict: Bool
+        let isSolo: Bool
+        let hasScheduleConflict: Bool
+
+        var canChoose: Bool {
+            exactConflict && review?.hasPendingOutcome == false && eligibleHeads == review?.headIDs &&
+                Set(choices.map(\.id)) == eligibleHeads && choices.count > 1
+        }
+    }
+
+    private struct Choice: Equatable, Identifiable, Sendable {
+        let id: UUID
+        let payer: String
+        let operation: OutcomeOperation
+        let receipt: GroupPackagePurchase?
+        let recordedAt: Date
+    }
+
+    private var canAct: Bool { !saving && !checking && !loadFailed && snapshot?.canChoose == true }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let message { Text(message).foregroundStyle(.secondary) }
+                if loadFailed { Button("Try Again") { reload() } }
+                if let snapshot {
+                    current(snapshot)
+                    if !snapshot.choices.isEmpty {
+                        choices(snapshot)
+                    }
+                } else if !loadFailed {
+                    ProgressView("Checking attendance records")
+                }
+            }
+            .navigationTitle("Review Attendance Conflict")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Use Selected Outcome") { confirming = true }
+                        .disabled(selected == nil || !canAct)
+                        .accessibilityIdentifier("use-attendance-conflict-choice")
+                }
+            }
+        }
+        .conflictSheetSize()
+        .task(id: attempt) { await load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { reload(message: message) }
+        }
+        .alert("Use this attendance outcome?", isPresented: $confirming) {
+            Button("Cancel", role: .cancel) {}
+            Button("Save Attendance", action: save)
+        } message: {
+            if let choice = snapshot?.choices.first(where: { $0.id == selected }) {
+                Text("\(choice.payer) · \(outcomeLabel(choice.operation.decision)). \(chargeSummary(choice.operation.decision)) The booked time stays as scheduled.")
+            }
+        }
+        .alert("Couldn’t resolve attendance", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private func current(_ snapshot: Snapshot) -> some View {
+        if !snapshot.isSolo {
+            ContentUnavailableView("This visit’s attendance is unavailable in this review", systemImage: "person.crop.circle.badge.exclamationmark")
+        } else {
+            Section {
+                if let time = snapshot.bookedTime {
+                    LabeledContent("Booked time", value: conflictTimeLabel(time, locale: locale))
+                }
+                if snapshot.hasScheduleConflict {
+                    Text("The visit’s time needs a separate schedule review.").foregroundStyle(.secondary)
+                }
+                if let settled = snapshot.review?.decision {
+                    LabeledContent("Current outcome", value: outcomeLabel(settled))
+                    Text(chargeSummary(settled)).foregroundStyle(.secondary)
+                } else if snapshot.exactConflict {
+                    Text("There is no settled attendance outcome for this visit.")
+                }
+            } header: {
+                Text(snapshot.name)
+            }
+            if snapshot.review?.hasPendingOutcome == true {
+                Section {
+                    Text("Waiting for related attendance or payment records. Check again before choosing an outcome.")
+                    Button("Check Again") { reload() }
+                }
+            } else if snapshot.exactConflict && !snapshot.canChoose {
+                Section {
+                    Text("Some attendance records are unavailable. Check again before choosing an outcome.")
+                    Button("Check Again") { reload() }
+                }
+            } else if snapshot.review?.hasLedgerConflict == true && !snapshot.exactConflict {
+                Text("Attendance is settled. The linked purchase or prepaid credit still needs review.")
+            } else if !snapshot.exactConflict {
+                ContentUnavailableView("No attendance conflict to review", systemImage: "checkmark.circle")
+            }
+        }
+    }
+
+    private func choices(_ snapshot: Snapshot) -> some View {
+        Section {
+            ForEach(snapshot.choices) { choice in
+                choiceRow(choice, timezone: snapshot.timezone)
+            }
+        } header: {
+            Text("Competing Outcomes")
+        } footer: {
+            Text("Each outcome keeps its recorded charge choice. A separate prepaid credit dispute may still need review.")
+        }
+    }
+
+    private func choiceRow(_ choice: Choice, timezone: TimeZone) -> some View {
+        let decision = choice.operation.decision
+        let format = Date.FormatStyle(locale: locale, timeZone: timezone).month(.abbreviated).day().year().hour().minute()
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                selected = choice.id
+            } label: {
+                Label(outcomeLabel(decision), systemImage: selected == choice.id ? "checkmark.circle.fill" : "circle")
+                    .font(.headline)
+            }
+            .accessibilityAddTraits(selected == choice.id ? .isSelected : [])
+            .disabled(!canAct)
+            LabeledContent("Account", value: choice.payer)
+            LabeledContent("Recorded", value: choice.recordedAt.formatted(format))
+            if let decision {
+                LabeledContent("Scheduled for this outcome", value: conflictTimeLabel(decision.scheduled, locale: locale))
+                if let actual = decision.actual {
+                    LabeledContent("Actual visit", value: conflictTimeLabel(actual, locale: locale))
+                }
+                if let reported = decision.reportedCancellation {
+                    LabeledContent("Cancellation reported", value: reported.formatted(format))
+                }
+            }
+            Text(chargeSummary(decision))
+            if let people = decision?.requiredPeople {
+                Text(people == 1 ? "Covers one person" : "Covers \(people) people").foregroundStyle(.secondary)
+            }
+            if let receipt = choice.receipt {
+                Text(receiptLabel(receipt, timezone: timezone)).foregroundStyle(.secondary)
+            } else if case .prepaid = decision?.packagePayment {
+                Text("Linked receipt unavailable").foregroundStyle(.secondary)
+            }
+            if let note = choice.operation.note {
+                Text(note).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+    }
+
+    private func receiptLabel(_ purchase: GroupPackagePurchase, timezone: TimeZone) -> String {
+        let date = (try? AppointmentTime(civilDate: purchase.date, minuteOfDay: 720, zone: timezone, duration: 1).start
+            .formatted(Date.FormatStyle(locale: locale, timeZone: timezone).month(.abbreviated).day().year())) ?? purchase.date
+        let people = purchase.package.people == 1 ? "1 person" : "\(purchase.package.people) people"
+        return "Linked receipt · \(date) · \(purchase.package.duration) min · \(people)"
+    }
+
+    private func chargeSummary(_ decision: AttendanceDecision?) -> String {
+        guard let decision else { return "Clears the recorded outcome and its charge." }
+        if decision.packagePayment == .needsPayment { return "Leaves payment due." }
+        if case .prepaid = decision.packagePayment { return "Recorded charge of one prepaid session." }
+        if decision.quarterUnits == 0 { return "No session charge." }
+        let number = (Decimal(decision.quarterUnits) / 4).formatted(.number.locale(locale))
+        let count = decision.quarterUnits == 4 ? "1 session" : "\(number) sessions"
+        if decision.value > 0 {
+            let value = BillingCurrency.canadianDollar.amount(decision.value).formatted(.currency(code: "CAD").locale(locale))
+            return "Recorded charge of \(count). The recorded visit value is \(value)."
+        }
+        return "Recorded charge of \(count)."
+    }
+
+    private func outcomeLabel(_ decision: AttendanceDecision?) -> String {
+        switch decision?.kind {
+        case .attended: "Attended"
+        case .noShow: "No-show"
+        case .onTimeCancellation: "Cancelled on time"
+        case .lateCancellation: "Cancelled late"
+        case .professionalCancellation: "Cancelled by the professional"
+        case nil: "Clear attendance"
+        }
+    }
+
+    private func reload(message: String? = nil) {
+        self.message = message
+        checking = true
+        attempt += 1
+    }
+
+    private func load() async {
+        let id = bookingID
+        let count = attempt
+        do {
+            let result = try await reader.read { try Self.read(id, store: $0) }
+            guard !Task.isCancelled, count == attempt else { return }
+            if result != snapshot {
+                selected = nil
+                confirming = false
+            }
+            snapshot = result
+            loadFailed = false
+            checking = false
+        } catch {
+            guard !Task.isCancelled, count == attempt else { return }
+            message = "Couldn’t check the latest attendance records."
+            loadFailed = true
+            checking = false
+        }
+    }
+
+    private func save() {
+        guard canAct, let selected, let snapshot else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            guard try Self.read(bookingID, store: store) == snapshot else { throw AttendanceError.outcomeChanged }
+            try store.resolveAttendance(appointmentID: bookingID, expectedHeads: snapshot.eligibleHeads, choosing: selected)
+            self.selected = nil
+            onResolved()
+            reload(message: "Attendance saved on this device.")
+        } catch AttendanceError.outcomeChanged {
+            reload(message: "Attendance or the linked receipt changed. Review the latest records before saving.")
+        } catch AttendanceError.invalidEntry {
+            reload(message: "This choice is no longer available. Review the latest attendance records.")
+        } catch {
+            self.error = conflictReviewError(error)
+        }
+    }
+
+    private nonisolated static func read(_ id: UUID, store: PracticeStore) throws -> Snapshot {
+        let timezone = store.timeZone
+        guard let booking = try store.bookingStates().first(where: { $0.id == id }), booking.group == nil else {
+            return Snapshot(name: "", bookedTime: nil, timezone: timezone, review: nil,
+                            eligibleHeads: [], choices: [], exactConflict: false, isSolo: false, hasScheduleConflict: false)
+        }
+        let clients = try store.clients()
+        let names = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0.name) })
+        let name = names[booking.clientID] ?? "Client"
+        let review = try store.attendanceReview(appointmentID: id)
+        guard review.hasLedgerConflict || review.hasPendingOutcome else {
+            return Snapshot(name: name, bookedTime: booking.time, timezone: timezone, review: review,
+                            eligibleHeads: [], choices: [], exactConflict: false, isSolo: true,
+                            hasScheduleConflict: booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty)
+        }
+        let entries = try store.ledgerHistory(for: booking.clientID)
+        let outcome = LedgerProjection.outcomes(entries)[id]
+        let choices = entries.filter { review.headIDs.contains($0.id) }.compactMap { entry -> Choice? in
+            guard case .outcome(let operation) = entry.fact, operation.appointmentID == id else { return nil }
+            let receipt = operation.decision?.packagePayment?.purchaseID.flatMap { purchaseID in
+                try? store.packagePurchaseVersion(id: purchaseID).purchase
+            }
+            return Choice(id: entry.id, payer: entry.clientID.flatMap { names[$0] } ?? name, operation: operation,
+                          receipt: receipt, recordedAt: entry.recordedAt)
+        }.sorted {
+            ($0.recordedAt, $0.id.uuidString) < ($1.recordedAt, $1.id.uuidString)
+        }
+        return Snapshot(name: name, bookedTime: booking.time, timezone: timezone, review: review,
+                        eligibleHeads: outcome?.headIDs ?? [], choices: outcome?.needsResolution == true ? choices : [],
+                        exactConflict: outcome?.needsResolution == true, isSolo: true,
+                        hasScheduleConflict: booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty)
+    }
+}

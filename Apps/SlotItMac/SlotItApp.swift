@@ -12,8 +12,7 @@ struct SlotItApp: App {
 
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
-            CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
-                           checkedStartupSettings: $checkedStartupSettings, practice: $practice, openAttempt: $openAttempt)
+            mainWindow
                 .environment(\.quitDraftGuard, profileUndoMenu.profileDraftGuard)
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
                 .frame(minWidth: 640, minHeight: 420)
@@ -51,6 +50,25 @@ struct SlotItApp: App {
                 .environment(\.quitDraftGuard, profileUndoMenu.profileDraftGuard)
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
         }
+    }
+
+    @ViewBuilder
+    private var mainWindow: some View {
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        if DevelopmentSyncHost.runsDevelopmentTrial {
+            MacDevelopmentTrial(profileDraftGuard: profileUndoMenu.profileDraftGuard,
+                                checkedStartupSettings: $checkedStartupSettings, practice: $practice, openAttempt: $openAttempt)
+        } else {
+            calendarWindow
+        }
+        #else
+        calendarWindow
+        #endif
+    }
+
+    private var calendarWindow: some View {
+        CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
+                       checkedStartupSettings: $checkedStartupSettings, practice: $practice, openAttempt: $openAttempt)
     }
 }
 
@@ -316,7 +334,12 @@ struct CalendarWindow: View {
 let newerPracticeMessage = "Update SlotIt to open this practice."
 
 private var macPracticeURL: URL {
-    URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory).appending(path: "Practice.sqlite")
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    if DevelopmentSyncHost.runsDevelopmentTrial {
+        return DevelopmentSyncHost.directory.appending(path: "Practice.sqlite")
+    }
+    #endif
+    return URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory).appending(path: "Practice.sqlite")
 }
 
 func openMacPracticeStore() throws -> PracticeStore {
@@ -326,6 +349,9 @@ func openMacPracticeStore() throws -> PracticeStore {
 private actor MacPracticeLoader {
     func open() async throws -> sending (PracticeStore, PracticeReader, PracticeWorkspaceSnapshot) {
         let store = try openMacPracticeStore()
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        if DevelopmentSyncHost.runsDevelopmentTrial { try MacDevelopmentTrial.prepareSample(store) }
+        #endif
         let reader = try PracticeReader(url: macPracticeURL)
         let snapshot = try await reader.read { try $0.workspaceSnapshot() }
         return (store, reader, snapshot)
@@ -843,6 +869,13 @@ final class CalendarPractice {
         return CalendarPractice(store: store, reader: reader, snapshot: snapshot)
     }
 
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    static func openDevelopmentAdoption(_ opened: MacDevelopmentPracticeAdoption.Opened) async throws -> CalendarPractice {
+        let snapshot = try await opened.reader.read { try $0.workspaceSnapshot() }
+        return CalendarPractice(store: opened.store, reader: opened.reader, snapshot: snapshot)
+    }
+    #endif
+
     private init(store: PracticeStore, reader: PracticeReader, snapshot: PracticeWorkspaceSnapshot) {
         self.store = store
         self.reader = reader
@@ -1169,6 +1202,10 @@ final class CalendarPractice {
         recordProfileEdit(archived ? "Archive Client" : "Restore Client", before: edit.before, after: edit.after)
         updateClient(edit.after.profile)
         return edit.after.profile
+    }
+
+    func refreshResolvedProfile(_ clientID: UUID) throws {
+        updateClient(try store.clientProfile(id: clientID))
     }
 
     private func updateClient(_ profile: ClientProfile) {

@@ -5,20 +5,29 @@ import SlotItStore
 struct SlotItiOSApp: App {
     var body: some Scene {
         WindowGroup {
+            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            if PhoneDevelopmentTrial.isSelected {
+                PhoneDevelopmentTrial()
+            } else {
+                PhoneWorkspace()
+            }
+            #else
             PhoneWorkspace()
+            #endif
         }
     }
 }
 
 private struct PhoneWorkspace: View {
     @State private var practice: PhonePractice?
+    @State private var needsSetup = false
     @State private var openError: String?
     @State private var openAttempt = 0
 
     var body: some View {
         Group {
             if let practice {
-                PhonePracticeTabs(practice: practice)
+                workspace(practice)
                     .environment(\.calendar, practice.calendar)
                     .environment(\.timeZone, practice.store.timeZone)
             } else if let openError {
@@ -36,7 +45,15 @@ private struct PhoneWorkspace: View {
         .task(id: openAttempt) {
             openError = nil
             do {
-                practice = try PhonePractice.open()
+                let opened = try PhonePractice.open()
+                if let selection = opened.workspaceSelection {
+                    switch try selection.route(local: opened.store) {
+                    case .setup: needsSetup = true
+                    case .local: needsSetup = false
+                    case .cloud, .verifyCloudAccount: throw PracticeSyncError.wrongAccount
+                    }
+                }
+                practice = opened
             } catch PracticeOpenError.newerPractice {
                 openError = "Update SlotIt to open this practice."
             } catch {
@@ -44,51 +61,94 @@ private struct PhoneWorkspace: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func workspace(_ practice: PhonePractice) -> some View {
+        if needsSetup, let selection = practice.workspaceSelection {
+            PhonePracticeSetupView(practice: practice, context: .fresh, actions: .init(
+                createLocal: {
+                    try selection.createLocal(in: practice.store)
+                    needsSetup = false
+                },
+                didRestore: reopen
+            ))
+        } else {
+            PhonePracticeTabs(practice: practice, didRestore: reopen)
+                .id(ObjectIdentifier(practice))
+        }
+    }
+
+    private func reopen() {
+        practice = nil
+        openAttempt += 1
+    }
 }
 
 private struct PhonePracticeTabs: View {
     let practice: PhonePractice
+    let didRestore: () -> Void
     @State private var tab = Tab.calendar
     @State private var jump: PhoneCalendarJump?
+    @State private var pendingClient: UUID?
+    @State private var returnToOverview = false
     @State private var recoveredDraft: LocalPracticeDraft?
     @State private var checkedDraft = false
     @State private var dataRevision = 0
+    @State private var scheduleHistory = PhoneScheduleHistory()
 
-    private enum Tab { case calendar, clients }
+    private enum Tab { case calendar, clients, overview, settings }
 
     var body: some View {
-        if practice.isFake {
-            TabView(selection: $tab) {
-                calendar
-                    .tabItem { Label("Calendar", systemImage: "calendar") }
-                    .tag(Tab.calendar)
-                PhoneClientsView(practice: practice, dataRevision: dataRevision) { visitID, date in
-                    jump = PhoneCalendarJump(visitID: visitID, date: date)
-                    tab = .calendar
-                }
-                .tabItem { Label("Clients", systemImage: "person.2") }
-                .tag(Tab.clients)
-            }
-            .onChange(of: tab) {
-                if tab == .clients { jump = nil }
-            }
-            .task {
-                guard !checkedDraft else { return }
-                checkedDraft = true
-                recoveredDraft = try? practice.store.localDraft()
-            }
-            .sheet(item: $recoveredDraft) { draft in
-                recoveredContent(draft)
-            }
-        } else {
+        TabView(selection: $tab) {
             calendar
+                .tabItem { Label("Calendar", systemImage: "calendar") }
+                .tag(Tab.calendar)
+            PhoneClientsView(practice: practice, dataRevision: dataRevision, pendingClient: pendingClient,
+                             history: scheduleHistory, didChangeWorkspace: { dataRevision += 1 }) { visitID, date in
+                jump = PhoneCalendarJump(visitID: visitID, date: date)
+                returnToOverview = false
+                tab = .calendar
+            }
+            .tabItem { Label("Clients", systemImage: "person.2") }
+            .tag(Tab.clients)
+            PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: dataRevision) { selected in
+                jump = selected
+                returnToOverview = true
+                tab = .calendar
+            }
+            .tabItem { Label("Overview", systemImage: "chart.bar") }
+            .tag(Tab.overview)
+            PhonePracticeSettings(practice: practice, history: scheduleHistory,
+                                  didChange: { dataRevision += 1 }, didRestore: didRestore)
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(Tab.settings)
+        }
+        .onChange(of: tab) {
+            if tab != .clients { pendingClient = nil }
+            if tab != .calendar {
+                jump = nil
+                returnToOverview = false
+            }
+        }
+        .task {
+            guard !checkedDraft else { return }
+            checkedDraft = true
+            recoveredDraft = try? practice.store.localDraft()
+        }
+        .sheet(item: $recoveredDraft) { draft in
+            recoveredContent(draft)
         }
     }
 
     private var calendar: some View {
-        PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: dataRevision) { selection in
+        PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: dataRevision,
+                          onReturnToOverview: returnToOverview ? { tab = .overview } : nil) { selection in
             DayView(practice: practice, date: selection.date, selectedVisit: selection.visitID,
-                    dataRevision: dataRevision)
+                    dataRevision: dataRevision, scheduleHistory: scheduleHistory,
+                    onLocalEdit: { dataRevision += 1 }, onOpenClient: { id in
+                        pendingClient = id
+                        tab = .clients
+                    })
         }
     }
 
@@ -98,7 +158,8 @@ private struct PhonePracticeTabs: View {
         case .clientProfile:
             if let recovery = try? JSONDecoder().decode(PhoneClientProfileRecovery.self, from: record.payload) {
                 PhoneClientProfileEditor(practice: practice, draftID: record.id, recovery: recovery,
-                                         pricing: try? practice.store.sessionPricing().settings) { _, _ in
+                                         pricing: try? practice.store.sessionPricing().settings) { _, receipt in
+                    if let receipt { scheduleHistory.record(receipt) }
                     dataRevision += 1
                     tab = .clients
                 }
