@@ -117,6 +117,17 @@ keep their original order, Undo and Redo history, and both parents of a
 resolved plan. Drafts and local file locations stay on their device.
 Group changes, recurring attendee authoring, and ledger-linked attention
 still need ordinary delivery.
+
+A signed iPhone-first trial created a fresh practice through **Create
+Practice**, added one fake client and booking, and published it from
+**Connect to iCloud**. The empty Mac discovered it and opened it through
+**Open iCloud Sample**. Both devices reopened the same booking after a
+restart. Their saved copies agreed on the client ID, booking ID, time and
+accepted first generation. The trial used a separate control zone in the
+approved development container and had ongoing delivery disabled. Both
+devices returned to the established shared sample on December 4. This
+trial verifies first publication and initial download.
+
 The closed recurring attendee receiver stages initial stops that arrive
 before their plan and exposes competing dates without choosing one. A local
 choice checks every reviewed date again and keeps its exact pending change.
