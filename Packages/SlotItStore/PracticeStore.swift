@@ -220,6 +220,7 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeBookingSync.migration, migrate: PracticeBookingSync.migrate)
         migrator.registerMigration(LocalPracticeRegistration.migration, migrate: LocalPracticeRegistration.migrate)
         migrator.registerMigration(PracticeProfileSyncOutbox.migration, migrate: PracticeProfileSyncOutbox.migrate)
+        migrator.registerMigration(PracticeSessionNoteSyncOutbox.migration, migrate: PracticeSessionNoteSyncOutbox.migrate)
         migrator.registerMigration(PracticeObsoletePendingInventory.migration, migrate: PracticeObsoletePendingInventory.migrate)
         return migrator
     }()

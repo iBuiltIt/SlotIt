@@ -119,9 +119,14 @@ enum SessionNoteRecords {
     static func save(_ text: String?, visitID: UUID, current: SessionNote?, expectedRevisionID: UUID?, in db: Database) throws {
         guard current?.text != text else { return }
         guard current?.revisionID == expectedRevisionID else { throw SessionNoteError.changed }
+        let binding = try PracticeSessionNoteSyncOutbox.prepareLocalEdit(visitID: visitID, in: db)
         let id = UUID()
         try db.execute(sql: "INSERT INTO session_note_op VALUES (?, ?, ?, ?)",
                        arguments: [id, visitID, expectedRevisionID, text])
         try db.execute(sql: "INSERT INTO session_note_outbox VALUES (?)", arguments: [id])
+        if let binding {
+            let wire = PracticeSessionNoteSyncWire(visitID: visitID, predecessorID: expectedRevisionID, body: text)
+            try PracticeSessionNoteSyncOutbox.enroll(wire, id: id, binding: binding, in: db)
+        }
     }
 }

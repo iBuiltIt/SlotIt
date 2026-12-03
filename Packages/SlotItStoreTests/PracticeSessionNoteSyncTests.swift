@@ -1,0 +1,255 @@
+import Foundation
+import GRDB
+import SlotItDomain
+@testable import SlotItStore
+import Testing
+
+@Suite struct PracticeSessionNoteSyncTests {
+    @Test func editingAndClearingEnrollExactlyAndAnInterruptedSaveKeepsTheDraft() throws {
+        let fixture = try Fixture(bookVisit: true)
+        let store = try fixture.peer()
+        let visit = try #require(fixture.visit)
+        let draft = LocalPracticeDraft(id: UUID(), kind: .sessionNote, payload: Data("Unfinished fake note".utf8))
+        try store.saveLocalDraft(draft)
+        try store.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_note_enrollment BEFORE INSERT ON practice_sync_note_outbox
+                BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+                """)
+        }
+        let raw = "  Cafe\u{301} follow-up\nLater text\t  "
+        #expect(throws: DatabaseError.self) {
+            try store.saveSessionNote(raw, for: visit.id, expectedRevisionID: nil, completingDraft: draft.id)
+        }
+        #expect(try Fixture.note(for: visit, in: store) == nil)
+        #expect(try Fixture.localIntentIDs(in: store).isEmpty)
+        #expect(try store.localDraft() == draft)
+        try store.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_note_enrollment") }
+        try store.saveSessionNote(raw, for: visit.id, expectedRevisionID: nil, completingDraft: draft.id)
+        let saved = try #require(try Fixture.note(for: visit, in: store))
+        try store.saveSessionNote("", for: visit.id, expectedRevisionID: saved.revisionID)
+        let pending = try store.pendingSessionNoteSyncOperations(for: fixture.binding)
+        let first = try #require(pending.first)
+        let clear = try #require(pending.last)
+        #expect(pending.count == 2)
+        #expect(first.operation.id == saved.revisionID)
+        #expect(try PracticeSessionNoteSyncWire.decode(first).body?.utf8.elementsEqual(raw.utf8) == true)
+        #expect(try PracticeSessionNoteSyncWire.decode(clear).predecessorID == first.operation.id)
+        #expect(clear.operation.payloadJSON.contains(#""body":null"#))
+        #expect(try store.localDraft() == nil)
+
+        let wrong = fixture.differentBinding(owner: "AnotherFakeOwner")
+        #expect(throws: PracticeSyncError.wrongAccount) { try store.pendingSessionNoteSyncOperations(for: wrong) }
+        let obsolete = fixture.differentBinding(generation: 2)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try store.acknowledgeSessionNoteSyncOperations([first.address, obsolete.address(for: clear.operation.id)], for: fixture.binding)
+        }
+        #expect(throws: PracticeSyncError.headChanged) {
+            try store.applyReceivedSessionNoteSyncOperations([first], for: obsolete)
+        }
+        #expect(try store.pendingSessionNoteSyncOperations(for: fixture.binding) == pending)
+        try store.acknowledgeSessionNoteSyncOperations([first.address, first.address], for: fixture.binding)
+        #expect(try store.pendingSessionNoteSyncOperations(for: fixture.binding) == [clear])
+        #expect(try Fixture.variants(for: first, in: store) == [first])
+        #expect(try Fixture.localIntentIDs(in: store) == [clear.operation.id])
+    }
+
+    @Test func aBoundStandingBookingAndItsNoteRollBackTogetherWhenEnrollmentFails() throws {
+        let fixture = try Fixture(bookVisit: false)
+        let store = try fixture.peer()
+        let slot = try store.addStandingSlot(clientID: fixture.client.id, startingAt: Fixture.time())
+        let proposal = try #require(slot.visit(on: slot.firstTime.start))
+        try store.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_note_enrollment BEFORE INSERT ON practice_sync_note_outbox
+                BEGIN SELECT RAISE(ABORT, 'test interruption'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) {
+            try store.bookStandingVisit(proposal, withSessionNote: "Saved with the visit", expectedRevisionID: nil)
+        }
+        #expect(try store.appointments().isEmpty)
+        #expect(try Fixture.localIntentIDs(in: store).isEmpty)
+        #expect(try store.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM appointment_outbox") } == 0)
+        try store.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_note_enrollment") }
+
+        let visit = try store.bookStandingVisit(proposal, withSessionNote: "Saved with the visit", expectedRevisionID: nil)
+        #expect(visit.id == proposal.id)
+        #expect(try Fixture.note(for: visit, in: store)?.text == "Saved with the visit")
+        #expect(try Fixture.localIntentIDs(in: store).count == 1)
+        #expect(try store.pendingSessionNoteSyncOperations(for: fixture.binding).isEmpty)
+    }
+
+    @Test func exactNotesWaitForTheVisitAndTheirPredecessorsAcrossReopen() throws {
+        let fixture = try Fixture(bookVisit: false)
+        let sender = try fixture.peer()
+        let visit = try sender.book(clientID: fixture.client.id, at: Fixture.time())
+        let booking = try #require(try sender.pendingBookingSyncOperations(for: fixture.binding).first)
+        try sender.saveSessionNote("First note", for: visit.id, expectedRevisionID: nil)
+        let first = try #require(try Fixture.note(for: visit, in: sender))
+        try sender.saveSessionNote("Later note", for: visit.id, expectedRevisionID: first.revisionID)
+        let second = try #require(try Fixture.note(for: visit, in: sender))
+        try sender.saveSessionNote("", for: visit.id, expectedRevisionID: second.revisionID)
+        #expect(try sender.pendingSessionNoteSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try Fixture.localIntentIDs(in: sender).count == 3)
+        try sender.acknowledgeBookingSyncOperations([booking.address], for: fixture.binding)
+        let pending = try sender.pendingSessionNoteSyncOperations(for: fixture.binding)
+        #expect(pending.count == 3)
+        let last = try #require(pending.last)
+        let exactClear = Fixture.replacingPayload(in: last, with:
+            String(last.operation.payloadJSON.dropLast()) + #", "futureOptional":1.00000000000000000003}"#)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "practice.sqlite")
+        do {
+            let receiver = try fixture.peer(at: url)
+            try receiver.applyReceivedSessionNoteSyncOperations([exactClear, exactClear], for: fixture.binding)
+            #expect(try Fixture.variants(for: exactClear, in: receiver) == [exactClear])
+        }
+        let reopened = try PracticeStore(url: url, now: Fixture.clock)
+        try reopened.applyReceivedSessionNoteSyncOperations([pending[0]], for: fixture.binding)
+        #expect(try Fixture.note(for: visit, in: reopened) == nil)
+        try reopened.applyReceivedBookingSyncOperations([booking], for: fixture.binding)
+        try reopened.applyReceivedSessionNoteSyncOperations([], for: fixture.binding)
+        #expect(try Fixture.note(for: visit, in: reopened)?.revisionID == first.revisionID)
+        try reopened.applyReceivedSessionNoteSyncOperations([pending[1], exactClear], for: fixture.binding)
+        let received = try #require(try Fixture.note(for: visit, in: reopened))
+        #expect(received.revisionID == exactClear.operation.id && received.text == nil)
+        #expect(try Fixture.variants(for: exactClear, in: reopened) == [exactClear])
+        #expect(try Fixture.localIntentIDs(in: reopened).isEmpty)
+    }
+
+    @Test func concurrentEditAndClearStayInTheJournalWithoutReplacingTheProjection() throws {
+        let fixture = try Fixture(bookVisit: true, body: "Before the edits")
+        let left = try fixture.peer()
+        let right = try fixture.peer()
+        let receiver = try fixture.peer()
+        let visit = try #require(fixture.visit)
+        let common = try #require(try Fixture.note(for: visit, in: left))
+        try left.saveSessionNote("One edit", for: visit.id, expectedRevisionID: common.revisionID)
+        try right.saveSessionNote("", for: visit.id, expectedRevisionID: common.revisionID)
+        let edit = try #require(try left.pendingSessionNoteSyncOperations(for: fixture.binding).first)
+        let clear = try #require(try right.pendingSessionNoteSyncOperations(for: fixture.binding).first)
+
+        try receiver.applyReceivedSessionNoteSyncOperations([clear, edit], for: fixture.binding)
+        #expect(try Fixture.note(for: visit, in: receiver) == common)
+        #expect(try receiver.sessionNoteSyncConflictVisitIDs(for: fixture.binding) == [visit.id])
+        #expect(try Fixture.variants(for: edit, in: receiver) == [edit])
+        #expect(try Fixture.variants(for: clear, in: receiver) == [clear])
+        try left.applyReceivedSessionNoteSyncOperations([clear], for: fixture.binding)
+        try left.acknowledgeSessionNoteSyncOperations([edit.address], for: fixture.binding)
+        #expect(try left.sessionNoteSyncConflictVisitIDs(for: fixture.binding) == [visit.id])
+        #expect(try left.pendingSessionNoteSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try Fixture.localIntentIDs(in: left) == [edit.operation.id])
+        #expect(try Fixture.note(for: visit, in: left)?.text == "One edit")
+        #expect(throws: SessionNoteError.changed) {
+            try left.saveSessionNote("Third edit", for: visit.id, expectedRevisionID: edit.operation.id)
+        }
+    }
+
+    @Test func missingBodyIsInvalidAndDivergentBytesAtTheSameIdentityAreQuarantined() throws {
+        let fixture = try Fixture(bookVisit: true, body: "Before the edit")
+        let sender = try fixture.peer()
+        let peer = try fixture.peer()
+        let visit = try #require(fixture.visit)
+        let common = try #require(try Fixture.note(for: visit, in: sender))
+        try sender.saveSessionNote("First candidate", for: visit.id, expectedRevisionID: common.revisionID)
+        let edit = try #require(try sender.pendingSessionNoteSyncOperations(for: fixture.binding).first)
+        let malformed = Fixture.replacingPayload(in: edit,
+            with: "{\"visitID\":\"\(visit.id)\",\"predecessorID\":\"\(common.revisionID)\"}")
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try peer.applyReceivedSessionNoteSyncOperations([edit, malformed], for: fixture.binding)
+        }
+        #expect(try Fixture.variants(for: edit, in: peer).isEmpty)
+        let rival = Fixture.replacingPayload(in: edit, with: String(edit.operation.payloadJSON.dropLast()) + #", "future":2}"#)
+        try peer.applyReceivedSessionNoteSyncOperations([rival, edit, rival], for: fixture.binding)
+        let variants = try Fixture.variants(for: edit, in: peer)
+        #expect(variants.count == 2 && variants.contains(edit) && variants.contains(rival))
+        #expect(try Fixture.note(for: visit, in: peer) == common)
+        #expect(try peer.sessionNoteSyncConflictVisitIDs(for: fixture.binding) == [visit.id])
+    }
+
+    @Test func anIncomingEchoNeverEnrollsOlderLocalPendingWork() throws {
+        let fixture = try Fixture(bookVisit: true)
+        let store = try fixture.peer()
+        let visit = try #require(fixture.visit)
+        let legacyID = UUID()
+        try store.db.write { db in
+            try db.execute(sql: "INSERT INTO session_note_op VALUES (?, ?, NULL, ?)",
+                           arguments: [legacyID, visit.id, "Earlier local note"])
+            try db.execute(sql: "INSERT INTO session_note_outbox VALUES (?)", arguments: [legacyID])
+        }
+        let echo = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: nil, body: "Earlier local note")
+            .entry(id: legacyID, binding: fixture.binding)
+        try store.applyReceivedSessionNoteSyncOperations([echo], for: fixture.binding)
+        try store.acknowledgeSessionNoteSyncOperations([echo.address], for: fixture.binding)
+        try store.saveSessionNote("A newer edit", for: visit.id, expectedRevisionID: legacyID)
+        #expect(try store.pendingSessionNoteSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try Fixture.localIntentIDs(in: store).count == 2)
+        #expect(try Fixture.variants(for: echo, in: store) == [echo])
+    }
+}
+
+private struct Fixture {
+    let client: Client
+    let visit: Appointment?
+    let contents: PracticeSyncZoneContents
+    let binding: PracticeSyncBinding
+    let baseline: PracticeSyncBaseline
+
+    static func time() throws -> AppointmentTime {
+        try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 600, zone: .gmt, duration: 60)
+    }
+
+    static func clock() -> Date { Date(timeIntervalSince1970: 1_796_202_000) }
+
+    init(bookVisit: Bool, body: String? = nil) throws {
+        let source = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
+        client = try source.addClient(name: "Taylor Example")
+        let created = try bookVisit ? source.book(clientID: client.id, at: Self.time()) : nil
+        visit = created
+        if let created, let body { try source.saveSessionNote(body, for: created.id, expectedRevisionID: nil) }
+        let snapshot = try source.captureInitialSyncSource()
+        baseline = snapshot.baseline
+        let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test", environment: .development,
+                                          userRecordName: "FakeOwner")
+        let binding = PracticeSyncBinding(account: account, practiceID: snapshot.practiceID, generation:
+            .init(number: 1, zone: .init(ownerName: account.userRecordName), baseline: snapshot.baseline))
+        self.binding = binding
+        contents = PracticeSyncZoneContents(manifest: .init(binding: binding), operations: snapshot.baseline.operations.map {
+            PracticeSyncStoredOperation(operation: $0, address: binding.address(for: $0.id), isBaseline: true)
+        })
+    }
+
+    func peer(at url: URL? = nil) throws -> PracticeStore {
+        let destination: PracticeStore
+        if let url { destination = try PracticeStore(url: url, initialTimeZone: .gmt, now: Self.clock) }
+        else { destination = try PracticeStore(inMemoryWith: .gmt, now: Self.clock) }
+        try destination.importInitialSyncBaseline(contents, for: binding)
+        return destination
+    }
+
+    func differentBinding(owner: String? = nil, generation: Int = 1) -> PracticeSyncBinding {
+        let account = PracticeSyncAccount(containerIdentifier: binding.account.containerIdentifier, environment: .development,
+                                          userRecordName: owner ?? binding.account.userRecordName)
+        return PracticeSyncBinding(account: account, practiceID: binding.practiceID, generation:
+            .init(number: generation, zone: .init(ownerName: account.userRecordName), baseline: baseline))
+    }
+
+    static func replacingPayload(in entry: PracticeSyncStoredOperation, with payload: String) -> PracticeSyncStoredOperation {
+        let operation = PracticeSyncOperation(id: entry.operation.id, recordType: entry.operation.recordType, payloadJSON: payload)
+        return PracticeSyncStoredOperation(operation: operation, address: entry.address, isBaseline: false)
+    }
+
+    static func note(for visit: Appointment, in store: PracticeStore) throws -> SessionNote? {
+        try store.calendarSessionNotes(for: [visit], proposals: []).current[visit.id]
+    }
+
+    static func localIntentIDs(in store: PracticeStore) throws -> Set<UUID> {
+        try store.db.read { try Set(UUID.fetchAll($0, sql: "SELECT op_id FROM session_note_outbox")) }
+    }
+
+    static func variants(for entry: PracticeSyncStoredOperation, in store: PracticeStore) throws -> [PracticeSyncStoredOperation] {
+        try store.db.read { try PracticeBookingSync.variants(for: entry.operation.id, in: $0) }
+    }
+}

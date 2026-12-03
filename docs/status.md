@@ -71,6 +71,11 @@ resolved plan. Drafts and local file locations stay on their device.
 Ordinary note, attention, group, and attendee delivery still needs
 transport work.
 
+Local note sync checks cover explicit clears, receipt retries, and delivery
+before a booking or preceding note arrives. Competing edits keep their
+exact records and leave the last saved note readable. The two-device trial
+needs a review route before enabling note delivery.
+
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a
 CloudKit owner alias caused a failed verification read. The iPhone
