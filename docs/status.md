@@ -155,6 +155,14 @@ The iPhone applies Data Protection after opening the database and during
 creation of migration recovery copies. The signed upgrade reopened the
 fake practice. Checking the file classes and first-unlock access on hardware
 remains open.
+
+Both development apps can reopen the original SQLite file after an in-place
+replacement, even if the app stopped before saving the new selection. The
+iPhone keeps the selected practice for each verified account. Fake-account
+checks covered switching selections and keeping the previous account's copy.
+Both signed apps reopened the existing iCloud sample after the upgrade and
+the iPhone retained Casey Example with an empty booking outbox. A signed
+account switch and live replacement still need checks.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,

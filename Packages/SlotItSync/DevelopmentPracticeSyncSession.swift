@@ -46,6 +46,7 @@ public final class DevelopmentPracticeSyncSession {
     public private(set) var isBusy = false
     public private(set) var pendingCount = 0
     public private(set) var editsPaused = false
+    public private(set) var replacementRequired: PracticeSyncBinding?
 
     @ObservationIgnored private let onEvent: @MainActor (PracticeSyncEngineEvent) -> Void
     @ObservationIgnored private var observers: [PracticeIdentityObservation] = []
@@ -105,6 +106,10 @@ public final class DevelopmentPracticeSyncSession {
         return try remember(verified, identity: before, canSync: true, cache: cache)
     }
 
+    public func verifyLocalAccess(_ request: DevelopmentPracticeSyncAccess) throws {
+        _ = try verify(request)
+    }
+
     /// The store must already contain the exact accepted binding. An offline
     /// access value opens the local copy without starting CloudKit operations.
     public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
@@ -119,7 +124,7 @@ public final class DevelopmentPracticeSyncSession {
         _ = try verify(request)
 
         let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles,
-            writePauseChanged: { [weak self] paused in self?.editsPaused = paused }) { [weak self] in
+            observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) }) { [weak self] in
             self?.mayUseStore(for: request.id) == true
         }
         let pending = try await adapter.pendingOperations(for: binding).count
@@ -127,7 +132,9 @@ public final class DevelopmentPracticeSyncSession {
         self.binding = binding
         self.adapter = adapter
         pendingCount = pending
-        editsPaused = try store.bookingSyncWriteFence(for: binding)?.isRestorePending == true
+        let fence = try store.bookingSyncWriteFence(for: binding)
+        editsPaused = fence?.isRestorePending == true
+        replacementRequired = fence?.replacementBinding
         if editsPaused { show(.restoring) }
         else if try store.bookingSyncCollisionCount(for: binding) > 0 { show(.operationCollision) }
         else { show(current.canSync ? .idle : .offline) }
@@ -138,6 +145,34 @@ public final class DevelopmentPracticeSyncSession {
                 throw error
             }
         }
+    }
+
+    /// Verify replacement again after retiring the old engine. The caller
+    /// reopens the committed SQLite workspace before reconnecting a writer.
+    public func adoptRequiredReplacement(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess)
+        async throws -> PracticeSyncBinding {
+        try beginCommand()
+        defer { isBusy = false }
+        let current = try verify(request)
+        guard let source = binding, let target = replacementRequired, source.account == current.account
+        else { throw PracticeSyncError.headChanged }
+        let transport = try developmentTransport()
+        let download = try await PracticeSyncDownloader(transport: transport)
+            .download(account: current.account, expectedPracticeID: source.practiceID)
+        guard download.binding == target else { throw PracticeSyncError.headChanged }
+        _ = try verify(request)
+        if let previous = detachEngine(keepingRestoreState: true) { await previous.disconnect() }
+        _ = try verify(request)
+        guard let head = try await transport.head(for: current.account) else { throw PracticeSyncError.missingHead }
+        _ = try verify(request)
+        defer {
+            if let fence = try? store.bookingSyncWriteFence(for: source) {
+                editsPaused = fence.isRestorePending
+                replacementRequired = fence.replacementBinding
+            }
+        }
+        try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head)
+        return download.binding
     }
 
     /// Use on foreground activation and for the explicit Sync Now action.
@@ -278,7 +313,8 @@ public final class DevelopmentPracticeSyncSession {
             guard let revision = try await transport.head(for: request.account) else { throw PracticeSyncError.missingHead }
             _ = try verify(request)
             guard revision.head.practiceID == download.binding.practiceID,
-                  revision.head.phase == .active(download.binding.generation) else { throw PracticeSyncError.headChanged }
+                  revision.head.phase == .active(download.binding.generation), revision == download.activeHead
+            else { throw PracticeSyncError.headChanged }
         } catch {
             report(error)
             throw error
@@ -385,12 +421,15 @@ public final class DevelopmentPracticeSyncSession {
         return CloudKitPracticeSyncTransport(developmentContainerIdentifier: Self.containerIdentifier)
     }
 
-    private func detachEngine() -> CloudKitPracticeSyncEngine? {
+    private func detachEngine(keepingRestoreState: Bool = false) -> CloudKitPracticeSyncEngine? {
         adapter?.retire()
         adapter = nil
         binding = nil
         pendingCount = 0
-        editsPaused = false
+        if !keepingRestoreState {
+            editsPaused = false
+            replacementRequired = nil
+        }
         let previous = engine
         engine = nil
         engineID = nil
@@ -399,6 +438,12 @@ public final class DevelopmentPracticeSyncSession {
         engineEvents?.cancel()
         engineEvents = nil
         return previous
+    }
+
+    private func recordWriteAccess(_ observation: PracticeSyncWriteFence.Observation) {
+        editsPaused = observation != .active
+        if case .adoptionRequired(let binding) = observation { replacementRequired = binding }
+        else { replacementRequired = nil }
     }
 
     private func clearAccess() {

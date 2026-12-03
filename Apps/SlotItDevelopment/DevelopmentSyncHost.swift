@@ -24,20 +24,27 @@ final class DevelopmentSyncHost {
         URL.applicationSupportDirectory.appending(path: "SlotIt/Verification/DevelopmentSync", directoryHint: .isDirectory)
     }
 
+    #if os(macOS)
     private struct Settings: Codable {
         var identity: Data?
         var binding: PracticeSyncBinding?
+        var location: Data?
     }
+    #endif
 
     private(set) var access: DevelopmentPracticeSyncAccess?
     private(set) var cachedBinding: PracticeSyncBinding?
+    private(set) var cachedLocation: Data?
     private(set) var revision = 0
     private(set) var failure: String?
     @ObservationIgnored private lazy var connectedSession = DevelopmentPracticeSyncSession { [weak self] event in
         guard let self else { return }
         switch event {
         case .received: self.revision += 1
-        case .status(.accountChanged): self.access = nil
+        case .status(.accountChanged):
+            self.access = nil
+            self.cachedBinding = nil
+            self.cachedLocation = nil
         default: break
         }
     }
@@ -45,6 +52,9 @@ final class DevelopmentSyncHost {
     var session: DevelopmentPracticeSyncSession { connectedSession }
 
     var statusMessage: String {
+        if session.replacementRequired != nil {
+            return failure ?? "Opening the restored practice. Edits are paused."
+        }
         if editsPaused { return "Restoring the practice. Edits are paused." }
         if let failure { return failure }
         switch session.status {
@@ -66,6 +76,15 @@ final class DevelopmentSyncHost {
 
     func verifyAccount() async throws {
         failure = nil
+        #if os(iOS)
+        let settings = DevelopmentPracticeAccountSettings(directory: Self.directory)
+        let verified = try await session.resolveAccount(cachedIdentity: settings.cachedIdentity())
+        let selection = try settings.selection(for: verified.account)
+        try settings.save(verifiedAccount: verified.account, identity: verified.cachedIdentity,
+                          binding: selection?.binding, location: selection?.location)
+        cachedBinding = selection?.binding
+        cachedLocation = selection?.location
+        #else
         let settings = try loadSettings()
         let verified = try await session.resolveAccount(cachedIdentity: settings.identity)
         if let binding = settings.binding, binding.account != verified.account {
@@ -73,14 +92,23 @@ final class DevelopmentSyncHost {
             throw PracticeSyncError.wrongAccount
         }
         cachedBinding = settings.binding
-        try saveSettings(Settings(identity: verified.cachedIdentity, binding: cachedBinding))
+        cachedLocation = settings.location
+        try saveSettings(Settings(identity: verified.cachedIdentity, binding: cachedBinding, location: cachedLocation))
+        #endif
         access = verified
     }
 
-    func connect(_ store: PracticeStore, binding: PracticeSyncBinding) async throws {
+    func connect(_ store: PracticeStore, binding: PracticeSyncBinding, location: Data? = nil) async throws {
         guard let access, access.account == binding.account else { throw PracticeSyncError.wrongAccount }
-        try saveSettings(Settings(identity: access.cachedIdentity, binding: binding))
+        let locator = location ?? (cachedBinding?.practiceID == binding.practiceID ? cachedLocation : nil)
+        #if os(iOS)
+        let settings = DevelopmentPracticeAccountSettings(directory: Self.directory)
+        try settings.save(verifiedAccount: access.account, identity: access.cachedIdentity, binding: binding, location: locator)
+        #else
+        try saveSettings(Settings(identity: access.cachedIdentity, binding: binding, location: locator))
+        #endif
         cachedBinding = binding
+        cachedLocation = locator
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
         try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles)
     }
@@ -89,6 +117,21 @@ final class DevelopmentSyncHost {
         failure = nil
         do { try await session.syncNow() }
         catch { display(error) }
+    }
+
+    func adoptRequiredReplacement(in store: PracticeStore) async throws -> PracticeSyncBinding {
+        guard let access, let binding = cachedBinding else { throw PracticeSyncError.wrongAccount }
+        failure = nil
+        do {
+            return try await session.adoptRequiredReplacement(in: store, access: access)
+        } catch {
+            if session.binding == nil, self.access?.account == access.account,
+               (try? store.syncInitializationStore.initializationState(for: access.account).acceptedBinding) == binding {
+                try? await session.start(store: store, binding: binding, access: access,
+                                         includesClientProfiles: Self.includesClientProfiles)
+            }
+            throw error
+        }
     }
 
     func localEditCommitted() {
@@ -128,6 +171,7 @@ final class DevelopmentSyncHost {
         }
     }
 
+    #if os(macOS)
     private var settingsURL: URL {
         Self.directory.appending(path: "SyncSettings.json", directoryHint: .notDirectory)
     }
@@ -138,15 +182,9 @@ final class DevelopmentSyncHost {
     }
 
     private func saveSettings(_ settings: Settings) throws {
-        #if os(iOS)
-        let attributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true, attributes: attributes)
-        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        #else
         try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        let options: Data.WritingOptions = [.atomic]
-        #endif
-        try JSONEncoder().encode(settings).write(to: settingsURL, options: options)
+        try JSONEncoder().encode(settings).write(to: settingsURL, options: .atomic)
     }
+    #endif
 }
 #endif

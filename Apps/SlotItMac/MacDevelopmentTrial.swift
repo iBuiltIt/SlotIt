@@ -16,6 +16,8 @@ struct MacDevelopmentTrial: View {
     @State private var choosing = false
     @State private var cloudChoice: PracticeSyncBinding?
     @State private var askingToPublish = false
+    @State private var openedWorkspace: MacDevelopmentPracticeAdoption.Opened?
+    @State private var attemptedReplacement: PracticeSyncBinding?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -23,6 +25,7 @@ struct MacDevelopmentTrial: View {
             if sync.access != nil, usesLegacyWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
                                practice: $practice, openAttempt: $openAttempt)
+                    .id(sync.cachedBinding?.generation.zone.zoneName)
                     .disabled(sync.editsPaused)
             } else {
                 ContentUnavailableView {
@@ -55,6 +58,9 @@ struct MacDevelopmentTrial: View {
                 if sync.access != nil, practice != nil {
                     if sync.cachedBinding == nil {
                         Button("Publish Sample Practice…") { askingToPublish = true }
+                            .disabled(sync.session.isBusy || choosing)
+                    } else if let target = sync.session.replacementRequired {
+                        Button("Open Restored Practice") { Task { await installReplacement(target) } }
                             .disabled(sync.session.isBusy || choosing)
                     } else {
                         Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.session.isBusy)
@@ -93,6 +99,8 @@ struct MacDevelopmentTrial: View {
         .onChange(of: sync.access?.account) {
             if sync.access == nil {
                 practice = nil
+                openedWorkspace = nil
+                attemptedReplacement = nil
                 usesLegacyWorkspace = false
                 cloudChoice = nil
             }
@@ -102,6 +110,9 @@ struct MacDevelopmentTrial: View {
                 Task { await sync.syncNow() }
             }
         }
+        .onChange(of: sync.session.replacementRequired) { considerReplacement() }
+        .onChange(of: sync.session.isBusy) { considerReplacement() }
+        .onChange(of: choosing) { considerReplacement() }
     }
 
     private func verify() async {
@@ -114,19 +125,10 @@ struct MacDevelopmentTrial: View {
             let adoption = MacDevelopmentPracticeAdoption(session: sync.session)
             hasSeparateWorkspace = try adoption.hasSeparateMacWorkspace()
             if let binding = sync.cachedBinding {
-                if let opened = try adoption.reopen(selected: binding, access: access) {
-                    try await connect(opened)
-                } else {
-                    let database = DevelopmentSyncHost.directory.appending(path: "Practice.sqlite")
-                    let attributes = try database.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-                    guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { throw PracticeSyncError.headChanged }
-                    let loaded = try await CalendarPractice.open()
-                    guard try loaded.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding == binding
-                    else { throw PracticeSyncError.headChanged }
-                    try await sync.connect(loaded.store, binding: binding)
-                    practice = loaded
-                    if access.canSync { await sync.syncNow() }
-                }
+                let location = try sync.cachedLocation.map { try JSONDecoder().decode(MacDevelopmentPracticeAdoption.Location.self, from: $0) }
+                guard let opened = try await adoption.reopen(selected: binding, access: access, location: location)
+                else { throw PracticeSyncError.headChanged }
+                try await connect(opened)
                 return
             }
             if ProcessInfo.processInfo.arguments.contains("--publish-development-practice") {
@@ -156,23 +158,53 @@ struct MacDevelopmentTrial: View {
 
     private func connect(_ opened: MacDevelopmentPracticeAdoption.Opened) async throws {
         let loaded = try await CalendarPractice.openDevelopmentAdoption(opened)
-        try await sync.connect(loaded.store, binding: opened.binding)
+        let location = try JSONEncoder().encode(opened.location)
+        try await sync.connect(loaded.store, binding: opened.binding, location: location)
+        openedWorkspace = opened
+        usesLegacyWorkspace = false
         practice = loaded
         cloudChoice = nil
         if sync.access?.canSync == true { await sync.syncNow() }
+    }
+
+    private func considerReplacement() {
+        guard scenePhase == .active, !choosing, !sync.session.isBusy, sync.access?.canSync == true,
+              openedWorkspace != nil, let target = sync.session.replacementRequired, target != attemptedReplacement else { return }
+        Task { await installReplacement(target) }
+    }
+
+    private func installReplacement(_ target: PracticeSyncBinding) async {
+        guard !choosing, !sync.session.isBusy, let access = sync.access, let previous = openedWorkspace,
+              sync.session.replacementRequired == target else { return }
+        attemptedReplacement = target
+        choosing = true
+        defer { choosing = false }
+        do {
+            let accepted = try previous.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
+            let replacement: PracticeSyncBinding
+            if accepted == target { replacement = target }
+            else { replacement = try await sync.adoptRequiredReplacement(in: previous.store) }
+            let adoption = MacDevelopmentPracticeAdoption(session: sync.session)
+            let opened = try await adoption.reopenAfterReplacement(previous, to: replacement, access: access)
+            try await connect(opened)
+        } catch { sync.display(error) }
     }
 
     private func connectOrPublish(allowPublish: Bool) async {
         guard let access = sync.access, let store = practice?.store else { return }
         do {
             let saved = try store.syncInitializationStore.initializationState(for: access.account)
+            let binding: PracticeSyncBinding
             if let accepted = saved.acceptedBinding {
-                try await sync.connect(store, binding: accepted)
-            } else if allowPublish {
-                let binding = try await sync.session.publishFirstPractice(store, access: access)
-                try await sync.connect(store, binding: binding)
+                binding = accepted
+            } else {
+                guard allowPublish else { return }
+                binding = try await sync.session.publishFirstPractice(store, access: access)
             }
-            if sync.cachedBinding != nil, access.canSync { await sync.syncNow() }
+            let adoption = MacDevelopmentPracticeAdoption(session: sync.session)
+            guard let opened = try await adoption.reopen(selected: binding, access: access, location: .legacy)
+            else { throw PracticeSyncError.headChanged }
+            try await connect(opened)
         } catch {
             sync.display(error)
         }

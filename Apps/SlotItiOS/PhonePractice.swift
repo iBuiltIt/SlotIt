@@ -1,13 +1,22 @@
 import Foundation
 import SlotItDomain
 import SlotItStore
+#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+import SlotItSync
+#endif
 
 @MainActor
 final class PhonePractice {
+    enum DevelopmentLocation: Codable, Equatable, Sendable {
+        case downloaded(originalBinding: PracticeSyncBinding)
+        case phoneFirst
+    }
+
     let store: PracticeStore
     let reader: PracticeReader
     let isFake: Bool
     let workspaceSelection: PhonePracticeWorkspaceSelection?
+    let developmentLocation: DevelopmentLocation?
     private let clock: @Sendable () -> Date
 
     var now: Date { clock() }
@@ -19,12 +28,13 @@ final class PhonePractice {
     }
 
     private init(store: PracticeStore, reader: PracticeReader, isFake: Bool, clock: @escaping @Sendable () -> Date,
-                 workspaceSelection: PhonePracticeWorkspaceSelection?) {
+                 workspaceSelection: PhonePracticeWorkspaceSelection?, developmentLocation: DevelopmentLocation?) {
         self.store = store
         self.reader = reader
         self.isFake = isFake
         self.clock = clock
         self.workspaceSelection = workspaceSelection
+        self.developmentLocation = developmentLocation
     }
 
     static func open() throws -> PhonePractice {
@@ -68,6 +78,7 @@ final class PhonePractice {
     private static func open(in directory: URL, zone: TimeZone, isFake: Bool,
                              clock: @escaping @Sendable () -> Date,
                              workspaceSelection: PhonePracticeWorkspaceSelection? = nil,
+                             developmentLocation: DevelopmentLocation? = nil,
                              downloadedBinding: PracticeSyncBinding? = nil,
                              download: PracticeSyncDownload? = nil) throws -> PhonePractice {
         let files = FileManager.default
@@ -89,19 +100,89 @@ final class PhonePractice {
         }
         let reader = try PracticeReader(url: url, now: clock)
         return PhonePractice(store: store, reader: reader, isFake: isFake, clock: clock,
-                             workspaceSelection: workspaceSelection)
+                             workspaceSelection: workspaceSelection, developmentLocation: developmentLocation)
     }
 
     #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
     static func openDevelopmentCopy(binding: PracticeSyncBinding, download: PracticeSyncDownload? = nil) throws -> PhonePractice {
-        let directory = DevelopmentSyncHost.directory.appending(path: binding.generation.zone.zoneName, directoryHint: .isDirectory)
+        guard let download else {
+            guard let reopened = try reopenDownloadedDevelopmentCopy(original: binding, selected: binding),
+                  reopened.binding == binding else { throw PracticeSyncError.headChanged }
+            return reopened.practice
+        }
+        guard download.binding == binding else { throw PracticeSyncError.headChanged }
+        let directory = try downloadedDevelopmentDirectory(for: binding)
+        _ = try developmentDatabaseExists(in: directory)
         return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
-                        downloadedBinding: binding, download: download)
+                        developmentLocation: .downloaded(originalBinding: binding), downloadedBinding: binding, download: download)
     }
 
     static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample) -> PhonePractice {
         PhonePractice(store: sample.store, reader: sample.reader, isFake: true, clock: Date.init,
-                      workspaceSelection: nil)
+                      workspaceSelection: nil, developmentLocation: .phoneFirst)
+    }
+
+    static func reopenDownloadedDevelopmentCopy(original: PracticeSyncBinding, selected: PracticeSyncBinding) throws
+        -> (practice: PhonePractice, binding: PracticeSyncBinding)? {
+        try requireSuccessor(selected, of: original)
+        let directory = try downloadedDevelopmentDirectory(for: original)
+        guard try developmentDatabaseExists(in: directory) else { return nil }
+        let practice = try open(in: directory, zone: .current, isFake: true, clock: Date.init,
+                                developmentLocation: .downloaded(originalBinding: original))
+        return (practice, try acceptedDevelopmentBinding(in: practice.store, selected: selected))
+    }
+
+    static func acceptedDevelopmentBinding(in store: PracticeStore, selected: PracticeSyncBinding) throws -> PracticeSyncBinding {
+        let state = try store.syncInitializationStore.initializationState(for: selected.account)
+        guard let binding = state.acceptedBinding, state.journal == nil else { throw PracticeSyncError.headChanged }
+        try requireSuccessor(binding, of: selected)
+        return binding
+    }
+
+    private static func requireSuccessor(_ binding: PracticeSyncBinding, of selected: PracticeSyncBinding) throws {
+        guard binding.account == selected.account else { throw PracticeSyncError.wrongAccount }
+        guard binding.practiceID == selected.practiceID else { throw PracticeSyncError.wrongPractice }
+        try validateDevelopmentBinding(selected)
+        try validateDevelopmentBinding(binding)
+        guard binding == selected || (binding.generation.number > selected.generation.number &&
+                                     binding.generation.zone != selected.generation.zone) else { throw PracticeSyncError.headChanged }
+    }
+
+    private static func downloadedDevelopmentDirectory(for binding: PracticeSyncBinding) throws -> URL {
+        try validateDevelopmentBinding(binding)
+        return DevelopmentSyncHost.directory.appending(path: binding.generation.zone.zoneName, directoryHint: .isDirectory)
+    }
+
+    private static func validateDevelopmentBinding(_ binding: PracticeSyncBinding) throws {
+        let account = binding.account
+        let generation = binding.generation
+        guard account.environment == .development, account.containerIdentifier == DevelopmentPracticeSyncSession.containerIdentifier,
+              !account.userRecordName.isEmpty, account.userRecordName == generation.zone.ownerName else {
+            throw PracticeSyncError.wrongAccount
+        }
+        let name = generation.zone.zoneName
+        guard generation.number > 0, let id = UUID(uuidString: String(name.suffix(36))),
+              PracticeSyncZoneID(ownerName: account.userRecordName, id: id).zoneName == name else {
+            throw PracticeSyncError.invalidHead
+        }
+    }
+
+    private static func developmentDatabaseExists(in directory: URL) throws -> Bool {
+        guard let directoryType = try typeOfDevelopmentItem(directory) else { return false }
+        guard directoryType == .typeDirectory else { throw PracticeSyncError.invalidHead }
+        let database = directory.appending(path: "practice.sqlite", directoryHint: .notDirectory)
+        let databaseType = try typeOfDevelopmentItem(database)
+        guard databaseType == nil || databaseType == .typeRegular else { throw PracticeSyncError.invalidHead }
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let url = URL(fileURLWithPath: database.path + suffix)
+            if let type = try typeOfDevelopmentItem(url), type != .typeRegular { throw PracticeSyncError.invalidHead }
+        }
+        return databaseType != nil
+    }
+
+    private static func typeOfDevelopmentItem(_ url: URL) throws -> FileAttributeType? {
+        do { return try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
     }
     #endif
 }

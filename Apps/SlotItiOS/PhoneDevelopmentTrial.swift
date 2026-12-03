@@ -17,6 +17,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var foregroundRequest: UUID?
     @State private var verifyingForeground = false
     @State private var foregroundVerificationFailed = false
+    @State private var attemptedReplacement: PracticeSyncBinding?
     @Environment(\.scenePhase) private var scenePhase
 
     static let isSelected: Bool = {
@@ -98,14 +99,18 @@ struct PhoneDevelopmentTrial: View {
         }
         .onChange(of: sync.session.isBusy) {
             if !sync.session.isBusy { resumeForeground() }
+            considerReplacement()
         }
         .onChange(of: loading) {
             if !loading { resumeForeground() }
+            considerReplacement()
         }
+        .onChange(of: sync.session.replacementRequired) { considerReplacement() }
         .onChange(of: sync.access?.account) {
             if sync.access == nil {
                 clearWorkspace()
                 foregroundRequest = nil
+                attemptedReplacement = nil
             }
         }
     }
@@ -137,6 +142,7 @@ struct PhoneDevelopmentTrial: View {
                 guard foregroundRequest == request, scenePhase == .active, sync.access != nil else { return }
                 foregroundRequest = nil
                 if sync.cachedBinding != nil, practice != nil { await sync.syncNow() }
+                considerReplacement()
             } catch DevelopmentPracticeSyncSessionError.busy {
                 // The in-flight command will trigger another check when it finishes.
             } catch {
@@ -202,7 +208,12 @@ struct PhoneDevelopmentTrial: View {
     private var controls: some View {
         if sync.access != nil, practice != nil {
             if sync.cachedBinding != nil {
-                Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.session.isBusy)
+                if let target = sync.session.replacementRequired {
+                    Button("Open Restored Practice") { Task { await installReplacement(target) } }
+                        .disabled(loading || sync.session.isBusy)
+                } else {
+                    Button("Sync Now") { Task { await sync.syncNow() } }.disabled(loading || sync.session.isBusy)
+                }
             } else {
                 Button(sampleNeedsRetry ? "Retry Publication…" : "Publish Sample Practice…") { showingPublish = true }
                     .disabled(loading)
@@ -219,24 +230,23 @@ struct PhoneDevelopmentTrial: View {
             if sync.access == nil || foregroundVerificationFailed { try await sync.verifyAccount() }
             guard let access = sync.access else { return }
             foregroundVerificationFailed = false
-            let sample = try connection.existingSample(access: access)
-            let sampleState = try sample?.initializationState()
-            let sampleBinding = sampleState?.acceptedBinding
             if let binding = sync.cachedBinding {
-                let loaded: PhonePractice
-                if let sample, sampleBinding == binding { loaded = PhonePractice.openDevelopmentSample(sample) }
-                else { loaded = try PhonePractice.openDevelopmentCopy(binding: binding) }
-                practice = loaded
-                try await sync.connect(loaded.store, binding: binding)
-            } else if let sample, let sampleBinding {
-                guard try await connection.checkCloud(access: access) == .active(sampleBinding) else {
-                    throw PracticeSyncError.headChanged
+                let location = try sync.cachedLocation.map { try JSONDecoder().decode(PhonePractice.DevelopmentLocation.self, from: $0) }
+                guard let opened = try connection.reopenSelected(binding: binding, location: location, access: access)
+                else { throw PracticeSyncError.headChanged }
+                try await connect(opened.practice, binding: opened.binding)
+            } else if let sample = try connection.existingSample(access: access) {
+                let state = try sample.initializationState()
+                if let sampleBinding = state.acceptedBinding {
+                    if access.canSync, try await connection.checkCloud(access: access) != .active(sampleBinding) {
+                        throw PracticeSyncError.headChanged
+                    }
+                    try await connect(PhonePractice.openDevelopmentSample(sample), binding: sampleBinding)
+                } else {
+                    localSample = sample
+                    sampleNeedsRetry = state.journal != nil
+                    practice = PhonePractice.openDevelopmentSample(sample)
                 }
-                try await connect(sample, binding: sampleBinding)
-            } else if let sample {
-                localSample = sample
-                sampleNeedsRetry = sampleState?.journal != nil
-                practice = PhonePractice.openDevelopmentSample(sample)
             } else if shouldDownload {
                 let download = try await sync.session.downloadPractice(access: access)
                 try await adopt(download, access: access)
@@ -245,6 +255,32 @@ struct PhoneDevelopmentTrial: View {
         } catch {
             sync.display(error)
         }
+    }
+
+    private func considerReplacement() {
+        guard scenePhase == .active, foregroundRequest == nil, !loading, !sync.session.isBusy,
+              practice != nil, sync.access?.canSync == true,
+              let target = sync.session.replacementRequired, target != attemptedReplacement else { return }
+        Task { await installReplacement(target) }
+    }
+
+    private func installReplacement(_ target: PracticeSyncBinding) async {
+        guard !loading, !sync.session.isBusy, foregroundRequest == nil, let access = sync.access,
+              let source = sync.cachedBinding, let current = practice, let location = current.developmentLocation,
+              sync.session.replacementRequired == target else { return }
+        attemptedReplacement = target
+        loading = true
+        defer { loading = false }
+        do {
+            let accepted = try current.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
+            let replacement: PracticeSyncBinding
+            if accepted == target { replacement = target }
+            else { replacement = try await sync.adoptRequiredReplacement(in: current.store) }
+            guard let opened = try connection.reopenSelected(binding: source, location: location, access: access),
+                  opened.binding == replacement else { throw PracticeSyncError.headChanged }
+            try await connect(opened.practice, binding: replacement)
+            await sync.syncNow()
+        } catch { sync.display(error) }
     }
 
     private func createSample() {
@@ -276,7 +312,7 @@ struct PhoneDevelopmentTrial: View {
         defer { loading = false }
         do {
             let binding = try await connection.publishConfirmedSample(localSample, access: access)
-            try await connect(localSample, binding: binding)
+            try await connect(PhonePractice.openDevelopmentSample(localSample), binding: binding)
             await sync.syncNow()
         } catch {
             sampleNeedsRetry = (try? localSample.initializationState().journal) != nil
@@ -284,9 +320,9 @@ struct PhoneDevelopmentTrial: View {
         }
     }
 
-    private func connect(_ sample: PhoneDevelopmentFirstConnection.Sample, binding: PracticeSyncBinding) async throws {
-        let loaded = PhonePractice.openDevelopmentSample(sample)
-        try await sync.connect(loaded.store, binding: binding)
+    private func connect(_ loaded: PhonePractice, binding: PracticeSyncBinding) async throws {
+        let location = try loaded.developmentLocation.map { try JSONEncoder().encode($0) }
+        try await sync.connect(loaded.store, binding: binding, location: location)
         practice = loaded
         localSample = nil
         sampleNeedsRetry = false
@@ -307,10 +343,7 @@ struct PhoneDevelopmentTrial: View {
     private func adopt(_ download: PracticeSyncDownload, access: DevelopmentPracticeSyncAccess) async throws {
         try await sync.session.verifyDownloadForAdoption(download, access: access)
         let loaded = try PhonePractice.openDevelopmentCopy(binding: download.binding, download: download)
-        try await sync.connect(loaded.store, binding: download.binding)
-        practice = loaded
-        localSample = nil
-        sampleNeedsRetry = false
+        try await connect(loaded, binding: download.binding)
     }
 }
 

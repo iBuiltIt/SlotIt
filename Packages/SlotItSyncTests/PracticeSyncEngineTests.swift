@@ -111,7 +111,7 @@ import Testing
 
         var pauses: [Bool] = []
         let adapter = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesClientProfiles: true,
-            writePauseChanged: { pauses.append($0) }, hasAccess: { true })
+            observedWriteAccess: { pauses.append($0 != .active) }, hasAccess: { true })
         let pending = try await adapter.pendingOperations(for: accepted)
         #expect(pending.count == 1)
         let target = try binding(number: 2, account: account).generation
