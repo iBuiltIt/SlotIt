@@ -13,6 +13,13 @@ and irreversible actions. Production CloudKit schema promotion and public
 release require separate approval. There are no Mac client records to
 carry forward. Email templates are future work.
 
+The owner requested an overnight pause. The iPhone was already back in its
+ordinary signed launch. The isolated reverse-note probe compiled and signed
+but stayed on the Mac. Resume with the source under
+`.build/phone-reverse-note-probe.CetoGY` and the saved normal app path in
+`.build/ios-normal-after-reverse-note-path.txt`. Verify the exact fake
+binding and note before launching the probe.
+
 The signed build is installed and open to a fresh iPhone setup workspace on
 the owner’s iPhone 13. In the independent **Sample practice** trial,
 choose **Available** or **Add**, select a fake
@@ -81,6 +88,11 @@ and historical booked rosters in the baseline. Recurring attendee edits
 keep their original order, Undo and Redo history, and both parents of a
 resolved plan. Drafts and local file locations stay on their device.
 Ordinary attention, group, and attendee delivery still needs transport work.
+The uncommitted recurring attendee receiver passed 22 focused fake tests
+and an iOS 17 typecheck. It stages initial stops that arrive before their
+plan and exposes competing dates without choosing one. The lead still
+needs to run the integrated checks. Reviewed choices, portable competing
+history, and guards on affected attendance remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
@@ -94,6 +106,8 @@ practice. The signed Mac opened the sheet from an existing fake booking.
 The Simulator showed an edited note and a clear on the same leading edge.
 At Accessibility Medium, the title and long note wrapped,
 both buttons remained visible, and Save still applied the chosen note.
+The largest-text run opened the comparison, then the walkthrough failed to
+reach the clear choice after scrolling. That size still needs verification.
 The store saves a choice against every reviewed branch and refuses a changed
 review. Checks preserve drafts, all parents, and exact source payloads
 through backup and restore. A backup with a settled note needs the updated
@@ -226,7 +240,9 @@ visit or an already-applied onward transfer. Independent credit remains
 eligible. The check reads both sides together without changing the ledger.
 For competing claims on the last prepaid session, the owner will choose
 which visit keeps the credit. Both attendance records stay saved and the
-other visit goes to payment review. The settlement still needs implementation.
+other visit goes to payment review. The isolated draft under the path in
+`.build/transfer-settlement-checkpoint-path.txt` contains an uncompiled
+ledger model. The Store review, atomic save, and settlement tests are next.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
