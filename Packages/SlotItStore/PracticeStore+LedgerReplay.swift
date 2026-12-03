@@ -46,6 +46,11 @@ extension PracticeStore {
             }
         case .outcome(let operation):
             try validateLedgerClient(entry, appointmentID: operation.appointmentID, in: db)
+            if let settlementID = operation.personalTransferSettlementID {
+                guard settlementID != entry.id, operation.predecessors.count == 1,
+                      operation.decision?.packagePayment == .needsPayment, operation.chosenOperationID == nil
+                else { throw AttendanceError.invalidEntry }
+            }
             if let choice = operation.chosenOperationID {
                 guard operation.predecessors.count > 1, operation.predecessors.contains(choice)
                 else { throw AttendanceError.invalidEntry }
@@ -65,6 +70,14 @@ extension PracticeStore {
                       !decision.chargedMissedVisit || (decision.policyRevision != nil &&
                           (decision.kind == .noShow || decision.kind == .lateCancellation))
                 else { throw AttendanceError.invalidEntry }
+            }
+        case .settlePersonalTransfer(let settlement):
+            guard entry.clientID != nil, settlement.fundingEntries.count == 5
+            else { throw AttendanceError.invalidEntry }
+            for claim in [settlement.kept, settlement.released] {
+                let operations = try BookingRecords.operations(in: db, appointmentID: claim.visitID)
+                let solo = Set(operations.filter { $0.group == nil }.map(\.id))
+                guard !claim.bookingHeads.isEmpty, claim.bookingHeads.isSubset(of: solo) else { throw AttendanceError.invalidEntry }
             }
         case .purchase(let purchase):
             try validateLedgerDate(purchase.date)
@@ -203,6 +216,10 @@ extension PracticeStore {
                       revision.purchase?.hasSameAccountAndTax(as: original) != false else { throw AttendanceError.invalidEntry }
             }
         case .outcome(let operation):
+            if let settlementID = operation.personalTransferSettlementID, let settlementEntry = entries[settlementID] {
+                guard case .settlePersonalTransfer(let settlement) = settlementEntry.fact, settlement.releaseID == entry.id
+                else { throw AttendanceError.invalidEntry }
+            }
             if let context = operation.refundContext {
                 guard (operation.decision?.legacyQuarterUnits ?? 0) > 0,
                       context.purchases.isDisjoint(with: context.appliedRefunds) else { throw AttendanceError.invalidEntry }
@@ -231,6 +248,15 @@ extension PracticeStore {
             if let chosen = operation.chosenOperationID, let selected = entries[chosen] {
                 guard case .outcome(let prior) = selected.fact, prior.decision == operation.decision
                 else { throw AttendanceError.invalidEntry }
+            }
+        case .settlePersonalTransfer(let settlement):
+            guard !entries.values.contains(where: { other in
+                guard other.id != entry.id, case .settlePersonalTransfer(let prior) = other.fact else { return false }
+                return prior.purchaseID == settlement.purchaseID
+            }) else { throw AttendanceError.invalidEntry }
+            let required = settlement.fundingEntries.union([settlement.releaseID])
+            if required.allSatisfy({ entries[$0] != nil }) {
+                guard settlement.matches(id: entry.id, clientID: entry.clientID, in: entries) else { throw AttendanceError.invalidEntry }
             }
         case .groupAttendance(let operation):
             if let resolution = operation.dropInPaymentResolution {
@@ -389,7 +415,7 @@ extension PracticeStore {
         case .reviseGroupPurchase(let revision): revision.predecessors
         case .refund(let refund): refund.predecessors
         case .resolveRefunds(let resolution): resolution.predecessors
-        case .purchase, .groupPurchase, .packageCreditMove: []
+        case .purchase, .groupPurchase, .packageCreditMove, .settlePersonalTransfer: []
         }
     }
 

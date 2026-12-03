@@ -240,11 +240,13 @@ The Store can assess a proposed personal transfer against its current
 ledger. A competing transfer stays held when it would displace a paid
 visit or an already-applied onward transfer. Independent credit remains
 eligible. The check reads both sides together without changing the ledger.
-For competing claims on the last prepaid session, the owner will choose
-which visit keeps the credit. Both attendance records stay saved and the
-other visit goes to payment review. The isolated draft under the path in
-`.build/transfer-settlement-checkpoint-path.txt` contains an uncompiled
-ledger model. The Store review, atomic save, and settlement tests are next.
+The Store can settle two competing claims on one standalone personal
+prepaid session. The owner’s choice keeps one visit prepaid, keeps both
+attendance records, and sends the other visit to payment review. The save
+checks the reviewed booking and ledger records again and writes the choice
+and payment change together. Tests cover both choices, retries, stale
+reviews, rollback, and backup recovery. Backups containing the settlement
+need the updated reader. Live transport and a review screen remain open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

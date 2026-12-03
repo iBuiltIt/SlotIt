@@ -179,6 +179,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     public let chosenOperationID: UUID?
     /// The account credit and settled refunds visible when this legacy debit was recorded.
     public let refundContext: RefundContext?
+    public let personalTransferSettlementID: UUID?
 
     public struct RefundContext: Equatable, Codable, Sendable {
         public let purchases: Set<UUID>
@@ -193,13 +194,15 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     public var debitKey: String? { decision.map { "appt:\(appointmentID.uuidString):reason:\($0.kind.rawValue)" } }
 
     public init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID> = [],
-                note: String? = nil, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil) {
+                note: String? = nil, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil,
+                personalTransferSettlementID: UUID? = nil) {
         self.appointmentID = appointmentID
         self.decision = decision
         self.predecessors = predecessors
         self.note = note
         self.refundContext = refundContext
         self.chosenOperationID = chosenOperationID
+        self.personalTransferSettlementID = personalTransferSettlementID
     }
 }
 
@@ -309,6 +312,7 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
         case groupAttendance(GroupAttendanceOperation)
         case refund(SessionRefund)
         case resolveRefunds(RefundResolution)
+        case settlePersonalTransfer(PersonalTransferSettlement)
     }
 
     public let id: UUID

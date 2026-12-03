@@ -782,7 +782,11 @@ extension PracticeStore {
                 }
             case .reviseGroupPurchase(let revision): required.insert(revision.purchaseID)
             case .packageCreditMove(let move): required.formUnion(move.allocations.keys)
+            case .settlePersonalTransfer(let settlement):
+                required.formUnion(settlement.fundingEntries)
+                required.insert(settlement.releaseID)
             case .outcome(let outcome):
+                if let settlement = outcome.personalTransferSettlementID { required.insert(settlement) }
                 if let context = outcome.refundContext {
                     required.formUnion(context.purchases)
                     required.formUnion(context.appliedRefunds)

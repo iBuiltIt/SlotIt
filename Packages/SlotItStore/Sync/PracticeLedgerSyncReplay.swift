@@ -49,6 +49,7 @@ extension PracticeStore {
             if let clientID = entry.clientID, !clients.contains(clientID) { continue }
             switch entry.fact {
             case .outcome(let outcome):
+                if outcome.personalTransferSettlementID != nil, staged[id] != nil { continue }
                 guard soloAppointments.contains(outcome.appointmentID) else { continue }
                 if let id = outcome.decision?.policyRevision, let policy = known[id] {
                     guard case .billing(let revision) = policy.fact, case .practice = revision.change, policy.clientID == nil
@@ -126,6 +127,7 @@ enum PracticeLedgerSyncReplay {
         case .billing, .purchase, .groupPurchase:
             break
         case .outcome(let outcome):
+            if let settlement = outcome.personalTransferSettlementID { ids.insert(settlement) }
             if let choice = outcome.chosenOperationID { ids.insert(choice) }
             if let payment = outcome.decision?.packagePayment?.purchaseID { ids.insert(payment) }
             if let billing = outcome.decision?.policyRevision { ids.insert(billing) }
@@ -135,6 +137,7 @@ enum PracticeLedgerSyncReplay {
             }
         case .reviseGroupPurchase(let revision): ids.insert(revision.purchaseID)
         case .packageCreditMove(let move): ids.formUnion(move.allocations.keys)
+        case .settlePersonalTransfer(let settlement): ids.formUnion(settlement.fundingEntries)
         case .groupAttendance(let attendance):
             if let decision = attendance.decision {
                 if let purchase = decision.purchaseID { ids.insert(purchase) }
