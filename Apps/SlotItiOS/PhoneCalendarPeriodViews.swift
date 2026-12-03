@@ -323,12 +323,7 @@ private struct PhoneCalendarRow: View {
         switch row {
         case .visit(let visit):
             Button { openDay(day, visit.visitID) } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let icon = visit.status.icon {
-                        Label(visit.name, systemImage: icon).font(.headline)
-                    } else {
-                        Text(visit.name).font(.headline)
-                    }
+                rowContent(title: visit.name, symbol: visit.status.icon) {
                     Text(PhoneCalendarLabels.range(visit.time.start..<visit.time.end, calendar: calendar))
                     Text(visit.status.label).font(.subheadline)
                 }
@@ -339,8 +334,7 @@ private struct PhoneCalendarRow: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("calendar.\(row.id)")
         case .blackout(let block):
-            VStack(alignment: .leading, spacing: 4) {
-                Label(block.block.title ?? "Blackout", systemImage: "nosign").font(.headline)
+            rowContent(title: block.block.title ?? "Blackout", symbol: "nosign") {
                 Text(block.block.isAllDay ? "All day" : PhoneCalendarLabels.range(block.interval, calendar: calendar))
                     .foregroundStyle(.secondary)
             }
@@ -354,6 +348,22 @@ private struct PhoneCalendarRow: View {
             }
             .foregroundStyle(.red)
             .accessibilityLabel("Current time, \(PhoneCalendarLabels.time(time, calendar: calendar))")
+        }
+    }
+
+    private func rowContent(title: String, symbol: String?, @ViewBuilder details: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                details()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

@@ -267,6 +267,11 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(visits(in: app).firstMatch.waitForExistence(timeout: 8), app.debugDescription)
 
         labelled("Week", in: app).tap()
+        let repeating = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendar.visit.", "Repeating visit"
+        )).firstMatch
+        XCTAssertTrue(repeating.waitForExistence(timeout: 8), app.debugDescription)
+        keepScreenshot(app, named: "Week repeating visit row")
         element("calendar.next", in: app).tap()
         let nextWeek = element("calendar.week.day.2026-12-10", in: app)
         XCTAssertTrue(nextWeek.waitForExistence(timeout: 8), app.debugDescription)

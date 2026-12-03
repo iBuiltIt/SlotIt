@@ -43,6 +43,9 @@ the primary text color. Calendar and Overview date controls stay on one row
 when they fit and stack when space is tight. The standard and largest-text
 Simulator checks kept both arrows, the full date range and Overview totals
 readable. The Day booking menu cleared the tab bar at the largest size.
+Week and Month line up visit names, times and state text on the left, with
+status icons on the right. Simulator checks kept the repeating label and
+verified the Year-to-Day route and skipping and restoring a repeat.
 Day shows the current-time card only on the practice’s current date. On
 another date, the schedule moves up and still names the practice time zone
 when it differs from the device. Simulator checks covered both dates and

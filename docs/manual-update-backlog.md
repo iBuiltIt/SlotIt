@@ -15,7 +15,9 @@ and pictures have been checked in bundled Help. Follow the
   `ios-day-calendar-sample.png` showing Day with a booked visit and available
   time, and `ios-new-visit.png` showing the visit editor. Show the
   Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
-  showing the Month day preview with its route to Day. Use fake clients.
+  showing the Month day preview with its route to Day. Include a repeating
+  visit with its status icon on the right and its name and time aligned on
+  the left. Use fake clients.
   Show the date and arrows on separate rows in a large-text example. Use a
   date other than Today to show the practice time zone above the schedule
   when it differs from the phone. The Mac pictures still show the Mac workflow.
