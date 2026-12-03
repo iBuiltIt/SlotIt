@@ -257,7 +257,12 @@ showed a generic sync error despite the available local calendar. Local
 checks now recognize specific connectivity failures after opening an
 accepted practice and keep the pending count visible for unknown sync
 errors. Account, recovery, and data review messages take precedence.
-The corrected footer still needs a signed radio-off retest.
+Both signed app builds compiled. On the signed iPhone 13, a cold reopen
+with Airplane Mode on and Wi-Fi off showed the local calendar and Offline.
+Saving Taylor’s fake December 4 booking showed one change waiting to sync.
+An offline **Sync Now** retry kept that count visible. Returning to SlotIt
+after restoring the original network settings showed the new sync time,
+and the exact booking receipt was present with both booking queues empty.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
