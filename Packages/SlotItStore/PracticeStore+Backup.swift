@@ -537,6 +537,7 @@ extension PracticeStore {
         try db.write { db in
             try requireEmptyForRestore(db)
             try preview.content.install(in: db)
+            try LocalPracticeRegistration.start(in: db)
         }
         timeZone = zone
     }

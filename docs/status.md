@@ -70,7 +70,9 @@ revisions and unknown optional fields. The review screens and live profile
 delivery still need app wiring and checks.
 
 The shared backup tests verify the selected export copy before recording
-the backup date. The restore planner checks the exact account and zone,
+the backup date. Creating a local practice records the choice even if it
+stays empty. Restoring a verified backup records that choice in the same
+transaction as the restore. The restore planner checks the exact account and zone,
 retains allocation history, and authorizes retiring the prior generation
 only after confirmed cutover. Fake tests cover a staged abort, lost
 acknowledgments, and forward recovery after losing the initiating Mac.
