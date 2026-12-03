@@ -198,6 +198,17 @@ On the Mac, the owner explicitly chooses **Clear outcome and reverse charge** an
 
 Group corrections by the outcome decision they supersede, including any equivalent duplicate records. Identical concurrent corrections apply once. Incompatible corrections leave the previously settled outcome and its balance contribution in effect, with neither new correction applied until an explicit ledger resolution covers all competing heads. A subsequent attendance is a new causal outcome and consumes only its own authorized charge. A correction dispute continues to block new attendance entry until settled.
 
+### When attendance and a move compete
+
+When one device records attendance or a no-show and the other moves the
+same booking offline, show the moved time and the outcome with the schedule
+observed when it was recorded. The new slot stays occupied. Keep the recorded
+outcome and any applied charge visible until the owner reviews both changes
+on either device. Hold another attendance entry while the review is open.
+Keeping the outcome settles the reviewed changes. Clearing it follows the
+ordinary correction and reversal rules, after which the moved visit can
+record attendance when eligible. A new relevant edit requires review again.
+
 ## 4. Proposed production data model
 
 Use ADR-001's native SwiftUI apps, shared pure Swift domain, local GRDB/SQLite under Application Support, and private CloudKit operation sync through `CKSyncEngine`. The launch floors remain macOS 14 and iOS 17. Use one practice per Apple ID, with separate local account bindings and a dedicated production container. The approved restore design in §6 uses a stable private control zone and one active data generation at a time. Each restore attempt stages a fresh data zone. The PoC schema, container, harness, and adapter are disposable. [ADR-001 architecture and owner decisions](ADR-001-shared-engine-persistence-and-sync.md)

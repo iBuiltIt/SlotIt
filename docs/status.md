@@ -316,8 +316,10 @@ no-charge solo attendance or uncharged no-show uses an unchanged dated booking
 with an exact receipt in the current generation. Paid outcomes, standing and
 group bookings, disputed changes, and restore-held work stay local. Offline
 probes found that an old no-show can block attendance after a concurrent move,
-and that a later clear can remain on one peer. Before live dispatch, confirm
-the moved-visit review behavior and support causal correction and clear.
+and that a later clear can remain on one peer. The owner chose to review the
+move and the recorded outcome on either device, and keep existing attendance
+and charges until that choice. The review and causal correction and clear
+still need implementation before live dispatch.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used
