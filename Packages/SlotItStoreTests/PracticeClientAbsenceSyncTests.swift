@@ -288,7 +288,7 @@ import Testing
         #expect(try receiver.appointments().isEmpty)
         #expect(try receiver.clients().map(\.id).contains(delivery.visit.client.id) == false)
         #expect(try receiver.clientAbsences(for: delivery.visit.client.id).isEmpty)
-        #expect(try !receiver.isPracticeSyncReplayBlocked(for: fixture.binding))
+        #expect(try receiver.practiceSyncReplayBlockReason(for: fixture.binding) == .malformedPayload)
         #expect(try receiver.bookingSyncCheckpoint(for: fixture.binding) == Data([1]))
     }
 

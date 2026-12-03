@@ -172,9 +172,13 @@ On reopening, the signed fix fetched the verified active practice and
 displayed Taylor without **Sync Now**. Repeating sync kept one profile.
 The fallback reads the verified baseline and later operations. Both fetch
 paths pause sends and checkpoint writes during replay. A failed apply holds
-them until replay is attempted again. Durable malformed-record evidence,
-representative cloud timing, passive delivery, and signed competing profile
-resolution still need checks.
+them until replay is attempted again. The Store retains a malformed ordinary
+batch and its earlier staged evidence across relaunch. Checks preserved the
+checkpoint and pending edits, required the full accepted retry to clear the
+hold, and archived the evidence after a verified replacement. The distinct
+app message, malformed envelopes rejected before Store replay, representative
+cloud timing, passive delivery, and signed competing profile resolution
+still need checks.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.

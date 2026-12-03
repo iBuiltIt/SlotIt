@@ -1,6 +1,11 @@
 import Foundation
 import GRDB
 
+public enum PracticeSyncReplayBlockReason: Equatable, Sendable {
+    case unsupportedStream(String)
+    case malformedPayload
+}
+
 enum PracticeBookingSyncEngineState {
     static let replayBlockMigration = "practice-engine-replay-block"
 
@@ -17,8 +22,10 @@ enum PracticeBookingSyncEngineState {
     }
 
     static func save(checkpoint: Data?, for binding: PracticeSyncBinding, in db: Database) throws {
-        if let blocked = try readReplayBlock(for: binding, in: db).first {
-            throw PracticeSyncImportError.unsupportedStream(blocked.operation.recordType)
+        switch try replayBlockReason(for: binding, in: db) {
+        case .malformedPayload: throw PracticeSyncImportError.unsupportedPayload
+        case .unsupportedStream(let stream): throw PracticeSyncImportError.unsupportedStream(stream)
+        case nil: break
         }
         try db.execute(sql: """
             INSERT INTO practice_sync_engine (id, binding, checkpoint) VALUES (1, ?, ?)
@@ -27,11 +34,18 @@ enum PracticeBookingSyncEngineState {
     }
 
     static func readReplayBlock(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
-        guard let data: Data = try read(for: binding, in: db)?["replay_block"] else { return [] }
-        let entries = try JSONDecoder().decode([PracticeSyncStoredOperation].self, from: data)
-        guard !entries.isEmpty else { throw PracticeSyncImportError.unsupportedPayload }
-        for entry in entries { try PracticeBookingSync.requireAddress(entry, for: binding) }
-        return entries
+        let block = try readBlock(for: binding, in: db)
+        var entries = block.unsupported
+        for rejected in block.malformed {
+            entries += try rejected.triggering + rejected.staged.map(decodeReceipt)
+        }
+        return exactEntries(entries)
+    }
+
+    static func replayBlockReason(for binding: PracticeSyncBinding, in db: Database) throws -> PracticeSyncReplayBlockReason? {
+        let block = try readBlock(for: binding, in: db)
+        if !block.malformed.isEmpty { return .malformedPayload }
+        return block.unsupported.first.map { .unsupportedStream($0.operation.recordType) }
     }
 
     static func recordRejectedReplay(_ entries: [PracticeSyncStoredOperation], stream: String,
@@ -42,22 +56,78 @@ enum PracticeBookingSyncEngineState {
         // outer stream name. In that case retain the actual batch as evidence.
         let rejected = matching.isEmpty ? entries : matching
         guard !rejected.isEmpty else { throw PracticeSyncImportError.unsupportedStream(stream) }
-        let previous = try readReplayBlock(for: binding, in: db)
-        var known = Set(previous.map(ReplayIdentity.init))
+        var block = try readBlock(for: binding, in: db)
+        var known = Set(block.unsupported.map(ReplayIdentity.init))
         let added = try rejected.filter { entry in
             try PracticeBookingSync.requireAddress(entry, for: binding)
             return known.insert(ReplayIdentity(entry)).inserted
         }
-        if !added.isEmpty { try saveReplayBlock(previous + added, for: binding, in: db) }
+        if !added.isEmpty {
+            block.unsupported += added
+            try saveReplayBlock(block, for: binding, in: db)
+        }
+    }
+
+    /// Record the failed fetch after its savepoint has rolled back. Staged
+    /// receipts can have caused the failure even when absent from this batch.
+    static func recordMalformedReplay(_ triggering: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                      in db: Database) throws {
+        let batch = exactEntries(triggering)
+        for entry in batch { try PracticeBookingSync.requireAddress(entry, for: binding) }
+        var block = try readBlock(for: binding, in: db)
+        let staged = try stagedReceipts(for: binding, in: db)
+        guard !batch.isEmpty || !staged.isEmpty else { return }
+
+        let identity = Set(batch.map(ReplayIdentity.init))
+        if let index = block.malformed.firstIndex(where: { Set($0.triggering.map(ReplayIdentity.init)) == identity }) {
+            var known = Set(block.malformed[index].staged)
+            let added = staged.filter { known.insert($0).inserted }
+            guard !added.isEmpty else { return }
+            block.malformed[index].staged += added
+        } else {
+            block.malformed.append(MalformedReplay(triggering: batch, staged: staged))
+        }
+        try saveReplayBlock(block, for: binding, in: db)
     }
 
     static func recordProcessedReplay(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                                       in db: Database) throws {
-        let previous = try readReplayBlock(for: binding, in: db)
-        guard !previous.isEmpty, !entries.isEmpty else { return }
+        guard !entries.isEmpty else { return }
+        let previous = try readBlock(for: binding, in: db)
+        guard !previous.isEmpty else { return }
+        for entry in entries { try PracticeBookingSync.requireAddress(entry, for: binding) }
+        var block = previous
         let processed = Set(entries.map(ReplayIdentity.init))
-        let remaining = previous.filter { !processed.contains(ReplayIdentity($0)) }
-        if remaining.count != previous.count { try saveReplayBlock(remaining, for: binding, in: db) }
+        block.unsupported.removeAll { processed.contains(ReplayIdentity($0)) }
+        block.malformed = try block.malformed.filter { rejected in
+            try !rejected.wasAccepted(in: processed, db: db)
+        }
+        if block != previous { try saveReplayBlock(block, for: binding, in: db) }
+    }
+
+    private struct ReplayBlock: Codable, Equatable {
+        var unsupported: [PracticeSyncStoredOperation] = []
+        var malformed: [MalformedReplay] = []
+
+        var isEmpty: Bool { unsupported.isEmpty && malformed.isEmpty }
+    }
+
+    private struct MalformedReplay: Codable, Equatable {
+        let triggering: [PracticeSyncStoredOperation]
+        var staged: [Data]
+
+        func wasAccepted(in processed: Set<ReplayIdentity>, db: Database) throws -> Bool {
+            let required = triggering.isEmpty ? try staged.map(PracticeBookingSyncEngineState.decodeReceipt) : triggering
+            // A partial replay cannot demonstrate that the rejected batch
+            // works together. The original staged evidence must still exist.
+            guard required.allSatisfy({ processed.contains(ReplayIdentity($0)) }) else { return false }
+            return try staged.allSatisfy { bytes in
+                let entry = try PracticeBookingSyncEngineState.decodeReceipt(bytes)
+                return try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id = ? AND envelope = ?)
+                    """, arguments: [entry.operation.id, bytes]) == true
+            }
+        }
     }
 
     private struct ReplayIdentity: Hashable {
@@ -72,9 +142,66 @@ enum PracticeBookingSyncEngineState {
         }
     }
 
-    private static func saveReplayBlock(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+    private static func exactEntries(_ entries: [PracticeSyncStoredOperation]) -> [PracticeSyncStoredOperation] {
+        var known: Set<ReplayIdentity> = []
+        return entries.filter { known.insert(ReplayIdentity($0)).inserted }
+    }
+
+    private static func decodeReceipt(_ bytes: Data) throws -> PracticeSyncStoredOperation {
+        try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
+    }
+
+    private static func stagedReceipts(for binding: PracticeSyncBinding, in db: Database) throws -> [Data] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT received.op_id, received.envelope FROM practice_sync_received received
+            WHERE received.quarantined = 0 AND CASE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType')
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM client_profile_op WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM appointment_op WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM client_schedule_op WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_note_op WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_note_op WHERE id = received.op_id)
+                ELSE 0 END
+            ORDER BY received.op_id, received.envelope
+            """, arguments: [PracticeProfileSyncWire.recordType, PracticeBookingSyncWire.recordType,
+                              PracticeClientAbsenceSyncWire.recordType, PracticeSessionNoteSyncWire.recordType,
+                              PracticeSessionNoteResolutionRecords.recordType])
+        return try rows.map { row in
+            let bytes: Data = try row.decode(forColumn: "envelope")
+            let id: UUID = try row.decode(forColumn: "op_id")
+            let entry = try decodeReceipt(bytes)
+            guard entry.operation.id == id else { throw PracticeSyncImportError.unsupportedPayload }
+            try PracticeBookingSync.requireAddress(entry, for: binding)
+            return bytes
+        }
+    }
+
+    private static func readBlock(for binding: PracticeSyncBinding, in db: Database) throws -> ReplayBlock {
+        guard let data: Data = try read(for: binding, in: db)?["replay_block"] else { return ReplayBlock() }
+        let decoder = JSONDecoder()
+        let block: ReplayBlock
+        if let legacy = try? decoder.decode([PracticeSyncStoredOperation].self, from: data) {
+            block = ReplayBlock(unsupported: legacy)
+        } else {
+            block = try decoder.decode(ReplayBlock.self, from: data)
+        }
+        guard !block.isEmpty else { throw PracticeSyncImportError.unsupportedPayload }
+        for entry in block.unsupported { try PracticeBookingSync.requireAddress(entry, for: binding) }
+        for rejected in block.malformed {
+            guard !rejected.triggering.isEmpty || !rejected.staged.isEmpty else { throw PracticeSyncImportError.unsupportedPayload }
+            for entry in try rejected.triggering + rejected.staged.map(decodeReceipt) {
+                try PracticeBookingSync.requireAddress(entry, for: binding)
+            }
+        }
+        return block
+    }
+
+    private static func saveReplayBlock(_ block: ReplayBlock, for binding: PracticeSyncBinding,
                                         in db: Database) throws {
-        let data = entries.isEmpty ? nil : try JSONEncoder().encode(entries)
+        let encoder = JSONEncoder()
+        let data: Data?
+        if block.isEmpty { data = nil }
+        else if block.malformed.isEmpty { data = try encoder.encode(block.unsupported) }
+        else { data = try encoder.encode(block) }
         try db.execute(sql: """
             INSERT INTO practice_sync_engine (id, binding, replay_block) VALUES (1, ?, ?)
             ON CONFLICT(id) DO UPDATE SET replay_block = excluded.replay_block
@@ -128,7 +255,11 @@ enum PracticeBookingSyncEngineState {
 
 extension PracticeStore {
     public func isPracticeSyncReplayBlocked(for binding: PracticeSyncBinding) throws -> Bool {
-        try db.read { try !PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: $0).isEmpty }
+        try practiceSyncReplayBlockReason(for: binding) != nil
+    }
+
+    public func practiceSyncReplayBlockReason(for binding: PracticeSyncBinding) throws -> PracticeSyncReplayBlockReason? {
+        try db.read { try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: $0) }
     }
 
     public func bookingSyncCheckpoint(for binding: PracticeSyncBinding) throws -> Data? {

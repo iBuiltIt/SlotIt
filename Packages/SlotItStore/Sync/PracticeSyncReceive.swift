@@ -34,7 +34,7 @@ extension PracticeStore {
     /// exact replay evidence without applying any of the rejected batch.
     public func applyReceivedPracticeSyncOperations(_ operations: [PracticeSyncStoredOperation],
                                                     for binding: PracticeSyncBinding) throws {
-        let unsupportedStream: String? = try db.write { db in
+        let rejected: PracticeSyncImportError? = try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
             for operation in operations { try PracticeBookingSync.requireAddress(operation, for: binding) }
             do {
@@ -46,10 +46,13 @@ extension PracticeStore {
                 return nil
             } catch PracticeSyncImportError.unsupportedStream(let stream) {
                 try PracticeBookingSyncEngineState.recordRejectedReplay(operations, stream: stream, for: binding, in: db)
-                return stream
+                return .unsupportedStream(stream)
+            } catch PracticeSyncImportError.unsupportedPayload {
+                try PracticeBookingSyncEngineState.recordMalformedReplay(operations, for: binding, in: db)
+                return .unsupportedPayload
             }
         }
-        if let unsupportedStream { throw PracticeSyncImportError.unsupportedStream(unsupportedStream) }
+        if let rejected { throw rejected }
     }
 
     func applyReceivedPracticeSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
