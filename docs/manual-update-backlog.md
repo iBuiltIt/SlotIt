@@ -55,6 +55,10 @@ and pictures have been checked in bundled Help. Follow the
   reviewing payer and credit, and `ios-overview-visit.png` for opening a
   visit from the selected subtotal and returning to it. Include a large-text
   Overview example with the full range and totals visible.
+- In [Purchases](../manual/purchases.md), capture `ios-buy-sessions.png`
+  with the session count, price and discount labels visible beside their
+  values, and `ios-record-payment-purchase.png` with the labels above their
+  fields at the largest text size.
 - In [Purchases](../manual/purchases.md), show how to undo a standalone
   purchase recorded from **Review Payment** in iPhone History or Needs
   Attention. Capture `ios-undo-payment-purchase.png` with **Undo Purchase**

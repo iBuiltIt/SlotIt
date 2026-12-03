@@ -216,8 +216,8 @@ struct PhonePaymentPurchaseEditor: View {
                     }
                 }
             }
-            TextField("Sessions", text: $sessions).keyboardType(.numberPad)
-                .accessibilityIdentifier("payment-purchase-sessions")
+            PhonePurchaseNumberField("Sessions", text: $sessions, keyboard: .numberPad,
+                                     identifier: "payment-purchase-sessions")
         }
         .disabled(stale)
     }
@@ -227,13 +227,14 @@ struct PhonePaymentPurchaseEditor: View {
             if let price = suggestedPrice {
                 LabeledContent("Plan price per session", value: money(price))
             }
-            TextField("Override session price (\(currency.code))", text: $priceOverride).keyboardType(.decimalPad)
+            PhonePurchaseNumberField("Override session price (\(currency.code))", text: $priceOverride,
+                                     identifier: "payment-purchase-price")
             Picker("Discount", selection: $discountMode) {
                 ForEach(DiscountMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             if discountMode != .practice {
-                TextField(discountMode == .percentage ? "Discount (%)" : "Discount amount (\(currency.code))",
-                          text: $discountInput).keyboardType(.decimalPad)
+                PhonePurchaseNumberField(discountMode == .percentage ? "Discount (%)" : "Discount amount (\(currency.code))",
+                                         text: $discountInput, identifier: "payment-purchase-discount")
             }
             if let quote {
                 LabeledContent("Subtotal", value: money(quote.subtotal))

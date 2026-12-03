@@ -84,7 +84,11 @@ The Simulator and the signed iPhone 13 saved a fake solo purchase, used one
 session for attendance, and returned it by clearing attendance. The signed
 iPhone reopened the same booking and showed one available session. Its
 local ledger held one purchase, one use of that receipt, and one correction
-of that exact use. In Purchase History the Simulator corrected the
+of that exact use. Purchase fields keep their labels when populated and stack
+label above value at accessibility sizes. The signed iPhone showed all four
+labels at the largest text size. The Simulator saved a purchase at standard
+size and a payment-review purchase at the largest size. In Purchase History
+the Simulator corrected the
 same receipt to three sessions, transferred two, and found the transfer in
 both clients’ histories. All 19 tests in the iPhone Simulator workflow suite
 passed. The Simulator kept an

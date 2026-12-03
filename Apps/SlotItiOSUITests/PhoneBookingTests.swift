@@ -886,3 +886,151 @@ final class PhoneBookingTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
     }
 }
+
+extension PhoneBookingTests {
+    @MainActor
+    func testBuySessionsNumericFieldsAtStandardText() {
+        checkBuySessionsNumberFields(largest: false)
+    }
+
+    @MainActor
+    func testBuySessionsNumericFieldsAtLargestText() {
+        checkBuySessionsNumberFields(largest: true)
+    }
+
+    @MainActor
+    func testPaymentPurchaseNumericFieldsAtStandardText() {
+        checkPaymentPurchaseNumberFields(largest: false)
+    }
+
+    @MainActor
+    func testPaymentPurchaseNumericFieldsAtLargestText() {
+        checkPaymentPurchaseNumberFields(largest: true)
+    }
+
+    @MainActor
+    private func checkBuySessionsNumberFields(largest: Bool) {
+        let app = launchPurchaseLabelPractice(largest: largest)
+        let size = largest ? "Accessibility XXXL" : "Standard"
+        labelled("Clients", in: app).tap()
+        let avery = labelled("Avery Example", in: app)
+        XCTAssertTrue(avery.waitForExistence(timeout: 8), app.debugDescription)
+        avery.tap()
+        revealPurchaseControl(element("buy-sessions", in: app), in: app).tap()
+        XCTAssertTrue(app.navigationBars["Buy Sessions"].waitForExistence(timeout: 8), app.debugDescription)
+
+        let count = checkPurchaseNumber("purchase-session-count", label: "Sessions", value: "1", in: app)
+        keepScreenshot(app, named: "\(size) Buy Sessions quantity")
+        _ = checkPurchaseNumber("purchase-session-price", label: "Price per session (CAD)", value: "60.00", in: app)
+        keepScreenshot(app, named: "\(size) Buy Sessions price")
+        _ = checkPurchaseNumber("purchase-discount-percentage", label: "Discount (%)", value: "0", in: app)
+        _ = checkPurchaseNumber("purchase-discount-amount", label: "Discount amount (CAD)", value: "0.00", in: app)
+        keepScreenshot(app, named: "\(size) Buy Sessions discounts")
+
+        revealPurchaseControl(count, in: app, towardStart: true).tap()
+        count.typeText("2")
+        XCTAssertEqual(count.label, "Sessions")
+        XCTAssertTrue(["2", "12", "21"].contains(count.value as? String ?? ""), app.debugDescription)
+        let save = element("save-purchase", in: app)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
+    private func checkPaymentPurchaseNumberFields(largest: Bool) {
+        let app = launchPurchaseLabelPractice(largest: largest)
+        let size = largest ? "Accessibility XXXL" : "Standard"
+        revealPurchaseControl(element("day.open.540", in: app), in: app).tap()
+        revealPurchaseControl(element("booking.client", in: app), in: app).tap()
+        revealPurchaseControl(labelled("Avery Example", in: app), in: app).tap()
+        let bookingSave = app.buttons["booking.save"]
+        XCTAssertTrue(bookingSave.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        bookingSave.tap()
+        let actions = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "visit-actions-")).firstMatch
+        revealPurchaseControl(actions, in: app).tap()
+        labelled("Attendance…", in: app).tap()
+        revealPurchaseControl(element("attendance.outcome", in: app), in: app).tap()
+        labelled("Attended", in: app).tap()
+        let saveAttendance = element("save-attendance", in: app)
+        XCTAssertTrue(saveAttendance.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        saveAttendance.tap()
+        XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        revealPurchaseControl(actions, in: app).tap()
+        labelled("Review Payment…", in: app).tap()
+        revealPurchaseControl(labelled("Record Purchase for Avery Example", in: app), in: app).tap()
+        XCTAssertTrue(app.navigationBars["Record Purchase"].waitForExistence(timeout: 8), app.debugDescription)
+        _ = checkPurchaseNumber("payment-purchase-sessions", label: "Sessions", value: "1", in: app)
+        keepScreenshot(app, named: "\(size) Record Purchase quantity")
+        let price = checkPurchaseNumber("payment-purchase-price", label: "Override session price (CAD)", value: "", in: app)
+        keepScreenshot(app, named: "\(size) Record Purchase empty override")
+        price.tap()
+        price.typeText("55")
+        XCTAssertEqual(price.label, "Override session price (CAD)")
+        XCTAssertEqual(price.value as? String, "55")
+        let discount = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Discount")).firstMatch
+        revealPurchaseControl(discount, in: app).tap()
+        labelled("Percentage", in: app).tap()
+        let field = checkPurchaseNumber("payment-purchase-discount", label: "Discount (%)", value: "", in: app)
+        keepScreenshot(app, named: "\(size) Record Purchase discount")
+        field.tap()
+        field.typeText("10")
+        XCTAssertEqual(field.label, "Discount (%)")
+        XCTAssertEqual(field.value as? String, "10")
+        let record = revealPurchaseControl(element("save-payment-purchase", in: app), in: app, towardStart: true)
+        XCTAssertTrue(record.isEnabled, app.debugDescription)
+        record.tap()
+        XCTAssertTrue(record.waitForNonExistence(timeout: 8), app.debugDescription)
+        let recorded = labelled("Purchase recorded. Review the available credit for this visit.", in: app)
+        XCTAssertTrue(recorded.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
+    private func launchPurchaseLabelPractice(largest: Bool) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--fake-practice", "--verification-workspace", UUID().uuidString,
+            "--verification-date", "2026-12-03", "--verification-pricing",
+            "-UIPreferredContentSizeCategoryName",
+            largest ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
+            "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    @discardableResult
+    private func checkPurchaseNumber(_ id: String, label: String, value: String, in app: XCUIApplication) -> XCUIElement {
+        let field = revealPurchaseControl(app.textFields[id], in: app)
+        XCTAssertEqual(field.label, label, app.debugDescription)
+        XCTAssertEqual(field.value as? String ?? "", value, app.debugDescription)
+        return field
+    }
+
+    @MainActor
+    @discardableResult
+    private func revealPurchaseControl(_ control: XCUIElement, in app: XCUIApplication,
+                                       towardStart: Bool = false) -> XCUIElement {
+        if control.exists && control.isHittable { return control }
+        let list = app.collectionViews.firstMatch
+        let scroll = list.exists ? list : app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 8), app.debugDescription)
+        for _ in 0..<12 {
+            if control.exists && control.isHittable { return control }
+            let frame = scroll.frame
+            let keyboard = app.keyboards.firstMatch
+            let visibleBottom = keyboard.exists ? min(frame.maxY, keyboard.frame.minY) : frame.maxY
+            let visibleFraction = (visibleBottom - frame.minY) / frame.height
+            let upper = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: visibleFraction * 0.38))
+            let lower = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: visibleFraction * 0.82))
+            (towardStart ? upper : lower).press(forDuration: 0.1, thenDragTo: towardStart ? lower : upper,
+                                               withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(control.exists && control.isHittable, app.debugDescription)
+        return control
+    }
+}

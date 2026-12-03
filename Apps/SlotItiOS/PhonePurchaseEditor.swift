@@ -1,6 +1,7 @@
 import SlotItDomain
 import SlotItStore
 import SwiftUI
+import UIKit
 
 struct PhonePurchaseEditReceipt: Sendable {
     let title: String
@@ -254,9 +255,8 @@ struct PhonePurchaseEditor: View {
                     Text(people == 1 ? "1 person" : "\(people) people").tag(people)
                 }
             }
-            TextField("Sessions", text: $terms.sessions)
-                .keyboardType(.numberPad)
-                .accessibilityIdentifier("purchase-session-count")
+            PhonePurchaseNumberField("Sessions", text: $terms.sessions, keyboard: .numberPad,
+                                     identifier: "purchase-session-count")
         } header: {
             if let name = receipt?.buyerName ?? offer?.buyer?.name ?? offer?.name { Text(name) }
         }
@@ -264,18 +264,17 @@ struct PhonePurchaseEditor: View {
 
     private var priceFields: some View {
         Section("Price and Discount") {
-            TextField("Price per session (\(currency.code))", text: Binding(
+            PhonePurchaseNumberField("Price per session (\(currency.code))", text: Binding(
                 get: { terms.price ?? suggestedPrice.map(editableMoney) ?? "" },
                 set: { terms.price = editableInput($0) }
-            ))
-            .keyboardType(.decimalPad)
+            ), identifier: "purchase-session-price")
             if terms.price != nil {
                 Button(receipt == nil ? "Use Plan Price" : "Use Suggested Price") { terms.price = nil }
             }
             if let quote {
                 LabeledContent("Subtotal", value: phonePurchaseMoney(quote.subtotal, currency: currency, locale: locale))
             }
-            TextField("Discount (%)", text: Binding(
+            PhonePurchaseNumberField("Discount (%)", text: Binding(
                 get: {
                     if case .percentage(let entered) = terms.discount { return entered }
                     let rate = quote?.discountBasisPoints ?? receipt?.purchase.discountBasisPoints ??
@@ -283,16 +282,14 @@ struct PhonePurchaseEditor: View {
                     return (Decimal(rate) / 100).formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(locale))
                 },
                 set: { terms.discount = .percentage(phonePurchaseTrimmingUnit($0, unit: "%")) }
-            ))
-            .keyboardType(.decimalPad)
-            TextField("Discount amount (\(currency.code))", text: Binding(
+            ), identifier: "purchase-discount-percentage")
+            PhonePurchaseNumberField("Discount amount (\(currency.code))", text: Binding(
                 get: {
                     if case .amount(let entered) = terms.discount { return entered }
                     return quote.map { editableMoney($0.discount) } ?? ""
                 },
                 set: { terms.discount = .amount(editableInput($0)) }
-            ))
-            .keyboardType(.decimalPad)
+            ), identifier: "purchase-discount-amount")
             if terms.discount != nil {
                 Button(receipt == nil ? "Use Practice Discount" : "Use Receipt Discount") { terms.discount = nil }
             }
@@ -388,6 +385,41 @@ struct PhonePurchaseEditor: View {
             saving = false
             staleReceipt = (error as? GroupPurchaseEditError) == .changed
             saveError = phonePurchaseError(error)
+        }
+    }
+}
+
+struct PhonePurchaseNumberField: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    let title: String
+    let text: Binding<String>
+    let keyboard: UIKeyboardType
+    let identifier: String
+
+    init(_ title: String, text: Binding<String>, keyboard: UIKeyboardType = .decimalPad, identifier: String) {
+        self.title = title
+        self.text = text
+        self.keyboard = keyboard
+        self.identifier = identifier
+    }
+
+    var body: some View {
+        let stacked = textSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            Text(title)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+                .accessibilityHidden(true)
+            TextField(title, text: text, prompt: Text(""))
+                .keyboardType(keyboard)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(stacked ? .leading : .trailing)
+                .frame(minWidth: stacked ? 0 : 72, maxWidth: .infinity)
+                .accessibilityLabel(Text(title))
+                .accessibilityIdentifier(identifier)
         }
     }
 }
