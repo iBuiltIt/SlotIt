@@ -267,7 +267,13 @@ and payment change together. Tests cover both choices, retries, stale
 reviews, rollback, and backup recovery. Backups containing the settlement
 need the updated reader. Either booked visit can find the same local review,
 even when its charge is held. The lookup hides stale, settled and restore-held
-reviews. Live transport and a review screen remain open.
+reviews. In an empty signed Mac verification workspace, the native File
+menu restored a settled fake backup. Day showed Morgan’s visit as attended
+and prepaid. Robin’s attended visit showed **Needs Payment** and opened the
+ordinary payment review. The iPhone Simulator restored the same backup
+through the Store and checked both histories and Robin’s payment review.
+The physical Files picker, live settlement transport, and a choice screen
+remain open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
