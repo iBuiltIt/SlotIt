@@ -442,6 +442,12 @@ the Clear stays sequential. A settled paid successor keeps its debit.
 Verified copies carry the evidence separately from the unchanged ledger
 bytes. The previous reader refuses that format before changing its
 destination.
+The closed Clear inbox keeps the exact received receipt across restart
+and waits for its first outcome and booking. It holds competing variants
+for review and preserves already settled charges. A received Clear that
+is waiting or quarantined holds portable export and baseline capture so
+neither copy silently drops its evidence. The ordinary sync path still
+holds this record type.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used

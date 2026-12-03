@@ -1,0 +1,343 @@
+import Foundation
+import GRDB
+import SlotItDomain
+@testable import SlotItStore
+import Testing
+
+@Suite struct PracticeSoloAttendanceClearSyncInboxTests {
+    @Test func theClearWaitsForItsFirstOutcomeAndBookingAcrossReopen() throws {
+        let fixture = try Fixture()
+        let file = fixture.directory.appending(path: "Peer.sqlite")
+        let clear = try fixture.clear()
+        let checkpoint = Data("Fake verified cursor".utf8)
+        do {
+            let peer = try fixture.peer(at: file)
+            try peer.saveBookingSyncCheckpoint(checkpoint, for: fixture.binding)
+            #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear, clear], for: fixture.binding)
+                == [clear.operation.id: .waitingForEvidence])
+            #expect(try peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) } == [clear])
+            #expect(try peer.db.read { try PracticeLedgerSyncWire.stored(clear.operation.id, in: $0) } == nil)
+        }
+
+        let peer = try PracticeStore(url: file, initialTimeZone: .gmt, now: Fixture.clock)
+        try fixture.deliverFirst(to: peer)
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([], for: fixture.binding)
+            == [clear.operation.id: .waitingForEvidence])
+        #expect(try peer.appointments().isEmpty)
+        try fixture.deliver(fixture.root, to: peer)
+        #expect(try peer.db.read { try PracticeLedgerSyncWire.stored(clear.operation.id, in: $0) } == nil)
+        try peer.applyReceivedFirstSoloAttendanceSyncOperations([], for: fixture.binding)
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [clear.operation.id])
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).decision == nil)
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+            == [clear.operation.id: .applied])
+        let raw = try PracticeSoloAttendanceClearSyncWire.decode(clear).ledger.payload
+        #expect(try peer.db.read { try PracticeLedgerSyncWire.stored(clear.operation.id, in: $0)?.payload } == raw)
+        #expect(try peer.ledgerHistory().filter { $0.id == clear.operation.id }.count == 1)
+        #expect(try peer.bookingSyncCheckpoint(for: fixture.binding) == checkpoint)
+        #expect(try peer.sessionBalance(for: fixture.visit.client.id).usedQuarterUnits == 0)
+        #expect(try peer.previewPendingLedgerSyncOperations(for: fixture.binding).isEmpty)
+        _ = try peer.prepareBackupExport()
+        #expect(try peer.captureInitialSyncSource().baseline.operations.contains {
+            $0.id == clear.operation.id && $0.recordType == AttendanceSequentialClearRecords.baselineRecordType
+        })
+    }
+
+    @Test(arguments: [false, true])
+    func pendingOrQuarantinedBytesPreventCopiesAcrossReopen(malformed: Bool) throws {
+        let fixture = try Fixture()
+        let file = fixture.directory.appending(path: "HeldPeer.sqlite")
+        let original = try fixture.clear()
+        let receipt = malformed ? Fixture.replacingPayload(of: original, with: "{}\n") : original
+        let expected = [receipt.operation.id: malformed ? PracticeSoloAttendanceClearReplayStatus.quarantined : .waitingForEvidence]
+        do {
+            let peer = try fixture.peer(at: file)
+            #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([receipt], for: fixture.binding) == expected)
+            #expect(throws: PracticeSoloAttendanceClearReplayError.portableEvidenceRequired) { try peer.prepareBackupExport() }
+            #expect(throws: PracticeSoloAttendanceClearReplayError.portableEvidenceRequired) { try peer.captureInitialSyncSource() }
+        }
+
+        let reopened = try PracticeStore(url: file, initialTimeZone: .gmt, now: Fixture.clock)
+        #expect(try reopened.db.read { try PracticeBookingSync.variants(for: receipt.operation.id, in: $0) } == [receipt])
+        #expect(try reopened.applyReceivedSequentialAttendanceClearSyncOperations([], for: fixture.binding) == expected)
+        #expect(throws: PracticeSoloAttendanceClearReplayError.portableEvidenceRequired) { try reopened.prepareBackupExport() }
+        #expect(throws: PracticeSoloAttendanceClearReplayError.portableEvidenceRequired) { try reopened.captureInitialSyncSource() }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func theMoveWitnessDeterminesWhetherTheClearCanApply(sawClear: Bool, moveFirst: Bool) throws {
+        let fixture = try Fixture()
+        let clear = try fixture.clear()
+        let sender = try fixture.peerWithFirst()
+        if sawClear {
+            #expect(try sender.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+                == [clear.operation.id: .applied])
+        }
+        let move = try fixture.move(in: sender)
+        #expect(try PracticeBookingSyncWire.booking(move).observedOutcomeHeads == [sawClear ? clear.operation.id : fixture.first.operation.id])
+        let peer = try fixture.peerWithFirst()
+
+        if moveFirst { try fixture.deliver(move, to: peer) }
+        let result = try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+        if !moveFirst { try fixture.deliver(move, to: peer) }
+        #expect(try peer.appointments().first?.time == fixture.moved)
+        if moveFirst && !sawClear {
+            #expect(result == [clear.operation.id: .needsReview])
+            #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).decision?.kind == .noShow)
+            #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([], for: fixture.binding) == result)
+            #expect(try peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) } == [clear])
+        } else {
+            #expect(result == [clear.operation.id: .applied])
+            #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).decision == nil)
+            let review = try peer.terminalAttendanceClearReview(appointmentID: fixture.visit.id)
+            #expect(review?.clears[clear.operation.id]?.recordedAttendance.kind == (sawClear ? nil : .noShow))
+            if !sawClear {
+                #expect(throws: AttendanceError.outcomeNeedsReview) {
+                    try peer.recordAttendance(.init(.attended), appointmentID: fixture.visit.id)
+                }
+            }
+        }
+        #expect(try peer.sessionBalance(for: fixture.visit.client.id).usedQuarterUnits == 0)
+    }
+
+    @Test func anEarlierStagedBookingDescendantKeepsTheClearHeld() throws {
+        let fixture = try Fixture()
+        let clear = try fixture.clear()
+        let sender = try fixture.peerWithFirst()
+        _ = try sender.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+        let move = try fixture.move(in: sender)
+        try sender.confirm(appointmentID: fixture.visit.id)
+        let history = try sender.bookingHistory(appointmentID: fixture.visit.id)
+        let descendant = try #require(history.first { $0.kind == .confirm })
+        let receipt = try #require(try sender.db.read { try PracticeBookingSync.pendingEntry(descendant.id, in: $0) })
+        let peer = try fixture.peerWithFirst()
+        try fixture.deliver(receipt, to: peer)
+        try fixture.deliver(move, to: peer)
+
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+            == [clear.operation.id: .needsReview])
+        #expect(try peer.appointments().first?.time == fixture.visit.time)
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+        #expect(try peer.db.read { try PracticeBookingSync.variants(for: descendant.id, in: $0) } == [receipt])
+    }
+
+    @Test func aBadProofDiscoveredAfterStagingPreservesTheExactRejectedReceipt() throws {
+        let fixture = try Fixture()
+        let peer = try fixture.peer()
+        let checkpoint = Data("Fake checkpoint".utf8)
+        try peer.saveBookingSyncCheckpoint(checkpoint, for: fixture.binding)
+        try fixture.deliver(fixture.root, to: peer)
+        let clear = try fixture.clear(firstDigest: String(repeating: "0", count: 64))
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+            == [clear.operation.id: .waitingForEvidence])
+
+        try fixture.deliverFirst(to: peer)
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([], for: fixture.binding)
+            == [clear.operation.id: .quarantined])
+        #expect(try peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) } == [clear])
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+        #expect(try peer.bookingSyncCheckpoint(for: fixture.binding) == checkpoint)
+        #expect(try peer.practiceSyncReplayBlockReason(for: fixture.binding) == nil)
+    }
+
+    @Test func malformedAndDivergentVariantsCannotPickAnArrivalWinner() throws {
+        let fixture = try Fixture()
+        let peer = try fixture.peerWithFirst()
+        let clear = try fixture.clear()
+        let invalid = Fixture.replacingPayload(of: clear, with: "{}")
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear, invalid], for: fixture.binding)
+            == [clear.operation.id: .quarantined])
+        let retained = try peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) }
+        #expect(retained.count == 2 && retained.contains(clear) && retained.contains(invalid))
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+        #expect(try peer.db.read { try PracticeLedgerSyncWire.stored(clear.operation.id, in: $0) } == nil)
+
+        let other = try fixture.peerWithFirst()
+        let different = Fixture.replacingPayload(of: clear, with: clear.operation.payloadJSON + "\n")
+        #expect(try other.applyReceivedSequentialAttendanceClearSyncOperations([different, clear], for: fixture.binding)
+            == [clear.operation.id: .quarantined])
+        #expect(try other.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) }.count == 2)
+        #expect(try other.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+    }
+
+    @Test func differentClearIDsAndAnExistingLedgerRivalStayHeld() throws {
+        let fixture = try Fixture()
+        let clear = try fixture.clear()
+        let other = try fixture.clear()
+        let peer = try fixture.peerWithFirst()
+        let paired: [UUID: PracticeSoloAttendanceClearReplayStatus] = [
+            clear.operation.id: .needsReview, other.operation.id: .needsReview
+        ]
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear, other], for: fixture.binding) == paired)
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding) == paired)
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+
+        let edited = try fixture.peerWithFirst()
+        let corrected = UUID()
+        try edited.correctAttendance(appointmentID: fixture.visit.id, expectedHeads: [fixture.first.operation.id],
+                                     replacement: .init(.attended), note: "Fake paid correction", id: corrected)
+        let balance = try edited.sessionBalance(for: fixture.visit.client.id)
+        #expect(balance.usedQuarterUnits == 4)
+        #expect(try edited.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+            == [clear.operation.id: .needsReview])
+        #expect(try edited.attendanceReview(appointmentID: fixture.visit.id).headIDs == [corrected])
+        #expect(try edited.sessionBalance(for: fixture.visit.client.id) == balance)
+    }
+
+    @Test func lateSameIDVariantsKeepAppliedBytesAndHoldDisputedProofs() throws {
+        let fixture = try Fixture()
+        let peer = try fixture.peerWithFirst()
+        let clear = try fixture.clear()
+        let original = try PracticeSoloAttendanceClearSyncWire.decode(clear).ledger.payload
+        _ = try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+        let rival = Fixture.replacingPayload(of: clear, with: clear.operation.payloadJSON + "\n")
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([rival, clear], for: fixture.binding)
+            == [clear.operation.id: .quarantined])
+        #expect(try Set(peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) }.map(\.operation.payloadJSON))
+            == Set([clear.operation.payloadJSON, rival.operation.payloadJSON]))
+        #expect(try peer.db.read { try PracticeLedgerSyncWire.stored(clear.operation.id, in: $0)?.payload } == original)
+        #expect(try peer.sessionBalance(for: fixture.visit.client.id).usedQuarterUnits == 0)
+        #expect(throws: PracticeSoloAttendanceClearReplayError.portableEvidenceRequired) { try peer.prepareBackupExport() }
+        #expect(throws: PracticeSoloAttendanceClearReplayError.portableEvidenceRequired) { try peer.captureInitialSyncSource() }
+
+        let missingProof = try fixture.peerWithFirst()
+        let disputedFirst = Fixture.replacingPayload(of: fixture.first, with: fixture.first.operation.payloadJSON + "\n")
+        try missingProof.applyReceivedFirstSoloAttendanceSyncOperations([disputedFirst], for: fixture.binding)
+        #expect(try missingProof.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+            == [clear.operation.id: .needsReview])
+        #expect(try missingProof.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) } == [clear])
+        #expect(try missingProof.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+    }
+
+    @Test func aSettledPaidSuccessorStillOwnsItsSingleDebit() throws {
+        let fixture = try Fixture()
+        let peer = try fixture.peerWithFirst()
+        let clear = try fixture.clear()
+        _ = try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+        let successor = UUID()
+        try peer.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, id: successor)
+        let mover = try fixture.peerWithFirst()
+        try fixture.deliver(fixture.move(in: mover), to: peer)
+        #expect(try peer.attendanceMoveReview(appointmentID: fixture.visit.id)?.outcomeHeads == [successor])
+        #expect(try peer.applyReceivedSequentialAttendanceClearSyncOperations([clear], for: fixture.binding)
+            == [clear.operation.id: .applied])
+        #expect(try peer.sessionBalance(for: fixture.visit.client.id).usedQuarterUnits == 4)
+    }
+
+    @Test func aDifferentGenerationBaselineOrOrdinaryReceiverCannotAdmitTheClear() throws {
+        let fixture = try Fixture()
+        let peer = try fixture.peerWithFirst()
+        let clear = try fixture.clear()
+        let foreign = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: fixture.baseline))
+        let stale = PracticeSyncStoredOperation(operation: clear.operation, address: foreign.address(for: clear.operation.id),
+                                                isBaseline: false)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try peer.applyReceivedSequentialAttendanceClearSyncOperations([stale], for: fixture.binding)
+        }
+        let baseline = PracticeSyncStoredOperation(operation: clear.operation, address: clear.address, isBaseline: true)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try peer.applyReceivedSequentialAttendanceClearSyncOperations([baseline], for: fixture.binding)
+        }
+        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeSoloAttendanceClearSyncWire.recordType)) {
+            try peer.applyReceivedLegacyLedgerSyncOperations([clear], for: fixture.binding)
+        }
+        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeSoloAttendanceClearSyncWire.recordType)) {
+            try peer.applyReceivedPracticeSyncOperations([clear], for: fixture.binding)
+        }
+        #expect(try peer.db.read { try PracticeBookingSync.variants(for: clear.operation.id, in: $0) }.isEmpty)
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs == [fixture.first.operation.id])
+    }
+
+    private final class Fixture {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let visit: Appointment
+        let binding: PracticeSyncBinding
+        let baseline: PracticeSyncBaseline
+        let root: PracticeSyncStoredOperation
+        let first: PracticeSyncStoredOperation
+        let moved: AppointmentTime
+
+        init() throws {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let seed = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
+            let client = try seed.addClient(name: "Taylor Example")
+            try seed.recordPurchase(.init(date: "2026-12-01", sessions: 2, amount: 15_000), clientID: client.id)
+            let captured = try seed.captureInitialSyncSource()
+            baseline = captured.baseline
+            let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Fake", environment: .development,
+                                              userRecordName: "FakeClearInboxOwner")
+            binding = .init(account: account, practiceID: captured.practiceID,
+                generation: .init(number: 1, zone: .init(ownerName: account.userRecordName), baseline: baseline))
+            let author = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
+            try author.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
+            visit = try author.book(clientID: client.id, at: Self.time("2026-12-03"))
+            moved = try Self.time("2026-12-10")
+            root = try #require(try author.pendingBookingSyncOperations(for: binding).first)
+            let id = UUID()
+            try author.recordAttendance(.init(.noShow), appointmentID: visit.id, id: id)
+            let raw = try #require(try author.db.read { try PracticeLedgerSyncWire.stored(id, in: $0)?.payload })
+            let proof = PracticeSoloAttendanceSyncWire.Payload(bookingCreateID: root.operation.id,
+                bookingCreateDigest: PracticeSoloAttendanceSyncWire.bookingCreateDigest(root),
+                ledgerPayload: String(decoding: raw, as: UTF8.self))
+            let operation = PracticeSyncOperation(id: id, recordType: PracticeSoloAttendanceSyncWire.recordType,
+                payloadJSON: String(decoding: try JSONEncoder().encode(proof), as: UTF8.self))
+            first = .init(operation: operation, address: binding.address(for: id), isBaseline: false)
+        }
+
+        deinit { try? FileManager.default.removeItem(at: directory) }
+
+        static func clock() -> Date { Date(timeIntervalSince1970: 1_798_560_000) }
+
+        static func time(_ date: String) throws -> AppointmentTime {
+            try AppointmentTime(civilDate: date, minuteOfDay: 540, zone: .gmt, duration: 60)
+        }
+
+        func peer(at file: URL? = nil) throws -> PracticeStore {
+            let store = try file.map { try PracticeStore(url: $0, initialTimeZone: .gmt, now: Self.clock) }
+                ?? PracticeStore(inMemoryWith: .gmt, now: Self.clock)
+            try store.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
+            return store
+        }
+
+        func peerWithFirst() throws -> PracticeStore {
+            let store = try peer()
+            try deliver(root, to: store)
+            try deliverFirst(to: store)
+            return store
+        }
+
+        func deliverFirst(to store: PracticeStore) throws {
+            try store.applyReceivedFirstSoloAttendanceSyncOperations([first], for: binding)
+        }
+
+        func deliver(_ receipt: PracticeSyncStoredOperation, to store: PracticeStore) throws {
+            try store.applyReceivedPracticeSyncOperations([receipt], for: binding)
+        }
+
+        func clear(firstDigest: String? = nil) throws -> PracticeSyncStoredOperation {
+            let store = try peerWithFirst()
+            let id = UUID()
+            try store.correctAttendance(appointmentID: visit.id, expectedHeads: [first.operation.id], replacement: nil,
+                                         note: "Fake ordinary correction", id: id)
+            let raw = try #require(try store.db.read { try PracticeLedgerSyncWire.stored(id, in: $0)?.payload })
+            let proof = PracticeSoloAttendanceClearSyncWire.Payload(firstOutcomeID: first.operation.id,
+                firstOutcomeDigest: firstDigest ?? PracticeSoloAttendanceClearSyncWire.firstOutcomeDigest(first.operation),
+                ledgerPayload: String(decoding: raw, as: UTF8.self) + "\n")
+            let operation = PracticeSyncOperation(id: id, recordType: PracticeSoloAttendanceClearSyncWire.recordType,
+                payloadJSON: String(decoding: try JSONEncoder().encode(proof), as: UTF8.self))
+            return .init(operation: operation, address: binding.address(for: id), isBaseline: false)
+        }
+
+        func move(in store: PracticeStore) throws -> PracticeSyncStoredOperation {
+            _ = try store.move(appointmentID: visit.id, to: moved)
+            let move = try #require(try store.bookingHistory(appointmentID: visit.id).first { $0.kind == .move })
+            return try #require(try store.db.read { try PracticeBookingSync.pendingEntry(move.id, in: $0) })
+        }
+
+        static func replacingPayload(of receipt: PracticeSyncStoredOperation, with payload: String) -> PracticeSyncStoredOperation {
+            .init(operation: .init(id: receipt.operation.id, recordType: receipt.operation.recordType, payloadJSON: payload),
+                  address: receipt.address, isBaseline: receipt.isBaseline)
+        }
+    }
+}

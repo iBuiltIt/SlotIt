@@ -7,60 +7,90 @@ extension PracticeStore {
     /// Closed foundation for an exact zero-effect Clear. The raw ledger
     /// correction keeps its original bytes. Its evidence is stored separately.
     func installVerifiedSequentialAttendanceClear(id: UUID, ledgerPayload: Data, firstOutcomeID: UUID,
-                                                 binding: PracticeSyncBinding) throws {
+                                                   binding: PracticeSyncBinding) throws {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
             guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
             else { throw PracticeSyncError.headChanged }
-
-            let firstVariants = try PracticeBookingSync.variants(for: firstOutcomeID, in: db)
-            guard firstVariants.count == 1, let first = firstVariants.first,
-                  try !PracticeBookingSync.isQuarantined(firstOutcomeID, in: db)
-            else { throw AttendanceError.outcomeNeedsReview }
-            try PracticeBookingSync.requireAddress(first, for: binding)
-            let recorded = try PracticeSoloAttendanceSyncWire.decode(first)
-            guard recorded.id == firstOutcomeID,
-                  let original = try PracticeLedgerSyncWire.stored(firstOutcomeID, in: db),
-                  let creation = try PracticeSoloAttendanceSyncInbox.exactBookingReceipt(recorded.proof.bookingCreateID,
-                                                                                           for: binding, in: db)
-            else { throw AttendanceError.outcomeNeedsReview }
-
             let clear = try PracticeLedgerSyncWire.record(id: id, payload: ledgerPayload)
-            let root = try PracticeBookingSyncWire.booking(creation)
-            let evidence = AttendanceSequentialClearRecords.Evidence(first: first.operation, creation: creation.operation, clear: clear)
-            try evidence.validate(clear: clear, original: original, root: root)
-
-            if let saved = try PracticeLedgerSyncWire.stored(id, in: db) {
-                guard saved.payload == clear.payload, try AttendanceSequentialClearRecords.evidence(for: id, in: db) == evidence
-                else { throw AttendanceError.invalidEntry }
-                return
-            }
-            guard try PracticeBookingSync.variants(for: id, in: db).isEmpty,
-                  try !Self.containsBaselineOperationID(id, in: db)
-            else { throw PracticeSyncError.operationIdentityCollision }
-
-            let booking = try ledgerBooking(recorded.appointmentID, in: db)
-            let snapshot = try ledgerSnapshot(db)
-            let outcome = snapshot.outcomes[booking.id]
-            guard booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty, booking.headIDs == [root.id],
-                  try BookingRecords.operations(in: db, appointmentID: booking.id) == [root],
-                  try PracticeSoloAttendanceSyncInbox.isReady(root, in: db),
-                  outcome?.headIDs == [firstOutcomeID], outcome?.decision == recorded.decision,
-                  outcome?.needsResolution == false, !snapshot.hasPendingOutcome(booking.id),
-                  snapshot.groupAttendance.reviews[booking.id] == nil,
-                  try !PracticeBookingSync.heldOperations(in: db).contains(where: { $0.appointmentID == booking.id }),
-                  try !AttendanceSequentialClearRecords.hasStagedRival(for: booking.id, binding: binding, in: db)
-            else { throw AttendanceError.outcomeChanged }
-
-            let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db).filter { $0.appointmentID == booking.id }
-            guard staged.allSatisfy({ $0.kind == .move && $0.predecessors == [root.id] && $0.observedOutcomeHeads == [id] })
-            else { throw AttendanceError.outcomeChanged }
-
-            try validateLedgerEntry(clear.entry, in: db)
-            try PracticeLedgerSyncWire.insert(clear, in: db)
-            try AttendanceSequentialClearRecords.record(evidence, for: id, in: db)
-            try applyStagedBookingSyncOperations(for: binding, in: db)
+            try applyVerifiedSequentialAttendanceClear(clear, firstOutcomeID: firstOutcomeID, binding: binding, in: db)
         }
+    }
+
+    func applyVerifiedSequentialAttendanceClear(_ staged: PracticeSoloAttendanceClearSyncWire.Record,
+                                                binding: PracticeSyncBinding, in db: Database) throws {
+        try PracticeBookingSync.requireAddress(staged.receipt, for: binding)
+        try applyVerifiedSequentialAttendanceClear(staged.ledger, firstOutcomeID: staged.proof.firstOutcomeID,
+            binding: binding, stagedReceipt: staged.receipt, firstOutcomeDigest: staged.proof.firstOutcomeDigest, in: db)
+    }
+
+    private func applyVerifiedSequentialAttendanceClear(_ clear: PracticeLedgerSyncWire.Record, firstOutcomeID: UUID,
+                                                        binding: PracticeSyncBinding,
+                                                        stagedReceipt: PracticeSyncStoredOperation? = nil,
+                                                        firstOutcomeDigest: String? = nil, in db: Database) throws {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        let firstVariants = try PracticeBookingSync.variants(for: firstOutcomeID, in: db)
+        guard firstVariants.count <= 1, try !PracticeBookingSync.isQuarantined(firstOutcomeID, in: db)
+        else { throw AttendanceError.outcomeChanged }
+        guard let first = firstVariants.first else { throw AttendanceError.outcomeNeedsReview }
+        guard first.operation.recordType == PracticeSoloAttendanceSyncWire.recordType else { throw AttendanceError.outcomeChanged }
+        try PracticeBookingSync.requireAddress(first, for: binding)
+        if let firstOutcomeDigest, PracticeSoloAttendanceClearSyncWire.firstOutcomeDigest(first.operation) != firstOutcomeDigest {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+        let recorded = try PracticeSoloAttendanceSyncWire.decode(first)
+        guard try !PracticeBookingSync.isQuarantined(recorded.proof.bookingCreateID, in: db)
+        else { throw AttendanceError.outcomeChanged }
+        guard recorded.id == firstOutcomeID,
+              let original = try PracticeLedgerSyncWire.stored(firstOutcomeID, in: db),
+              let creation = try PracticeSoloAttendanceSyncInbox.exactBookingReceipt(recorded.proof.bookingCreateID,
+                                                                                       for: binding, in: db)
+        else { throw AttendanceError.outcomeNeedsReview }
+
+        let root = try PracticeBookingSyncWire.booking(creation)
+        let evidence = AttendanceSequentialClearRecords.Evidence(first: first.operation, creation: creation.operation, clear: clear)
+        try evidence.validate(clear: clear, original: original, root: root)
+
+        if let saved = try PracticeLedgerSyncWire.stored(clear.id, in: db) {
+            guard saved.payload == clear.payload, try AttendanceSequentialClearRecords.evidence(for: clear.id, in: db) == evidence
+            else { throw AttendanceError.invalidEntry }
+            return
+        }
+        let authorizedVariants = stagedReceipt.map { [$0] } ?? []
+        guard try PracticeBookingSync.variants(for: clear.id, in: db) == authorizedVariants,
+              try !PracticeBookingSync.isQuarantined(clear.id, in: db),
+              try !Self.containsBaselineOperationID(clear.id, in: db)
+        else { throw PracticeSyncError.operationIdentityCollision }
+
+        let history = try BookingRecords.operations(in: db, appointmentID: recorded.appointmentID)
+        guard history.contains(root), try PracticeSoloAttendanceSyncInbox.isReady(root, in: db)
+        else { throw AttendanceError.outcomeNeedsReview }
+        let booking = try ledgerBooking(recorded.appointmentID, in: db)
+        let snapshot = try ledgerSnapshot(db)
+        let outcome = snapshot.outcomes[booking.id]
+        guard booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty, booking.headIDs == [root.id],
+              history == [root],
+              outcome?.headIDs == [firstOutcomeID], outcome?.decision == recorded.decision,
+              outcome?.needsResolution == false, !snapshot.hasPendingOutcome(booking.id),
+              snapshot.groupAttendance.reviews[booking.id] == nil,
+              try !PracticeBookingSync.heldOperations(in: db).contains(where: { $0.appointmentID == booking.id })
+        else { throw AttendanceError.outcomeChanged }
+        do {
+            guard try !AttendanceSequentialClearRecords.hasStagedRival(for: booking.id, binding: binding, in: db)
+            else { throw AttendanceError.outcomeChanged }
+        } catch PracticeSyncImportError.unsupportedPayload {
+            // Unreadable competing evidence cannot discredit this Clear's exact receipt.
+            throw AttendanceError.outcomeChanged
+        }
+
+        let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db).filter { $0.appointmentID == booking.id }
+        guard staged.allSatisfy({ $0.kind == .move && $0.predecessors == [root.id] && $0.observedOutcomeHeads == [clear.id] })
+        else { throw AttendanceError.outcomeChanged }
+
+        try validateLedgerEntry(clear.entry, in: db)
+        try PracticeLedgerSyncWire.insert(clear, in: db)
+        try AttendanceSequentialClearRecords.record(evidence, for: clear.id, in: db)
+        if stagedReceipt == nil { try applyStagedBookingSyncOperations(for: binding, in: db) }
     }
 }
 
@@ -105,6 +135,7 @@ enum AttendanceSequentialClearRecords {
                 recordType: PracticeSoloAttendanceSyncWire.recordType, payloadJSON: firstJSON))
             let creation = PracticeSyncOperation(id: bookingCreateID, recordType: PracticeBookingSyncWire.recordType,
                                                  payloadJSON: bookingJSON)
+            let operation = try PracticeSoloAttendanceClearSyncWire.correction(in: clear, of: firstOutcomeID)
             guard original.id == firstOutcomeID, original.payload == first.ledger.payload,
                   root == (try PracticeBookingSyncWire.booking(creation)), root.kind == .create, root.predecessors.isEmpty,
                   root.group == nil, root.standingSlotID == nil, root.occurrenceDate == nil,
@@ -113,12 +144,7 @@ enum AttendanceSequentialClearRecords {
                   root.appointmentID == first.appointmentID, root.clientID == first.clientID,
                   root.time == first.decision.scheduled, clear.id != firstOutcomeID, clear.id != bookingCreateID,
                   clearDigest == Self.digest(clear.payload),
-                  clear.entry.clientID == first.clientID, case .outcome(let operation) = clear.entry.fact,
-                  operation.appointmentID == first.appointmentID, operation.predecessors == [firstOutcomeID],
-                  operation.decision == nil, operation.chosenOperationID == nil, operation.refundContext == nil,
-                  operation.observedBookingHeads == nil, operation.personalTransferSettlementID == nil,
-                  operation.reviewedMoveClear == nil, let note = operation.note,
-                  !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  clear.entry.clientID == first.clientID, operation.appointmentID == first.appointmentID
             else { throw PracticeSyncImportError.unsupportedPayload }
         }
     }
