@@ -102,15 +102,7 @@ enum PracticeRecurringStopChoiceDelivery {
                                              in db: Database) throws -> Bool {
         let choice = candidate.choice
         let planID = choice.planID
-        guard try Bool.fetchOne(db, sql: """
-            SELECT NOT EXISTS(SELECT 1 FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = 'stop')
-                AND COALESCE((SELECT visible FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = 'plan'
-                              ORDER BY rowid DESC LIMIT 1), 1)
-            """, arguments: [planID, planID]) == true,
-              let plan = try PracticeRecurringAttendeeWire.Plan.installed(planID, in: db),
-              try PracticeRecurringAttendeeReplay.planIsReady(plan, in: db),
-              try confirms(.plan(plan), id: planID, for: binding, baseline: baseline, zone: zone, in: db)
-        else { return false }
+        guard try hasKnownVisiblePlan(planID, for: binding, baseline: baseline, zone: zone, in: db) else { return false }
 
         let graph = try PracticeRecurringStopChoices.graph(for: planID, in: db)
         guard graph.parents[candidate.id] == Set(choice.parentIDs),
@@ -134,6 +126,19 @@ enum PracticeRecurringStopChoiceDelivery {
             }
         }
         return true
+    }
+
+    static func hasKnownVisiblePlan(_ planID: UUID, for binding: PracticeSyncBinding, baseline: PracticeRecurringBaselineMembership?,
+                                    zone: TimeZone, in db: Database) throws -> Bool {
+        guard try Bool.fetchOne(db, sql: """
+            SELECT NOT EXISTS(SELECT 1 FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = 'stop')
+                AND COALESCE((SELECT visible FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = 'plan'
+                              ORDER BY rowid DESC LIMIT 1), 1)
+            """, arguments: [planID, planID]) == true,
+              let plan = try PracticeRecurringAttendeeWire.Plan.installed(planID, in: db),
+              try PracticeRecurringAttendeeReplay.planIsReady(plan, in: db)
+        else { return false }
+        return try confirms(.plan(plan), id: planID, for: binding, baseline: baseline, zone: zone, in: db)
     }
 
     private static func confirms(_ installed: PracticeRecurringAttendeeWire, id: UUID, for binding: PracticeSyncBinding,

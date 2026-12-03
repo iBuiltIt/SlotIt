@@ -115,8 +115,11 @@ selection when another head arrived. The development opt-in now connects
 eligible choices to the exact-receipt delivery path. New plans and first
 stops save exact envelopes with their local pending changes. Reopened copies
 keep the same bytes. Older raw pending rows, edits, Undo and Redo do not
-create envelopes. Ordinary dispatch for plans and first stops and the signed
-trial with competing recurring dates remain open.
+create envelopes. The closed first-stop queue requires verified plan proof
+for the accepted generation. It accepts exact receipts without changing the
+visible cutoff and lets competing first stops reach both peers. Ordinary
+dispatch for plans and first stops and the signed trial with competing
+recurring dates remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
