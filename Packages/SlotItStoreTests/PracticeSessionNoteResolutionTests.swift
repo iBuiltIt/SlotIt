@@ -113,6 +113,65 @@ import Testing
         #expect(try store.pendingSessionNoteConflictResolutions(for: fixture.binding).isEmpty)
     }
 
+    @Test func deliveryKeepsLocalParentChoiceAndFollowUpTogetherAndAcknowledgesExactBytes() throws {
+        let fixture = try NoteResolutionFixture()
+        let source = try fixture.peer()
+        let receiver = try fixture.peer()
+        try source.saveSessionNote("Local fake edit", for: fixture.visit.id, expectedRevisionID: fixture.rootID)
+        let local = try #require(try source.pendingSessionNoteSyncOperations(for: fixture.binding).first)
+        try source.applyReceivedSessionNoteSyncOperations([fixture.clear], for: fixture.binding)
+        try receiver.applyReceivedSessionNoteSyncOperations([fixture.clear], for: fixture.binding)
+        #expect(try source.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding).isEmpty)
+
+        let note = try source.resolveSessionNoteConflict(for: fixture.visit.id, keeping: fixture.clear.operation.id,
+            expectedHeads: [local.operation.id, fixture.clear.operation.id], binding: fixture.binding)
+        let choice = try #require(try source.pendingSessionNoteConflictResolutions(for: fixture.binding).first)
+        try source.saveSessionNote("New fake follow-up", for: fixture.visit.id, expectedRevisionID: note.revisionID)
+        let queued = try source.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding)
+        let followUp = try #require(queued.last)
+        #expect(queued.count == 3)
+        #expect(queued.map(\.operation.id).prefix(2).elementsEqual([local.operation.id, choice.operation.id]))
+        #expect(try PracticeSessionNoteSyncWire.decode(followUp).predecessorID == choice.operation.id)
+
+        let variant = try fixture.replacingPayload(of: choice, fields: ["futureOptional": "changed bytes"])
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try source.acknowledgeExactSessionNoteSyncOperations([local, variant], for: fixture.binding)
+        }
+        #expect(try source.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding) == queued)
+
+        try receiver.applyReceivedSessionNoteSyncOperations([followUp, choice], for: fixture.binding)
+        #expect(try fixture.note(in: receiver)?.revisionID == fixture.clear.operation.id)
+        try source.acknowledgeExactSessionNoteSyncOperations([followUp, choice, choice], for: fixture.binding)
+        #expect(try source.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding) == [local])
+        try receiver.applyReceivedSessionNoteSyncOperations([local], for: fixture.binding)
+        #expect(try fixture.note(in: receiver) == fixture.note(in: source))
+        try source.acknowledgeExactSessionNoteSyncOperations([local], for: fixture.binding)
+        #expect(try source.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding).isEmpty)
+        #expect(try source.pendingSessionNoteConflictResolutions(for: fixture.binding).isEmpty)
+        #expect(try source.resolveSessionNoteConflict(for: fixture.visit.id, keeping: fixture.clear.operation.id,
+            expectedHeads: [local.operation.id, fixture.clear.operation.id], binding: fixture.binding,
+            id: note.revisionID) == note)
+        #expect(try fixture.note(in: source)?.revisionID == followUp.operation.id)
+    }
+
+    @Test func deliveryRetainsChoiceWhenAnExactParentStillHasUnenrolledLocalIntent() throws {
+        let fixture = try NoteResolutionFixture()
+        let store = try fixture.peer()
+        try store.saveSessionNote("Local fake edit", for: fixture.visit.id, expectedRevisionID: fixture.rootID)
+        let local = try #require(try store.pendingSessionNoteSyncOperations(for: fixture.binding).first)
+        try store.applyReceivedSessionNoteSyncOperations([fixture.clear], for: fixture.binding)
+        let choice = try store.resolveSessionNoteConflict(for: fixture.visit.id, keeping: local.operation.id,
+            expectedHeads: [local.operation.id, fixture.clear.operation.id], binding: fixture.binding)
+        try store.saveSessionNote("Follow-up on the retained edit", for: fixture.visit.id, expectedRevisionID: choice.revisionID)
+        try store.db.write { db in
+            try db.execute(sql: "DELETE FROM practice_sync_note_outbox WHERE op_id = ?", arguments: [local.operation.id])
+        }
+        try store.acknowledgeExactSessionNoteSyncOperations([local], for: fixture.binding)
+        #expect(try store.pendingSessionNoteSyncOperationsIncludingResolutions(for: fixture.binding).isEmpty)
+        #expect(try store.pendingSessionNoteConflictResolutions(for: fixture.binding).map(\.operation.id) == [choice.revisionID])
+        #expect(try fixture.note(in: store)?.text == "Follow-up on the retained edit")
+    }
+
     @Test func failureAtEnrollmentRollsBackBranchesAndLeavesTheDraftAndRawReceipts() throws {
         let fixture = try NoteResolutionFixture()
         let store = try fixture.peer()

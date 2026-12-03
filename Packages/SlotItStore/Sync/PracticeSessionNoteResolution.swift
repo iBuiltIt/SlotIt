@@ -217,15 +217,13 @@ enum PracticeSessionNoteResolutionRecords {
     static func retry(id: UUID, visitID: UUID, selectedHeadID: UUID, expectedHeads: Set<UUID>, binding: PracticeSyncBinding,
                       in db: Database) throws -> SessionNote? {
         guard let stored = try storedEntry(for: id, binding: binding, in: db) else { return nil }
-        guard let row = try Row.fetchOne(db, sql: """
-            SELECT note.body, outbox.envelope FROM session_note_op note
-            JOIN practice_sync_note_resolution_outbox outbox ON outbox.op_id = note.id WHERE note.id = ?
-            """, arguments: [id]) else { throw PracticeSyncError.operationIdentityCollision }
-        let body: String? = try row.decode(forColumn: "body")
+        let body = try Payload.decode(stored.operation.payloadJSON, id: id).body
         let requested = try entry(id: id, visitID: visitID, selectedHeadID: selectedHeadID, expectedHeads: expectedHeads,
                                   body: body, binding: binding)
-        let pending = try decode(row["envelope"], id: id, binding: binding)
-        guard pending == requested, pending == stored else { throw PracticeSyncError.operationIdentityCollision }
+        guard requested == stored, try PracticeBookingSync.variants(for: id, in: db).contains(stored)
+        else { throw PracticeSyncError.operationIdentityCollision }
+        let pending = try Data.fetchOne(db, sql: "SELECT envelope FROM \(outboxTable) WHERE op_id = ?", arguments: [id])
+        if let pending, try decode(pending, id: id, binding: binding) != stored { throw PracticeSyncError.operationIdentityCollision }
         guard try !PracticeBookingSync.isQuarantined(id, in: db) else { throw SessionNoteError.changed }
         return SessionNote(revisionID: id, text: body)
     }
