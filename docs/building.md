@@ -103,6 +103,16 @@ trial mode after relaunch.
 Launch with `--fake-practice` to return to the independent phone sample.
 Both samples stay in their own local directories.
 
+To try iPhone-first setup, launch the signed iPhone development build with
+`--development-setup-workspace WORKSPACE_UUID` and a fresh UUID. Choose
+**Create Practice**, add fake records, and reuse the UUID to reopen it.
+In **Settings**, choose **Connect to iCloud**. First publication requires
+a development account with no existing cloud practice. If iCloud already
+contains a practice, check that choosing to keep the iPhone practice leaves
+its records intact. If you open the cloud practice, verify that both copies
+remain available. An empty isolated Mac can use **Check iCloud Again** to
+find a published practice.
+
 For a foreground transfer check, book a dated solo visit on the Mac and
 choose **Sync Now**. Open the same date on iPhone, use **Sync Now** if needed,
 and check the visit. Edit that visit on iPhone, then verify its new time on

@@ -119,6 +119,7 @@ separate workspace. Local checks cover retry after interrupted Create,
 restoring a backup with the same practice ID, and reopening a publication
 only under the verified owner account. The Simulator created and reopened
 an empty practice, then reached its iCloud connection choices from Settings.
+The signed build is installed and launched in a fresh iPhone setup workspace.
 The Mac can verify and open a separately stored iCloud sample. An empty Mac
 checks again on activation and offers **Check iCloud Again**. The signed
 Mac reopened its original accepted practice after an update. First
@@ -132,8 +133,12 @@ profiles and unknown optional fields, and keeps a booking pending until
 its client profile arrives. These checks passed across relaunch and
 interrupted replay. In the opt-in signed profile trial, the Mac created
 Casey Example and the open iPhone received the profile without **Sync Now**.
-The Mac pending message cleared. Signed iPhone-to-Mac profile edits and
-competing profile resolution still need checks.
+The Mac pending message cleared. The signed iPhone saved Taylor Example,
+retained the exact profile receipt, and cleared both profile queues. The
+hidden Mac showed no receipt within ten minutes and asked to verify its
+account after activation. A manual sync and a signed relaunch still showed
+the previous client list. Reverse profile delivery and competing profile
+resolution still need checks.
 An unsupported sync record now preserves the rejected record and the last
 accepted checkpoint. The development apps ask for an update. Checks cover
 pausing sends across relaunch, continuing to check for a restore, and
