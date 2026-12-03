@@ -35,6 +35,7 @@ struct SessionNoteConflictComparison: View {
     let request: SessionNoteComparisonRequest
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var snapshot: SessionNoteConflictReviewState?
     @State private var loadFailed = false
     @State private var selection: SessionNoteComparisonAccess.Resolution?
@@ -51,26 +52,39 @@ struct SessionNoteConflictComparison: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !canShowNotes {
-                    ContentUnavailableView("Practice unavailable", systemImage: "lock")
-                } else if let snapshot {
-                    VStack(spacing: 0) {
-                        if let statusMessage {
-                            Text(statusMessage)
-                                .foregroundStyle(.secondary)
-                                .padding()
-                                .accessibilityAddTraits(.updatesFrequently)
+            VStack(spacing: 0) {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text("Compare Note Versions")
+                        .font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding([.horizontal, .top])
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Group {
+                    if !canShowNotes {
+                        ContentUnavailableView("Practice unavailable", systemImage: "lock")
+                    } else if let snapshot {
+                        VStack(spacing: 0) {
+                            if let statusMessage {
+                                Text(statusMessage)
+                                    .foregroundStyle(.secondary)
+                                    .padding()
+                                    .accessibilityAddTraits(.updatesFrequently)
+                            }
+                            comparison(snapshot)
                         }
-                        comparison(snapshot)
+                    } else if loadFailed {
+                        ContentUnavailableView("Couldn’t load note versions", systemImage: "note.text")
+                    } else {
+                        ProgressView("Checking note versions")
                     }
-                } else if loadFailed {
-                    ContentUnavailableView("Couldn’t load note versions", systemImage: "note.text")
-                } else {
-                    ProgressView("Checking note versions")
                 }
             }
-            .navigationTitle("Compare Note Versions")
+            .navigationTitle(dynamicTypeSize.isAccessibilitySize ? "" : "Compare Note Versions")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)

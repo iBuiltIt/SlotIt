@@ -87,6 +87,8 @@ when a choice would be unsafe. Both signed builds include **Compare Note
 Versions** in the booked visit’s Day menu for the verified development
 practice. The signed Mac opened the sheet from an existing fake booking.
 The Simulator showed an edited note and a clear on the same leading edge.
+At the largest accessibility text size, the title and long note wrapped,
+both buttons remained visible, and Save still applied the chosen note.
 The store saves a choice against every reviewed branch and refuses a changed
 review. Checks preserve drafts, all parents, and exact source payloads
 through backup and restore. A backup with a settled note needs the updated
