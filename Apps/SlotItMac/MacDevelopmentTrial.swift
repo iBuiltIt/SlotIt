@@ -23,6 +23,7 @@ struct MacDevelopmentTrial: View {
             if sync.access != nil, usesLegacyWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
                                practice: $practice, openAttempt: $openAttempt)
+                    .disabled(sync.editsPaused)
             } else {
                 ContentUnavailableView {
                     Label("Development Practice", systemImage: "icloud")

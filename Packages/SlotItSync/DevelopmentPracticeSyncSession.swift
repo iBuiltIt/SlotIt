@@ -45,6 +45,7 @@ public final class DevelopmentPracticeSyncSession {
     public private(set) var status = PracticeSyncEngineStatus.idle
     public private(set) var isBusy = false
     public private(set) var pendingCount = 0
+    public private(set) var editsPaused = false
 
     @ObservationIgnored private let onEvent: @MainActor (PracticeSyncEngineEvent) -> Void
     @ObservationIgnored private var observers: [PracticeIdentityObservation] = []
@@ -117,7 +118,8 @@ public final class DevelopmentPracticeSyncSession {
         if let previous = detachEngine() { await previous.disconnect() }
         _ = try verify(request)
 
-        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles) { [weak self] in
+        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles,
+            writePauseChanged: { [weak self] paused in self?.editsPaused = paused }) { [weak self] in
             self?.mayUseStore(for: request.id) == true
         }
         let pending = try await adapter.pendingOperations(for: binding).count
@@ -125,7 +127,8 @@ public final class DevelopmentPracticeSyncSession {
         self.binding = binding
         self.adapter = adapter
         pendingCount = pending
-        if try store.bookingSyncWriteFence(for: binding)?.isRestorePending == true { show(.restoring) }
+        editsPaused = try store.bookingSyncWriteFence(for: binding)?.isRestorePending == true
+        if editsPaused { show(.restoring) }
         else if try store.bookingSyncCollisionCount(for: binding) > 0 { show(.operationCollision) }
         else { show(current.canSync ? .idle : .offline) }
         if current.canSync {
@@ -387,6 +390,7 @@ public final class DevelopmentPracticeSyncSession {
         adapter = nil
         binding = nil
         pendingCount = 0
+        editsPaused = false
         let previous = engine
         engine = nil
         engineID = nil

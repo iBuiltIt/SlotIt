@@ -7,7 +7,8 @@ public protocol PracticeSyncEngineStore: Sendable {
     func engineCheckpoint(for binding: PracticeSyncBinding) async throws -> Data?
     func saveEngineCheckpoint(_ checkpoint: Data?, for binding: PracticeSyncBinding) async throws
     func writeFence(for binding: PracticeSyncBinding) async throws -> PracticeSyncWriteFence?
-    func saveWriteFence(_ fence: PracticeSyncWriteFence, for binding: PracticeSyncBinding) async throws
+    func observeHead(_ revision: PracticeSyncHeadRevision?, for binding: PracticeSyncBinding,
+                     verifiedAccount: PracticeSyncAccount) async throws -> PracticeSyncWriteFence.Observation
 
     /// Return durable outbox entries. Leave quarantined entries out of subsequent sends.
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation]

@@ -10,7 +10,7 @@ public enum CloudKitPracticeSyncError: Error, Equatable, Sendable {
 
 /// The app supplies its separately provisioned development container. All
 /// requests go to the private database and use a zone owned by the verified user.
-public struct CloudKitPracticeSyncTransport: PracticeSyncInitializationTransport {
+public struct CloudKitPracticeSyncTransport: PracticeSyncRestoreTransport {
     private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Download")
     private static let recordsPerRequest = 100
     private let containerIdentifier: String
@@ -112,6 +112,23 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncInitializationTransport
 
         Self.logger.info("Read \(operations.count, privacy: .public) operations. Manifest present: \(manifest != nil, privacy: .public).")
         return PracticeSyncZoneContents(manifest: manifest, operations: operations)
+    }
+
+    public func retire(_ command: PracticeSyncRestoreRetirement) async throws {
+        let binding = command.binding
+        let zone = try dataZone(for: binding)
+        let current = try await head(for: binding.account)
+        try command.verify(against: current, verifiedAccount: binding.account)
+        try Task.checkCancellation()
+        do {
+            let removed = try await database.deleteRecordZone(withID: zone)
+            guard CloudKitPracticeRecordCodec.receivedZone(removed, matches: zone)
+            else { throw PracticeSyncError.wrongAccount }
+        } catch let error as CKError {
+            // A retry can reach the same Cutover after the prior zone was retired.
+            guard try isMissing(error) else { throw error }
+        }
+        try await requireAccount(binding.account)
     }
 
     private func readHead(for account: PracticeSyncAccount) async throws -> CKRecord? {

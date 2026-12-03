@@ -6,7 +6,7 @@ import Testing
     private let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test",
                                               environment: .development, userRecordName: "FakeAppleID")
     private let practiceID = UUID()
-    private let ownerName = "FakeZoneOwner"
+    private var ownerName: String { account.userRecordName }
 
     @Test func baselineUsesOriginalWirePayloadAndCanonicalEnvelopeOrder() throws {
         let first = PracticeSyncOperation(id: try #require(UUID(uuidString: "00000000-0000-4000-8000-000000000001")),

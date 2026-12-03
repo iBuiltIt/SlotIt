@@ -7,12 +7,15 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let binding: PracticeSyncBinding
     private let includesClientProfiles: Bool
     private let hasAccess: @MainActor () -> Bool
+    private let writePauseChanged: @MainActor (Bool) -> Void
 
     init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
+         writePauseChanged: @escaping @MainActor (Bool) -> Void = { _ in },
          hasAccess: @escaping @MainActor () -> Bool) {
         self.store = store
         self.binding = binding
         self.includesClientProfiles = includesClientProfiles
+        self.writePauseChanged = writePauseChanged
         self.hasAccess = hasAccess
     }
 
@@ -30,8 +33,11 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         try currentStore(for: binding).bookingSyncWriteFence(for: binding)
     }
 
-    func saveWriteFence(_ fence: PracticeSyncWriteFence, for binding: PracticeSyncBinding) async throws {
-        try currentStore(for: binding).saveBookingSyncWriteFence(fence, for: binding)
+    func observeHead(_ revision: PracticeSyncHeadRevision?, for binding: PracticeSyncBinding,
+                     verifiedAccount: PracticeSyncAccount) async throws -> PracticeSyncWriteFence.Observation {
+        let observation = try currentStore(for: binding).observeBookingSyncHead(revision, for: binding, verifiedAccount: verifiedAccount)
+        writePauseChanged(observation != .active)
+        return observation
     }
 
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {

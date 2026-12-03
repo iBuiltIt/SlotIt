@@ -45,6 +45,7 @@ final class DevelopmentSyncHost {
     var session: DevelopmentPracticeSyncSession { connectedSession }
 
     var statusMessage: String {
+        if editsPaused { return "Restoring the practice. Edits are paused." }
         if let failure { return failure }
         switch session.status {
         case .idle: return access == nil ? "Verify your iCloud account." : "Development practice"
@@ -61,10 +62,7 @@ final class DevelopmentSyncHost {
         }
     }
 
-    var editsPaused: Bool {
-        if case .restoring = session.status { return true }
-        return false
-    }
+    var editsPaused: Bool { session.editsPaused }
 
     func verifyAccount() async throws {
         failure = nil

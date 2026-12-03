@@ -94,6 +94,46 @@ import Testing
         #expect(PracticeSyncEngineScope.completedFetchDate(for: data, completed: alias, at: date) == date)
     }
 
+    @Test @MainActor func developmentAdapterChecksControlWhilePendingProfilesStayPaused() async throws {
+        let source = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        _ = try source.addClient(name: "Avery Example")
+        let captured = try source.captureInitialSyncSource()
+        let zone = PracticeSyncZoneID(ownerName: account.userRecordName)
+        let generation = PracticeSyncGeneration(number: 1, zone: zone, baseline: captured.baseline)
+        let accepted = PracticeSyncBinding(account: account, practiceID: captured.practiceID, generation: generation)
+        let contents = PracticeSyncZoneContents(manifest: PracticeSyncManifest(binding: accepted),
+            operations: captured.baseline.operations.map {
+                .init(operation: $0, address: accepted.address(for: $0.id), isBaseline: true)
+            })
+        let store = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        try store.importInitialSyncBaseline(contents, for: accepted)
+        _ = try store.addClientProfile(name: "Casey Example")
+
+        var pauses: [Bool] = []
+        let adapter = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesClientProfiles: true,
+            writePauseChanged: { pauses.append($0) }, hasAccess: { true })
+        let pending = try await adapter.pendingOperations(for: accepted)
+        #expect(pending.count == 1)
+        let target = try binding(number: 2, account: account).generation
+        let attempt = PracticeSyncHead.Attempt(id: UUID(), target: target, prior: generation)
+        let staged = PracticeSyncHead(account: account, practiceID: accepted.practiceID, phase: .staging(attempt),
+                                      highestAllocatedGeneration: target.number)
+        #expect(try await adapter.observeHead(.init(head: staged, changeTag: "stage"), for: accepted,
+                                              verifiedAccount: account) == .restoring)
+        #expect(try await adapter.pendingOperations(for: accepted).isEmpty)
+        await #expect(throws: PracticeSyncError.missingHead) {
+            try await adapter.observeHead(nil, for: accepted, verifiedAccount: account)
+        }
+        #expect(try await adapter.writeFence(for: accepted)?.isRestorePending == true)
+        #expect(pauses == [true])
+
+        let aborted = staged.replacingPhase(.active(generation), disposition: .aborted(attempt.id))
+        #expect(try await adapter.observeHead(.init(head: aborted, changeTag: "abort"), for: accepted,
+                                              verifiedAccount: account) == .active)
+        #expect(try await adapter.pendingOperations(for: accepted) == pending)
+        #expect(pauses == [true, false])
+    }
+
     @Test func outboundAliasesSelectOneCanonicalSaveAndNeverRetargetForeignWork() throws {
         let local = try binding(number: 1, account: account)
         let replacement = try binding(number: 2, account: account)

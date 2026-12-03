@@ -124,8 +124,12 @@ the initiating Mac. A damaged target after cutover stays paused. Local
 preparation verifies the selected portable backup and checks the same
 practice and binding before and after building its replacement baseline
 in memory. Tests preserved the selected visit, note and recurring attendee
-plan. Live restore still needs the authenticated retirement transport,
-a write fence on the open practice, and atomic adoption.
+plan. The development sync engine records verified restore evidence in one
+SQLite transaction. Both apps hold edits while that evidence is present.
+The focused checks rejected malformed or stale control records and verified
+that a confirmed abort resumes the same pending work. The development
+transport checks the exact confirmed cutover before it can retire a zone.
+Live retirement and atomic adoption remain unverified.
 The local replacement inventory preserves exact enrolled booking and profile
 operations and pending ledger rows, including same-ID variants with different
 bytes. It checks the accepted account before reading them, and an interrupted

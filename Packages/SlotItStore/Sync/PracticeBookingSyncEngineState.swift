@@ -18,14 +18,36 @@ enum PracticeBookingSyncEngineState {
             """, arguments: [try JSONEncoder().encode(binding), checkpoint])
     }
 
+    static func readFence(for binding: PracticeSyncBinding, in db: Database) throws -> PracticeSyncWriteFence? {
+        guard let row = try read(for: binding, in: db) else { return nil }
+        let paused: Bool = row["restore_pending"]
+        guard let data = row["write_fence"] as Data? else {
+            guard !paused else { throw PracticeSyncError.headChanged }
+            return nil
+        }
+        let fence = try JSONDecoder().decode(PracticeSyncWriteFence.self, from: data)
+        guard fence.binding == binding, fence.isRestorePending == paused else { throw PracticeSyncError.headChanged }
+        return fence
+    }
+
+    static func observe(_ revision: PracticeSyncHeadRevision?, for binding: PracticeSyncBinding,
+                        verifiedAccount: PracticeSyncAccount, in db: Database) throws -> PracticeSyncWriteFence.Observation {
+        let previous = try readFence(for: binding, in: db)
+        var fence = previous ?? PracticeSyncWriteFence(binding: binding)
+        let observation = try fence.observe(revision, verifiedAccount: verifiedAccount)
+        if previous != fence { try persist(fence: fence, for: binding, in: db) }
+        return observation
+    }
+
     static func save(fence: PracticeSyncWriteFence, for binding: PracticeSyncBinding, in db: Database) throws {
         guard fence.binding == binding else { throw PracticeSyncError.headChanged }
-        if let row = try read(for: binding, in: db), let data = row["write_fence"] as Data? {
-            let previous = try JSONDecoder().decode(PracticeSyncWriteFence.self, from: data)
-            guard previous.binding == binding, previous.highestObservedGeneration <= fence.highestObservedGeneration
-            else { throw PracticeSyncError.headChanged }
-            if previous == fence { return }
-        }
+        let previous = try readFence(for: binding, in: db)
+        guard previous != fence else { return }
+        try (previous ?? PracticeSyncWriteFence(binding: binding)).requireSuccessor(fence)
+        try persist(fence: fence, for: binding, in: db)
+    }
+
+    private static func persist(fence: PracticeSyncWriteFence, for binding: PracticeSyncBinding, in db: Database) throws {
         let encoder = JSONEncoder()
         try db.execute(sql: """
             INSERT INTO practice_sync_engine (id, binding, write_fence, restore_pending) VALUES (1, ?, ?, ?)
@@ -44,17 +66,17 @@ extension PracticeStore {
     }
 
     public func bookingSyncWriteFence(for binding: PracticeSyncBinding) throws -> PracticeSyncWriteFence? {
-        try db.read { db in
-            guard let row = try PracticeBookingSyncEngineState.read(for: binding, in: db),
-                  let data = row["write_fence"] as Data? else { return nil }
-            let fence = try JSONDecoder().decode(PracticeSyncWriteFence.self, from: data)
-            guard fence.binding == binding, fence.isRestorePending == (row["restore_pending"] as Bool)
-            else { throw PracticeSyncError.headChanged }
-            return fence
-        }
+        try db.read { try PracticeBookingSyncEngineState.readFence(for: binding, in: $0) }
     }
 
     public func saveBookingSyncWriteFence(_ fence: PracticeSyncWriteFence, for binding: PracticeSyncBinding) throws {
         try db.write { try PracticeBookingSyncEngineState.save(fence: fence, for: binding, in: $0) }
+    }
+
+    /// The transport must have authenticated this direct control read for the
+    /// same account. Validation and persistence share the accepted binding's transaction.
+    public func observeBookingSyncHead(_ revision: PracticeSyncHeadRevision?, for binding: PracticeSyncBinding,
+                                       verifiedAccount: PracticeSyncAccount) throws -> PracticeSyncWriteFence.Observation {
+        try db.write { try PracticeBookingSyncEngineState.observe(revision, for: binding, verifiedAccount: verifiedAccount, in: $0) }
     }
 }

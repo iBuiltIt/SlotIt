@@ -125,7 +125,16 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     public func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext,
                                         syncEngine: CKSyncEngine) async -> CKSyncEngine.FetchChangesOptions {
         var options = context.options
-        let allowed = engine === syncEngine && !needsReplay && cloudLoss == nil ? [controlZone, dataZone] : []
+        var allowed: [CKRecordZone.ID] = []
+        if engine === syncEngine, cloudLoss == nil {
+            do {
+                let paused = try await store.writeFence(for: binding)?.isRestorePending == true
+                try requireCurrent(syncEngine)
+                allowed = needsReplay || paused ? [controlZone] : [controlZone, dataZone]
+            } catch {
+                report(error)
+            }
+        }
         let requested = PracticeSyncEngineScope.fetchZones(in: options.scope, allowed: allowed)
         options.scope = .zoneIDs(requested)
         let priorities = options.prioritizedZoneIDs
@@ -232,15 +241,19 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     }
 
     private func buffer(_ changes: CKSyncEngine.Event.FetchedRecordZoneChanges) throws {
-        guard !needsReplay, let fetch, fetch.issue == nil else { return }
+        guard let fetch else { return }
+        let hasControlHint = changes.modifications.contains {
+            CloudKitPracticeRecordCodec.receivedZone($0.record.recordID.zoneID, matches: controlZone)
+        } || changes.deletions.contains {
+            CloudKitPracticeRecordCodec.receivedZone($0.recordID.zoneID, matches: controlZone)
+        }
+        if hasControlHint { self.fetch?.changedControlZone = true }
+        guard !needsReplay, fetch.issue == nil else { return }
         for deletion in changes.deletions {
             if isPracticeZone(deletion.recordID.zoneID) { throw PracticeSyncError.invalidBaseline }
         }
         for modification in changes.modifications {
             let record = modification.record
-            if CloudKitPracticeRecordCodec.receivedZone(record.recordID.zoneID, matches: controlZone) {
-                self.fetch?.changedControlZone = true
-            }
             if CloudKitPracticeRecordCodec.receivedZone(record.recordID.zoneID, matches: dataZone),
                case .operation(let entry) = try CloudKitPracticeRecordCodec.readEntry(record, for: binding), !entry.isBaseline {
                 self.fetch?.operations.append(entry)
@@ -251,14 +264,15 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     private func finishFetch(on engine: CKSyncEngine) async throws {
         guard let completed = fetch else { return }
         defer { fetch = nil }
+        if completed.changedControlZone { try await requireActiveHead(on: engine) }
         if let issue = completed.issue {
             if let loss = Self.dataLoss(issue) { throw loss }
             if (issue as? CKError)?.code == .zoneNotFound { mustVerifyZone = true }
-            if mustVerifyZone { try await requireActiveHead(on: engine) }
+            if mustVerifyZone, !completed.changedControlZone { try await requireActiveHead(on: engine) }
             throw issue
         }
         guard !needsReplay else { return }
-        if completed.completedDataZone != nil || completed.changedControlZone || !completed.operations.isEmpty {
+        if !completed.changedControlZone, completed.completedDataZone != nil || !completed.operations.isEmpty {
             try await requireActiveHead(on: engine)
         }
         if !completed.operations.isEmpty {
@@ -410,11 +424,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if let cloudLoss { throw cloudLoss }
         let head = try await transport.head(for: binding.account)
         try requireCurrent(engine)
-        var fence = try await store.writeFence(for: binding) ?? PracticeSyncWriteFence(binding: binding)
-        try requireCurrent(engine)
-        guard fence.binding == binding else { throw PracticeSyncError.wrongPractice }
-        let observation = try fence.observe(head, verifiedAccount: binding.account)
-        try await store.saveWriteFence(fence, for: binding)
+        let observation = try await store.observeHead(head, for: binding, verifiedAccount: binding.account)
         try requireCurrent(engine)
         guard observation == .active else { throw SessionError.restoring }
         if mustVerifyZone {
