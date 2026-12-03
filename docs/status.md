@@ -43,6 +43,10 @@ the primary text color. Calendar and Overview date controls stay on one row
 when they fit and stack when space is tight. The standard and largest-text
 Simulator checks kept both arrows, the full date range and Overview totals
 readable. The Day booking menu cleared the tab bar at the largest size.
+Day shows the current-time card only on the practice’s current date. On
+another date, the schedule moves up and still names the practice time zone
+when it differs from the device. Simulator checks covered both dates and
+kept the return from Month to the selected booking working.
 The iPhone 13 also showed both arrows and the full Overview range at that
 size. Device Hub verified the booking and availability actions on the same
 trailing edge, readable client rows, and Help search with the software keyboard.

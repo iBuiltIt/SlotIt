@@ -16,8 +16,9 @@ and pictures have been checked in bundled Help. Follow the
   time, and `ios-new-visit.png` showing the visit editor. Show the
   Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
   showing the Month day preview with its route to Day. Use fake clients.
-  Show the date and arrows on separate rows in a large-text example. The Mac
-  pictures still show the Mac workflow.
+  Show the date and arrows on separate rows in a large-text example. Use a
+  date other than Today to show the practice time zone above the schedule
+  when it differs from the phone. The Mac pictures still show the Mac workflow.
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for a
   repeating visit, its time lock, and the Day schedule actions. Show how
   to skip and restore the same occurrence. Add `ios-move-visit.png` and

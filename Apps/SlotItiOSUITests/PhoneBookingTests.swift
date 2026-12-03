@@ -518,6 +518,25 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyTodayReservesSpaceForTheCurrentTimeCard() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        let marker = element("day.current-time", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        let todayOpeningY = opening.frame.minY
+        let timeCardSpace = marker.frame.height
+
+        element("day.next", in: app).tap()
+        XCTAssertTrue(marker.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(opening.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(opening.frame.minY, todayOpeningY - timeCardSpace)
+
+        element("day.previous", in: app).tap()
+        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testDatedVisitMoveSupportsUndoAndRedo() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)

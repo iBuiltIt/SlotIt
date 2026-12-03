@@ -112,23 +112,27 @@ struct DayView: View {
 
     var body: some View {
         ScrollViewReader { scroll in
-            List {
-                Section {
-                    TimelineView(.everyMinute) { _ in
-                        let now = practice.now
-                        if practice.calendar.isDate(now, inSameDayAs: date) { currentTime(now) }
+            TimelineView(.everyMinute) { _ in
+                let now = practice.now
+                let showsCurrentTime = practice.calendar.isDate(now, inSameDayAs: date)
+                let zone = zoneLabel
+                List {
+                    if showsCurrentTime {
+                        Section {
+                            currentTime(now)
+                        } footer: {
+                            if let zone { Text(zone) }
+                        }
                     }
-                } footer: {
-                    if let zoneLabel { Text(zoneLabel) }
+                    schedule(zone: showsCurrentTime ? nil : zone)
                 }
-                schedule
-            }
-            .onChange(of: selectedRowID) {
-                if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
-            }
-            .onAppear {
-                reload += 1
-                if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
+                .onChange(of: selectedRowID) {
+                    if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
+                }
+                .onAppear {
+                    reload += 1
+                    if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
+                }
             }
         }
         .toolbar {
@@ -274,7 +278,7 @@ struct DayView: View {
     }
 
     @ViewBuilder
-    private var schedule: some View {
+    private func schedule(zone: String?) -> some View {
         Section {
             if dayFailed {
                 VStack(alignment: .leading, spacing: 8) {
@@ -295,7 +299,12 @@ struct DayView: View {
                 ProgressView("Loading day…")
             }
         } header: {
-            if practice.isFake { Text("Sample practice") }
+            if zone != nil || practice.isFake {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let zone { Text(zone).textCase(nil) }
+                    if practice.isFake { Text("Sample practice") }
+                }
+            }
         }
     }
 
