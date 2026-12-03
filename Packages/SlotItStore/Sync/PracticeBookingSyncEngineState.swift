@@ -47,6 +47,13 @@ enum PracticeBookingSyncEngineState {
         try persist(fence: fence, for: binding, in: db)
     }
 
+    static func rebind(_ source: PracticeSyncWriteFence, to replacement: PracticeSyncBinding, in db: Database) throws {
+        try PracticeBookingSync.requireBinding(replacement, in: db)
+        let fence = try source.rebinding(to: replacement)
+        try db.execute(sql: "DELETE FROM practice_sync_engine")
+        try persist(fence: fence, for: replacement, in: db)
+    }
+
     private static func persist(fence: PracticeSyncWriteFence, for binding: PracticeSyncBinding, in db: Database) throws {
         let encoder = JSONEncoder()
         try db.execute(sql: """

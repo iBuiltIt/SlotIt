@@ -107,6 +107,18 @@ public struct PracticeSyncLocalStore: PracticeSyncInitializationStore {
         try store(PracticeSyncInitializationState(acceptedBinding: binding), for: binding.account, in: db)
     }
 
+    static func acceptReplacementBinding(_ replacement: PracticeSyncBinding, from source: PracticeSyncBinding,
+                                         in db: Database) throws {
+        guard replacement.account == source.account else { throw PracticeSyncError.wrongAccount }
+        guard replacement.practiceID == source.practiceID else { throw PracticeSyncError.wrongPractice }
+        let current = try state(for: source.account, in: db)
+        guard current.acceptedBinding == source, current.journal == nil,
+              replacement.generation.number > source.generation.number, replacement.generation.zone != source.generation.zone,
+              try PracticeBookingSyncEngineState.readFence(for: source, in: db)?.isRestorePending == true
+        else { throw PracticeSyncError.headChanged }
+        try store(.init(acceptedBinding: replacement), for: source.account, in: db)
+    }
+
     /// Use the binding returned by the initializer and the matching Active head
     /// just fetched from the verified account. An interrupted finalization can retry.
     public func finalizeInitialization(_ binding: PracticeSyncBinding, activeHead: PracticeSyncHeadRevision) throws {

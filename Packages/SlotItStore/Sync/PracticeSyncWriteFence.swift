@@ -11,6 +11,12 @@ public struct PracticeSyncWriteFence: Codable, Equatable, Sendable {
     public let binding: PracticeSyncBinding
     public private(set) var highestObservedGeneration: Int
     public private(set) var isRestorePending: Bool
+
+    public var replacementBinding: PracticeSyncBinding? {
+        guard isRestorePending, case .active(let generation) = evidence?.latest?.head.phase,
+              generation.number > binding.generation.number else { return nil }
+        return PracticeSyncBinding(account: binding.account, practiceID: binding.practiceID, generation: generation)
+    }
     private var stagingAttempt: UUID?
     private var needsReplacement: Bool
     // Absent in fences written before exact control evidence was persisted.
@@ -84,6 +90,16 @@ public struct PracticeSyncWriteFence: Codable, Equatable, Sendable {
         do { _ = try current.observe(revision, verifiedAccount: binding.account) }
         catch { throw PracticeSyncError.headChanged }
         guard current == candidate else { throw PracticeSyncError.headChanged }
+    }
+
+    func rebinding(to replacement: PracticeSyncBinding) throws -> Self {
+        guard isRestorePending, binding.account == replacement.account, binding.practiceID == replacement.practiceID,
+              replacement.generation.number > binding.generation.number,
+              evidence?.latest?.head.phase == .active(replacement.generation) else { throw PracticeSyncError.headChanged }
+        var next = Self(binding: replacement)
+        next.evidence = evidence
+        next.highestObservedGeneration = highestObservedGeneration
+        return next
     }
 
     private func validateLegacyObservation(_ head: PracticeSyncHead) throws {

@@ -138,7 +138,12 @@ SQLite transaction. Both apps hold edits while that evidence is present.
 The focused checks rejected malformed or stale control records and verified
 that a confirmed abort resumes the same pending work. The development
 transport checks the exact confirmed cutover before it can retire a zone.
-Live retirement and atomic adoption remain unverified.
+The local Store adopts a verified replacement in one transaction. The
+tests restored an earlier booking while preserving an unsent move, attendance,
+an unfinished draft, and earlier history for recovery. Old writers and
+receipts could no longer change the replacement. Failed installation kept
+the original copy, pending work, and restore pause. Live retirement still
+needs a signed trial.
 
 The iPhone development trial covers the practice while backgrounded and
 while rechecking the account. Its open booking, move, and conflict editors

@@ -23,6 +23,7 @@ public enum PracticeOpenError: Error {
 
 public final class PracticeStore {
     let db: DatabaseQueue
+    let databaseURL: URL?
     let projectionCache: PracticeReadCache?
     let now: () -> Date
     public internal(set) var timeZone: TimeZone
@@ -45,12 +46,14 @@ public final class PracticeStore {
             if try reader.read(Self.migrator.hasBeenSuperseded) { throw PracticeOpenError.newerPractice }
         }
         try self.init(queue: DatabaseQueue(path: url.path), url: url, initialTimeZone: initialTimeZone, now: now)
+        try db.inDatabase(PracticeReplacementWriters.protect)
     }
 
     init(reading url: URL, now: @escaping @Sendable () -> Date) throws {
         var config = Configuration()
         config.readonly = true
         db = try DatabaseQueue(path: url.path, configuration: config)
+        databaseURL = url
         self.now = now
         projectionCache = PracticeReadCache()
         let zoneID = try db.read { db in
@@ -69,6 +72,7 @@ public final class PracticeStore {
         self.now = now
         projectionCache = nil
         db = queue
+        databaseURL = url
         try db.inDatabase { db in
             if try Self.migrator.hasBeenSuperseded(db) { throw PracticeOpenError.newerPractice }
             try db.execute(sql: "PRAGMA journal_mode = WAL")
@@ -223,6 +227,7 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeSessionNoteSyncOutbox.migration, migrate: PracticeSessionNoteSyncOutbox.migrate)
         migrator.registerMigration(PracticeSessionAttentionSyncOutbox.migration, migrate: PracticeSessionAttentionSyncOutbox.migrate)
         migrator.registerMigration(PracticeObsoletePendingInventory.migration, migrate: PracticeObsoletePendingInventory.migrate)
+        migrator.registerMigration(PracticeReplacementWriters.migration, migrate: PracticeReplacementWriters.migrate)
         return migrator
     }()
 

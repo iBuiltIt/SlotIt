@@ -4,6 +4,15 @@ public struct PracticeSyncDownload: Sendable {
     public let binding: PracticeSyncBinding
     public let baseline: PracticeSyncBaseline
     public let laterOperations: [PracticeSyncStoredOperation]
+    public let activeHead: PracticeSyncHeadRevision?
+
+    init(binding: PracticeSyncBinding, baseline: PracticeSyncBaseline, laterOperations: [PracticeSyncStoredOperation],
+         activeHead: PracticeSyncHeadRevision? = nil) {
+        self.binding = binding
+        self.baseline = baseline
+        self.laterOperations = laterOperations
+        self.activeHead = activeHead
+    }
 }
 
 public struct PracticeSyncDownloader: Sendable {
@@ -32,6 +41,6 @@ public struct PracticeSyncDownloader: Sendable {
         let baseline = try contents.verifiedBaseline(for: binding)
         guard try await transport.head(for: account) == revision else { throw PracticeSyncError.headChanged }
         return PracticeSyncDownload(binding: binding, baseline: baseline,
-                                    laterOperations: contents.operations.filter { !$0.isBaseline })
+                                    laterOperations: contents.operations.filter { !$0.isBaseline }, activeHead: revision)
     }
 }

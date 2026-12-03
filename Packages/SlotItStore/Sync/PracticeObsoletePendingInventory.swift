@@ -32,6 +32,9 @@ enum PracticeObsoletePendingInventory {
         case enrolledEnvelope(table: String, bytes: Data)
         case receivedEnvelope(Data, quarantined: Bool)
         case localPending(PracticeObsoleteRawPendingRows.Pending)
+        case localDraft(kind: String, payload: Data)
+        case fileLocation(clientID: UUID, url: String, bookmark: Data?)
+        case priorHistory(Data)
     }
 
     struct Item: Equatable {
@@ -110,6 +113,22 @@ enum PracticeObsoletePendingInventory {
         for (id, pending) in try PracticeObsoleteRawPendingRows.capture(in: db) {
             try insert(Item(id: id, record: .localPending(pending)), sourceKey: sourceKey, in: db)
         }
+        if let row = try Row.fetchOne(db, sql: "SELECT draft_id, kind, payload FROM local_practice_draft WHERE slot = 1") {
+            let draft = Item(id: row["draft_id"], record: .localDraft(kind: row["kind"], payload: row["payload"]))
+            try insert(draft, sourceKey: sourceKey, in: db)
+        }
+    }
+
+    static func preserveDisputedLocation(clientID: UUID, referenceID: UUID, url: String, bookmark: Data?,
+                                          from source: PracticeSyncBinding, in db: Database) throws {
+        guard db.isInsideTransaction else { throw PracticeSyncError.headChanged }
+        let item = Item(id: referenceID, record: .fileLocation(clientID: clientID, url: url, bookmark: bookmark))
+        try insert(item, sourceKey: encode(source), in: db)
+    }
+
+    static func preserveHistory(_ bytes: Data, from source: PracticeSyncBinding, in db: Database) throws {
+        guard db.isInsideTransaction else { throw PracticeSyncError.headChanged }
+        try insert(Item(id: source.practiceID, record: .priorHistory(bytes)), sourceKey: encode(source), in: db)
     }
 
     /// Require the selected accepted copy. A source binding alone does not

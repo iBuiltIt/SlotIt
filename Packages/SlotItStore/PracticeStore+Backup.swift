@@ -59,6 +59,7 @@ private enum BackupSchema {
             PracticeSessionNoteSyncOutbox.table,
             PracticeSessionAttentionSyncOutbox.table,
             PracticeObsoletePendingInventory.table,
+            PracticeReplacementWriters.table,
         ])
         let actual = Set(names)
         guard required.isSubset(of: actual), actual.isSubset(of: allowed) else {
@@ -155,6 +156,18 @@ private struct BackupTable: Codable {
             let values = try zip(row, info).map { try $0.databaseValue(for: $1, table: table) }
             try insert.execute(arguments: StatementArguments(values))
         }
+    }
+
+    func omittedByReplacement(_ replacement: Self, keepsArrivalOrder: Bool) throws -> Self? {
+        let encoder = JSONEncoder()
+        let previousBytes = try rows.map { try encoder.encode($0) }
+        let replacementBytes = try replacement.rows.map { try encoder.encode($0) }
+        if keepsArrivalOrder {
+            return previousBytes == replacementBytes ? nil : self
+        }
+        let replacements = Set(replacementBytes)
+        let omitted = zip(rows, previousBytes).compactMap { replacements.contains($0.1) ? nil : $0.0 }
+        return omitted.isEmpty ? nil : Self(columns: columns, rows: omitted)
     }
 }
 
@@ -474,6 +487,70 @@ extension PracticeStore {
             try requireEmptyForRestore(db)
             return try InitialSyncRecords.content(from: download.baseline, practiceID: binding.practiceID, in: db)
         }
+        let staging = try validatedSyncStaging(for: content)
+        try db.write { db in
+            try requireEmptyForRestore(db)
+            try content.install(in: db)
+            try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
+            if !download.laterOperations.isEmpty {
+                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding, in: db)
+            }
+        }
+        timeZone = staging.timeZone
+    }
+
+    /// The caller authenticates this fresh head and detaches the old engine
+    /// before installing. A validated restore pause survives a failed install.
+    public func adoptVerifiedReplacement(_ download: PracticeSyncDownload, from source: PracticeSyncBinding,
+                                         authenticatedHead head: PracticeSyncHeadRevision) throws {
+        let unlock = try databaseURL.map { try MigrationBackups.lockDirectory(for: $0) }
+        defer { unlock?() }
+        let replacement = download.binding
+        guard replacement.account == source.account else { throw PracticeSyncError.wrongAccount }
+        guard replacement.practiceID == source.practiceID else { throw PracticeSyncError.wrongPractice }
+        guard try observeBookingSyncHead(head, for: source, verifiedAccount: source.account) == .adoptionRequired(replacement)
+        else { throw PracticeSyncError.headChanged }
+        if let downloadedHead = download.activeHead, downloadedHead != head { throw PracticeSyncError.headChanged }
+        guard download.baseline.digest == replacement.generation.baselineDigest,
+              download.baseline.operations.count == replacement.generation.baselineCount else { throw PracticeSyncError.invalidBaseline }
+
+        let content = try db.read { db in
+            try BackupSchema.check(db)
+            return try InitialSyncRecords.content(from: download.baseline, practiceID: replacement.practiceID, in: db)
+        }
+        let staging = try validatedSyncStaging(for: content)
+        try db.write { db in
+            guard try PracticeBookingSyncEngineState.observe(head, for: source, verifiedAccount: source.account, in: db)
+                == .adoptionRequired(replacement),
+                  let sourceFence = try PracticeBookingSyncEngineState.readFence(for: source, in: db)
+            else { throw PracticeSyncError.headChanged }
+            try PracticeObsoletePendingInventory.capture(from: source, replacingWith: replacement,
+                replacementOperations: download.baseline.operations + download.laterOperations.map(\.operation), in: db)
+            let localFiles = try Row.fetchAll(db, sql: "SELECT client_id, reference_id, url, bookmark FROM client_file_location")
+            let previousHistory = try (BackupSchema.tables.filter { !$0.hasSuffix("_outbox") }).map { ($0, try BackupTable($0, in: db)) }
+            try clearReplacedProjection(in: db)
+            try content.install(in: db)
+            try PracticeSyncLocalStore.acceptReplacementBinding(replacement, from: source, in: db)
+            try PracticeBookingSyncEngineState.rebind(sourceFence, to: replacement, in: db)
+            if !download.laterOperations.isEmpty {
+                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement, in: db)
+            }
+            try Self.restoreSurvivingFileLocations(localFiles, from: source, in: db)
+            var omittedHistory: [String: BackupTable] = [:]
+            for (table, previous) in previousHistory {
+                let new = try BackupTable(table, in: db)
+                omittedHistory[table] = try previous.omittedByReplacement(new, keepsArrivalOrder: BackupTable.orderedByArrival.contains(table))
+            }
+            if !omittedHistory.isEmpty {
+                let bytes = try JSONEncoder().encode(omittedHistory)
+                try PracticeObsoletePendingInventory.preserveHistory(bytes, from: source, in: db)
+            }
+            try PracticeReplacementWriters.advance(in: db)
+        }
+        timeZone = staging.timeZone
+    }
+
+    private func validatedSyncStaging(for content: BackupContent) throws -> PracticeStore {
         guard let zone = TimeZone(identifier: content.timeZone) else {
             throw PracticeSyncImportError.unsupportedPayload
         }
@@ -486,15 +563,38 @@ extension PracticeStore {
             try PracticeSyncAttendeeHistory.validate(in: db, zone: zone)
             try staging.validateRestoredHistory(db)
         }
-        try db.write { db in
-            try requireEmptyForRestore(db)
-            try content.install(in: db)
-            try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
-            if !download.laterOperations.isEmpty {
-                try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding, in: db)
-            }
+        return staging
+    }
+
+    private func clearReplacedProjection(in db: Database) throws {
+        let enrolledOutboxes = try String.fetchAll(db, sql: """
+            SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'practice_sync_*_outbox'
+            """)
+        try db.execute(sql: "PRAGMA defer_foreign_keys = ON")
+        for table in enrolledOutboxes + ["practice_sync_received", "client_file_location", "local_practice_draft"] + BackupSchema.tables {
+            try db.execute(sql: "DELETE FROM \(PracticeObsoleteRawPendingRows.quoted(table))")
         }
-        timeZone = zone
+    }
+
+    private static func restoreSurvivingFileLocations(_ rows: [Row], from source: PracticeSyncBinding, in db: Database) throws {
+        guard !rows.isEmpty else { return }
+        let clients = try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM current_client"))
+        let disputed = try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM current_client WHERE has_profile_conflict"))
+        for row in rows {
+            let clientID: UUID = row["client_id"]
+            let referenceID: UUID = row["reference_id"]
+            let url: String = row["url"]
+            let bookmark: Data? = row["bookmark"]
+            if disputed.contains(clientID) {
+                try PracticeObsoletePendingInventory.preserveDisputedLocation(clientID: clientID, referenceID: referenceID,
+                    url: url, bookmark: bookmark, from: source, in: db)
+                continue
+            }
+            guard clients.contains(clientID), try PracticeDataRecords.profile(for: clientID, in: db).details.references
+                .contains(where: { $0.id == referenceID && $0.target == .desktopFile }) else { continue }
+            try db.execute(sql: "INSERT INTO client_file_location (client_id, reference_id, url, bookmark) VALUES (?, ?, ?, ?)",
+                           arguments: [clientID, referenceID, url, bookmark])
+        }
     }
 
     private func requireEmptyForRestore(_ db: Database) throws {
