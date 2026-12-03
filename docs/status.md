@@ -186,8 +186,11 @@ keeps both withdrawal IDs if two devices remove the same blackout, and
 verified backups retain both. A backup with overlapping withdrawals needs
 the updated build. The development adapter can opt in to sending standalone
 dated edits. It clears only exact receipts and keeps pending work on a
-payload mismatch. The apps leave sending disabled. Recurring changes and
-signed blackout delivery remain open.
+payload mismatch. With the Mac development opt-in, **Block Time** flagged
+Robin’s existing visit and kept it booked. The signed iPhone received the
+one-time blackout and its later withdrawal. The visit’s booking history and
+ledger were unchanged. Both apps keep blackout sending off by default.
+Recurring and compound blackout delivery remain open.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a

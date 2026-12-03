@@ -41,6 +41,27 @@ struct MacDevelopmentTrial: View {
     }
 
     var body: some View {
+        workspaceWithSyncObservers
+        .onChange(of: sync.access?.account) {
+            if sync.access == nil {
+                forgetWorkspace()
+                if scenePhase == .active { checkCloudOnActivation() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                reverifiedThisActivation = false
+                checkCloudOnActivation()
+            }
+        }
+        .onChange(of: sync.session.replacementRequired) { considerReplacement() }
+        .onChange(of: sync.session.isBusy) { considerReplacement() }
+        .onChange(of: choosing) { considerReplacement() }
+        .onChange(of: showingReplacementBackup) { considerReplacement() }
+        .onChange(of: restoreReview) { considerReplacement() }
+    }
+
+    private var workspaceWithSyncObservers: some View {
         restoreViews
         .confirmationDialog("Publish the sample practice to iCloud?", isPresented: $askingToPublish, titleVisibility: .visible) {
             Button("Publish Sample Practice") { Task { await connectOrPublish(allowPublish: true) } }
@@ -62,29 +83,15 @@ struct MacDevelopmentTrial: View {
         .onChange(of: practice?.clientProfileRevisions) {
             if DevelopmentSyncHost.includesClientProfiles { sync.localEditCommitted() }
         }
+        .onChange(of: practice?.trainerBlocks) {
+            if DevelopmentSyncHost.includesDatedBlackouts { sync.localEditCommitted() }
+        }
         .onChange(of: sync.revision) {
-            practice?.refreshAfterSessionBookingEdit()
+            practice?.refreshAfterSessionBookingEdit(refreshingBlackouts: true)
             if DevelopmentSyncHost.includesClientProfiles {
                 Task { await practice?.refreshDevelopmentClientProfiles() }
             }
         }
-        .onChange(of: sync.access?.account) {
-            if sync.access == nil {
-                forgetWorkspace()
-                if scenePhase == .active { checkCloudOnActivation() }
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                reverifiedThisActivation = false
-                checkCloudOnActivation()
-            }
-        }
-        .onChange(of: sync.session.replacementRequired) { considerReplacement() }
-        .onChange(of: sync.session.isBusy) { considerReplacement() }
-        .onChange(of: choosing) { considerReplacement() }
-        .onChange(of: showingReplacementBackup) { considerReplacement() }
-        .onChange(of: restoreReview) { considerReplacement() }
     }
 
     @ViewBuilder

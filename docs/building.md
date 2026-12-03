@@ -125,6 +125,13 @@ For the client profile trial, launch both builds with
 fake profile in **Clients** on either device and check the same profile on the
 other device. This trial sends profile revisions and dated solo bookings.
 
+For the one-time blackout trial, launch the Mac verification build with
+`--development-sync --sync-development-blackouts`. Use **Block Time** to
+save a one-time blackout over a future fake booking. Verify the booking
+stays on the calendar and the iPhone receives the same blackout. Remove it
+on the Mac and check that the phone receives the withdrawal. The iPhone
+can receive both changes in the ordinary signed development sample.
+
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking

@@ -1195,7 +1195,7 @@ final class CalendarPractice {
         })
     }
 
-    func refreshAfterSessionBookingEdit() {
+    func refreshAfterSessionBookingEdit(refreshingBlackouts: Bool = false) {
         if let states = try? store.bookingStates(), let currentAppointments = try? store.appointments() {
             materializedBookingIDs = Set(states.map(\.id))
             confirmedBookingIDs = Set(states.filter { $0.phase == .confirmed }.map(\.id))
@@ -1203,6 +1203,7 @@ final class CalendarPractice {
             appointments = currentAppointments
         }
         if let currentSlots = try? store.standingSlots() { standingSlots = currentSlots }
+        if refreshingBlackouts, let currentBlocks = try? store.trainerBlocks() { trainerBlocks = currentBlocks }
         visitPlanningChanged()
     }
 

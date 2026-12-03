@@ -22,6 +22,10 @@ final class DevelopmentSyncHost {
         ProcessInfo.processInfo.arguments.contains("--sync-development-client-profiles")
     }
 
+    nonisolated static var includesDatedBlackouts: Bool {
+        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-blackouts")
+    }
+
     nonisolated static var includesSessionNotes: Bool {
         runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-notes")
     }
@@ -171,6 +175,7 @@ final class DevelopmentSyncHost {
         cachedLocation = locator
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
         try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles,
+                                includesDatedBlackouts: Self.includesDatedBlackouts,
                                 includesSessionNotes: Self.includesSessionNotes)
     }
 
@@ -190,6 +195,7 @@ final class DevelopmentSyncHost {
                (try? store.syncInitializationStore.initializationState(for: access.account).acceptedBinding) == binding {
                 try? await session.start(store: store, binding: binding, access: access,
                                          includesClientProfiles: Self.includesClientProfiles,
+                                         includesDatedBlackouts: Self.includesDatedBlackouts,
                                          includesSessionNotes: Self.includesSessionNotes)
             }
             throw error
