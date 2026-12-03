@@ -47,6 +47,13 @@ public final class PracticeStore {
         }
         try self.init(queue: DatabaseQueue(path: url.path), url: url, initialTimeZone: initialTimeZone, now: now)
         try db.inDatabase(PracticeReplacementWriters.protect)
+        #if os(iOS)
+        let files = FileManager.default
+        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        for suffix in ["", "-wal", "-shm", "-journal"] where files.fileExists(atPath: url.path + suffix) {
+            try files.setAttributes(protection, ofItemAtPath: url.path + suffix)
+        }
+        #endif
     }
 
     init(reading url: URL, now: @escaping @Sendable () -> Date) throws {

@@ -156,7 +156,11 @@ struct MigrationBackups {
     }
 
     private func publish(_ source: Database, hash: String, to target: URL, replacing: Bool) throws {
-        guard files.createFile(atPath: staging.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+        var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+        #if os(iOS)
+        attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
+        #endif
+        guard files.createFile(atPath: staging.path, contents: nil, attributes: attributes) else {
             throw CocoaError(.fileWriteUnknown)
         }
         defer { try? removeFamily(staging) }

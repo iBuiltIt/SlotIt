@@ -150,6 +150,11 @@ while rechecking the account. Its open booking, move, and conflict editors
 recheck the restore pause at Save. Focused checks covered busy rechecks and
 account loss. App Switcher snapshots and an open editor during a real pause
 still need device checks.
+
+The iPhone applies Data Protection after opening the database and during
+creation of migration recovery copies. The signed upgrade reopened the
+fake practice. Checking the file classes and first-unlock access on hardware
+remains open.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,
