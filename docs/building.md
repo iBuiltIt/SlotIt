@@ -113,6 +113,13 @@ For the client profile trial, launch both builds with
 fake profile in **Clients** on either device and check the same profile on the
 other device. This trial sends profile revisions and dated solo bookings.
 
+To check the Mac replacement preview, save the fake practice through
+**File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
+bar and open the selected file. Verify the backup date, client and booking
+counts, and the consequence shown for work missing from the backup. A live
+development replacement retires the previous iCloud data zone and requires
+the owner's explicit approval.
+
 ## Representative practice verification
 
 Run the opt-in end-to-end SQLite scenario in Release for performance

@@ -1,10 +1,8 @@
 import CloudKit
+import CryptoKit
 import Foundation
 import Observation
 import SlotItStore
-#if os(iOS) && DEBUG
-import CryptoKit
-#endif
 
 public enum DevelopmentPracticeCloudHead: Equatable, Sendable {
     case absent
@@ -47,6 +45,7 @@ public final class DevelopmentPracticeSyncSession {
     public private(set) var pendingCount = 0
     public private(set) var editsPaused = false
     public private(set) var replacementRequired: PracticeSyncBinding?
+    public private(set) var initiatingReplacement = false
 
     @ObservationIgnored private let onEvent: @MainActor (PracticeSyncEngineEvent) -> Void
     @ObservationIgnored private var observers: [PracticeIdentityObservation] = []
@@ -133,7 +132,13 @@ public final class DevelopmentPracticeSyncSession {
         self.adapter = adapter
         pendingCount = pending
         let fence = try store.bookingSyncWriteFence(for: binding)
-        editsPaused = fence?.isRestorePending == true
+        initiatingReplacement = try store.initiatingReplacementHold(for: binding) != nil
+        #if os(macOS)
+        if !initiatingReplacement, let journal = try macRestoreJournal(for: binding, create: false) {
+            initiatingReplacement = try journal.restoreState(for: binding.account, practiceID: binding.practiceID).attempt != nil
+        }
+        #endif
+        editsPaused = fence?.isRestorePending == true || initiatingReplacement
         replacementRequired = fence?.replacementBinding
         if editsPaused { show(.restoring) }
         else if try store.bookingSyncCollisionCount(for: binding) > 0 { show(.operationCollision) }
@@ -174,6 +179,124 @@ public final class DevelopmentPracticeSyncSession {
         try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head)
         return download.binding
     }
+
+    #if os(macOS)
+    public func reviewMacReplacementAttempt(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess)
+        async throws -> UUID {
+        try beginCommand()
+        defer { isBusy = false }
+        let current = try verify(request)
+        guard let source = binding, source.account == current.account, editsPaused
+        else { throw PracticeSyncRestoreError.actionUnavailable }
+        let transport = try developmentTransport()
+        try await verifyOnline(request, using: transport)
+        if let hold = try store.initiatingReplacementHold(for: source), case .staging(let attempt) = hold.claim.replacement.phase {
+            return attempt.id
+        }
+        if let journal = try macRestoreJournal(for: source, create: false),
+           let saved = try journal.restoreState(for: source.account, practiceID: source.practiceID).attempt,
+           case .staging(let attempt) = saved.claim.replacement.phase {
+            return attempt.id
+        }
+        guard let revision = try await transport.head(for: source.account) else { throw PracticeSyncError.missingHead }
+        _ = try verify(request)
+        guard revision.head.practiceID == source.practiceID else { throw PracticeSyncError.wrongPractice }
+        switch revision.head.phase {
+        case .staging(let attempt), .cutover(let attempt):
+            guard attempt.prior == source.generation else { throw PracticeSyncError.headChanged }
+            return attempt.id
+        default: throw PracticeSyncRestoreError.actionUnavailable
+        }
+    }
+
+    /// An explicit, owner-confirmed development action. A retry uses the
+    /// originally journaled backup and hold for this generation.
+    public func replacePracticeFromMac(in store: PracticeStore, preparation: PracticeReplacementPreparation?,
+                                       expectedAttemptID: UUID? = nil,
+                                       access request: DevelopmentPracticeSyncAccess) async throws {
+        try beginCommand()
+        defer { isBusy = false }
+        let current = try verify(request)
+        guard let source = binding, source.account == current.account,
+              preparation.map({ $0.binding == source }) ?? (editsPaused && expectedAttemptID != nil)
+        else { throw PracticeSyncError.headChanged }
+        let transport = try developmentTransport()
+        try await verifyOnline(request, using: transport)
+        let (executor, _, _) = try restoreCoordinator(store: store, source: source, request: request, transport: transport)
+        if let previous = detachEngine(keepingRestoreState: true) { await previous.disconnect() }
+        _ = try verify(request)
+        if preparation != nil || initiatingReplacement {
+            _ = try await executor.replace(source, source: preparation?.baseline, expectedAttemptID: expectedAttemptID)
+        } else {
+            _ = try await executor.recover(account: source.account, practiceID: source.practiceID, expectedAttemptID: expectedAttemptID)
+        }
+    }
+
+    public func abortPracticeReplacementFromMac(in store: PracticeStore, attemptID: UUID,
+                                                 access request: DevelopmentPracticeSyncAccess) async throws {
+        try beginCommand()
+        defer { isBusy = false }
+        let current = try verify(request)
+        guard let source = binding, source.account == current.account, editsPaused
+        else { throw PracticeSyncRestoreError.actionUnavailable }
+        let transport = try developmentTransport()
+        try await verifyOnline(request, using: transport)
+        let hold = try store.initiatingReplacementHold(for: source)
+        let (executor, observer, journal) = try restoreCoordinator(store: store, source: source, request: request, transport: transport)
+        let pending = try journal.restoreState(for: source.account, practiceID: source.practiceID).attempt
+        if let pending, pending.canCancelBeforeSubmission,
+           case .staging(let attempt) = pending.claim.replacement.phase, attempt.id == attemptID {
+            if let previous = detachEngine(keepingRestoreState: true) { await previous.disconnect() }
+            _ = try verify(request)
+            _ = try await executor.cancelUnsubmittedClaim(source, attemptID: attempt.id, releaseHold: { claim in
+                try await observer.releaseUnsubmittedRestoreClaim(claim, for: source)
+            })
+            return
+        }
+        let phase: PracticeSyncHead.Phase?
+        if let hold { phase = hold.claim.replacement.phase }
+        else { phase = try await transport.head(for: source.account)?.head.phase }
+        guard case .staging(let attempt) = phase, attempt.id == attemptID, attempt.prior == source.generation
+        else { throw PracticeSyncRestoreError.actionUnavailable }
+        if let previous = detachEngine(keepingRestoreState: true) { await previous.disconnect() }
+        _ = try verify(request)
+        let confirmed = try await executor.abort(source, attemptID: attempt.id)
+        _ = try verify(request)
+        if let hold { try store.releaseInitiatingReplacementHold(for: source, claim: hold.claim, authenticatedHead: confirmed) }
+    }
+
+    private func macRestoreJournal(for source: PracticeSyncBinding, create: Bool) throws -> PracticeSyncRestoreLocalJournal? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let scope = try SHA256.hash(data: encoder.encode(source)).map { String(format: "%02x", $0) }.joined()
+        let directory = URL.applicationSupportDirectory
+            .appending(path: "SlotIt/Verification/DevelopmentSync/RestoreJournal", directoryHint: .isDirectory)
+        let url = directory.appending(path: scope + ".sqlite", directoryHint: .notDirectory)
+        if create {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } else if !FileManager.default.fileExists(atPath: url.path) {
+            return nil
+        }
+        return try PracticeSyncRestoreLocalJournal(url: url)
+    }
+
+    private func restoreCoordinator(store: PracticeStore, source: PracticeSyncBinding, request: DevelopmentPracticeSyncAccess,
+                                    transport: CloudKitPracticeSyncTransport) throws
+        -> (PracticeSyncRestoreExecutor, DevelopmentPracticeSyncStore, PracticeSyncRestoreLocalJournal) {
+        guard let journal = try macRestoreJournal(for: source, create: true) else { throw PracticeSyncRestoreError.recoveryRequired }
+        let observer = DevelopmentPracticeSyncStore(store: store, binding: source, observedWriteAccess: { [weak self] observation in
+            self?.recordWriteAccess(observation)
+        }, hasAccess: { [weak self] in self?.mayUseStore(for: request.id) == true })
+        let executor = PracticeSyncRestoreExecutor(transport: transport, store: journal, observeAuthenticatedHead: { head in
+            _ = try await observer.observeHead(head, for: source, verifiedAccount: source.account)
+        }, prepareClaim: { claim in
+            try await observer.prepareRestoreClaim(claim, for: source)
+        }, authorizeClaim: { claim in
+            try await observer.authorizeRestoreClaim(claim, for: source)
+        })
+        return (executor, observer, journal)
+    }
+    #endif
 
     /// Use on foreground activation and for the explicit Sync Now action.
     public func syncNow() async throws {
@@ -429,6 +552,7 @@ public final class DevelopmentPracticeSyncSession {
         if !keepingRestoreState {
             editsPaused = false
             replacementRequired = nil
+            initiatingReplacement = false
         }
         let previous = engine
         engine = nil

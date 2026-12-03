@@ -19,9 +19,71 @@ struct MacDevelopmentTrial: View {
     @State private var openedWorkspace: MacDevelopmentPracticeAdoption.Opened?
     @State private var attemptedReplacement: PracticeSyncBinding?
     @State private var showingReplacementBackup = false
+    @State private var restoreReview: RestoreReview?
     @Environment(\.scenePhase) private var scenePhase
 
+    private enum RestoreAction: Equatable {
+        case resume, abort
+
+        var title: String {
+            switch self {
+            case .resume: "Continue Replacement"
+            case .abort: "Cancel Replacement"
+            }
+        }
+    }
+
+    private struct RestoreReview: Equatable {
+        let action: RestoreAction
+        let source: PracticeSyncBinding
+        let attemptID: UUID
+    }
+
     var body: some View {
+        restoreViews
+        .confirmationDialog("Publish the sample practice to iCloud?", isPresented: $askingToPublish, titleVisibility: .visible) {
+            Button("Publish Sample Practice") { Task { await connectOrPublish(allowPublish: true) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The signed iPhone build can open this practice using the same iCloud account.")
+        }
+        .task {
+            guard !initialized else { return }
+            initialized = true
+            await verify()
+        }
+        .task(id: practice.map(ObjectIdentifier.init)) {
+            if usesLegacyWorkspace, practice != nil {
+                await connectOrPublish(allowPublish: ProcessInfo.processInfo.arguments.contains("--publish-development-practice"))
+            }
+        }
+        .onChange(of: practice?.appointments) { sync.localEditCommitted() }
+        .onChange(of: practice?.clientProfileRevisions) {
+            if DevelopmentSyncHost.includesClientProfiles { sync.localEditCommitted() }
+        }
+        .onChange(of: sync.revision) {
+            practice?.refreshAfterSessionBookingEdit()
+            if DevelopmentSyncHost.includesClientProfiles {
+                Task { await practice?.refreshDevelopmentClientProfiles() }
+            }
+        }
+        .onChange(of: sync.access?.account) {
+            if sync.access == nil { forgetWorkspace() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, sync.access != nil, sync.cachedBinding != nil {
+                Task { await sync.syncNow() }
+            }
+        }
+        .onChange(of: sync.session.replacementRequired) { considerReplacement() }
+        .onChange(of: sync.session.isBusy) { considerReplacement() }
+        .onChange(of: choosing) { considerReplacement() }
+        .onChange(of: showingReplacementBackup) { considerReplacement() }
+        .onChange(of: restoreReview) { considerReplacement() }
+    }
+
+    @ViewBuilder
+    private var workspace: some View {
         Group {
             if sync.access != nil, usesLegacyWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
@@ -52,78 +114,70 @@ struct MacDevelopmentTrial: View {
                 .disabled(choosing)
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            HStack {
-                Text(sync.statusMessage).font(.callout)
-                Spacer()
-                if sync.access != nil, practice != nil {
-                    if sync.cachedBinding == nil {
-                        Button("Publish Sample Practice…") { askingToPublish = true }
-                            .disabled(sync.session.isBusy || choosing)
-                    } else if let target = sync.session.replacementRequired {
-                        Button("Open Restored Practice") { Task { await installReplacement(target) } }
-                            .disabled(sync.session.isBusy || choosing)
-                    } else {
-                        Button("Review Restore Backup…") { showingReplacementBackup = true }
-                            .disabled(openedWorkspace == nil || sync.editsPaused || choosing)
-                        Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.session.isBusy)
-                    }
+    }
+
+    private var syncBar: some View {
+        HStack {
+            Text(sync.statusMessage).font(.callout)
+            Spacer()
+            if sync.access != nil, practice != nil {
+                if sync.cachedBinding == nil {
+                    Button("Publish Sample Practice…") { askingToPublish = true }
+                        .disabled(sync.session.isBusy || choosing)
+                } else if let target = sync.session.replacementRequired {
+                    Button("Open Restored Practice") { Task { await installReplacement(target) } }
+                        .disabled(sync.session.isBusy || choosing)
+                } else if sync.editsPaused {
+                    Button("Continue Replacement…") { Task { await reviewRestoreAction(.resume) } }
+                        .disabled(sync.session.isBusy || choosing)
+                    Button("Cancel Replacement…") { Task { await reviewRestoreAction(.abort) } }
+                        .disabled(sync.session.isBusy || choosing)
+                } else {
+                    Button("Review Restore Backup…") { showingReplacementBackup = true }
+                        .disabled(openedWorkspace == nil || sync.editsPaused || choosing)
+                    Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.session.isBusy)
                 }
             }
-            .padding()
-            .background(.regularMaterial)
         }
-        .sheet(isPresented: $showingReplacementBackup) {
-            if let workspace = openedWorkspace, let access = sync.access {
-                MacPracticeReplacementPreview(store: workspace.store, binding: workspace.binding, verifyAccess: {
-                    try sync.session.verifyLocalAccess(access)
-                })
+        .padding()
+        .background(.regularMaterial)
+    }
+
+    private var restoreViews: some View {
+        workspace
+            .safeAreaInset(edge: .bottom) { syncBar }
+            .sheet(isPresented: $showingReplacementBackup) {
+                if let workspace = openedWorkspace, let access = sync.access {
+                    MacPracticeReplacementPreview(store: workspace.store, binding: workspace.binding, verifyAccess: {
+                        try sync.session.verifyLocalAccess(access)
+                    }, onReplace: { preparation in
+                        try await runRestoreCommand { store, access in
+                            try await sync.session.replacePracticeFromMac(in: store, preparation: preparation, access: access)
+                        }
+                    })
+                }
             }
-        }
-        .confirmationDialog("Publish the sample practice to iCloud?", isPresented: $askingToPublish, titleVisibility: .visible) {
-            Button("Publish Sample Practice") { Task { await connectOrPublish(allowPublish: true) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The signed iPhone build can open this practice using the same iCloud account.")
-        }
-        .task {
-            guard !initialized else { return }
-            initialized = true
-            await verify()
-        }
-        .task(id: practice.map(ObjectIdentifier.init)) {
-            if usesLegacyWorkspace, practice != nil {
-                await connectOrPublish(allowPublish: ProcessInfo.processInfo.arguments.contains("--publish-development-practice"))
+            .confirmationDialog(restoreReview?.action.title ?? "Replace Practice", isPresented: Binding(
+                get: { restoreReview != nil }, set: { if !$0 { restoreReview = nil } }
+            ), titleVisibility: .visible, presenting: restoreReview) { review in
+                Button(review.action.title, role: .destructive) { Task { await runRestoreAction(review) } }
+                Button("Back", role: .cancel) {}
+            } message: { review in
+                switch review.action {
+                case .resume: Text("The verified backup becomes the iCloud copy after the previous copy is retired.")
+                case .abort: Text("Before cutover, cancelling lets your devices keep editing the previous copy.")
+                }
             }
-        }
-        .onChange(of: practice?.appointments) { sync.localEditCommitted() }
-        .onChange(of: practice?.clientProfileRevisions) {
-            if DevelopmentSyncHost.includesClientProfiles { sync.localEditCommitted() }
-        }
-        .onChange(of: sync.revision) {
-            practice?.refreshAfterSessionBookingEdit()
-            if DevelopmentSyncHost.includesClientProfiles {
-                Task { await practice?.refreshDevelopmentClientProfiles() }
-            }
-        }
-        .onChange(of: sync.access?.account) {
-            if sync.access == nil {
-                practice = nil
-                openedWorkspace = nil
-                attemptedReplacement = nil
-                showingReplacementBackup = false
-                usesLegacyWorkspace = false
-                cloudChoice = nil
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active, sync.access != nil, sync.cachedBinding != nil {
-                Task { await sync.syncNow() }
-            }
-        }
-        .onChange(of: sync.session.replacementRequired) { considerReplacement() }
-        .onChange(of: sync.session.isBusy) { considerReplacement() }
-        .onChange(of: choosing) { considerReplacement() }
+    }
+
+    private func forgetWorkspace() {
+        practice = nil
+        openedWorkspace = nil
+        attemptedReplacement = nil
+        showingReplacementBackup = false
+        restoreReview = nil
+        usesLegacyWorkspace = false
+        cloudChoice = nil
     }
 
     private func verify() async {
@@ -179,9 +233,52 @@ struct MacDevelopmentTrial: View {
     }
 
     private func considerReplacement() {
-        guard scenePhase == .active, !choosing, !sync.session.isBusy, sync.access?.canSync == true,
+        guard scenePhase == .active, !choosing, !showingReplacementBackup, restoreReview == nil,
+              !sync.session.isBusy, sync.access?.canSync == true,
               openedWorkspace != nil, let target = sync.session.replacementRequired, target != attemptedReplacement else { return }
         Task { await installReplacement(target) }
+    }
+
+    private func reviewRestoreAction(_ action: RestoreAction) async {
+        guard !choosing, !sync.session.isBusy, let access = sync.access, let workspace = openedWorkspace else { return }
+        choosing = true
+        defer { choosing = false }
+        do {
+            let attempt = try await sync.session.reviewMacReplacementAttempt(in: workspace.store, access: access)
+            restoreReview = RestoreReview(action: action, source: workspace.binding, attemptID: attempt)
+        } catch { sync.display(error) }
+    }
+
+    private func runRestoreAction(_ review: RestoreReview) async {
+        guard openedWorkspace?.binding == review.source else {
+            sync.display(PracticeSyncError.headChanged)
+            return
+        }
+        do {
+            try await runRestoreCommand { store, access in
+                switch review.action {
+                case .resume:
+                    try await sync.session.replacePracticeFromMac(in: store, preparation: nil,
+                                                                 expectedAttemptID: review.attemptID, access: access)
+                case .abort:
+                    try await sync.session.abortPracticeReplacementFromMac(in: store, attemptID: review.attemptID, access: access)
+                }
+            }
+        } catch { sync.display(error) }
+    }
+
+    private func runRestoreCommand(_ perform: @MainActor (PracticeStore, DevelopmentPracticeSyncAccess) async throws -> Void) async throws {
+        guard !choosing, !sync.session.isBusy, let access = sync.access, let workspace = openedWorkspace
+        else { throw DevelopmentPracticeSyncSessionError.busy }
+        choosing = true
+        defer { choosing = false }
+        do {
+            try await perform(workspace.store, access)
+        } catch {
+            if sync.access?.account == access.account, sync.session.binding == nil { try? await connect(workspace) }
+            throw error
+        }
+        try await connect(workspace)
     }
 
     private func installReplacement(_ target: PracticeSyncBinding) async {

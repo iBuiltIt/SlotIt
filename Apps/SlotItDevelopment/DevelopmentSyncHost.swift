@@ -116,7 +116,7 @@ final class DevelopmentSyncHost {
     func syncNow() async {
         failure = nil
         do { try await session.syncNow() }
-        catch { display(error) }
+        catch { if !session.editsPaused { display(error) } }
     }
 
     func adoptRequiredReplacement(in store: PracticeStore) async throws -> PracticeSyncBinding {
@@ -160,6 +160,12 @@ final class DevelopmentSyncHost {
             failure = "iCloud is setting up or restoring the sample practice."
         case PracticeSyncError.invalidBaseline:
             failure = "Couldn’t verify the iCloud copy. Try publishing again."
+        case PracticeSyncError.sourceChanged:
+            failure = "Choose the backup originally selected for this replacement."
+        case PracticeSyncRestoreError.actionUnavailable:
+            failure = "That replacement action is unavailable. Check the current iCloud practice."
+        case PracticeSyncRestoreError.stagedBaselineUnavailable:
+            failure = "SlotIt needs the complete verified backup to continue replacement."
         case is PracticeSyncImportError:
             failure = "This build can’t open one of the practice records."
         case DevelopmentPracticeSyncSessionError.entitlementUnavailable:

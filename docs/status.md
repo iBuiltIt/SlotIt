@@ -181,7 +181,10 @@ account switch and live replacement still need checks.
 The isolated Mac development app opens a verified portable backup through
 **Review Restore Backup**. The native walkthrough picked the fake backup,
 confirmed its three clients and two bookings, and closed the preview. The
-sheet can also save a verified copy of the current practice.
+sheet can also save a verified copy of the current practice. Both signed
+builds compile the replacement protocol. The Mac review offers Replace and
+the paused workspace offers attempt-specific Continue and Cancel. Approval
+is pending for the signed trial that retires the old fake data zone.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,

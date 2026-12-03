@@ -35,10 +35,34 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
 
     func observeHead(_ revision: PracticeSyncHeadRevision?, for binding: PracticeSyncBinding,
                      verifiedAccount: PracticeSyncAccount) async throws -> PracticeSyncWriteFence.Observation {
-        let observation = try currentStore(for: binding).observeBookingSyncHead(revision, for: binding, verifiedAccount: verifiedAccount)
-        observedWriteAccess(observation)
-        return observation
+        let current = try currentStore(for: binding)
+        let observation = try current.observeBookingSyncHead(revision, for: binding, verifiedAccount: verifiedAccount)
+        let effective: PracticeSyncWriteFence.Observation
+        if observation == .active, try current.initiatingReplacementHold(for: binding) != nil { effective = .restoring }
+        else { effective = observation }
+        observedWriteAccess(effective)
+        return effective
     }
+
+    #if os(macOS)
+    func prepareRestoreClaim(_ claim: PracticeSyncRestoreChange, for binding: PracticeSyncBinding) throws {
+        let current = try currentStore(for: binding)
+        try current.beginInitiatingReplacementHold(for: binding, claim: claim)
+        observedWriteAccess(.restoring)
+    }
+
+    func authorizeRestoreClaim(_ claim: PracticeSyncRestoreChange, for binding: PracticeSyncBinding) throws {
+        try currentStore(for: binding).authorizeInitiatingReplacementClaim(for: binding, claim: claim)
+    }
+
+    func releaseUnsubmittedRestoreClaim(_ claim: PracticeSyncRestoreChange, for binding: PracticeSyncBinding) throws {
+        let current = try currentStore(for: binding)
+        guard let hold = try current.initiatingReplacementHold(for: binding) else { return }
+        guard hold.claim == claim, !hold.claimMayHaveBeenSubmitted else { throw PracticeSyncError.headChanged }
+        try current.releaseInitiatingReplacementHold(for: binding, claim: claim, authenticatedHead: claim.expected)
+        observedWriteAccess(.active)
+    }
+    #endif
 
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {
         try currentStore(for: binding).pendingPracticeSyncOperations(for: binding, includesClientProfiles: includesClientProfiles)
