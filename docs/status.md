@@ -77,8 +77,11 @@ and actions remained readable and the switches shared a trailing edge.
 It returned from a booked visit to its expanded
 Overview subtotal. It searched bundled Help, copied version information,
 opened and closed the full license, and reached the Files backup actions.
-It also saved a solo purchase, used one session for attendance, and returned
-the session by clearing attendance. In Purchase History it corrected the
+The Simulator and the signed iPhone 13 saved a fake solo purchase, used one
+session for attendance, and returned it by clearing attendance. The signed
+iPhone reopened the same booking and showed one available session. Its
+local ledger held one purchase, one use of that receipt, and one correction
+of that exact use. In Purchase History the Simulator corrected the
 same receipt to three sessions, transferred two, and found the transfer in
 both clients’ histories. All 19 tests in the iPhone Simulator workflow suite
 passed. The Simulator kept an
@@ -529,7 +532,8 @@ are complete. Release 1 will be the local Mac app that practice owners can
 use with real records. The owner has yet to declare Release 1. Use fake
 clients in development.
 
-The regular Mac and iPhone Release builds compiled locally on December 3.
+The regular Mac and iPhone Release builds compiled locally again on
+December 3 after the Day accessibility and sync footer changes.
 The Mac verification build includes arm64 and x86_64 and targets macOS 14.
 The iPhone build includes arm64 and targets iOS 17. Both bundle the same
 13 Help topics, 15 illustrations, and license notices. The signed phone’s
