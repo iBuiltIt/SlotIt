@@ -799,10 +799,15 @@ extension PracticeStore {
     func ledgerSnapshot(_ db: Database) throws -> LedgerSnapshot {
         try projectionCache?.refresh(in: db)
         if let cached = projectionCache?.ledger { return cached }
+        let snapshot = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
+        projectionCache?.ledger = snapshot
+        return snapshot
+    }
+
+    func ledgerSnapshot(_ db: Database, entries: [LedgerEntry]) throws -> LedgerSnapshot {
         let rows = try Row.fetchAll(db, sql: "SELECT DISTINCT appointment_id, client_id FROM appointment_op WHERE group_roster IS NULL")
         var clients: [UUID: UUID] = [:]
         for row in rows { clients[row["appointment_id"]] = row["client_id"] }
-        let entries = try LedgerRecords.entries(in: db)
         let hasGroupAttendance = entries.contains { if case .groupAttendance = $0.fact { true } else { false } }
         let includesSolo = entries.contains { entry in
             if case .groupAttendance(let operation) = entry.fact { return operation.soloHostID != nil }
@@ -812,12 +817,10 @@ extension PracticeStore {
         let noCharge = try UUID.fetchAll(db, sql: """
             SELECT client_id FROM current_client WHERE json_extract(CAST(details AS TEXT), '$.noCharge') = 1
             """)
-        let snapshot = LedgerSnapshot(entries, bookingClients: clients,
+        return LedgerSnapshot(entries, bookingClients: clients,
                               groupBookingRevisions: Dictionary(uniqueKeysWithValues: groupRevisions.map { ($0.id, $0) }),
                               noChargeClientIDs: Set(noCharge),
                               conflictedProfileIDs: try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM client_profile_dispute")))
-        projectionCache?.ledger = snapshot
-        return snapshot
     }
 
     private func writeBilling(_ change: BillingChange, clientID: UUID?, in db: Database) throws {

@@ -220,6 +220,10 @@ and refused a stale review. A void preserved settled attendance and both
 sides of existing transfers. An unsent receipt can still be corrected on
 its own device. Transfers and compound payments still need live transport
 and conflict checks before personal receipts can be sent.
+The Store can assess a proposed personal transfer against its current
+ledger. A competing transfer stays held when it would displace a paid
+visit or an already-applied onward transfer. Independent credit remains
+eligible. The check reads both sides together without changing the ledger.
 For competing claims on the last prepaid session, the owner will choose
 which visit keeps the credit. Both attendance records stay saved and the
 other visit goes to payment review. The settlement still needs implementation.
