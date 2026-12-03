@@ -20,6 +20,39 @@ public struct PersonalTransferConflictReview: Equatable, Sendable {
 }
 
 extension PracticeStore {
+    /// Finds the local shared-credit review for a booked visit. Pass the
+    /// displayed booking and confirmation heads to reject a stale selection.
+    public func reviewPersonalTransferConflict(for visitID: UUID, expectedBookingHeads: Set<UUID>? = nil) throws
+        -> PersonalTransferConflictReview? {
+        try db.read { db in
+            guard try !PracticeBookingSync.areWritesPaused(in: db) else { return nil }
+            let entries = try LedgerRecords.entries(in: db)
+            // Credit projection can suspend one charge. Its saved attendance
+            // heads still identify the transfer behind the contested visit.
+            let outcomes = LedgerProjection.outcomes(entries)
+            guard let outcome = outcomes[visitID], !outcome.needsResolution, !outcome.hasPendingOperations,
+                  outcome.headIDs.count == 1, let attendanceID = outcome.headIDs.first,
+                  let transferID = outcome.decision?.packagePayment?.purchaseID,
+                  let transfer = entries.first(where: { $0.id == transferID }),
+                  case .packageCreditMove(let move) = transfer.fact, move.sourceGroupID == nil,
+                  move.allocations.count == 1, let allocation = move.allocations.first, allocation.value == 1
+            else { return nil }
+
+            let snapshot = try ledgerSnapshot(db, entries: entries)
+            do {
+                let review = try personalTransferConflict(purchaseID: allocation.key, snapshot: snapshot,
+                                                          recordedOutcomes: outcomes, in: db)
+                guard let selected = review.claims.first(where: { $0.evidence.visitID == visitID }),
+                      selected.evidence.transferID == transferID, selected.evidence.attendanceID == attendanceID,
+                      expectedBookingHeads == nil || expectedBookingHeads == selected.evidence.bookingHeads
+                else { return nil }
+                return review
+            } catch PersonalTransferSettlementError.unsupportedConflict {
+                return nil
+            }
+        }
+    }
+
     /// Compares two recorded direct transfers and their booked solo attendance.
     public func reviewPersonalTransferConflict(purchaseID: UUID) throws -> PersonalTransferConflictReview {
         try db.read { db in
@@ -75,7 +108,7 @@ extension PracticeStore {
         }
     }
 
-    private func personalTransferConflict(purchaseID: UUID, snapshot: LedgerSnapshot,
+    private func personalTransferConflict(purchaseID: UUID, snapshot: LedgerSnapshot, recordedOutcomes: [UUID: OutcomeState]? = nil,
                                           in db: Database) throws -> PersonalTransferConflictReview {
         guard let root = snapshot.byID[purchaseID], PracticeLedgerSyncWire.isPersonalPurchase(root),
               case .groupPurchase(let purchase) = root.fact, purchase.sessions == 1,
@@ -107,7 +140,7 @@ extension PracticeStore {
         else { throw PersonalTransferSettlementError.unsupportedConflict }
 
         let bookings = try bookingStates(in: db)
-        let outcomes = LedgerProjection.outcomes(snapshot.entries)
+        let outcomes = recordedOutcomes ?? LedgerProjection.outcomes(snapshot.entries)
         let claims = try paid.map { id, operation -> PersonalTransferConflictReview.Claim in
             let visitID = operation.appointmentID
             guard let transferID = operation.decision?.packagePayment?.purchaseID,

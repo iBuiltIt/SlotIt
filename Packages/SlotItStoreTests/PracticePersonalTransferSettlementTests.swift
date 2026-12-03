@@ -5,6 +5,63 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticePersonalTransferSettlementTests {
+    @Test func eitherBookedVisitLocatesTheSameReviewWhenOnlyOneChargeProjects() throws {
+        let fixture = try Fixture()
+        let exact = try fixture.store.reviewPersonalTransferConflict(purchaseID: fixture.purchaseID)
+        let paid = try fixture.store.attendanceReview(appointmentID: fixture.first.id)
+        let suspended = try fixture.store.attendanceReview(appointmentID: fixture.second.id)
+        #expect(paid.decision?.packagePayment?.purchaseID != nil)
+        #expect(suspended.decision == nil && suspended.hasPendingOutcome)
+        let history = try fixture.store.ledgerHistory()
+        let intents = try fixture.store.previewPendingLedgerSyncOperations(for: fixture.binding)
+        for appointment in [fixture.first, fixture.second] {
+            #expect(try fixture.store.reviewPersonalTransferConflict(for: appointment.id) == exact)
+            #expect(try fixture.peer.reviewPersonalTransferConflict(for: appointment.id) == exact)
+        }
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: UUID()) == nil)
+        #expect(try fixture.store.ledgerHistory() == history)
+        #expect(try fixture.store.previewPendingLedgerSyncOperations(for: fixture.binding) == intents)
+    }
+
+    @Test func bookedLookupRejectsStaleHeadsAndVanishesAfterSettlement() throws {
+        let fixture = try Fixture()
+        let visitID = fixture.second.id
+        let initial = try #require(try fixture.store.reviewPersonalTransferConflict(for: visitID))
+        let selected = try #require(initial.claims.first { $0.evidence.visitID == visitID })
+        let oldHeads = selected.evidence.bookingHeads
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: visitID, expectedBookingHeads: oldHeads) == initial)
+        try fixture.store.setBookingConfirmation(true, for: fixture.second)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: visitID, expectedBookingHeads: oldHeads) == nil)
+        let refreshed = try #require(try fixture.store.reviewPersonalTransferConflict(for: visitID))
+        #expect(refreshed != initial)
+        _ = try fixture.store.settlePersonalTransferConflict(refreshed, keeping: visitID)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id) == nil)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id) == nil)
+    }
+
+    @Test func ordinaryPrepaymentAndARestoreHoldExposeNoSharedCreditReview() throws {
+        let fixture = try Fixture()
+        let receipt = try fixture.quote(for: fixture.other.id, in: fixture.store)
+        try fixture.store.recordPackagePurchase(receipt, for: .personal(fixture.other.id))
+        let time = try AppointmentTime(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let ordinary = try fixture.store.book(clientID: fixture.other.id, at: time)
+        let payment = try fixture.store.recordAttendance(.init(.attended), for: ordinary)
+        #expect(payment.packagePayment?.purchaseID != nil)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: ordinary.id) == nil)
+
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id) != nil)
+        let binding = fixture.binding
+        let target = PracticeSyncGeneration(number: 2, zone: .init(ownerName: binding.account.userRecordName),
+                                            baseline: try PracticeSyncBaseline(operations: []))
+        let attempt = PracticeSyncHead.Attempt(id: UUID(), target: target, prior: binding.generation)
+        let head = PracticeSyncHead(account: binding.account, practiceID: binding.practiceID,
+                                    phase: .staging(attempt), highestAllocatedGeneration: 2)
+        let change = PracticeSyncHeadRevision(head: head, changeTag: UUID().uuidString)
+        #expect(try fixture.store.observeBookingSyncHead(change, for: binding, verifiedAccount: binding.account) == .restoring)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id) == nil)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id) == nil)
+    }
+
     @Test(arguments: [true, false])
     func eitherVisitCanKeepTheSessionAndTheOtherReopensPaymentReview(keepingFirst: Bool) throws {
         let fixture = try Fixture()
@@ -121,6 +178,8 @@ import Testing
         #expect(throws: PersonalTransferSettlementError.unsupportedConflict) {
             try fixture.store.reviewPersonalTransferConflict(purchaseID: fixture.purchaseID)
         }
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.first.id) == nil)
+        #expect(try fixture.store.reviewPersonalTransferConflict(for: fixture.second.id) == nil)
         #expect(throws: PersonalTransferSettlementError.reviewChanged) {
             try fixture.store.settlePersonalTransferConflict(review, keeping: fixture.first.id)
         }

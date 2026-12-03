@@ -251,7 +251,9 @@ attendance records, and sends the other visit to payment review. The save
 checks the reviewed booking and ledger records again and writes the choice
 and payment change together. Tests cover both choices, retries, stale
 reviews, rollback, and backup recovery. Backups containing the settlement
-need the updated reader. Live transport and a review screen remain open.
+need the updated reader. Either booked visit can find the same local review,
+even when its charge is held. The lookup hides stale, settled and restore-held
+reviews. Live transport and a review screen remain open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
