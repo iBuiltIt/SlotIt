@@ -250,8 +250,11 @@ signed Mac displayed the revised time. The iPhone initially retained a
 pending upload after the Mac applied the move. After a signed relaunch,
 the corrected foreground read verified the exact outgoing record and the
 iPhone cleared the pending count. A later note exercise verified passive
-Mac delivery. Passive iPhone delivery, cellular, VoiceOver, and signed
-account-switch checks remain open.
+Mac delivery. A separate Mac note appeared on the signed iPhone when SlotIt
+returned to the foreground, without **Sync Now**. The exact note was absent
+while SlotIt stayed in the background for roughly four minutes. Passive
+iPhone delivery, cellular, VoiceOver, and signed account-switch checks remain
+open.
 The signed iPhone 13 opened the same sample with Airplane Mode on and Wi-Fi
 off. Through Device Hub, the native **Move Visit** editor moved Casey’s
 fake December 10 booking from 10:30 a.m. to noon. A full iPhone app restart
