@@ -49,6 +49,10 @@ trailing edge, readable client rows, and Help search with the software keyboard.
 Wrapped Settings labels keep both lines in the same text column. The signed
 iPhone kept the Help search controls on one row at the largest size. Next
 opened the following match and Results returned to the list.
+The Simulator opened a bundled receipt picture at standard and the largest
+text size. At the largest size the caption scrolled below the picture.
+Close and both zoom controls stayed available. Zoom In and Zoom Out worked
+at both sizes, and Close returned to the same illustration in the article.
 The Simulator previewed a one-time blackout with an
 affected booking, saved the blackout, and kept that booking until the
 separate **Cancel Without Charge** confirmation. The full question and
