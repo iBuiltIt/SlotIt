@@ -13,6 +13,7 @@ extension PracticeStore {
             else { throw PracticeSyncError.headChanged }
             try PracticeSoloAttendanceSyncInbox.remember(operations, for: binding, in: db)
             try PracticeSoloAttendanceSyncInbox.applyReady(for: binding, in: self, db: db)
+            try applyStagedBookingSyncOperations(for: binding, in: db)
         }
     }
 }

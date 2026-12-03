@@ -375,7 +375,9 @@ and their dependent edits pending while attendance delivery is being built.
 Both receive paths keep the exact move in the local journal until its booking
 ancestors and matching attendance are present. Independent edits replay
 normally. Exact legacy ledger replay releases a held move and its descendants
-without resending them. Checks verified backups before and after replay.
+without resending them. The closed no-charge receiver also releases a move
+that already named that outcome. It keeps the move sequential and avoids a
+false conflict. Checks verified backups before and after replay.
 Previously projected moves with missing evidence still need recovery.
 The owner chose to review the move and recorded outcome on either device
 and keep existing attendance

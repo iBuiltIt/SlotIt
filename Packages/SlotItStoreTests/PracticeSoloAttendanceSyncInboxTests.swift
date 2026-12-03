@@ -75,6 +75,34 @@ import Testing
         }
     }
 
+    @Test func theFirstOutcomeReleasesAnEarlierReceivedMoveThatSawIt() throws {
+        let fixture = try Fixture()
+        let (visit, create) = try fixture.book()
+        let peer = try fixture.makePeer()
+        try fixture.deliver(create, to: peer)
+        try fixture.source.acknowledgeVerifiedPracticeSyncOperations([create], for: fixture.binding, includesSessionNotes: false)
+
+        let entry = try fixture.record(.noShow, for: visit)
+        let receipt = try fixture.receipt(entry, create: create)
+        let moved = try fixture.source.move(appointmentID: visit.id, to: Fixture.time("2026-12-10"))
+        let move = try #require(try fixture.source.bookingHistory(appointmentID: visit.id).first { $0.kind == .move })
+        let moveReceipt = try #require(try fixture.source.db.read { try PracticeBookingSync.pendingEntry(move.id, in: $0) })
+        #expect(move.observedOutcomeHeads == [entry.id])
+        #expect(try fixture.source.pendingBookingSyncOperations(for: fixture.binding).isEmpty)
+
+        try fixture.deliver(moveReceipt, to: peer)
+        #expect(try peer.appointments() == [visit])
+        #expect(try peer.ledgerHistory().allSatisfy { $0.id != entry.id })
+        #expect(try !peer.prepareBackupExport().data.isEmpty)
+
+        try peer.applyReceivedFirstSoloAttendanceSyncOperations([receipt], for: fixture.binding)
+        #expect(try peer.appointments() == [moved])
+        #expect(try peer.ledgerHistory().contains(entry))
+        #expect(try peer.attendanceMoveReview(appointmentID: visit.id) == nil)
+        #expect(try peer.db.read { try PracticeBookingSync.variants(for: move.id, in: $0) } == [moveReceipt])
+        #expect(try !peer.prepareBackupExport().data.isEmpty)
+    }
+
     @Test func anUnconfirmedLocalCreateOrAMaterializedBookingAloneDoesNotCountAsOrdinaryProof() throws {
         let fixture = try Fixture()
         let (visit, create) = try fixture.book()
