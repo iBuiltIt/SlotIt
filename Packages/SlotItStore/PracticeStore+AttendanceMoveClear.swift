@@ -80,20 +80,32 @@ extension PracticeStore {
               let outcome = snapshot.outcomes[booking.id], outcome.decision == nil, !outcome.needsResolution,
               !snapshot.hasPendingOutcome(booking.id) else { return nil }
         let outcomes = AttendanceMoveRecords.outcomes(for: booking.id, clientID: booking.clientID, entries: snapshot.entries)
-        let reviewedClears = AttendanceMoveClearRecords.reviewedClears(from: outcome.headIDs, in: outcomes)
-        guard !reviewedClears.isEmpty else { return nil }
+        let terminals = AttendanceMoveClearRecords.terminalClears(from: outcome.headIDs, in: outcomes)
+        guard !terminals.isEmpty else { return nil }
         let history = try BookingRecords.operations(in: db, appointmentID: booking.id)
         var comparisons: [UUID: TerminalAttendanceClearReview.Clear] = [:]
-        for id in reviewedClears {
-            guard let clear = outcomes[id], let evidence = clear.reviewedMoveClear,
-                  try AttendanceMoveClearRecords.contains(id, in: db),
-                  let parent = clear.predecessors.first, let previous = outcomes[parent]?.decision
+        for id in terminals {
+            guard let clear = outcomes[id] else { continue }
+            let reviewedHeads: Set<UUID>
+            let reviewedTime: AppointmentTime
+            if let evidence = clear.reviewedMoveClear {
+                guard try AttendanceMoveClearRecords.contains(id, in: db) else { throw AttendanceError.outcomeNeedsReview }
+                reviewedHeads = Set(evidence.bookingHeads)
+                reviewedTime = evidence.bookingTime
+            } else if let evidence = try AttendanceSequentialClearRecords.evidence(for: id, in: db) {
+                guard let root = history.first(where: { $0.id == evidence.bookingCreateID })
+                else { throw AttendanceError.outcomeNeedsReview }
+                reviewedHeads = [root.id]
+                reviewedTime = root.time
+            } else {
+                continue
+            }
+            guard let parent = clear.predecessors.first, let previous = outcomes[parent]?.decision
             else { throw AttendanceError.outcomeNeedsReview }
             let moves = AttendanceMoveCausality.unreviewedMovesForClear(in: booking, history: history, outcomes: outcomes,
-                                                                 clearID: id, reviewed: evidence)
+                clearID: id, reviewedBookingHeads: reviewedHeads)
             if !moves.isEmpty {
-                comparisons[id] = .init(recordedAttendance: previous, reviewedBookingTime: evidence.bookingTime,
-                                        competingMoveIDs: moves)
+                comparisons[id] = .init(recordedAttendance: previous, reviewedBookingTime: reviewedTime, competingMoveIDs: moves)
             }
         }
         guard !comparisons.isEmpty else { return nil }
@@ -122,16 +134,16 @@ enum AttendanceMoveClearRecords {
         try db.execute(sql: "INSERT INTO \(table) (ledger_op_id) VALUES (?)", arguments: [id])
     }
 
-    static func reviewedClears(from heads: Set<UUID>, in outcomes: [UUID: OutcomeOperation]) -> Set<UUID> {
+    static func terminalClears(from heads: Set<UUID>, in outcomes: [UUID: OutcomeOperation]) -> Set<UUID> {
         var pending = Array(heads)
         var visited: Set<UUID> = []
         var clears: Set<UUID> = []
         while let id = pending.popLast() {
             guard visited.insert(id).inserted, let operation = outcomes[id] else { continue }
-            if operation.reviewedMoveClear != nil {
-                clears.insert(id)
-            } else if let selected = operation.chosenOperationID {
+            if let selected = operation.chosenOperationID {
                 pending.append(selected)
+            } else if operation.decision == nil {
+                clears.insert(id)
             }
         }
         return clears

@@ -28,9 +28,9 @@ package enum AttendanceMoveCausality {
 
     package static func unreviewedMovesForClear(in booking: BookingState, history: [BookingOperation],
                                                 outcomes: [UUID: OutcomeOperation], clearID: UUID,
-                                                reviewed: OutcomeOperation.ReviewedMoveClear) -> Set<UUID> {
+                                                reviewedBookingHeads: Set<UUID>) -> Set<UUID> {
         let bookings = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
-        guard let reviewedAncestry = ancestry(of: Set(reviewed.bookingHeads), in: bookings.mapValues(\.predecessors)) else {
+        guard let reviewedAncestry = ancestry(of: reviewedBookingHeads, in: bookings.mapValues(\.predecessors)) else {
             return []
         }
         let outcomeParents = outcomes.mapValues(\.predecessors)

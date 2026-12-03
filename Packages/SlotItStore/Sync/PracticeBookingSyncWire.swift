@@ -46,7 +46,10 @@ struct PracticeBookingSyncWire: Codable {
     }
 
     static func booking(_ entry: PracticeSyncStoredOperation) throws -> BookingOperation {
-        let operation = entry.operation
+        try booking(entry.operation)
+    }
+
+    static func booking(_ operation: PracticeSyncOperation) throws -> BookingOperation {
         guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
         guard let payload = try? JSONDecoder().decode(Self.self, from: Data(operation.payloadJSON.utf8)),
               let zone = TimeZone(identifier: payload.timeZone), let kind = BookingOperation.Kind(rawValue: payload.kind),

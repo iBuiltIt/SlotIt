@@ -121,7 +121,7 @@ enum PracticeSoloAttendanceSyncInbox {
         return try PracticeBookingSyncWire.booking(moveReceipt) == move
     }
 
-    private static func exactBookingReceipt(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws
+    static func exactBookingReceipt(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws
         -> PracticeSyncStoredOperation? {
         guard try !PracticeBookingSync.isQuarantined(id, in: db) else { return nil }
         let receipts = try PracticeBookingSync.variants(for: id, in: db)
@@ -131,7 +131,7 @@ enum PracticeSoloAttendanceSyncInbox {
         return receipt
     }
 
-    private static func isReady(_ root: BookingOperation, in db: Database) throws -> Bool {
+    static func isReady(_ root: BookingOperation, in db: Database) throws -> Bool {
         try Bool.fetchOne(db, sql: """
             SELECT NOT EXISTS(SELECT 1 FROM appointment_outbox WHERE op_id = ?) AND EXISTS(
                 SELECT 1 FROM current_client client JOIN client_profile_op profile ON profile.client_id = client.client_id

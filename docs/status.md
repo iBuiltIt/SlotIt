@@ -418,6 +418,15 @@ must remain. A verified baseline or portable backup must carry the exact
 Clear evidence. The previous reader rejects backups with it and keeps
 the destination empty. Clear needs a native comparison and settlement for
 a reopened review. Ordinary delivery remains open.
+A closed receiver can also preserve a zero-effect Clear written before the
+competing move was known. It requires the exact first outcome and booking
+creation in the accepted generation. A later move that did not see the
+Clear reopens review. If that move arrived first, the original outcome
+stays recorded and the closed receiver refuses the Clear. A move that names
+the Clear stays sequential. A settled paid successor keeps its debit.
+Verified copies carry the evidence separately from the unchanged ledger
+bytes. The previous reader refuses that format before changing its
+destination.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used

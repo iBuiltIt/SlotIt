@@ -24,11 +24,18 @@ enum PracticeSoloAttendanceSyncWire {
     }
 
     static func bookingCreateDigest(_ receipt: PracticeSyncStoredOperation) -> String {
-        SHA256.hash(data: Data(receipt.operation.payloadJSON.utf8)).map { String(format: "%02x", $0) }.joined()
+        bookingCreateDigest(receipt.operation)
+    }
+
+    static func bookingCreateDigest(_ operation: PracticeSyncOperation) -> String {
+        SHA256.hash(data: Data(operation.payloadJSON.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     static func decode(_ receipt: PracticeSyncStoredOperation) throws -> Record {
-        let envelope = receipt.operation
+        try decode(receipt.operation)
+    }
+
+    static func decode(_ envelope: PracticeSyncOperation) throws -> Record {
         guard envelope.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(envelope.recordType) }
         guard let proof = try? JSONDecoder().decode(Payload.self, from: Data(envelope.payloadJSON.utf8)),
               envelope.id != proof.bookingCreateID,
