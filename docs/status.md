@@ -47,7 +47,10 @@ opened and closed the full license, and reached the Files backup actions.
 It also saved a solo purchase, used one session for attendance, and returned
 the session by clearing attendance. Receipt changes, transfers, other
 payment paths, and the full Files workflow still need native checks. The
-iPhone icon uses the shared artwork with an iOS 17 fallback and a dark rendition.
+available iPhone Duo Simulator has no Files app and showed a blank system
+picker. Check export and empty-practice restore on hardware or a Simulator
+with Files installed. The iPhone icon uses the shared artwork with an iOS 17
+fallback and a dark rendition.
 
 The first-publish and initial-download foundations have local coverage.
 The tests cover account and generation checks, a durable publication
@@ -104,6 +107,11 @@ on iPhone and Mac offers review on the affected legacy purchase receipts.
 Both app targets build the shared review, and the fake SQLite walkthrough
 verified saving choices across receipts. The native review and delivery of
 competing refund operations still need checks.
+
+Local ledger replay tests preserved exact payloads while staging out-of-order
+dependencies for solo attendance, legacy purchases, and refunds. Replaying
+the same attendance delivery kept a single debit. The signed trial exchanges
+dated solo bookings and the opt-in client profiles.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

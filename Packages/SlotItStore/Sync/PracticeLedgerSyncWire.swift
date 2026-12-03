@@ -1,0 +1,84 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+/// The wire uses the original ledger row bytes so unknown optional values, set
+/// order, and numbers we cannot represent are retained across older builds.
+enum PracticeLedgerSyncWire {
+    static let recordType = "ledger-entry-v1"
+
+    struct Record {
+        let entry: LedgerEntry
+        let payload: Data
+
+        var id: UUID { entry.id }
+    }
+
+    private struct TypedPayload: Decodable {
+        let entry: LedgerEntry
+
+        enum Member: String, CodingKey { case fact }
+        struct FactKey: CodingKey {
+            let stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
+
+        init(from decoder: any Decoder) throws {
+            let payload = try decoder.container(keyedBy: Member.self)
+            let fact = try payload.nestedContainer(keyedBy: FactKey.self, forKey: .fact)
+            guard fact.allKeys.count == 1 else { throw PracticeSyncImportError.unsupportedPayload }
+            entry = try LedgerEntry(from: decoder)
+        }
+    }
+
+    static func envelope(_ record: Record, for binding: PracticeSyncBinding) -> PracticeSyncStoredOperation {
+        let operation = PracticeSyncOperation(id: record.id, recordType: recordType,
+                                              payloadJSON: String(decoding: record.payload, as: UTF8.self))
+        return PracticeSyncStoredOperation(operation: operation, address: binding.address(for: record.id), isBaseline: false)
+    }
+
+    static func decode(_ envelope: PracticeSyncStoredOperation) throws -> Record {
+        guard envelope.operation.recordType == recordType else {
+            throw PracticeSyncImportError.unsupportedStream(envelope.operation.recordType)
+        }
+        return try record(id: envelope.operation.id, payload: Data(envelope.operation.payloadJSON.utf8))
+    }
+
+    static func stored(_ id: UUID, in db: Database) throws -> Record? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT id, client_id, created_at, payload FROM ledger_op WHERE id = ?",
+                                         arguments: [id]) else { return nil }
+        return try record(row)
+    }
+
+    static func pending(in db: Database) throws -> [Record] {
+        try Row.fetchAll(db, sql: """
+            SELECT ledger.id, ledger.client_id, ledger.created_at, ledger.payload
+            FROM ledger_op ledger JOIN ledger_outbox pending ON pending.op_id = ledger.id
+            ORDER BY ledger.created_at, ledger.id
+            """).map(record)
+    }
+
+    static func insert(_ record: Record, in db: Database) throws {
+        try db.execute(sql: "INSERT INTO ledger_op (id, client_id, created_at, payload) VALUES (?, ?, ?, ?)", arguments: [
+            record.id, record.entry.clientID, record.entry.recordedAt.timeIntervalSince1970, record.payload
+        ])
+    }
+
+    private static func record(_ row: Row) throws -> Record {
+        let result = try record(id: row.decode(forColumn: "id"), payload: row.decode(forColumn: "payload"))
+        guard result.entry.clientID == (try row.decode(UUID?.self, forColumn: "client_id")),
+              result.entry.recordedAt.timeIntervalSince1970 == (try row.decode(Double.self, forColumn: "created_at"))
+        else { throw PracticeSyncImportError.unsupportedPayload }
+        return result
+    }
+
+    private static func record(id: UUID, payload: Data) throws -> Record {
+        guard String(data: payload, encoding: .utf8) != nil,
+              let entry = try? JSONDecoder().decode(TypedPayload.self, from: payload).entry,
+              entry.id == id, entry.recordedAt.timeIntervalSince1970.isFinite
+        else { throw PracticeSyncImportError.unsupportedPayload }
+        return Record(entry: entry, payload: payload)
+    }
+}
