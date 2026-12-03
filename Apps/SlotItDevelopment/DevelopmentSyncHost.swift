@@ -116,6 +116,16 @@ final class DevelopmentSyncHost {
 
     var editsPaused: Bool { session.editsPaused }
 
+    func attendanceMoveTrialAccess(in store: PracticeStore,
+                                   foreground: @escaping @MainActor @Sendable () -> Bool) -> AttendanceMoveTrialAccess? {
+        guard ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits"),
+              let access, let binding = cachedBinding else { return nil }
+        return AttendanceMoveTrialAccess { [weak self, weak store] in
+            guard let self, let store, foreground(), self.cachedBinding == binding else { return false }
+            return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
+        }
+    }
+
     func noteComparisonAccess(in store: PracticeStore, reader: PracticeReader,
                               foreground: @escaping @MainActor @Sendable () -> Bool) -> SessionNoteComparisonAccess? {
         guard let access, let binding = cachedBinding else { return nil }

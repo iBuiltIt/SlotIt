@@ -46,7 +46,9 @@ readable. The Day booking menu cleared the tab bar at the largest size.
 Day shows the current-time card only on the practice’s current date. On
 another date, the schedule moves up and still names the practice time zone
 when it differs from the device. Simulator checks covered both dates and
-kept the return from Month to the selected booking working.
+kept the return from Month to the selected booking working. The signed
+iPhone preserved both bookings and the time-zone label when the card was
+removed from December 4. Both updated signed apps reopened that practice.
 The iPhone 13 also showed both arrows and the full Overview range at that
 size. Device Hub verified the booking and availability actions on the same
 trailing edge, readable client rows, and Help search with the software keyboard.
@@ -362,6 +364,14 @@ the original attendance together, holds new attendance, and preserves an
 existing charge. Sequential edits and older records without that evidence
 retain their behavior. An exact **Keep** survives reopen and verified backup,
 and new evidence reopens review. A paused restore prevents saving a new choice.
+The optional **Review Moved Visit** screen shows both times, the recorded
+outcome, and any recorded charge. The two app targets build the screen.
+The fake Mac walkthrough closed it without changing the review, then chose
+Keep without changing the booked time or remaining credit. At the largest
+iPhone Simulator text size, the details scrolled while both actions stayed
+visible. The fake visit kept its exact outcome after a full app restart.
+This comparison is limited to the development opt-in while the full
+resolution and delivery are being built.
 An internal Clear for one exact zero-effect outcome preserves the reviewed
 move and attendance together. A later move that cannot prove it saw the
 Clear reopens review and holds new attendance. Local checks cover both

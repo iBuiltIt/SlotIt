@@ -120,12 +120,14 @@ enum MacVisitConflictReview: Identifiable {
     case booking(UUID)
     case attendees(PlannedAttendeesTarget)
     case attendance(UUID)
+    case attendanceMove(Appointment, AttendanceMoveTrialAccess)
 
     var id: String {
         switch self {
         case .booking(let id): "booking-\(id)"
         case .attendees(let target): "attendees-\(target.id)"
         case .attendance(let id): "attendance-\(id)"
+        case .attendanceMove(let visit, _): "attendance-move-\(visit.id)"
         }
     }
 
@@ -142,6 +144,10 @@ enum MacVisitConflictReview: Identifiable {
             }
         case .attendance(let id):
             SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id) {
+                practice.refreshPackageBalances()
+            }
+        case .attendanceMove(let visit, let access):
+            AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
                 practice.refreshPackageBalances()
             }
         }
@@ -201,6 +207,8 @@ struct CalendarView: View {
     @State private var sessionNotes: CalendarSessionNotes?
     @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
     @State private var soloAttendanceReviews: Set<UUID> = []
+    @State private var attendanceMoveReviews: Set<UUID> = []
+    @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
@@ -230,6 +238,7 @@ struct CalendarView: View {
 
     var body: some View {
         let dayAppointments = practice.appointments(on: day)
+        let reviewsAttendanceMoves = attendanceMoveTrialAccess?.isAvailable() == true
         let calendar = practice.calendar
         let week = mode == .week ? CalendarWeek(containing: day, calendar: calendar) : nil
         let month = mode == .month ? CalendarMonth(containing: day, calendar: calendar) : nil
@@ -304,6 +313,17 @@ struct CalendarView: View {
             guard !Task.isCancelled else { return }
             corrections = review?.0 ?? [:]
             soloAttendanceReviews = review?.1 ?? []
+        }
+        .task(id: CorrectionQuery(appointments: reviewsAttendanceMoves ? dayAppointments : [],
+                                  revision: practice.ledgerRevision, planning: practice.visitPlanningRevision)) {
+            let ids = Set(dayAppointments.filter { $0.group == nil }.map(\.id))
+            let moves = if reviewsAttendanceMoves, !ids.isEmpty {
+                try? await practice.reader.read { try AttendanceMoveConflictReview.affectedVisits(ids, in: $0) }
+            } else {
+                Optional<Set<UUID>>.none
+            }
+            guard !Task.isCancelled else { return }
+            attendanceMoveReviews = moves ?? []
         }
         .task(id: BookedStartsQuery(appointments: dayAppointments, slots: practice.standingSlots)) {
             await loadBookedStandingStarts(for: dayAppointments)
@@ -476,6 +496,8 @@ struct CalendarView: View {
                            repeatingBookingIDs: practice.repeatingBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
                            legacySoloAttendanceIDs: practice.legacySoloAttendanceIDs, soloAttendanceReviews: soloAttendanceReviews,
+                           attendanceMoveReviews: attendanceMoveTrialAccess?.isAvailable() == true ? attendanceMoveReviews : [],
+                           attendanceMoveTrialAccess: attendanceMoveTrialAccess,
                            plannedVisitIDs: Set((attendeePlans?.dropIns ?? [:]).keys).union((attendeePlans?.away ?? [:]).keys),
                            conflictedPlans: attendeePlans?.conflicts ?? [],
                            attendeePlansUnavailable: practice.attendeePlansFailed || attendeePlans == nil,
@@ -860,6 +882,8 @@ private struct DayTimeline: View {
     let sharedAttendanceIDs: Set<UUID>
     let legacySoloAttendanceIDs: Set<UUID>
     let soloAttendanceReviews: Set<UUID>
+    let attendanceMoveReviews: Set<UUID>
+    let attendanceMoveTrialAccess: AttendanceMoveTrialAccess?
     let plannedVisitIDs: Set<UUID>
     let conflictedPlans: Set<UUID>
     let attendeePlansUnavailable: Bool
@@ -1456,13 +1480,22 @@ private struct DayTimeline: View {
             }
         } else {
             let soloReview = soloAttendanceReviews.contains(appointment.id) && !sharedAttendanceIDs.contains(appointment.id)
+            let moveReview = attendanceMoveReviews.contains(appointment.id)
+            if moveReview, let access = attendanceMoveTrialAccess {
+                Button("Review Moved Visit…") {
+                    guard access.isAvailable() else { return }
+                    reviewConflict(.attendanceMove(appointment, access))
+                }
+                .accessibilityIdentifier("review-attendance-move")
+            }
             if soloReview {
                 Button("Review Attendance Conflict…") { reviewConflict(.attendance(appointment.id)) }
             }
             if attendeeConflict {
                 Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.booking(appointment))) }
             }
-            let ordinaryAttendance = !card.isBumped && !scheduleConflict && !soloReview && !attendeeConflict && !attendeePlansUnavailable
+            let ordinaryAttendance = !card.isBumped && !scheduleConflict && !soloReview &&
+                !moveReview && !attendeeConflict && !attendeePlansUnavailable
             if ordinaryAttendance {
                 attendanceActions(for: appointment)
             } else if !card.isBumped && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
@@ -1531,7 +1564,8 @@ private struct DayTimeline: View {
         else { scheduling = confirmed ? "Time locked" : nil }
         let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
         let plan = conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
-        return [scheduling, plan, attendance].compactMap { $0 }
+        let moveReview = attendanceMoveReviews.contains(card.id) ? "Moved visit needs review" : nil
+        return [scheduling, plan, moveReview, attendance].compactMap { $0 }
     }
 
     private func bookedFace(card: Card, compact: Bool, confirmed: Bool = false,

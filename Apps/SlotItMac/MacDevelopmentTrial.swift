@@ -104,6 +104,7 @@ struct MacDevelopmentTrial: View {
             if sync.access != nil, usesLegacyWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
                                practice: $practice, openAttempt: $openAttempt)
+                    .environment(\.attendanceMoveTrialAccess, attendanceMoveTrialAccess)
                     .environment(\.sessionNoteComparisonAccess, noteComparisonAccess)
                     .environment(\.requiresVerifiedSessionNoteEditing, DevelopmentSyncHost.includesSessionNotes)
                     .id(sync.cachedBinding?.generation.zone.zoneName)
@@ -133,6 +134,13 @@ struct MacDevelopmentTrial: View {
                 }
                 .disabled(choosing)
             }
+        }
+    }
+
+    private var attendanceMoveTrialAccess: AttendanceMoveTrialAccess? {
+        guard let practice else { return nil }
+        return sync.attendanceMoveTrialAccess(in: practice.store) {
+            scenePhase == .active && !choosing && !showingReplacementBackup && restoreReview == nil
         }
     }
 

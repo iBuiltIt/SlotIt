@@ -22,11 +22,13 @@ struct DayView: View {
     @State private var noteComparison: SessionNoteComparisonRequest?
     @State private var visitSheet: VisitSheet?
     @State private var lastAttendeePlans: DayAttendeePlans?
+    @State private var attendanceMoveReviews: Set<UUID> = []
     @State private var scheduleSheet: ScheduleSheet?
     @State private var cancellation: Cancellation?
     @State private var actionError = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
+    @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
 
     init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
          scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
@@ -44,6 +46,7 @@ struct DayView: View {
     }
 
     private var writesEnabled: Bool { canWrite() }
+    private var offersAttendanceMoveReview: Bool { attendanceMoveTrialAccess?.isAvailable() == true }
 
     private var developmentNoteAccess: SessionNoteComparisonAccess? {
         guard developmentSync, scenePhase == .active, writesEnabled, let access = noteComparisonAccess,
@@ -68,6 +71,7 @@ struct DayView: View {
             case bookingConflict(UUID)
             case rosterConflict(PlannedAttendeesTarget)
             case attendanceConflict(UUID)
+            case attendanceMove(Appointment, AttendanceMoveTrialAccess)
         }
 
         let id = UUID()
@@ -78,6 +82,7 @@ struct DayView: View {
         let date: Date
         let reload: Int
         let dataRevision: Int
+        let reviewsAttendanceMoves: Bool
     }
 
     private struct PreviousNoteSheet: Identifiable {
@@ -145,7 +150,8 @@ struct DayView: View {
                 if !developmentSync { scheduleMenu }
             }
         }
-        .task(id: Load(date: date, reload: reload, dataRevision: dataRevision)) { await loadDay(for: date) }
+        .task(id: Load(date: date, reload: reload, dataRevision: dataRevision,
+                       reviewsAttendanceMoves: offersAttendanceMoveReview)) { await loadDay(for: date) }
         .task(id: developmentNoteAccess != nil) { await restoreDevelopmentNoteDraft() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload += 1 }
@@ -209,6 +215,10 @@ struct DayView: View {
             }
         case .attendanceConflict(let id):
             SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id, onResolved: didEdit)
+        case .attendanceMove(let visit, let access):
+            AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
+                reload += 1
+            }
         }
     }
 
@@ -338,7 +348,10 @@ struct DayView: View {
             let hasOverlap = state?.overlappingBookingIDs.isEmpty == false
             let offersNoteEdit = !hasOverlap && (!developmentSync || (state?.canEdit == true && developmentNoteAccess != nil))
             let roster = attendeeRoster(for: booking.id)
-            let status = hasOverlap ? "Time needs review" : (state?.phase == .confirmed ? "Time locked" : "Booked")
+            let moveNeedsReview = offersAttendanceMoveReview && attendanceMoveReviews.contains(booking.id)
+            let status = if hasOverlap { "Time needs review" }
+                else if moveNeedsReview { "Moved visit needs review" }
+                else { state?.phase == .confirmed ? "Time locked" : "Booked" }
             visitRow(entry, name: booking.displayName, status: status,
                      noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
                                      time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
@@ -350,6 +363,13 @@ struct DayView: View {
                     }
                     .accessibilityIdentifier("compare-note-versions")
                 }
+                if moveNeedsReview, let access = attendanceMoveTrialAccess {
+                    Button("Review Moved Visit…") {
+                        guard access.isAvailable() else { return }
+                        visitSheet = VisitSheet(kind: .attendanceMove(booking, access))
+                    }
+                    .accessibilityIdentifier("review-attendance-move")
+                }
                 if hasOverlap {
                     Button("Review Booking Conflict…") { visitSheet = VisitSheet(kind: .bookingConflict(booking.id)) }
                 } else if let state, state.canEdit {
@@ -359,7 +379,7 @@ struct DayView: View {
                     Button("Cancel Visit…", role: .destructive) {
                         cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
                     }
-                    if !developmentSync { bookedVisitActions(booking, roster: roster) }
+                    if !developmentSync { bookedVisitActions(booking, roster: roster, moveNeedsReview: moveNeedsReview) }
                 }
             }
         case .standing(let visit, let needsNewTime):
@@ -413,7 +433,7 @@ struct DayView: View {
     }
 
     @ViewBuilder
-    private func bookedVisitActions(_ booking: Appointment, roster: PhoneAttendeeRosterState) -> some View {
+    private func bookedVisitActions(_ booking: Appointment, roster: PhoneAttendeeRosterState, moveNeedsReview: Bool) -> some View {
         let shared = currentDay?.attendance?.shared[booking.id]
         let solo = currentDay?.attendance?.solo[booking.id]
         let finished = practice.now >= booking.time.end
@@ -423,7 +443,7 @@ struct DayView: View {
         if finished {
             if solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true {
                 Button("Review Attendance Conflict…") { visitSheet = VisitSheet(kind: .attendanceConflict(booking.id)) }
-            } else if roster.canRecordAttendance, currentDay?.attendance != nil, shared?.needsReview != true {
+            } else if !moveNeedsReview, roster.canRecordAttendance, currentDay?.attendance != nil, shared?.needsReview != true {
                 let group = booking.group != nil || shared?.blocksBookingEdit == true || !roster.dropIns.isEmpty || !roster.away.isEmpty
                 Button("Attendance…") {
                     visitSheet = VisitSheet(kind: group ? .groupAttendance(.booking(booking)) : .soloAttendance(booking))
@@ -615,7 +635,9 @@ struct DayView: View {
         dayFailed = false
         do {
             let loaded = try await practice.day(on: requestedDate, includesVisitDetails: !developmentSync)
+            let moveReviews = await loadAttendanceMoveReviews(in: loaded)
             try Task.checkCancellation()
+            attendanceMoveReviews = moveReviews
             if let plans = loaded.attendeePlans { lastAttendeePlans = plans }
             day = loaded
         } catch is CancellationError {
@@ -623,6 +645,16 @@ struct DayView: View {
         } catch {
             if !Task.isCancelled { dayFailed = true }
         }
+    }
+
+    private func loadAttendanceMoveReviews(in day: PhoneDay) async -> Set<UUID> {
+        guard offersAttendanceMoveReview else { return [] }
+        let ids = Set(day.entries.compactMap { entry -> UUID? in
+            guard case .booked(let booking, let state) = entry.kind, booking.group == nil, state?.canEdit == true
+            else { return nil }
+            return booking.id
+        })
+        return (try? await practice.reader.read { try AttendanceMoveConflictReview.affectedVisits(ids, in: $0) }) ?? []
     }
 }
 

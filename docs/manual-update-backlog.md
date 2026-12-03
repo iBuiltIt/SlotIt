@@ -37,6 +37,11 @@ and pictures have been checked in bundled Help. Follow the
   reading the previous eligible visit note, and resuming an unfinished
   note after relaunch. Add `ios-visit-actions.png` and
   `ios-resumed-note.png` with fake data.
+- When moved-visit review enters the product build, show how to open
+  **Review Moved Visit** from Day in [Attendance and notes](../manual/attendance.md).
+  Capture `mac-moved-visit-review.png` with the new time, original time,
+  outcome and charge, and `ios-moved-visit-review.png` with scrollable details
+  and the actions visible at large text.
 - When note comparison enters the product build, add the **Compare Note
   Versions** route to [Attendance and notes](../manual/attendance.md).
   Show how to save a reviewed version or clear. Capture
