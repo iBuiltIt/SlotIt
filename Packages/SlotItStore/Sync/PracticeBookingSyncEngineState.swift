@@ -161,11 +161,13 @@ enum PracticeBookingSyncEngineState {
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_note_op WHERE id = received.op_id)
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_note_op WHERE id = received.op_id)
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_attention_op WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM trainer_block_op WHERE id = received.op_id)
                 ELSE 0 END
             ORDER BY received.op_id, received.envelope
             """, arguments: [PracticeProfileSyncWire.recordType, PracticeBookingSyncWire.recordType,
                               PracticeClientAbsenceSyncWire.recordType, PracticeSessionNoteSyncWire.recordType,
-                              PracticeSessionNoteResolutionRecords.recordType, PracticeSessionAttentionSyncWire.recordType])
+                              PracticeSessionNoteResolutionRecords.recordType, PracticeSessionAttentionSyncWire.recordType,
+                              PracticeBlackoutSyncWire.recordType])
         return try rows.map { row in
             let bytes: Data = try row.decode(forColumn: "envelope")
             let id: UUID = try row.decode(forColumn: "op_id")

@@ -183,6 +183,52 @@ import Testing
         #expect(try author.pendingBlackoutSyncOperations(for: fixture.binding) == [last])
     }
 
+    @Test(arguments: [false, true])
+    func aMixedFetchKeepsTheBookingAndRequestsBlackoutReview(reverse: Bool) throws {
+        let fixture = try Fixture()
+        let source = try fixture.peer()
+        let time = try AppointmentTime(civilDate: "2026-11-25", minuteOfDay: 780, zone: .gmt, duration: 60)
+        let visit = try source.book(clientID: fixture.booking.client.id, at: time)
+        let booking = try #require(try source.pendingBookingSyncOperations(for: fixture.binding).first)
+        let block = try TrainerBlock(civilDate: time.civilDate, localMinutes: 810..<840, zone: .gmt, title: "Fake class")
+        let saved = try source.saveBlackout(source.previewBlackout(block))
+        let blackout = try #require(try source.pendingBlackoutSyncOperations(for: fixture.binding).first)
+        let batch = reverse ? [blackout, booking] : [booking, blackout]
+
+        let receiver = try PracticeStore(inMemoryWith: .gmt, now: Fixture.later)
+        try receiver.importInitialSyncDownload(.init(binding: fixture.binding, baseline: fixture.source.baseline, laterOperations: batch))
+        try receiver.applyReceivedPracticeSyncOperations(batch, for: fixture.binding)
+        #expect(try receiver.trainerBlocks() == [saved])
+        #expect(try receiver.appointments().map(\.id) == [fixture.booking.id, visit.id])
+        #expect(try receiver.appointmentsNeedingTrainerBlockReview().map(\.id) == [visit.id])
+        #expect(throws: ScheduleError.trainerBlocked) {
+            try receiver.recordAttendance(.init(.attended), appointmentID: visit.id)
+        }
+        #expect(try Fixture.variants(blackout, in: receiver) == [blackout])
+        #expect(try source.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true) == [booking])
+    }
+
+    @Test func anEarlyWithdrawalOfABookingHoldsTheBatchWhenItsTargetArrives() throws {
+        let fixture = try Fixture()
+        let source = try fixture.peer()
+        let time = try AppointmentTime(civilDate: "2026-11-25", minuteOfDay: 780, zone: .gmt, duration: 60)
+        _ = try source.book(clientID: fixture.booking.client.id, at: time)
+        let booking = try #require(try source.pendingBookingSyncOperations(for: fixture.binding).first)
+        let withdrawal = try PracticeBlackoutSyncWire.entry(.withdraw(booking.operation.id), id: UUID(), binding: fixture.binding)
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedPracticeSyncOperations([withdrawal], for: fixture.binding)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try receiver.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+        }
+        #expect(try receiver.appointments() == [fixture.booking])
+        #expect(try receiver.trainerBlocks().isEmpty)
+        #expect(try Fixture.variants(booking, in: receiver).isEmpty)
+        #expect(try Fixture.variants(withdrawal, in: receiver) == [withdrawal])
+        #expect(try receiver.practiceSyncReplayBlockReason(for: fixture.binding) == .malformedPayload)
+        let evidence = try receiver.db.read { try PracticeBookingSyncEngineState.readReplayBlock(for: fixture.binding, in: $0) }
+        #expect(evidence.count == 2 && evidence.contains(booking) && evidence.contains(withdrawal))
+    }
+
     @Test func divergentAndWrongStreamRecordsCannotReplaceAProjectedBlock() throws {
         let fixture = try Fixture()
         let receiver = try fixture.peer()

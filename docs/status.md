@@ -141,8 +141,11 @@ Mixed batches and verified initial downloads can also replay dated absences
 with bookings and profiles. The store holds a reused operation ID before
 projecting either new record. The recovery summary counts each pending
 absence edit once. Live delivery remains open.
-Dated practice blackouts now preserve the author’s recorded time during
-local replay so elapsed booking review stays consistent. The updated store
+Dated practice blackouts preserve the author’s recorded time during replay
+so elapsed booking review stays consistent. The shared receiver and verified
+first download replay dated blackouts and withdrawals alongside bookings.
+Checks keep affected bookings visible, flag them for review, and retain the
+exact withdrawal and target when the target proves incompatible. The store
 keeps both withdrawal IDs if two devices remove the same blackout, and
 verified backups retain both. A backup with overlapping withdrawals needs
 the updated build. Recurring changes and live blackout delivery remain open.

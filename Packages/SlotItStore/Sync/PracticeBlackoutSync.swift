@@ -83,13 +83,13 @@ enum PracticeBlackoutSync {
         }
     }
 
-    static func apply(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone,
-                      in db: Database) throws {
-        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+    static func remember(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone,
+                         in db: Database) throws {
         for entry in entries {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             _ = try PracticeBlackoutSyncWire.decode(entry, zone: zone)
             let id = entry.operation.id
+            guard id != binding.practiceID else { throw PracticeSyncError.operationIdentityCollision }
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             if variants.contains(entry) { continue }
             if let rival = variants.first {
@@ -102,13 +102,14 @@ enum PracticeBlackoutSync {
                     try PracticeBookingSync.quarantine(entry, and: previous, for: binding, in: db)
                     continue
                 }
+            } else if try PracticeStore.containsBaselineOperationID(id, in: db) {
+                throw PracticeSyncError.operationIdentityCollision
             }
             try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
         }
-        try applyReady(for: binding, zone: zone, in: db)
     }
 
-    private static func applyReady(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {
+    static func applyReady(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {
         let rows = try Row.fetchAll(db, sql: """
             SELECT op_id, envelope FROM practice_sync_received received
             WHERE quarantined = 0 AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
@@ -151,6 +152,8 @@ enum PracticeBlackoutSync {
         if let receipt = try PracticeBookingSync.variants(for: target, in: db).first {
             guard let operation = try? PracticeBlackoutSyncWire.decode(receipt, zone: zone), case .add = operation
             else { throw PracticeSyncImportError.unsupportedPayload }
+        } else if try PracticeStore.containsBaselineOperationID(target, in: db) {
+            throw PracticeSyncImportError.unsupportedPayload
         }
         return false
     }
@@ -166,6 +169,10 @@ extension PracticeStore {
     }
 
     public func applyReceivedBlackoutSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) throws {
-        try db.write { try PracticeBlackoutSync.apply(operations, for: binding, zone: timeZone, in: $0) }
+        try db.write { db in
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
+            try PracticeBlackoutSync.remember(operations, for: binding, zone: timeZone, in: db)
+            try PracticeBlackoutSync.applyReady(for: binding, zone: timeZone, in: db)
+        }
     }
 }
