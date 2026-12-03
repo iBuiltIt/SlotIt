@@ -59,9 +59,11 @@ associated it with the iPhone and isolated Mac identifiers. The local delivery
 tests cover exact acknowledgments, replay in both orders, retained competing
 payloads and time holds, a paused restore, and an initial download carrying
 a later move. Verified baselines preserve saved session notes and attention
-history, including a snoozed standing proposal. Drafts and local file
-locations stay on their device. Ordinary note and attention delivery
-still needs transport work.
+history, including a snoozed standing proposal. Local checks also verify
+group identities, memberships and ownership changes, schedule handovers,
+and historical booked rosters in the baseline. Drafts and local file
+locations stay on their device. Ordinary note, attention, and group
+delivery still needs transport work.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a

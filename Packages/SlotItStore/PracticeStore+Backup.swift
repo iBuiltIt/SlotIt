@@ -171,6 +171,7 @@ private enum InitialSyncRecords {
     // has its own wire format and enablement.
     static let streams = [
         "appointment_op": "visit-v1",
+        "client_group_revision": "client-group-revision-v1",
         "client_profile_op": "client-profile-v1",
         "client_schedule_op": "client-availability-v1",
         "practice_hours_op": "practice-hours-v1",
@@ -185,6 +186,10 @@ private enum InitialSyncRecords {
     ]
     static let relationOwners = [
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
+        "client_group": (operationTable: "client_group_revision", key: "id"),
+        "client_group_member": (operationTable: "client_group_revision", key: "added_revision_id"),
+        "client_group_revision_member": (operationTable: "client_group_revision", key: "revision_id"),
+        "client_group_schedule_handover": (operationTable: "client_group_revision", key: "revision_id"),
         "client_profile_parent": (operationTable: "client_profile_op", key: "revision_id"),
         "client_revision": (operationTable: "client_profile_op", key: "id"),
         "standing_slot_revision": (operationTable: "standing_slot", key: "replacement_id"),
@@ -234,12 +239,16 @@ private enum InitialSyncRecords {
             }
         }
         try PracticeSyncSessionHistory.validate(in: db, zone: timeZone)
+        let groupRoots = try PracticeSyncGroupHistory.validate(in: db, zone: timeZone)
 
         var attached: [String: [UUID: [String: [[String: BackupValue]]]]] = [:]
         for (table, relation) in relationOwners {
             for row in try rows(table, in: db) {
-                let id = try id(row[relation.key])
-                attached[relation.operationTable, default: [:]][id, default: [:]][table, default: []].append(row)
+                let related = try id(row[relation.key])
+                // A group identity differs from its root revision's UUID.
+                guard let owner = table == "client_group" ? groupRoots[related] : related
+                else { throw PracticeSyncImportError.unsupportedPayload }
+                attached[relation.operationTable, default: [:]][owner, default: [:]][table, default: []].append(row)
             }
         }
         var operations = [PracticeSyncOperation(id: practiceID, recordType: headerType,
@@ -270,8 +279,16 @@ private enum InitialSyncRecords {
             guard try id(value.record["id"]) == operation.id else { throw PracticeSyncImportError.unsupportedPayload }
             rows[table, default: []].append(value.record)
             for (relatedTable, relationRows) in value.relations {
-                guard let relation = relationOwners[relatedTable], relation.operationTable == table,
-                      try relationRows.allSatisfy({ try id($0[relation.key]) == operation.id })
+                guard let relation = relationOwners[relatedTable], relation.operationTable == table
+                else { throw PracticeSyncImportError.unsupportedPayload }
+                let owner: UUID
+                if relatedTable == "client_group" {
+                    guard case .null? = value.record["predecessor_id"] else { throw PracticeSyncImportError.unsupportedPayload }
+                    owner = try id(value.record["group_id"])
+                } else {
+                    owner = operation.id
+                }
+                guard try relationRows.allSatisfy({ try id($0[relation.key]) == owner })
                 else { throw PracticeSyncImportError.unsupportedPayload }
                 rows[relatedTable, default: []].append(contentsOf: relationRows)
             }
@@ -437,6 +454,7 @@ extension PracticeStore {
         try staging.db.write { db in
             try content.install(in: db)
             try PracticeSyncSessionHistory.validate(in: db, zone: zone)
+            try PracticeSyncGroupHistory.validate(in: db, zone: zone)
             try staging.validateRestoredHistory(db)
         }
         try db.write { db in
