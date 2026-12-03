@@ -1304,7 +1304,9 @@ struct PersonalPurchaseHistoryView: View {
     let practice: CalendarPractice
     let clientID: UUID
     @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
     @State private var rows: [PurchaseHistoryRow]?
+    @State private var refundConflictIDs: Set<UUID> = []
     @State private var loadFailed = false
     @State private var selection: SessionLogEntry.ID?
     @State private var selectedReceipt: PurchaseHistoryRow?
@@ -1343,11 +1345,19 @@ struct PersonalPurchaseHistoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { load() }
         .onChange(of: practice.packageBalanceRevision) { load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { load() }
+        }
         .modifier(PurchaseDeletionAlerts(practice: practice, deletion: $deletion) { selection = nil })
         .sheet(item: $selectedReceipt) { row in
             if let purchase = row.receipt, case .transaction(let id) = row.id {
                 PurchaseReceiptView(practice: practice, purchaseID: id, purchase: purchase, date: dateLabel(row.date),
                                     buyerName: practice.clients.first { $0.id == clientID }?.name ?? "")
+            } else if let id = row.legacyReceiptID {
+                RefundConflictReview(store: practice.store, reader: practice.reader, purchaseID: id) {
+                    load()
+                    practice.refreshPackageBalances()
+                }
             }
         }
     }
@@ -1355,23 +1365,26 @@ struct PersonalPurchaseHistoryView: View {
     private func purchaseTable(_ rows: [PurchaseHistoryRow]) -> some View {
         Table(rows, selection: $selection) {
             TableColumn("Activity") { row in
+                let conflictID = refundConflictID(row)
                 HStack(spacing: 5) {
-                    if row.receipt != nil {
+                    if row.receipt != nil || conflictID != nil {
                         Button {
-                            selectedReceipt = row
+                            openReceipt(row)
                         } label: {
-                            Image(systemName: "chevron.right")
+                            Image(systemName: conflictID == nil ? "chevron.right" : "exclamationmark.triangle")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(conflictID == nil ? Color.primary : Color.orange)
                                 .frame(width: 16, height: 18)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Show purchase details for \(dateLabel(row.date))")
-                        .help("Show Purchase Details")
+                        .accessibilityLabel("\(receiptAction(row)) for \(dateLabel(row.date))")
+                        .help(receiptAction(row))
                     } else {
                         Spacer().frame(width: 16)
                     }
-                    Text(row.activity).help(row.activity)
+                    let activity = conflictID == nil ? row.activity : "Purchase · Refunds need review"
+                    Text(activity).help(activity)
                 }
             }
             .width(min: 150, ideal: 240)
@@ -1409,16 +1422,35 @@ struct PersonalPurchaseHistoryView: View {
         }
         .contextMenu(forSelectionType: SessionLogEntry.ID.self) { ids in
             if let row = receiptRow(for: ids, in: rows) {
-                Button("Show Purchase Details") { selectedReceipt = row }
+                Button(receiptAction(row)) { openReceipt(row) }
             }
         } primaryAction: { ids in
-            selectedReceipt = receiptRow(for: ids, in: rows)
+            if let row = receiptRow(for: ids, in: rows) { openReceipt(row) }
         }
     }
 
     private func receiptRow(for ids: Set<SessionLogEntry.ID>, in rows: [PurchaseHistoryRow]) -> PurchaseHistoryRow? {
         guard ids.count == 1, let id = ids.first else { return nil }
-        return rows.first { $0.id == id && $0.receipt != nil }
+        return rows.first { $0.id == id && ($0.receipt != nil || refundConflictID($0) != nil) }
+    }
+
+    private func refundConflictID(_ row: PurchaseHistoryRow) -> UUID? {
+        guard let id = row.legacyReceiptID, refundConflictIDs.contains(id), !loadFailed else { return nil }
+        return id
+    }
+
+    private func receiptAction(_ row: PurchaseHistoryRow) -> String {
+        refundConflictID(row) == nil ? "Show Purchase Details" : "Review Refund Conflict"
+    }
+
+    private func openReceipt(_ row: PurchaseHistoryRow) {
+        if row.receipt != nil {
+            selectedReceipt = row
+        } else if let id = refundConflictID(row), (try? practice.store.refundState(purchaseID: id).needsResolution) == true {
+            selectedReceipt = row
+        } else {
+            load()
+        }
     }
 
     @discardableResult
@@ -1432,6 +1464,7 @@ struct PersonalPurchaseHistoryView: View {
     private func load() {
         let log = try? practice.store.sessionLog(for: clientID, includingCharges: true)
         rows = log?.compactMap { PurchaseHistoryRow(entry: $0, clientID: clientID) }
+        refundConflictIDs = log.map { refundConflictReceiptIDs(in: $0, store: practice.store) } ?? []
         loadFailed = rows == nil
     }
 
@@ -1451,6 +1484,7 @@ private struct PurchaseHistoryRow: Identifiable {
     private(set) var package: GroupPackage?
     private(set) var amount: (minorUnits: Int, currency: BillingCurrency)?
     private(set) var receipt: GroupPackagePurchase?
+    private(set) var legacyReceiptID: UUID?
     private var previousHeadcount: Int?
 
     var people: String? {
@@ -1467,6 +1501,7 @@ private struct PurchaseHistoryRow: Identifiable {
             activity = "Purchase"
             sessions = purchase.sessions
             amount = (purchase.amount, .canadianDollar)
+            if case .transaction(let id) = entry.id { legacyReceiptID = id }
         case .packagePurchase(let purchase), .packagePurchaseNeedsReview(let purchase):
             if case .packagePurchaseNeedsReview = entry.activity {
                 activity = "Purchase needs review"

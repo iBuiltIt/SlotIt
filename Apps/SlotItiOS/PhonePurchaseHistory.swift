@@ -25,7 +25,7 @@ struct PhonePurchaseSection: View {
     var body: some View {
         Section("Purchases") {
             NavigationLink("Purchase History") {
-                PhonePurchaseHistory(practice: practice, client: client, onEdit: onEdit, didChange: changed)
+                PhonePurchaseHistory(practice: practice, client: client, dataRevision: dataRevision, onEdit: onEdit, didChange: changed)
             }
             .accessibilityIdentifier("open-purchase-history")
             Button("Buy Sessions", systemImage: "cart.badge.plus", action: buy)
@@ -93,12 +93,17 @@ struct PhonePurchaseSection: View {
 struct PhonePurchaseHistory: View {
     let practice: PhonePractice
     let client: Client
+    let dataRevision: Int
     let onEdit: (PhonePurchaseEditReceipt) -> Void
     let didChange: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     @State private var items: [PurchaseHistoryItem]?
+    @State private var refundConflictIDs: Set<UUID> = []
+    @State private var checkingRefund: PurchaseHistoryItem?
+    @State private var refundReview: PurchaseHistoryItem?
+    @State private var loadedRefresh: Int?
     @State private var loadFailed = false
     @State private var refresh = 0
 
@@ -120,13 +125,26 @@ struct PhonePurchaseHistory: View {
                             NavigationLink {
                                 PhonePurchaseDetails(practice: practice, purchaseID: id, initial: receipt,
                                     needsReview: item.needsReview, buyerName: client.name, onEdit: onEdit) {
-                                        refresh += 1
-                                        didChange()
+                                        changed()
                                     }
                             } label: {
                                 row(item)
                             }
                             .accessibilityIdentifier("purchase-receipt-\(id.uuidString)")
+                        } else if let id = refundConflictID(item) {
+                            Button {
+                                checkingRefund = item
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    row(item)
+                                    Label("Review Refund Conflict", systemImage: "exclamationmark.triangle")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(checkingRefund != nil)
+                            .accessibilityIdentifier("review-refund-conflict-\(id.uuidString)")
                         } else {
                             row(item)
                         }
@@ -142,9 +160,41 @@ struct PhonePurchaseHistory: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task(id: refresh) { await load() }
+        .task(id: checkingRefund?.id) {
+            if let checkingRefund { await openRefundReview(checkingRefund) }
+        }
+        .onChange(of: dataRevision) { refresh += 1 }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh += 1 }
         }
+        .sheet(item: $refundReview) { item in
+            if let id = item.legacyReceiptID {
+                RefundConflictReview(store: practice.store, reader: practice.reader, purchaseID: id, onResolved: changed)
+            }
+        }
+    }
+
+    private func refundConflictID(_ item: PurchaseHistoryItem) -> UUID? {
+        guard !loadFailed, loadedRefresh == refresh, let id = item.legacyReceiptID,
+              refundConflictIDs.contains(id) else { return nil }
+        return id
+    }
+
+    private func openRefundReview(_ item: PurchaseHistoryItem) async {
+        guard let id = item.legacyReceiptID else { return }
+        defer { if checkingRefund?.id == item.id { checkingRefund = nil } }
+        let conflict = try? await practice.reader.read { try $0.refundState(purchaseID: id).needsResolution }
+        guard !Task.isCancelled else { return }
+        if conflict == true && refundConflictID(item) == id {
+            refundReview = item
+        } else {
+            refresh += 1
+        }
+    }
+
+    private func changed() {
+        refresh += 1
+        didChange()
     }
 
     private func row(_ item: PurchaseHistoryItem) -> some View {
@@ -180,9 +230,14 @@ struct PhonePurchaseHistory: View {
         let clientID = client.id
         let request = refresh
         do {
-            let entries = try await practice.reader.read { try $0.sessionLog(for: clientID, includingCharges: true) }
+            let (entries, conflicts) = try await practice.reader.read { store in
+                let entries = try store.sessionLog(for: clientID, includingCharges: true)
+                return (entries, refundConflictReceiptIDs(in: entries, store: store))
+            }
             guard !Task.isCancelled, request == refresh else { return }
             items = entries.compactMap { PurchaseHistoryItem($0, clientID: clientID) }
+            refundConflictIDs = conflicts
+            loadedRefresh = request
             loadFailed = false
         } catch {
             guard !Task.isCancelled, request == refresh else { return }
@@ -200,6 +255,7 @@ private struct PurchaseHistoryItem: Identifiable {
     var previousPeople: Int?
     var amount: (units: Int, currency: BillingCurrency)?
     var receipt: GroupPackagePurchase?
+    var legacyReceiptID: UUID?
     var needsReview = false
     var showsNoPayment = false
 
@@ -211,6 +267,7 @@ private struct PurchaseHistoryItem: Identifiable {
             title = "Purchase"
             sessions = purchase.sessions
             amount = (purchase.amount, .canadianDollar)
+            if case .transaction(let id) = entry.id { legacyReceiptID = id }
         case .refund(let refund):
             title = "Refund"
             sessions = refund.sessions

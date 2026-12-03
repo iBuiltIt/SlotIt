@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		DD0000000000000000000253 /* RefundConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000252 /* RefundConflictReview.swift */; };
+		DD0000000000000000000252 /* RefundConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000252 /* RefundConflictReview.swift */; };
 		DD0000000000000000000219 /* MacDevelopmentPracticeAdoption.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000219 /* MacDevelopmentPracticeAdoption.swift */; };
 		DD0000000000000000000218 /* PhoneDevelopmentFirstConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000218 /* PhoneDevelopmentFirstConnection.swift */; };
 		DD000000000000000000024E /* PhoneRecurringAttendeesEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000024E /* PhoneRecurringAttendeesEditor.swift */; };
@@ -119,6 +121,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AA0000000000000000000252 /* RefundConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RefundConflictReview.swift; path = Apps/SlotItShared/RefundConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000219 /* MacDevelopmentPracticeAdoption.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDevelopmentPracticeAdoption.swift; sourceTree = "<group>"; };
 		AA0000000000000000000218 /* PhoneDevelopmentFirstConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDevelopmentFirstConnection.swift; sourceTree = "<group>"; };
 		AA000000000000000000024E /* PhoneRecurringAttendeesEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRecurringAttendeesEditor.swift; sourceTree = "<group>"; };
@@ -352,6 +355,7 @@
 				AA0000000000000000000005 /* manual */,
 				AA0000000000000000000025 /* LICENSE */,
 				AA00000000000000000001C0 /* DevelopmentSyncHost.swift */,
+				AA0000000000000000000252 /* RefundConflictReview.swift */,
 				AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */,
 				AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */,
 				AA0000000000000000000222 /* ClientProfileConflictReview.swift */,
@@ -531,6 +535,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DD0000000000000000000101 /* SlotItiOSApp.swift in Sources */,
+				DD0000000000000000000252 /* RefundConflictReview.swift in Sources */,
 				DD0000000000000000000218 /* PhoneDevelopmentFirstConnection.swift in Sources */,
 				DD000000000000000000024E /* PhoneRecurringAttendeesEditor.swift in Sources */,
 				DD000000000000000000024D /* PhonePurchaseTransferEditor.swift in Sources */,
@@ -594,6 +599,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DD0000000000000000000011 /* SlotItApp.swift in Sources */,
+				DD0000000000000000000253 /* RefundConflictReview.swift in Sources */,
 				DD0000000000000000000219 /* MacDevelopmentPracticeAdoption.swift in Sources */,
 				DD0000000000000000000234 /* SoloAttendanceConflictReview.swift in Sources */,
 				DD0000000000000000000233 /* PlannedAttendeeConflictReview.swift in Sources */,

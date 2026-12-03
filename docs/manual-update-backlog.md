@@ -46,6 +46,10 @@ and pictures have been checked in bundled Help. Follow the
   Keep `calendar-move.png`, `client-history.png`, and `planned-attendees.png`
   with their settled examples. Capture `mac-booking-conflict.png` and
   `ios-booking-conflict.png` to show where held times are reviewed.
+- Add **Review Refund Conflict** to [Purchases](../manual/purchases.md).
+  Show how to keep a recorded refund within the available sessions and find
+  refunds already applied. Capture `mac-refund-conflict.png` and
+  `ios-refund-conflict.png` showing the review with fake receipts.
 - In [Quick reference](../manual/quick-reference.md#get-to-the-right-place),
   add **SlotIt > About SlotIt** as the route to copying version information
   and reading the terms, full Unlicense, and third-party notices. The existing

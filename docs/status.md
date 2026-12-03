@@ -90,7 +90,11 @@ interrupted replay. Live profile delivery still needs integration and
 signed checks.
 The refund review checks funding across all receipts on the client’s
 account and keeps previously applied refunds. The store refuses a changed
-selection or funding snapshot before saving the resolution.
+selection or funding snapshot before saving the resolution. Purchase History
+on iPhone and Mac offers review on the affected legacy purchase receipts.
+Both app targets build the shared review, and the fake SQLite walkthrough
+verified saving choices across receipts. The native review and delivery of
+competing refund operations still need checks.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
