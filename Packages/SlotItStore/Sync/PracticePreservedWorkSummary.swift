@@ -111,7 +111,7 @@ private struct PreservedEdit {
         switch outbox {
         case PracticeSessionNoteSyncOutbox.table: "session_note_op"
         case PracticeSessionAttentionSyncOutbox.table: "session_attention_op"
-        case PracticeWeeklyScheduleSyncOutbox.availabilityTable: "client_schedule_op"
+        case PracticeWeeklyScheduleSyncOutbox.availabilityTable, PracticeClientAbsenceSync.table: "client_schedule_op"
         case PracticeWeeklyScheduleSyncOutbox.hoursTable: "practice_hours_op"
         default: outbox
         }

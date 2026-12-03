@@ -10,6 +10,11 @@ struct ClientScheduleRecords {
         case setAvailability(weekday: Int, window: Range<Int>, preference: Range<Int>?)
     }
 
+    struct Operation: Equatable {
+        let clientID: UUID
+        let change: Change
+    }
+
     private(set) var absences: [UUID: ClientAbsenceRecord] = [:]
     private(set) var availability: [UUID: [Int: WeeklyAvailability]] = [:]
 
@@ -54,16 +59,25 @@ struct ClientScheduleRecords {
     }
 
     static func append(_ change: Change, clientID: UUID, id: UUID = UUID(), in db: Database) throws {
-        if let existing = try Row.fetchOne(db, sql: "SELECT client_id, payload FROM client_schedule_op WHERE id = ?",
-                                           arguments: [id]),
-           existing["client_id"] as UUID == clientID,
-           try JSONDecoder().decode(Change.self, from: existing["payload"]) == change {
-            return
-        }
+        if try storedOperation(id, in: db) == Operation(clientID: clientID, change: change) { return }
         let enrollment = try PracticeWeeklyScheduleSyncOutbox.prepareAvailability(change, clientID: clientID, in: db)
-        try db.execute(sql: "INSERT INTO client_schedule_op (id, client_id, payload) VALUES (?, ?, ?)",
-                       arguments: [id, clientID, try JSONEncoder().encode(change)])
+        let absenceEnrollment = try PracticeClientAbsenceSync.prepare(change, clientID: clientID, in: db)
+        try insert(change, clientID: clientID, id: id, in: db)
         try db.execute(sql: "INSERT INTO client_schedule_outbox (op_id) VALUES (?)", arguments: [id])
         try enrollment?.enroll(id, in: db)
+        try absenceEnrollment?.enroll(id, in: db)
+    }
+
+    static func storedOperation(_ id: UUID, in db: Database) throws -> Operation? {
+        try Row.fetchOne(db, sql: "SELECT client_id, payload FROM client_schedule_op WHERE id = ?", arguments: [id]).map {
+            let clientID: UUID = try $0.decode(forColumn: "client_id")
+            let payload: Data = try $0.decode(forColumn: "payload")
+            return try Operation(clientID: clientID, change: JSONDecoder().decode(Change.self, from: payload))
+        }
+    }
+
+    static func insert(_ change: Change, clientID: UUID, id: UUID, in db: Database) throws {
+        try db.execute(sql: "INSERT INTO client_schedule_op (id, client_id, payload) VALUES (?, ?, ?)",
+                       arguments: [id, clientID, try JSONEncoder().encode(change)])
     }
 }

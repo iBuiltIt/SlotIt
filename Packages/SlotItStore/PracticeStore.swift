@@ -239,6 +239,7 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeWeeklyScheduleSyncOutbox.migration, migrate: PracticeWeeklyScheduleSyncOutbox.migrate)
         migrator.registerMigration(PracticeInitiatingReplacementHoldRecords.migration, migrate: PracticeInitiatingReplacementHoldRecords.migrate)
         migrator.registerMigration(PracticeLedgerSyncOutbox.migration, migrate: PracticeLedgerSyncOutbox.migrate)
+        migrator.registerMigration(PracticeClientAbsenceSync.migration, migrate: PracticeClientAbsenceSync.migrate)
         return migrator
     }()
 

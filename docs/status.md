@@ -84,6 +84,11 @@ local replay. Checks preserve the prior revision, stage missing dependencies,
 and hold competing changes for one weekday while applying independent
 weekdays. Existing bookings stay intact. These streams still need live
 delivery and a supported review route.
+Dated client absences and withdrawals save exact pending records. Local
+replay waits for the client and the absence named by a withdrawal, keeps
+concurrent withdrawals, and leaves affected bookings available for review.
+The recovery summary counts each pending absence edit once. Live delivery
+remains open.
 
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a
@@ -204,8 +209,9 @@ are complete. Release 1 will be the local Mac app that practice owners can
 use with real records. The owner has yet to declare Release 1. Use fake
 clients in development.
 
-The iPhone Release target compiled locally for arm64 with iOS 17 as its
-minimum deployment version. The Release Store benchmark recovered 30 fake
+The isolated Mac Release target compiled as a universal arm64 and x86_64
+app. The iPhone Release target compiled locally for arm64 with iOS 17 as
+its minimum deployment version. The Release Store benchmark recovered 30 fake
 clients, 36 standing slots, and 576 historical visits. The 95th percentile
 for warm calendar reads was 36 ms in Day and 41 ms in Week on this Mac.
 Signed phone responsiveness and the oldest supported iOS runtime still

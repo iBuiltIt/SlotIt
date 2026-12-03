@@ -13,6 +13,7 @@ import Testing
         _ = try store.move(appointmentID: visits[1].id, to: Fixture.time(900))
         try store.recordAttendance(.init(.attended), appointmentID: visits[2].id)
         try store.saveSessionNote("Example note", for: visits[2].id, expectedRevisionID: nil)
+        let absence = try store.saveClientAbsence(clientID: fixture.clientID, firstDate: "2026-12-04", lastDate: "2026-12-04")
         try store.saveLocalDraft(.init(id: UUID(), kind: .sessionNote, payload: Data("Example draft".utf8)))
         try store.db.write { db in
             let first = try #require(try UUID.fetchOne(db,
@@ -32,9 +33,13 @@ import Testing
         #expect(items.contains { if case .receivedEnvelope(_, quarantined: true) = $0.record { true } else { false } })
         #expect(items.contains { if case .enrolledEnvelope(table: PracticeSessionNoteSyncOutbox.table, _) = $0.record { true } else { false } })
         #expect(items.contains { if case .localPending(let pending) = $0.record { pending.operation.table == "session_note_op" } else { false } })
+        #expect(items.contains { item in
+            guard case .enrolledEnvelope(table: PracticeClientAbsenceSync.table, _) = item.record else { return false }
+            return item.id == absence.id
+        })
         let summary = try store.preservedWorkSummary(for: replacement)
-        #expect(summary == PracticePreservedWorkSummary(moves: 2, attendanceChanges: 1, drafts: 1, otherChanges: 1))
-        #expect(summary.total == 5)
+        #expect(summary == PracticePreservedWorkSummary(moves: 2, attendanceChanges: 1, drafts: 1, otherChanges: 2))
+        #expect(summary.total == 6)
         #expect(try store.preservedWorkSummary(for: replacement) == summary)
         #expect(try store.pendingPracticeSyncOperations(for: replacement, includesClientProfiles: true).isEmpty)
     }
@@ -84,6 +89,7 @@ extension PracticePreservedWorkSummaryTests {
         let database: URL
         let source: PracticeSyncBinding
         let baseline: PracticeSyncBaseline
+        let clientID: UUID
         let visits: [Appointment]
         private let cleanup: Cleanup
 
@@ -93,6 +99,7 @@ extension PracticePreservedWorkSummaryTests {
             database = directory.appending(path: "practice.sqlite", directoryHint: .notDirectory)
             let seed = try PracticeStore(inMemoryWith: .gmt, now: Self.now)
             let client = try seed.addClientProfile(name: "Avery Example").client
+            clientID = client.id
             visits = try [540, 600, 660].map { try seed.book(clientID: client.id, at: Self.time($0)) }
             let initial = try seed.captureInitialSyncSource()
             baseline = initial.baseline
