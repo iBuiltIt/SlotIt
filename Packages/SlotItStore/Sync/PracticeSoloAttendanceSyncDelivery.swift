@@ -125,15 +125,20 @@ enum PracticeSoloAttendanceSyncDelivery {
         return try PracticeBookingSyncWire.booking(receipt) == root
     }
 
-    private static func receivedAttendanceIDs(for binding: PracticeSyncBinding, in db: Database) throws -> [UUID: Set<UUID>] {
+    static func receivedAttendanceIDs(for binding: PracticeSyncBinding, in db: Database) throws -> [UUID: Set<UUID>] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT envelope, quarantined FROM practice_sync_received
-            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
-            """, arguments: [PracticeLedgerSyncWire.recordType])
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?)
+            """, arguments: [PracticeLedgerSyncWire.recordType, PracticeSoloAttendanceSyncWire.recordType])
         var result: [UUID: Set<UUID>] = [:]
         for row in rows {
             let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
             try PracticeBookingSync.requireAddress(entry, for: binding, allowBaseline: row["quarantined"])
+            if entry.operation.recordType == PracticeSoloAttendanceSyncWire.recordType {
+                let attendance = try PracticeSoloAttendanceSyncWire.decode(entry)
+                result[attendance.appointmentID, default: []].insert(attendance.id)
+                continue
+            }
             let visit: UUID
             switch try PracticeLedgerSyncWire.decode(entry).entry.fact {
             case .outcome(let outcome): visit = outcome.appointmentID

@@ -167,11 +167,11 @@ import Testing
         #expect(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).count == 2)
     }
 
-    @Test func replayAndRestoreFencesKeepExactAttendancePending() throws {
+    @Test func replayAndRestoreFencesKeepLegacyAttendancePending() throws {
         let fixture = try Fixture()
         let visit = try fixture.book()
         try fixture.confirmBookings()
-        try fixture.source.recordAttendance(.init(.attended), appointmentID: visit.id)
+        try fixture.source.recordAttendance(.init(.noShow), appointmentID: visit.id)
         let outcome = try #require(try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding).first)
         let malformed = Fixture.entry(id: UUID(), recordType: outcome.operation.recordType, payload: "{}", binding: fixture.binding)
         #expect(throws: PracticeSyncImportError.unsupportedStream(outcome.operation.recordType)) {

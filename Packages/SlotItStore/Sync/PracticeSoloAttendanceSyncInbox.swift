@@ -17,6 +17,24 @@ extension PracticeStore {
             _ = try PracticeSoloAttendanceClearSyncInbox.applyReady(for: binding, in: self, db: db)
         }
     }
+
+    /// The standalone trial receives only the unchanged, no-charge shape.
+    func applyReceivedUnchangedNoChargeSoloAttendanceSyncOperations(_ operations: [PracticeSyncStoredOperation],
+                                                                    for binding: PracticeSyncBinding) throws {
+        try db.write { db in
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
+            guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+            else { throw PracticeSyncError.headChanged }
+            for entry in operations {
+                try PracticeBookingSync.requireAddress(entry, for: binding)
+                let record = try PracticeSoloAttendanceSyncWire.decode(entry)
+                guard record.decision.kind == .attended, record.decision.noCharge == true
+                else { throw PracticeSyncImportError.unsupportedPayload }
+            }
+            try PracticeSoloAttendanceSyncInbox.remember(operations, for: binding, in: db)
+            try PracticeSoloAttendanceSyncInbox.applyReady(for: binding, in: self, db: db, unchangedNoChargeOnly: true)
+        }
+    }
 }
 
 enum PracticeSoloAttendanceSyncInbox {
@@ -38,17 +56,22 @@ enum PracticeSoloAttendanceSyncInbox {
         }
     }
 
-    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws {
+    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database,
+                           unchangedNoChargeOnly: Bool = false) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         let pending = try staged(for: binding, in: db)
         guard !pending.isEmpty else { return }
         let blockedVisits = try existingLedgerVisits(for: binding, in: db)
         let states = Dictionary(uniqueKeysWithValues: try store.bookingStates(in: db).map { ($0.id, $0) })
-        let heldBookings = try Set(PracticeBookingSync.heldOperations(in: db).map(\.appointmentID))
+        let heldBookings = try unchangedNoChargeOnly
+            ? PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db)
+            : Set(PracticeBookingSync.heldOperations(in: db).map(\.appointmentID))
         for (visit, candidates) in Dictionary(grouping: pending, by: { $0.record.appointmentID }) {
             guard candidates.count == 1, let candidate = candidates.first, !candidate.quarantined,
                   !blockedVisits.contains(visit), !heldBookings.contains(visit),
-                  try hasReadyBooking(for: candidate.record, state: states[visit], binding: binding, in: db)
+                  !unchangedNoChargeOnly || (candidate.record.decision.kind == .attended && candidate.record.decision.noCharge == true),
+                  try hasReadyBooking(for: candidate.record, state: states[visit], binding: binding, in: db,
+                                      allowsMovedBooking: !unchangedNoChargeOnly)
             else { continue }
             guard try !PracticeStore.containsBaselineOperationID(candidate.record.id, in: db)
             else { throw PracticeSyncError.operationIdentityCollision }
@@ -96,7 +119,7 @@ enum PracticeSoloAttendanceSyncInbox {
     }
 
     private static func hasReadyBooking(for record: PracticeSoloAttendanceSyncWire.Record, state: BookingState?,
-                                        binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+                                        binding: PracticeSyncBinding, in db: Database, allowsMovedBooking: Bool) throws -> Bool {
         let rootID = record.proof.bookingCreateID
         guard let receipt = try exactBookingReceipt(rootID, for: binding, in: db) else { return false }
         let root = try PracticeBookingSyncWire.booking(receipt)
@@ -114,7 +137,7 @@ enum PracticeSoloAttendanceSyncInbox {
 
         // The directly competing move can already be saved locally or fetched
         // from the peer. It must carry positive evidence about what it saw.
-        guard history.count == 2, state.heads.count == 1, let move = state.heads.first,
+        guard allowsMovedBooking, history.count == 2, state.heads.count == 1, let move = state.heads.first,
               move.kind == .move, move.predecessors == [root.id], move.time != root.time,
               let observed = move.observedOutcomeHeads, observed.isEmpty || observed == [record.id],
               let moveReceipt = try exactBookingReceipt(move.id, for: binding, in: db)

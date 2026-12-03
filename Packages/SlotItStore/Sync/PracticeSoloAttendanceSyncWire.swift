@@ -31,6 +31,18 @@ enum PracticeSoloAttendanceSyncWire {
         SHA256.hash(data: Data(operation.payloadJSON.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func envelope(id: UUID, ledgerPayload: Data, bookingCreate: PracticeSyncStoredOperation,
+                         for binding: PracticeSyncBinding) throws -> PracticeSyncStoredOperation {
+        let proof = Payload(bookingCreateID: bookingCreate.operation.id,
+                            bookingCreateDigest: bookingCreateDigest(bookingCreate),
+                            ledgerPayload: String(decoding: ledgerPayload, as: UTF8.self))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let operation = PracticeSyncOperation(id: id, recordType: recordType,
+                                              payloadJSON: String(decoding: try encoder.encode(proof), as: UTF8.self))
+        return .init(operation: operation, address: binding.address(for: id), isBaseline: false)
+    }
+
     static func decode(_ receipt: PracticeSyncStoredOperation) throws -> Record {
         try decode(receipt.operation)
     }

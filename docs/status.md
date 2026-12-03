@@ -459,7 +459,14 @@ no-charge solo attendance or uncharged no-show uses an unchanged dated booking
 with an exact receipt in the current generation. The saved outcome must name
 that same booking creation. Older or mismatched evidence leaves the pending
 entry intact. Paid outcomes, standing and group bookings, disputed changes,
-and restore-held work stay local. A closed receiver for the first
+and restore-held work stay local. A new first no-charge attendance on an
+unchanged standalone booking now saves a typed envelope with its local ledger
+entry. It keeps the original ledger bytes through reopen and clears its
+pending entry only on the exact typed receipt. A local backup and restore keeps
+the unsent attendance without its previous cloud address. The closed receiver
+applies the unchanged booking case once without using a prepaid session.
+Existing no-show and older pending entries retain their previous format.
+A separate closed receiver for the first
 zero-charge outcome waits for the original booking creation and checks
 its exact bytes, client and time in the accepted generation. Checks in
 both arrival orders kept a proven competing move and the recorded outcome
@@ -1243,6 +1250,9 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
+- The December 3 shared package regression after the profile review fix
+  passed 653 tests. The subsequent no-charge attendance work has focused
+  coverage for both typed and legacy pending entries.
 - The [December 1 code review](code-review-20261201.md) recommends continued
   fake-client trials.
   Local replay checks cover competing attendance payments, unequal

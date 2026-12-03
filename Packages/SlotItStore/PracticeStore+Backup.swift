@@ -78,7 +78,7 @@ private enum BackupSchema {
             PracticeWeeklyScheduleSyncOutbox.availabilityTable,
             PracticeWeeklyScheduleSyncOutbox.hoursTable,
             PracticeClientAbsenceSync.table,
-            PracticeLedgerSyncOutbox.table,
+            PracticeLedgerSyncOutbox.table, PracticeSoloAttendanceTypedOutbox.table,
             PracticeBlackoutSync.table,
             PracticeObsoletePendingInventory.table,
             PracticeReplacementWriters.table,

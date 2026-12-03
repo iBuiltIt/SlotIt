@@ -543,7 +543,8 @@ extension PracticeStore {
                hasUnrecordedOutcome(booking.id, ledger: snapshot) {
                 try requireAvailableForAttendance(time, in: db)
             }
-            return try record(input, booking: booking, id: id, expectedDecision: expectedDecision, snapshot: snapshot, in: db)
+            return try record(input, booking: booking, id: id, expectedDecision: expectedDecision, snapshot: snapshot,
+                              standaloneNoChargeAttendance: true, in: db)
         }
     }
 
@@ -676,7 +677,8 @@ extension PracticeStore {
 
     @discardableResult
     private func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
-                        expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot, in db: Database) throws -> AttendanceDecision {
+                        expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot,
+                        standaloneNoChargeAttendance: Bool = false, in db: Database) throws -> AttendanceDecision {
         if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
         let current = snapshot.outcomes[booking.id]
         if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
@@ -692,7 +694,10 @@ extension PracticeStore {
         let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [],
                                          refundContext: snapshot.debitContext(for: decision, clientID: booking.clientID),
                                          observedBookingHeads: observedBookingHeads(for: decision, booking: booking))
-        try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)), in: db)
+        let enrollTyped = standaloneNoChargeAttendance && booking.phase == .scheduled && booking.overlappingBookingIDs.isEmpty
+            && snapshot.groupAttendance.reviews[booking.id] == nil && current == nil
+        try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)),
+                                 standaloneNoChargeAttendance: enrollTyped, in: db)
         return decision
     }
 
