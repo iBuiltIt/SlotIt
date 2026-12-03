@@ -226,6 +226,10 @@ the corrected foreground read verified the exact outgoing record and the
 iPhone cleared the pending count. A later note exercise verified passive
 Mac delivery. Offline visits, passive iPhone delivery, cellular, VoiceOver
 and signed account-switch checks remain open.
+The radio-off fixture is a booked fake visit for Casey on December 10. The
+signed iPhone received it at 10:30 a.m. with an empty booking queue, and
+the Mac sees the same booking. The prepared check moves it to noon and
+reopens it while offline. The owner’s radio change is pending.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
@@ -1014,6 +1018,10 @@ drop-in ready to try in the isolated Mac build.
   the last information read successfully.
 - The universal Mac Release verification build and all 234 product tests
   passed on December 2, including the opt-in representative practice check.
+  The current Release Store rerun passed on a fake practice with 30 clients,
+  36 standing rules, and 576 historical visits. Warm Day and Week reads
+  reached 31.93 ms and 42.53 ms at the 95th percentile. The check also
+  recovered the migration snapshot and retried interrupted saves.
   Recovery checks cover original IDs, unknown fields, mixed pending
   and acknowledged edits, damaged and unsupported files, interrupted restore
   and retry, and a destination that gained saved work after preview.
