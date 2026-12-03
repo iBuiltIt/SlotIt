@@ -108,6 +108,28 @@ import Testing
     #expect(throws: PracticeBackupError.occupied) { try fresh.previewRestore(from: file) }
 }
 
+@Test func preparingBackupWaitsForTheMatchingVerifiedFilesCopy() throws {
+    let fixture = VacancyPractice()
+    let store = try fixture.open()
+    let empty = try store.prepareBackupExport()
+    _ = try store.addClient(name: "Taylor Example")
+    let draft = try store.prepareBackupExport()
+    let file = fixture.directory.appending(path: "Files copy.json")
+    #expect(draft.summary.clients == 1)
+    #expect(try store.lastVerifiedBackup() == nil)
+
+    try empty.data.write(to: file)
+    #expect(throws: PracticeBackupError.damaged) { try store.acknowledgeBackupExport(draft, from: file) }
+    #expect(try store.lastVerifiedBackup() == nil)
+    try Data("interrupted copy".utf8).write(to: file)
+    #expect(throws: PracticeBackupError.damaged) { try store.acknowledgeBackupExport(draft, from: file) }
+    #expect(try store.lastVerifiedBackup() == nil)
+
+    try draft.data.write(to: file)
+    try store.acknowledgeBackupExport(draft, from: file)
+    #expect(try store.lastVerifiedBackup() == draft.summary.date)
+}
+
 @Test func practiceBackupChecksForConcurrentWorkAndAcceptsAnExplicitEmptySnapshot() throws {
     let source = VacancyPractice()
     let store = try source.open()

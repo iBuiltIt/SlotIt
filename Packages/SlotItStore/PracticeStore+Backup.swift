@@ -462,6 +462,13 @@ extension PracticeStore {
     }
 
     public func exportBackup(to url: URL) throws -> PracticeBackupSummary {
+        let draft = try prepareBackupExport()
+        try draft.data.write(to: url, options: .atomic)
+        try acknowledgeBackupExport(draft, from: url)
+        return draft.summary
+    }
+
+    public func prepareBackupExport() throws -> PracticeBackupExport {
         let date = now()
         let content = try db.read { db in
             try BackupSchema.check(db)
@@ -492,12 +499,18 @@ extension PracticeStore {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
-        try encoder.encode(file).write(to: url, options: .atomic)
+        return try PracticeBackupExport(summary: summary, data: encoder.encode(file), contentHash: file.contentHash,
+                                        practiceID: file.content.practiceID)
+    }
+
+    public func acknowledgeBackupExport(_ draft: PracticeBackupExport, from url: URL) throws {
         let written = try PracticeBackupFile.read(url)
-        guard written.contentHash == file.contentHash else { throw PracticeBackupError.damaged }
-        try db.write { try $0.execute(sql: "UPDATE backup_state SET verified_at = ? WHERE practice_id = ?",
-                                     arguments: [date.timeIntervalSince1970, content.practiceID]) }
-        return summary
+        guard written.contentHash == draft.contentHash else { throw PracticeBackupError.damaged }
+        let date = draft.summary.date.timeIntervalSince1970
+        try db.write { db in
+            try db.execute(sql: "UPDATE backup_state SET verified_at = MAX(COALESCE(verified_at, ?), ?) WHERE practice_id = ?",
+                           arguments: [date, date, draft.practiceID])
+        }
     }
 
     public func previewRestore(from url: URL) throws -> PracticeRestorePreview {

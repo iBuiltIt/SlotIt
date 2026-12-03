@@ -29,7 +29,8 @@ visit to the same Day booking and returned to the previous History list.
 It also terminated SlotIt with an unfinished new profile and an unfinished
 visit note, reopened each draft, and saved it. The shared store checked
 that an interrupted note save retains its draft and a completed save
-consumes it once. The installed phone build is still the solo booking trial.
+consumes it once. The signed client and note build is installed on the
+owner’s iPhone and reopened with the existing sample practice.
 The Simulator also opened the same dated booking from Year through Month
 and Day, then retraced the date drill-down. The Week projection was checked
 with a shared-store fixture for overnight visits, blackouts, filtering and
@@ -51,6 +52,9 @@ checks remain open.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
+The shared backup tests verify the selected export copy before recording
+the backup date. iPhone Files and practice setup still need app wiring
+and walkthroughs.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can
