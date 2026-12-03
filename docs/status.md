@@ -13,6 +13,11 @@ and irreversible actions. Production CloudKit schema promotion and public
 release require separate approval. There are no Mac client records to
 carry forward. Email templates are future work.
 
+The owner clarified that SlotIt is for one person switching between one Mac
+and one iPhone signed in to the same Apple ID. The first-release scope for
+rare conflict reviews is awaiting confirmation. Continue the verified
+handoff and accessibility work while holding expansion of conflict reviews.
+
 The signed development build has launched on the owner’s iPhone 13. In the
 independent **Sample practice** trial, choose **Available** or **Add**, select a fake
 client, and save a dated solo visit. The Simulator walkthrough verified
