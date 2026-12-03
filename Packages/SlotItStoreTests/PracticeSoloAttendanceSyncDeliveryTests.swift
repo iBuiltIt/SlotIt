@@ -36,6 +36,32 @@ import Testing
         #expect(try reopened.previewPendingLedgerSyncOperations(for: fixture.binding).isEmpty)
     }
 
+    @Test func aFirstOutcomeNeedsItsOwnBookingCreateWitness() throws {
+        let fixture = try Fixture()
+        let legacy = try fixture.book()
+        let mismatched = try fixture.book(minute: 720)
+        let witnessed = try fixture.book(minute: 840)
+        try fixture.confirmBookings()
+        let wrongRoot = try #require(try fixture.source.bookingHistory(appointmentID: legacy.id).first?.id)
+
+        let legacyID = UUID()
+        let mismatchedID = UUID()
+        for (visit, id, observedHeads) in [(legacy, legacyID, nil), (mismatched, mismatchedID, Set([wrongRoot]))] {
+            let impact = try fixture.source.previewAttendance(.init(.noShow), appointmentID: visit.id)
+            let outcome = OutcomeOperation(appointmentID: visit.id, decision: impact.proposed, observedBookingHeads: observedHeads)
+            let entry = LedgerEntry(id: id, clientID: fixture.client.id, recordedAt: Fixture.clock(), fact: .outcome(outcome))
+            try fixture.source.db.write { try LedgerRecords.append(entry, in: $0) }
+        }
+        let witnessedID = UUID()
+        try fixture.source.recordAttendance(.init(.noShow), appointmentID: witnessed.id, id: witnessedID)
+
+        let pending = try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding)
+        #expect(pending.map(\.operation.id) == [witnessedID])
+        let unwitnessed = try [fixture.legacyIntent(legacyID), fixture.legacyIntent(mismatchedID)]
+        try fixture.source.acknowledgeExactSoloAttendanceSyncOperations(unwitnessed, for: fixture.binding)
+        #expect(try [fixture.legacyIntent(legacyID), fixture.legacyIntent(mismatchedID)] == unwitnessed)
+    }
+
     @Test func alteredReceiptsAndForeignGenerationsKeepBothIntents() throws {
         let fixture = try Fixture()
         let visits = [try fixture.book(), try fixture.book(minute: 720)]

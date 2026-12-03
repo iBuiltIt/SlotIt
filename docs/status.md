@@ -349,8 +349,10 @@ ledger entry. Local checks cover rollback, dependency holds, exact receipts,
 and preservation of pending envelopes and raw ledger history after restore.
 Replaying attendance kept a single debit. A closed queue checks that a first
 no-charge solo attendance or uncharged no-show uses an unchanged dated booking
-with an exact receipt in the current generation. Paid outcomes, standing and
-group bookings, disputed changes, and restore-held work stay local. Offline
+with an exact receipt in the current generation. The saved outcome must name
+that same booking creation. Older or mismatched evidence leaves the pending
+entry intact. Paid outcomes, standing and group bookings, disputed changes,
+and restore-held work stay local. Offline
 probes found that an old no-show can block attendance after a concurrent move,
 and that a later clear can remain on one peer. The owner chose to review the
 move and the recorded outcome on either device, and keep existing attendance

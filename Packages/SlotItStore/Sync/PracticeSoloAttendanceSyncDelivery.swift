@@ -19,6 +19,7 @@ enum PracticeSoloAttendanceSyncDelivery {
         let envelope: PracticeSyncStoredOperation
         let clientID: UUID
         let appointmentID: UUID
+        let bookingCreateID: UUID
         let decision: AttendanceDecision
 
         var id: UUID { envelope.operation.id }
@@ -29,6 +30,7 @@ enum PracticeSoloAttendanceSyncDelivery {
             guard let clientID = entry.clientID, case .outcome(let operation) = entry.fact,
                   operation.predecessors.isEmpty, operation.note == nil, operation.chosenOperationID == nil,
                   operation.refundContext == nil, operation.personalTransferSettlementID == nil,
+                  let observed = operation.observedBookingHeads, observed.count == 1, let bookingCreateID = observed.first,
                   let decision = operation.decision, decision.scheduled.end <= entry.recordedAt,
                   decision.kind == .noShow || (decision.kind == .attended && decision.noCharge == true),
                   decision.actual == nil, decision.reportedCancellation == nil, !decision.chargedMissedVisit,
@@ -38,6 +40,7 @@ enum PracticeSoloAttendanceSyncDelivery {
             self.envelope = envelope
             self.clientID = clientID
             self.appointmentID = operation.appointmentID
+            self.bookingCreateID = bookingCreateID
             self.decision = decision
         }
     }
@@ -99,10 +102,11 @@ enum PracticeSoloAttendanceSyncDelivery {
 
     private static func hasConfirmedCreation(for candidate: Candidate, binding: PracticeSyncBinding,
                                              in db: Database) throws -> Bool {
-        // The legacy outcome records the scheduled time. Limit this check to a
-        // single confirmed create so an unchanged time cannot mask a newer head.
+        // The outcome must witness the exact create that was acknowledged.
+        // A matching scheduled time alone cannot establish what it observed.
         let history = try BookingRecords.operations(in: db, appointmentID: candidate.appointmentID)
-        guard history.count == 1, let root = history.first, root.kind == .create, root.predecessors.isEmpty,
+        guard history.count == 1, let root = history.first, root.id == candidate.bookingCreateID,
+              root.kind == .create, root.predecessors.isEmpty,
               root.group == nil, root.standingSlotID == nil, root.occurrenceDate == nil, root.clientID == candidate.clientID,
               root.time == candidate.decision.scheduled, try !PracticeBookingSync.isQuarantined(root.id, in: db)
         else { return false }
