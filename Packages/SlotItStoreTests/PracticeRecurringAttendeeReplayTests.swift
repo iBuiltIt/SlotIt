@@ -972,6 +972,7 @@ import Testing
             generation: .init(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: baseline))
         let store = try PracticeStore(inMemoryWith: .gmt, now: RecurringReplayFixture.clock)
         try store.importInitialSyncDownload(.init(binding: accepted, baseline: baseline, laterOperations: []))
+        try store.db.write { try $0.execute(sql: "UPDATE practice_sync_state SET recurring_baseline_membership = NULL") }
         let choice = try store.resolveRecurringAttendeeStop(for: fixture.root.operation.id, keeping: before.operation.id,
             expectedHeads: [before.operation.id, after.operation.id], binding: accepted)
         #expect(try store.pendingRecurringStopChoiceSyncOperations(for: accepted).isEmpty)
@@ -1060,6 +1061,118 @@ import Testing
         let choice = try store.resolveRecurringAttendeeStop(for: fixture.root.operation.id, keeping: before.operation.id,
                                                              expectedHeads: parents, binding: fixture.binding)
         return (choice, parents)
+    }
+}
+
+@Suite struct PracticeRecurringBaselineMembershipTests {
+    @Test func aVerifiedDownloadProvesTypedPlanAndAncestorIDsAcrossReopen() throws {
+        let fixture = try RecurringReplayFixture()
+        let sender = try fixture.peer()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        let late = try fixture.stop("2026-12-19")
+        let planID = fixture.root.operation.id
+        try sender.applyReceivedPracticeSyncOperations([fixture.root, first, second], for: fixture.binding)
+        let earlierChoice = try sender.resolveRecurringAttendeeStop(for: planID, keeping: first.operation.id,
+            expectedHeads: [first.operation.id, second.operation.id], binding: fixture.binding)
+        try sender.applyReceivedPracticeSyncOperations([late], for: fixture.binding)
+        let baseline = try sender.captureInitialSyncSource().baseline
+        let accepted = nextBinding(for: fixture, baseline: baseline)
+        let file = fixture.directory.appending(path: "AcceptedRecurringMembership.sqlite")
+
+        let mismatched = nextBinding(for: fixture, baseline: fixture.baseline)
+        let unused = try PracticeStore(inMemoryWith: .gmt, now: RecurringReplayFixture.clock)
+        #expect(throws: PracticeSyncError.invalidBaseline) {
+            try unused.importInitialSyncDownload(.init(binding: mismatched, baseline: baseline, laterOperations: []))
+        }
+        #expect(try unused.clients().isEmpty)
+        #expect(try unused.syncInitializationStore.initializationState(for: accepted.account).acceptedBinding == nil)
+
+        do {
+            let receiver = try PracticeStore(url: file, initialTimeZone: .gmt, now: RecurringReplayFixture.clock)
+            let entries = baseline.operations.map {
+                PracticeSyncStoredOperation(operation: $0, address: accepted.address(for: $0.id), isBaseline: true)
+            }
+            try receiver.importInitialSyncBaseline(.init(manifest: .init(binding: accepted), operations: entries), for: accepted)
+        }
+        let reopened = try PracticeStore(url: file, now: RecurringReplayFixture.clock)
+        let proof = try #require(try reopened.db.read { try PracticeRecurringBaselineMembership.read(for: accepted, in: $0) })
+        #expect(proof.contains(planID, as: .plan))
+        #expect(proof.contains(first.operation.id, as: .stop))
+        #expect(proof.contains(second.operation.id, as: .stop))
+        #expect(proof.contains(earlierChoice.id, as: .choice))
+        #expect(!proof.contains(earlierChoice.id, as: .plan))
+        #expect(try reopened.db.read { try PracticeBookingSync.variants(for: earlierChoice.id, in: $0).isEmpty })
+
+        let newerChoice = try reopened.resolveRecurringAttendeeStop(for: planID, keeping: late.operation.id,
+            expectedHeads: [earlierChoice.id, late.operation.id], binding: accepted)
+        let queued = try reopened.pendingRecurringStopChoiceSyncOperations(for: accepted)
+        #expect(queued.map(\.operation.id) == [newerChoice.id])
+        try reopened.acknowledgeRecurringStopChoiceSyncReceipts(queued, for: accepted)
+        #expect(try reopened.pendingRecurringStopChoiceSyncOperations(for: accepted).isEmpty)
+
+        let portable = fixture.directory.appending(path: "Portable.json")
+        _ = try reopened.exportBackup(to: portable)
+        let localRestore = try PracticeStore(inMemoryWith: .gmt, now: RecurringReplayFixture.clock)
+        try localRestore.restoreBackup(localRestore.previewRestore(from: portable))
+        #expect(try localRestore.scheduledDropInPlans(for: fixture.slot.seriesID).first?.id == planID)
+        #expect(try localRestore.db.read { try PracticeRecurringBaselineMembership.read(for: accepted, in: $0) } == nil)
+        #expect(try localRestore.syncInitializationStore.initializationState(for: accepted.account).acceptedBinding == nil)
+    }
+
+    @Test func replacementSwitchesProofWithTheProjectionAndRollsBackWithAFailedTail() throws {
+        let fixture = try RecurringReplayFixture()
+        let sender = try fixture.peer()
+        let oldPlan = fixture.root
+        try sender.applyReceivedPracticeSyncOperations([oldPlan], for: fixture.binding)
+        let oldBaseline = try sender.captureInitialSyncSource().baseline
+        let source = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID,
+            generation: .init(number: 1, zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: oldBaseline))
+        let file = fixture.directory.appending(path: "RecurringReplacement.sqlite")
+        let store = try PracticeStore(url: file, initialTimeZone: .gmt, now: RecurringReplayFixture.clock)
+        try store.importInitialSyncDownload(.init(binding: source, baseline: oldBaseline, laterOperations: []))
+
+        let newSource = try fixture.peer()
+        let newPlan = planLike(oldPlan, for: fixture.binding)
+        try newSource.applyReceivedPracticeSyncOperations([newPlan], for: fixture.binding)
+        let replacementBaseline = try newSource.captureInitialSyncSource().baseline
+        let replacement = nextBinding(for: fixture, baseline: replacementBaseline)
+        let active = PracticeSyncHead(account: source.account, practiceID: source.practiceID, phase: .active(replacement.generation),
+            highestAllocatedGeneration: replacement.generation.number, latestDisposition: .published(UUID()))
+        let head = PracticeSyncHeadRevision(head: active, changeTag: "fake replacement")
+        let tail = planLike(oldPlan, for: replacement)
+        let invalid = PracticeSyncOperation(id: UUID(), recordType: "future-recurring-v100", payloadJSON: "{}")
+        let badTail = PracticeSyncStoredOperation(operation: invalid, address: replacement.address(for: invalid.id), isBaseline: false)
+        #expect(throws: PracticeSyncImportError.unsupportedStream(invalid.recordType)) {
+            try store.adoptVerifiedReplacement(.init(binding: replacement, baseline: replacementBaseline,
+                                                     laterOperations: [tail, badTail]), from: source, authenticatedHead: head)
+        }
+        #expect(try store.db.read {
+            try PracticeRecurringBaselineMembership.read(for: source, in: $0)?.contains(oldPlan.operation.id, as: .plan) == true
+        })
+        #expect(try store.db.read { try PracticeRecurringBaselineMembership.read(for: replacement, in: $0) } == nil)
+        #expect(try store.bookingSyncWriteFence(for: source)?.isRestorePending == true)
+
+        try store.adoptVerifiedReplacement(.init(binding: replacement, baseline: replacementBaseline, laterOperations: [tail]),
+                                           from: source, authenticatedHead: head)
+        let reopened = try PracticeStore(url: file, now: RecurringReplayFixture.clock)
+        let proof = try #require(try reopened.db.read { try PracticeRecurringBaselineMembership.read(for: replacement, in: $0) })
+        #expect(proof.contains(newPlan.operation.id, as: .plan))
+        #expect(!proof.contains(oldPlan.operation.id, as: .plan))
+        #expect(!proof.contains(tail.operation.id, as: .plan))
+        #expect(try reopened.db.read { try PracticeRecurringBaselineMembership.read(for: source, in: $0) } == nil)
+        #expect(try reopened.db.read { try PracticeBookingSync.variants(for: tail.operation.id, in: $0) } == [tail])
+    }
+
+    private func nextBinding(for fixture: RecurringReplayFixture, baseline: PracticeSyncBaseline) -> PracticeSyncBinding {
+        PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: baseline))
+    }
+
+    private func planLike(_ original: PracticeSyncStoredOperation, for binding: PracticeSyncBinding) -> PracticeSyncStoredOperation {
+        let operation = PracticeSyncOperation(id: UUID(), recordType: original.operation.recordType,
+                                              payloadJSON: original.operation.payloadJSON)
+        return PracticeSyncStoredOperation(operation: operation, address: binding.address(for: operation.id), isBaseline: false)
     }
 }
 

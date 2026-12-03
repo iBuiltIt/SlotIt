@@ -24,6 +24,14 @@ import Testing
         let attention = try #require(row.attentionIssues(at: later.start).first)
         let nextDay = try AppointmentTime(civilDate: "2026-12-04", minuteOfDay: 600, zone: .gmt, duration: 60)
         try mac.setSessionAttention(attention, for: fake.id, on: row, sleepUntil: nextDay.start)
+        let firstRecurring = try AppointmentTime(civilDate: "2026-11-26", minuteOfDay: 900, zone: .gmt, duration: 60)
+        let slot = try mac.addStandingSlot(clientID: fake.id, startingAt: firstRecurring)
+        let recurring = try mac.previewScheduledDropIn(slotID: slot.id, person: .guest, startDate: firstRecurring.civilDate,
+                                                       ending: .through("2027-01-07"), id: UUID())
+        try mac.saveScheduledDropIn(recurring)
+        let ended = try mac.endScheduledDropIn(recurring)
+        let endDate = try #require(ended.schedule.stoppedBefore)
+        let initialStopID = ScheduledDropIns.initialStopID(scheduleID: recurring.id, date: endDate)
         let source = try mac.captureInitialSyncSource()
         let initializer = makeInitializer(for: mac)
         await #expect(throws: StopAfterJournal.interrupted) {
@@ -54,14 +62,16 @@ import Testing
 
         try await reopened.db.write { db in
             try db.execute(sql: """
-                CREATE TRIGGER interrupt_local_acceptance BEFORE UPDATE ON practice_sync_state
-                WHEN NEW.edits_paused = 0 BEGIN SELECT RAISE(ABORT, 'test interrupted acceptance'); END
+                CREATE TRIGGER interrupt_local_acceptance BEFORE UPDATE OF recurring_baseline_membership ON practice_sync_state
+                BEGIN SELECT RAISE(ABORT, 'test interrupted acceptance'); END
                 """)
         }
         #expect(throws: DatabaseError.self) { try local.finalizeInitialization(binding, activeHead: activeRevision) }
         #expect(try pendingCounts(reopened) == [1, 1, 1, 1])
         #expect(try local.areEditsPaused())
         #expect(try local.initializationState(for: account).acceptedBinding == nil)
+        #expect(try await reopened.db.read { try PracticeRecurringBaselineMembership.read(for: binding, in: $0) } == nil)
+        #expect(try await reopened.db.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM scheduled_drop_in_stop_outbox") } == [initialStopID])
         try await reopened.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_local_acceptance") }
 
         try local.finalizeInitialization(binding, activeHead: activeRevision)
@@ -70,6 +80,18 @@ import Testing
         #expect(try !local.areEditsPaused())
         #expect(try pendingCounts(reopened) == [0, 0, 0, 0])
         #expect(try reopened.appointments() == [visit])
+        let membership = try #require(try await reopened.db.read { try PracticeRecurringBaselineMembership.read(for: binding, in: $0) })
+        #expect(membership.contains(recurring.id, as: .plan))
+        #expect(membership.contains(initialStopID, as: .stop))
+        #expect(try await reopened.db.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM scheduled_drop_in_stop_outbox") }.isEmpty)
+
+        let second = PracticeRecurringAttendeeWire.Stop(planID: recurring.id, effectiveDate: "2026-12-12")
+        let operation = try PracticeRecurringAttendeeWire.stop(second).operation(id: second.id)
+        try reopened.applyReceivedPracticeSyncOperations([.init(operation: operation, address: binding.address(for: second.id),
+                                                                isBaseline: false)], for: binding)
+        let choice = try reopened.resolveRecurringAttendeeStop(for: recurring.id, keeping: second.id,
+            expectedHeads: [initialStopID, second.id], binding: binding)
+        #expect(try reopened.pendingRecurringStopChoiceSyncOperations(for: binding).map(\.operation.id) == [choice.id])
         _ = try reopened.book(clientID: fake.id, at: later)
         try local.finalizeInitialization(binding, activeHead: activeRevision)
         #expect(try pendingCounts(reopened) == [1, 0, 0, 0])

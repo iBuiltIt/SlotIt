@@ -214,9 +214,9 @@ private enum InitialSyncRecords {
         "ledger_op": "ledger-v1",
         "session_attention_op": "session-attention-v1",
         "session_note_op": "session-note-v1",
-        "scheduled_drop_in": "scheduled-drop-in-v1",
-        "scheduled_drop_in_stop": "scheduled-drop-in-stop-v1",
-        "scheduled_drop_in_stop_choice": "scheduled-drop-in-stop-choice-v1",
+        "scheduled_drop_in": PracticeRecurringBaselineMembership.Kind.plan.rawValue,
+        "scheduled_drop_in_stop": PracticeRecurringBaselineMembership.Kind.stop.rawValue,
+        "scheduled_drop_in_stop_choice": PracticeRecurringBaselineMembership.Kind.choice.rawValue,
         "scheduled_drop_in_skip": "scheduled-drop-in-skip-v1",
         "scheduled_drop_in_revision": "scheduled-drop-in-revision-v1",
         "scheduled_drop_in_history": "scheduled-drop-in-history-v1",
@@ -525,6 +525,7 @@ extension PracticeStore {
             try requireEmptyForRestore(db)
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
+            try PracticeRecurringBaselineMembership.record(download.baseline, for: binding, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding, in: db)
             }
@@ -565,6 +566,7 @@ extension PracticeStore {
             try clearReplacedProjection(in: db)
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptReplacementBinding(replacement, from: source, in: db)
+            try PracticeRecurringBaselineMembership.record(download.baseline, for: replacement, in: db)
             try PracticeBookingSyncEngineState.rebind(sourceFence, to: replacement, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement, in: db)

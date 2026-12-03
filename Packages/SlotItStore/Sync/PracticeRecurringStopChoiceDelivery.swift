@@ -21,15 +21,21 @@ enum PracticeRecurringStopChoiceDelivery {
         var id: UUID { entry.operation.id }
     }
 
+    private enum Evidence {
+        case baseline
+        case ordinary(PracticeSyncStoredOperation)
+    }
+
     static func pending(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws -> [PracticeSyncStoredOperation] {
         try PracticeBookingSync.requireBinding(binding, in: db)
         guard try !PracticeBookingSync.areWritesPaused(in: db),
               try (PracticeBookingSyncEngineState.read(for: binding, in: db)?["replay_block"] as Data?) == nil
         else { return [] }
+        let baseline = try PracticeRecurringBaselineMembership.read(for: binding, in: db)
         let ids = try UUID.fetchAll(db, sql: "SELECT op_id FROM practice_sync_recurring_stop_choice_outbox ORDER BY op_id")
         let ready = try ids.compactMap { id -> Pending? in
             guard let candidate = try enrolled(id, for: binding, zone: zone, in: db),
-                  try hasKnownDependencies(candidate, for: binding, zone: zone, in: db) else { return nil }
+                  try hasKnownDependencies(candidate, for: binding, baseline: baseline, zone: zone, in: db) else { return nil }
             return candidate
         }
         guard !ready.isEmpty else { return [] }
@@ -47,6 +53,7 @@ enum PracticeRecurringStopChoiceDelivery {
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, zone: TimeZone,
                             in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        let baseline = try PracticeRecurringBaselineMembership.read(for: binding, in: db)
         var confirmed: Set<UUID> = []
         for receipt in receipts {
             try PracticeBookingSync.requireAddress(receipt, for: binding)
@@ -56,7 +63,9 @@ enum PracticeRecurringStopChoiceDelivery {
             guard candidate.entry == receipt else { throw PracticeSyncError.operationIdentityCollision }
             // A verified in-flight save may have become historical. Its exact receipt
             // still proves delivery, and acknowledging it does not select a visible head.
-            if try hasKnownDependencies(candidate, for: binding, zone: zone, in: db) { confirmed.insert(candidate.id) }
+            if try hasKnownDependencies(candidate, for: binding, baseline: baseline, zone: zone, in: db) {
+                confirmed.insert(candidate.id)
+            }
         }
         for id in confirmed {
             try db.execute(sql: "DELETE FROM scheduled_drop_in_stop_choice_outbox WHERE op_id = ?", arguments: [id])
@@ -66,7 +75,8 @@ enum PracticeRecurringStopChoiceDelivery {
     static func hasDeliveredChoice(_ choice: PracticeRecurringStopChoices.Choice, id: UUID, for binding: PracticeSyncBinding,
                                    in db: Database) throws -> Bool {
         let expected = try PracticeRecurringAttendeeWire.choice(choice).operation(id: id)
-        guard let known = try confirmedOrdinary(id, for: binding, in: db) else { return false }
+        guard case .ordinary(let known) = try evidence(id, kind: .choice, for: binding, baseline: nil, in: db)
+        else { return false }
         let payload = try PracticeRecurringStopChoices.choiceEvidence(for: id, in: db)
         return known.operation == expected && payload?.utf8.elementsEqual(expected.payloadJSON.utf8) == true
     }
@@ -87,7 +97,8 @@ enum PracticeRecurringStopChoiceDelivery {
         return Pending(entry: entry, choice: choice)
     }
 
-    private static func hasKnownDependencies(_ candidate: Pending, for binding: PracticeSyncBinding, zone: TimeZone,
+    private static func hasKnownDependencies(_ candidate: Pending, for binding: PracticeSyncBinding,
+                                             baseline: PracticeRecurringBaselineMembership?, zone: TimeZone,
                                              in db: Database) throws -> Bool {
         let choice = candidate.choice
         let planID = choice.planID
@@ -98,9 +109,8 @@ enum PracticeRecurringStopChoiceDelivery {
             """, arguments: [planID, planID]) == true,
               let plan = try PracticeRecurringAttendeeWire.Plan.installed(planID, in: db),
               try PracticeRecurringAttendeeReplay.planIsReady(plan, in: db),
-              let known = try confirmedOrdinary(planID, for: binding, in: db),
-              known.operation.recordType == PracticeRecurringAttendeeWire.planType,
-              try PracticeRecurringAttendeeWire.decode(known, in: zone) == .plan(plan) else { return false }
+              try confirms(.plan(plan), id: planID, for: binding, baseline: baseline, zone: zone, in: db)
+        else { return false }
 
         let graph = try PracticeRecurringStopChoices.graph(for: planID, in: db)
         guard graph.parents[candidate.id] == Set(choice.parentIDs),
@@ -110,30 +120,51 @@ enum PracticeRecurringStopChoiceDelivery {
         var seen: Set<UUID> = []
         while let id = parents.popLast() {
             guard seen.insert(id).inserted else { continue }
-            guard graph.dates[id] != nil, let known = try confirmedOrdinary(id, for: binding, in: db),
-                  known.operation.recordType == PracticeRecurringAttendeeWire.stopType ||
-                    known.operation.recordType == PracticeRecurringStopChoices.recordType else { return false }
-            let payload: String?
-            switch try PracticeRecurringAttendeeWire.decode(known, in: zone) {
+            guard let installed = try PracticeRecurringAttendeeWire.installed(id, in: db),
+                  try confirms(installed, id: id, for: binding, baseline: baseline, zone: zone, in: db)
+            else { return false }
+            switch installed {
             case .stop(let stop) where stop.planID == planID && stop.effectiveDate == graph.dates[id]:
-                payload = try PracticeRecurringStopChoices.rootEvidence(for: id, in: db)
+                break
             case .choice(let parent) where parent.planID == planID && parent.effectiveDate == graph.dates[id] &&
                 Set(parent.parentIDs) == graph.parents[id] && graph.dates[parent.selectedHeadID] == parent.effectiveDate:
-                payload = try PracticeRecurringStopChoices.choiceEvidence(for: id, in: db)
                 parents += parent.parentIDs
             default:
                 return false
             }
-            guard let payload, payload.utf8.elementsEqual(known.operation.payloadJSON.utf8) else { return false }
         }
         return true
     }
 
-    private static func confirmedOrdinary(_ id: UUID, for binding: PracticeSyncBinding, in db: Database)
-        throws -> PracticeSyncStoredOperation? {
+    private static func confirms(_ installed: PracticeRecurringAttendeeWire, id: UUID, for binding: PracticeSyncBinding,
+                                 baseline: PracticeRecurringBaselineMembership?, zone: TimeZone, in db: Database) throws -> Bool {
+        let kind: PracticeRecurringBaselineMembership.Kind = switch installed {
+        case .plan: .plan
+        case .stop: .stop
+        case .choice: .choice
+        }
+        switch try evidence(id, kind: kind, for: binding, baseline: baseline, in: db) {
+        case .baseline:
+            return true
+        case .ordinary(let known):
+            guard try PracticeRecurringAttendeeWire.decode(known, in: zone) == installed else { return false }
+            let payload: String?
+            switch kind {
+            case .plan: return true
+            case .stop: payload = try PracticeRecurringStopChoices.rootEvidence(for: id, in: db)
+            case .choice: payload = try PracticeRecurringStopChoices.choiceEvidence(for: id, in: db)
+            }
+            return payload?.utf8.elementsEqual(known.operation.payloadJSON.utf8) == true
+        case nil:
+            return false
+        }
+    }
+
+    private static func evidence(_ id: UUID, kind: PracticeRecurringBaselineMembership.Kind, for binding: PracticeSyncBinding,
+                                 baseline: PracticeRecurringBaselineMembership?, in db: Database) throws -> Evidence? {
         // The recurring receivers journal plans and stops only on receipt.
         // A locally authored choice also has a raw outbox until its exact acknowledgment.
-        // A normalized baseline row with no receipt does not supply either proof.
+        // Without an ordinary receipt, only typed membership recorded at verified acceptance is proof.
         guard try !PracticeBookingSync.isQuarantined(id, in: db),
               try Bool.fetchOne(db, sql: """
                   SELECT EXISTS(SELECT op_id FROM scheduled_drop_in_outbox WHERE op_id = ?
@@ -141,8 +172,10 @@ enum PracticeRecurringStopChoiceDelivery {
                       UNION ALL SELECT op_id FROM scheduled_drop_in_stop_choice_outbox WHERE op_id = ?)
                   """, arguments: [id, id, id]) == false else { return nil }
         let variants = try PracticeBookingSync.variants(for: id, in: db)
+        if variants.isEmpty { return baseline?.contains(id, as: kind) == true ? .baseline : nil }
         guard variants.count == 1, let receipt = variants.first,
-              !receipt.isBaseline, receipt.address == binding.address(for: id) else { return nil }
-        return receipt
+              !receipt.isBaseline, receipt.address == binding.address(for: id),
+              receipt.operation.recordType == kind.ordinaryType else { return nil }
+        return .ordinary(receipt)
     }
 }
