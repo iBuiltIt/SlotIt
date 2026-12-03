@@ -72,7 +72,7 @@ private struct PreservedEdit {
             category = Self.ledgerCategory(try? decoder.decode(LedgerEntry.self, from: row.payload).fact)
         case .enrolledEnvelope(let table, let bytes):
             let entry = try Self.envelope(bytes, id: item.id, source: source, decoder: decoder)
-            if entry.operation.recordType == PracticeLedgerSyncWire.recordType {
+            if table == PracticeLedgerSyncOutbox.table {
                 stream = "ledger_op"
                 category = Self.ledgerCategory(try? PracticeLedgerSyncWire.decode(entry).entry.fact)
             } else {

@@ -3,7 +3,7 @@ import GRDB
 import SlotItDomain
 
 extension PracticeStore {
-    /// Inspection of the exact local ledger intent. The sync engine does not send this stream yet.
+    /// Inspection of raw local ledger intents, including those without a delivery identity.
     public func previewPendingLedgerSyncOperations(for binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
         try db.read { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -12,7 +12,7 @@ extension PracticeStore {
     }
 
     /// Local replay only. All known ledger kinds can be staged. This path materializes
-    /// legacy receipts, their refund history, and solo outcomes whose dependencies exist.
+    /// legacy receipts and refunds, standalone personal purchases, and solo outcomes whose dependencies exist.
     public func applyReceivedLegacyLedgerSyncOperations(_ operations: [PracticeSyncStoredOperation],
                                                         for binding: PracticeSyncBinding) throws {
         try db.write { db in
@@ -54,6 +54,7 @@ extension PracticeStore {
                     else { throw AttendanceError.invalidEntry }
                 }
             case .purchase, .refund, .resolveRefunds: break
+            case .groupPurchase where staged[id]?.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType: break
             default: guard saved[id] != nil else { continue }
             }
             if let record = staged[id] {
@@ -82,6 +83,10 @@ enum PracticeLedgerSyncReplay {
                     try PracticeBookingSync.quarantine(stored, and: envelope, for: binding, in: db)
                 }
             } else {
+                if record.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType {
+                    guard record.id != binding.practiceID, try !PracticeStore.containsBaselineOperationID(record.id, in: db)
+                    else { throw PracticeSyncError.operationIdentityCollision }
+                }
                 let otherStream = try Bool.fetchOne(db, sql: """
                     SELECT EXISTS (SELECT 1 FROM appointment_op WHERE id = ?)
                         OR EXISTS (SELECT 1 FROM client_profile_op WHERE id = ?)
@@ -96,9 +101,9 @@ enum PracticeLedgerSyncReplay {
         let rows = try Data.fetchAll(db, sql: """
             SELECT envelope FROM practice_sync_received received
             WHERE quarantined = 0
-              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
+              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?)
               AND NOT EXISTS (SELECT 1 FROM ledger_op ledger WHERE ledger.id = received.op_id)
-            """, arguments: [PracticeLedgerSyncWire.recordType])
+            """, arguments: [PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType])
         var result: [UUID: PracticeLedgerSyncWire.Record] = [:]
         for row in rows {
             let envelope = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row)

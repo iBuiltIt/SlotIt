@@ -256,7 +256,7 @@ extension PracticeStore {
             else { return .review(offer) }
             let entry = LedgerEntry(id: id, clientID: offer.buyer?.id, recordedAt: now(), fact: fact)
             try validateLedgerEntry(entry, in: db)
-            try LedgerRecords.append(entry, in: db)
+            try LedgerRecords.append(entry, standalonePurchase: true, in: db)
             return .recorded
         }
     }

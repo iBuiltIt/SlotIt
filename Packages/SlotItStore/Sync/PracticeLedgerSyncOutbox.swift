@@ -16,14 +16,14 @@ enum PracticeLedgerSyncOutbox {
     }
 
     /// The append already stored these exact bytes and the local ledger intent.
-    static func enroll(_ entry: LedgerEntry, payload: Data, in db: Database) throws {
-        guard try supports(entry, in: db),
+    static func enroll(_ entry: LedgerEntry, payload: Data, standalonePurchase: Bool, in db: Database) throws {
+        guard let type = try deliveryType(for: entry, standalonePurchase: standalonePurchase, in: db),
               let state = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
               let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: state).acceptedBinding
         else { return }
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard try PracticeBookingSync.variants(for: entry.id, in: db).isEmpty else { throw PracticeSyncError.operationIdentityCollision }
-        let envelope = PracticeLedgerSyncWire.envelope(.init(entry: entry, payload: payload), for: binding)
+        let envelope = PracticeLedgerSyncWire.envelope(.init(entry: entry, payload: payload, recordType: type), for: binding)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try db.execute(sql: "INSERT INTO \(table) VALUES (?, ?)", arguments: [entry.id, try encoder.encode(envelope)])
@@ -34,7 +34,7 @@ enum PracticeLedgerSyncOutbox {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         let envelopes = try enrolled(for: binding, in: db)
         guard !envelopes.isEmpty else { return [] }
-        let eligible = try eligibleLedgerIDs(in: store, db: db)
+        let eligible = try eligibleLedgerIDs(envelopes, in: store, db: db)
         return envelopes.filter { eligible.contains($0.operation.id) }
     }
 
@@ -54,23 +54,26 @@ enum PracticeLedgerSyncOutbox {
             confirmed.insert(id)
         }
         guard !confirmed.isEmpty else { return }
-        let eligible = try eligibleLedgerIDs(in: store, db: db)
+        let eligible = try eligibleLedgerIDs(envelopes, in: store, db: db)
         for id in confirmed.intersection(eligible) {
             try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [id])
         }
     }
 
-    private static func supports(_ entry: LedgerEntry, in db: Database) throws -> Bool {
-        guard entry.clientID != nil else { return false }
+    private static func deliveryType(for entry: LedgerEntry, standalonePurchase: Bool, in db: Database) throws -> String? {
+        guard entry.clientID != nil else { return nil }
         switch entry.fact {
         case .purchase, .refund, .resolveRefunds:
-            return true
+            return PracticeLedgerSyncWire.recordType
+        case .groupPurchase where standalonePurchase && PracticeLedgerSyncWire.isPersonalPurchase(entry):
+            return PracticeLedgerSyncWire.personalPurchaseRecordType
         case .outcome(let outcome):
-            return try Bool.fetchOne(db, sql: """
+            let solo = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(SELECT 1 FROM appointment_op WHERE appointment_id = ? AND kind = 'create' AND group_roster IS NULL)
                 """, arguments: [outcome.appointmentID]) == true
+            return solo ? PracticeLedgerSyncWire.recordType : nil
         default:
-            return false
+            return nil
         }
     }
 
@@ -83,9 +86,13 @@ enum PracticeLedgerSyncOutbox {
         return try rows.map { row in
             let id: UUID = try row.decode(forColumn: "op_id")
             let envelope = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
-            guard envelope.operation.id == id, let local = try PracticeLedgerSyncWire.stored(id, in: db),
-                  try supports(local.entry, in: db) else { throw PracticeSyncImportError.unsupportedPayload }
+            let type = envelope.operation.recordType
+            let standalonePurchase = type == PracticeLedgerSyncWire.personalPurchaseRecordType
+            guard envelope.operation.id == id, var local = try PracticeLedgerSyncWire.stored(id, in: db),
+                  try deliveryType(for: local.entry, standalonePurchase: standalonePurchase, in: db) == type
+            else { throw PracticeSyncImportError.unsupportedPayload }
             try PracticeBookingSync.requireAddress(envelope, for: binding)
+            local.recordType = type
             guard PracticeLedgerSyncWire.envelope(local, for: binding) == envelope else { throw PracticeSyncError.operationIdentityCollision }
             return envelope
         }
@@ -93,7 +100,8 @@ enum PracticeLedgerSyncOutbox {
 
     /// The receiver may stage ordinary ledger dependencies. Keep an edit local
     /// while it depends on an unsent, unenrolled root or a quarantined record.
-    private static func eligibleLedgerIDs(in store: PracticeStore, db: Database) throws -> Set<UUID> {
+    private static func eligibleLedgerIDs(_ envelopes: [PracticeSyncStoredOperation], in store: PracticeStore,
+                                          db: Database) throws -> Set<UUID> {
         var entries: [UUID: LedgerEntry] = [:]
         for entry in try LedgerRecords.entries(in: db) {
             guard entries.updateValue(entry, forKey: entry.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
@@ -106,6 +114,15 @@ enum PracticeLedgerSyncOutbox {
             UNION
             SELECT op_id FROM practice_sync_received WHERE quarantined = 1
             """))
+        let standalonePurchases = Set(envelopes.lazy
+            .filter { $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType }.map(\.operation.id))
+        // A standalone root would overstate available credit if an adjustment
+        // or allocation that depends on it is still local-only or quarantined.
+        var heldAncestors = blocked
+        for id in order.reversed() where heldAncestors.contains(id) {
+            heldAncestors.formUnion(dependencies[id, default: []])
+        }
+        let unavailable = blocked.union(standalonePurchases.intersection(heldAncestors))
         let readyClients = try Set(UUID.fetchAll(db, sql: """
             SELECT client_id FROM client_profile_op root
             WHERE predecessor_id IS NULL
@@ -123,7 +140,7 @@ enum PracticeLedgerSyncOutbox {
             """))
         var ready: Set<UUID> = []
         for id in order {
-            guard !blocked.contains(id), dependencies[id, default: []].isSubset(of: ready), let entry = entries[id] else { continue }
+            guard !unavailable.contains(id), dependencies[id, default: []].isSubset(of: ready), let entry = entries[id] else { continue }
             if let clientID = entry.clientID, !readyClients.contains(clientID) { continue }
             if case .outcome(let outcome) = entry.fact, !readyVisits.contains(outcome.appointmentID) { continue }
             ready.insert(id)

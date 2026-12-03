@@ -25,14 +25,16 @@ enum LedgerRecords {
         }
     }
 
-    static func append(_ entry: LedgerEntry, pendingUpload: Bool = true, in db: Database) throws {
+    // A compound payment also appends a purchase row, but it must travel with its attendance decision.
+    static func append(_ entry: LedgerEntry, pendingUpload: Bool = true, standalonePurchase: Bool = false,
+                       in db: Database) throws {
         let payload = try JSONEncoder().encode(entry)
         try db.execute(sql: "INSERT INTO ledger_op VALUES (?, ?, ?, ?)", arguments: [
             entry.id, entry.clientID, entry.recordedAt.timeIntervalSince1970, payload
         ])
         if pendingUpload {
             try db.execute(sql: "INSERT INTO ledger_outbox VALUES (?)", arguments: [entry.id])
-            try PracticeLedgerSyncOutbox.enroll(entry, payload: payload, in: db)
+            try PracticeLedgerSyncOutbox.enroll(entry, payload: payload, standalonePurchase: standalonePurchase, in: db)
         }
     }
 }

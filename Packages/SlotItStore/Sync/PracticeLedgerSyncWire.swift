@@ -6,10 +6,12 @@ import SlotItDomain
 /// order, and numbers we cannot represent are retained across older builds.
 enum PracticeLedgerSyncWire {
     static let recordType = "ledger-entry-v1"
+    static let personalPurchaseRecordType = "ledger-personal-package-purchase-v1"
 
     struct Record {
         let entry: LedgerEntry
         let payload: Data
+        var recordType = PracticeLedgerSyncWire.recordType
 
         var id: UUID { entry.id }
     }
@@ -34,16 +36,27 @@ enum PracticeLedgerSyncWire {
     }
 
     static func envelope(_ record: Record, for binding: PracticeSyncBinding) -> PracticeSyncStoredOperation {
-        let operation = PracticeSyncOperation(id: record.id, recordType: recordType,
+        let operation = PracticeSyncOperation(id: record.id, recordType: record.recordType,
                                               payloadJSON: String(decoding: record.payload, as: UTF8.self))
         return PracticeSyncStoredOperation(operation: operation, address: binding.address(for: record.id), isBaseline: false)
     }
 
     static func decode(_ envelope: PracticeSyncStoredOperation) throws -> Record {
-        guard envelope.operation.recordType == recordType else {
-            throw PracticeSyncImportError.unsupportedStream(envelope.operation.recordType)
+        let type = envelope.operation.recordType
+        guard type == recordType || type == personalPurchaseRecordType else {
+            throw PracticeSyncImportError.unsupportedStream(type)
         }
-        return try record(id: envelope.operation.id, payload: Data(envelope.operation.payloadJSON.utf8))
+        var record = try record(id: envelope.operation.id, payload: Data(envelope.operation.payloadJSON.utf8))
+        if type == personalPurchaseRecordType {
+            guard isPersonalPurchase(record.entry) else { throw PracticeSyncImportError.unsupportedPayload }
+            record.recordType = type
+        }
+        return record
+    }
+
+    static func isPersonalPurchase(_ entry: LedgerEntry) -> Bool {
+        guard case .groupPurchase(let purchase) = entry.fact else { return false }
+        return entry.clientID == purchase.groupID && purchase.sharedGroupID == nil && purchase.hasValidTerms
     }
 
     static func stored(_ id: UUID, in db: Database) throws -> Record? {

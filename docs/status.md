@@ -188,6 +188,13 @@ ledger entry. Local checks cover rollback, dependency holds, exact receipts,
 and preservation of pending envelopes and raw ledger history after restore.
 Replaying attendance kept a single debit. The signed trial exchanges dated
 solo bookings and the opt-in client profiles. Live ledger delivery remains open.
+Local replay also covers standalone personal package receipts from the
+current purchase editor. Checks preserved the buyer, original price and tax,
+and exact payload through reordered delivery and retry. Solo attendance used
+one session from the replayed receipt. A pending receipt stays local if an
+unsent correction, transfer, or group allocation already changes its credit.
+Compound payments and later credit changes still need transport before the
+standalone receipts can be sent live.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
