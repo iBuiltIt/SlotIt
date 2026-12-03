@@ -243,6 +243,7 @@ struct PhoneDevelopmentTrial: View {
                         localProfileRevision += 1
                         sync.localEditCommitted()
                     }, onOpenVisit: { _, _ in })
+                    .environment(sync)
                     .disabled(!canEditWorkspace)
                     .tabItem { Label("Clients", systemImage: "person.2") }
             }

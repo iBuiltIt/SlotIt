@@ -11,6 +11,9 @@ struct ClientProfileConflictReview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    @Environment(DevelopmentSyncHost.self) private var developmentSync: DevelopmentSyncHost?
+    #endif
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
@@ -43,6 +46,14 @@ struct ClientProfileConflictReview: View {
 
     private var canAct: Bool { !saving && !refreshing && !loadFailed }
 
+    private var acceptedSyncRevision: Int? {
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        developmentSync?.revision
+        #else
+        nil
+        #endif
+    }
+
     private var pinsActions: Bool {
         #if os(iOS)
         dynamicTypeSize.isAccessibilitySize
@@ -63,12 +74,14 @@ struct ClientProfileConflictReview: View {
         }
         .conflictSheetSize()
         .task(id: request) { await load() }
+        .onChange(of: acceptedSyncRevision) { reload(clearMessage: false) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload(clearMessage: false) }
         }
         .alert("Use the selected profile?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button("Save Profile", action: save)
+                .disabled(!canAct)
         } message: {
             Text("The selected version will be used for this client’s profile.")
         }

@@ -443,14 +443,16 @@ exact parent revisions, and no pending profile edits. Store checks cover
 both arrival orders, an already-open card, and backup and restore of an
 unresolved profile. In a second signed trial the Mac saved the choice, and
 the iPhone received it on foreground activation without **Sync Now**. The
-already-open iPhone comparison kept its old selection until a retry. The
-Store refused the stale save. Both copies retained one exact resolution and
-both original edits, with no pending profile entries. The open comparison
-needs to refresh when a sync change arrives. At accessibility sizes the
-iPhone comparison wraps its heading and keeps **Done** and **Use Selected
-Version** above the list. Simulator checks passed at standard and largest
-text. The signed iPhone 13 showed the full heading and kept both controls
-available while scrolling and selecting at the largest text size.
+Store refused a stale save from the already-open iPhone comparison. Both
+copies retained one exact resolution and both original edits, with no pending
+profile entries. The open comparison now refreshes after accepted sync. A
+Simulator check kept the selection after an unrelated edit, then dismissed
+the confirmation and cleared both choices when the peer’s resolution arrived.
+At accessibility sizes the iPhone comparison wraps its heading and keeps
+**Done** and **Use Selected Version** above the list. Simulator checks passed
+at standard and largest text. The signed iPhone 13 showed the full heading
+and kept both controls available while scrolling and selecting at the
+largest text size.
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.
@@ -1317,9 +1319,9 @@ drop-in ready to try in the isolated Mac build.
   rollback between purchase and application. Sleep tests checked the
   practice-midnight wake and a new payment issue while attendance was asleep.
 - The iPhone app builds with an iOS 17 deployment target. The sample
-  practice ran in the iOS 27.2 simulator. Both signed devices passed the
-  fake-practice foreground booking round trip. The other signed sync
-  scenarios remain open.
+  practice ran in the iOS 27.2 Simulator. Signed development checks passed
+  booking and profile handoff, including a real offline booking conflict.
+  The remaining signed sync and release checks are described above.
 - Development data is disposable. When the owner declares Release 1,
   retain a populated database and verified export from that build, using
   fake clients. Use both to verify future upgrades and restore compatibility.
