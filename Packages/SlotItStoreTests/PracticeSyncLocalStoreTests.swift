@@ -1,0 +1,149 @@
+import Foundation
+import GRDB
+import SlotItDomain
+@testable import SlotItStore
+import Testing
+
+@Suite struct PracticeSyncLocalStoreTests {
+    private let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test",
+                                              environment: .development, userRecordName: "FakeOwner")
+    private let otherAccount = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test",
+                                                   environment: .development, userRecordName: "SecondFakeOwner")
+
+    @Test func stageSurvivesReopenAndAnInterruptedFinalizationKeepsEveryIntent() async throws {
+        let temporary = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let url = temporary.appending(path: "practice.sqlite")
+        let start = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 600, zone: .gmt, duration: 60)
+        let later = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 720, zone: .gmt, duration: 60)
+        let mac = try PracticeStore(url: url, initialTimeZone: .gmt, now: { start.start })
+        let fake = try mac.addClient(name: "Avery Example")
+        let visit = try mac.book(clientID: fake.id, at: start)
+        let source = try mac.captureInitialSyncSource()
+        let initializer = makeInitializer(for: mac)
+        await #expect(throws: StopAfterJournal.interrupted) {
+            try await initializer.publish(account: account, practiceID: source.practiceID, zoneOwnerName: account.userRecordName,
+                                          source: source.baseline)
+        }
+
+        let reopened = try PracticeStore(url: url, initialTimeZone: .gmt, now: { start.start })
+        let local = reopened.syncInitializationStore
+        #expect(try local.areEditsPaused())
+        #expect(throws: PracticeSyncError.wrongAccount) { try local.initializationState(for: otherAccount) }
+        #expect(throws: DatabaseError.self) { try reopened.book(clientID: fake.id, at: later) }
+        #expect(throws: DatabaseError.self) { try reopened.addClient(name: "Robin Example") }
+        #expect(try reopened.appointments() == [visit])
+        #expect(try reopened.clients() == [fake])
+        #expect(try pendingCounts(reopened) == [1, 1])
+
+        let journal = try #require(local.initializationState(for: account).journal)
+        let head = journal.stagingHead
+        guard case .staging(let attempt) = head.phase else { Issue.record("Expected a staging journal"); return }
+        let binding = PracticeSyncBinding(account: account, practiceID: source.practiceID, generation: attempt.target)
+        let unrelatedAttempt = head.replacingPhase(.active(attempt.target), disposition: .published(UUID()))
+        #expect(throws: PracticeSyncError.headChanged) {
+            try local.finalizeInitialization(binding, activeHead: PracticeSyncHeadRevision(head: unrelatedAttempt, changeTag: "2"))
+        }
+        let active = head.replacingPhase(.active(attempt.target), disposition: .published(attempt.id))
+        let activeRevision = PracticeSyncHeadRevision(head: active, changeTag: "3")
+
+        try await reopened.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_local_acceptance BEFORE UPDATE ON practice_sync_state
+                WHEN NEW.edits_paused = 0 BEGIN SELECT RAISE(ABORT, 'test interrupted acceptance'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) { try local.finalizeInitialization(binding, activeHead: activeRevision) }
+        #expect(try pendingCounts(reopened) == [1, 1])
+        #expect(try local.areEditsPaused())
+        #expect(try local.initializationState(for: account).acceptedBinding == nil)
+        try await reopened.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_local_acceptance") }
+
+        try local.finalizeInitialization(binding, activeHead: activeRevision)
+        #expect(try local.initializationState(for: account).journal == nil)
+        #expect(try local.initializationState(for: account).acceptedBinding == binding)
+        #expect(try !local.areEditsPaused())
+        #expect(try pendingCounts(reopened) == [0, 0])
+        #expect(try reopened.appointments() == [visit])
+        _ = try reopened.book(clientID: fake.id, at: later)
+        try local.finalizeInitialization(binding, activeHead: activeRevision)
+        #expect(try pendingCounts(reopened) == [1, 0])
+    }
+
+    @Test func staleSourceRefusesTheJournalAndLeavesLocalEditingAvailable() async throws {
+        let practice = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        let source = try practice.captureInitialSyncSource()
+        _ = try practice.addClient(name: "Avery Example")
+        let initializer = makeInitializer(for: practice)
+        await #expect(throws: PracticeSyncError.sourceChanged) {
+            try await initializer.publish(account: account, practiceID: source.practiceID, zoneOwnerName: account.userRecordName,
+                                          source: source.baseline)
+        }
+        #expect(try practice.syncInitializationStore.initializationState(for: account).journal == nil)
+        #expect(try !practice.syncInitializationStore.areEditsPaused())
+        _ = try practice.addClient(name: "Robin Example")
+        #expect(try practice.clients().count == 2)
+    }
+
+    @Test func stateWritesUseTheSameOwnerAndPreviouslyReadState() throws {
+        let practice = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        let local = practice.syncInitializationStore
+        let unbound = try local.initializationState(for: account)
+        let observed = PracticeSyncInitializationState(hasObservedHead: true)
+        try local.saveInitializationState(observed, for: account, replacing: unbound)
+        #expect(try local.initializationState(for: account) == observed)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try local.saveInitializationState(observed, for: account, replacing: unbound)
+        }
+        #expect(throws: PracticeSyncError.invalidHead) {
+            try local.saveInitializationState(unbound, for: account, replacing: observed)
+        }
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try local.saveInitializationState(observed, for: otherAccount, replacing: unbound)
+        }
+    }
+
+    private func makeInitializer(for store: PracticeStore) -> PracticeSyncInitializer {
+        PracticeSyncInitializer(transport: JournalOnlyTransport(account: account), store: store.syncInitializationStore)
+    }
+
+    private func pendingCounts(_ practice: PracticeStore) throws -> [Int] {
+        try practice.db.read { db in
+            try ["appointment_outbox", "practice_data_outbox"].map {
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? 0
+            }
+        }
+    }
+}
+
+private enum StopAfterJournal: Error {
+    case interrupted
+}
+
+private struct JournalOnlyTransport: PracticeSyncInitializationTransport {
+    let account: PracticeSyncAccount
+
+    func verifiedAccount() async throws -> PracticeSyncAccount { account }
+    func head(for account: PracticeSyncAccount) async throws -> PracticeSyncHeadRevision? { nil }
+
+    func saveHead(_ head: PracticeSyncHead, replacing revision: PracticeSyncHeadRevision?) async throws {
+        throw StopAfterJournal.interrupted
+    }
+
+    func createStagingZone(_ binding: PracticeSyncBinding, under staging: PracticeSyncHeadRevision) async throws {
+        throw StopAfterJournal.interrupted
+    }
+
+    func saveBaseline(_ baseline: PracticeSyncBaseline, in binding: PracticeSyncBinding,
+                      under staging: PracticeSyncHeadRevision) async throws {
+        throw StopAfterJournal.interrupted
+    }
+
+    func saveManifest(_ manifest: PracticeSyncManifest, under staging: PracticeSyncHeadRevision) async throws {
+        throw StopAfterJournal.interrupted
+    }
+
+    func contents(of binding: PracticeSyncBinding) async throws -> PracticeSyncZoneContents? {
+        throw StopAfterJournal.interrupted
+    }
+}

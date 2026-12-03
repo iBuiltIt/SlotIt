@@ -52,7 +52,10 @@ private enum BackupSchema {
 
     static func check(_ db: Database) throws {
         let names = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")
-        guard Set(names) == Set(tables + ["practice", "backup_state", "client_file_location", "grdb_migrations"]) else {
+        let required = Set(tables + ["practice", "backup_state", "client_file_location", "grdb_migrations"])
+        let allowed = required.union(["practice_sync_state"])
+        let actual = Set(names)
+        guard required.isSubset(of: actual), actual.isSubset(of: allowed) else {
             throw PracticeBackupError.unsupported
         }
     }
@@ -119,6 +122,11 @@ private struct BackupTable: Codable {
     let columns: [String]
     let rows: [[BackupValue]]
 
+    init(columns: [String], rows: [[BackupValue]]) {
+        self.columns = columns
+        self.rows = rows
+    }
+
     init(_ table: String, in db: Database) throws {
         let info = try db.columns(in: table)
         columns = info.map(\.name)
@@ -140,6 +148,142 @@ private struct BackupTable: Codable {
             let values = try zip(row, info).map { try $0.databaseValue(for: $1, table: table) }
             try insert.execute(arguments: StatementArguments(values))
         }
+    }
+}
+
+/// The verified source for the Mac-led first publication. Device-only file
+/// locations, local delivery intents, and backup timestamps stay on the source.
+public struct PracticeSyncSource: Sendable {
+    public let practiceID: UUID
+    public let baseline: PracticeSyncBaseline
+}
+
+public enum PracticeSyncImportError: Error, Equatable, Sendable {
+    case unsupportedStream(String)
+    case unsupportedPayload
+    case downloadContainsLaterEdits
+}
+
+private enum InitialSyncRecords {
+    // Flow dependencies for dated solo visits. Pricing and ledger history can
+    // be copied with the initial practice. Live delivery of those edits is
+    // enabled separately when their pending and replay paths are ready.
+    static let streams = [
+        "appointment_op": "visit-v1",
+        "client_profile_op": "client-profile-v1",
+        "client_schedule_op": "client-availability-v1",
+        "practice_hours_op": "practice-hours-v1",
+        "standing_slot": "standing-slot-v1",
+        "standing_slot_end": "standing-slot-end-v1",
+        "standing_series_deletion": "standing-series-deletion-v1",
+        "standing_edit_operation": "standing-edit-v1",
+        "trainer_block_op": "blackout-v1",
+        "ledger_op": "ledger-v1",
+    ]
+    static let relationOwners = [
+        "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
+        "client_profile_parent": (operationTable: "client_profile_op", key: "child_id"),
+        "client_revision": (operationTable: "client_profile_op", key: "id"),
+        "standing_slot_revision": (operationTable: "standing_slot", key: "replacement_id"),
+    ]
+    static let operationTables = Dictionary(uniqueKeysWithValues: streams.map { ($0.value, $0.key) })
+    static let headerType = "practice-v1"
+
+    struct Header: Codable {
+        let timeZone: String
+    }
+
+    struct Payload: Codable {
+        let record: [String: BackupValue]
+        let relations: [String: [[String: BackupValue]]]
+    }
+
+    static func encode<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from operation: PracticeSyncOperation) throws -> T {
+        guard let value = try? JSONDecoder().decode(type, from: Data(operation.payloadJSON.utf8)) else {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+        return value
+    }
+
+    static func id(_ value: BackupValue?) throws -> UUID {
+        guard case .string(let string) = value, let id = UUID(uuidString: string) else {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+        return id
+    }
+
+    static func rows(_ table: String, in db: Database) throws -> [[String: BackupValue]] {
+        let data = try BackupTable(table, in: db)
+        return data.rows.map { Dictionary(uniqueKeysWithValues: zip(data.columns, $0)) }
+    }
+
+    static func capture(practiceID: UUID, timeZone: TimeZone, in db: Database) throws -> PracticeSyncBaseline {
+        let supported = Set(streams.keys).union(relationOwners.keys)
+        for table in BackupSchema.tables where !supported.contains(table) && !table.hasSuffix("_outbox") {
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table))") == true {
+                throw PracticeSyncImportError.unsupportedStream(table)
+            }
+        }
+
+        var attached: [String: [UUID: [String: [[String: BackupValue]]]]] = [:]
+        for (table, relation) in relationOwners {
+            for row in try rows(table, in: db) {
+                let id = try id(row[relation.key])
+                attached[relation.operationTable, default: [:]][id, default: [:]][table, default: []].append(row)
+            }
+        }
+        var operations = [PracticeSyncOperation(id: practiceID, recordType: headerType,
+            payloadJSON: try encode(Header(timeZone: timeZone.identifier)))]
+        for (table, type) in streams {
+            for row in try rows(table, in: db) {
+                let id = try id(row["id"])
+                let relations = attached[table]?.removeValue(forKey: id) ?? [:]
+                operations.append(PracticeSyncOperation(id: id, recordType: type,
+                    payloadJSON: try encode(Payload(record: row, relations: relations))))
+            }
+        }
+        guard attached.values.allSatisfy(\.isEmpty) else { throw PracticeSyncImportError.unsupportedPayload }
+        return try PracticeSyncBaseline(operations: operations)
+    }
+
+    static func content(from baseline: PracticeSyncBaseline, practiceID: UUID, in db: Database) throws -> BackupContent {
+        guard let header = baseline.operations.first(where: { $0.id == practiceID && $0.recordType == headerType }) else {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+        let zone = try decode(Header.self, from: header).timeZone
+        var rows: [String: [[String: BackupValue]]] = [:]
+        for operation in baseline.operations where operation.id != practiceID {
+            guard let table = operationTables[operation.recordType] else {
+                throw PracticeSyncImportError.unsupportedStream(operation.recordType)
+            }
+            let value = try decode(Payload.self, from: operation)
+            guard try id(value.record["id"]) == operation.id else { throw PracticeSyncImportError.unsupportedPayload }
+            rows[table, default: []].append(value.record)
+            for (relatedTable, relationRows) in value.relations {
+                guard let relation = relationOwners[relatedTable], relation.operationTable == table,
+                      try relationRows.allSatisfy({ try id($0[relation.key]) == operation.id })
+                else { throw PracticeSyncImportError.unsupportedPayload }
+                rows[relatedTable, default: []].append(contentsOf: relationRows)
+            }
+        }
+        let tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { table in
+            let columns = try db.columns(in: table).map(\.name)
+            let values = try rows[table, default: []].map { row in
+                guard row.count == columns.count else { throw PracticeSyncImportError.unsupportedPayload }
+                return try columns.map { key in
+                    guard let value = row[key] else { throw PracticeSyncImportError.unsupportedPayload }
+                    return value
+                }
+            }
+            return (table, BackupTable(columns: columns, rows: values))
+        })
+        return BackupContent(practiceID: practiceID, timeZone: zone, generation: 0, tables: tables, linkedFiles: [])
     }
 }
 
@@ -254,8 +398,50 @@ private struct PracticeBackupFile: Codable {
 }
 
 extension PracticeStore {
+    public func captureInitialSyncSource() throws -> PracticeSyncSource {
+        try db.read(Self.captureInitialSyncSource(in:))
+    }
+
+    static func captureInitialSyncSource(in db: Database) throws -> PracticeSyncSource {
+        try BackupSchema.check(db)
+        guard let practiceID = try UUID.fetchOne(db, sql: "SELECT practice_id FROM backup_state"),
+              let zoneID = try String.fetchOne(db, sql: "SELECT time_zone FROM practice"),
+              let zone = TimeZone(identifier: zoneID) else {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+        let baseline = try InitialSyncRecords.capture(practiceID: practiceID, timeZone: zone, in: db)
+        return PracticeSyncSource(practiceID: practiceID, baseline: baseline)
+    }
+
+    public func importInitialSyncBaseline(_ contents: PracticeSyncZoneContents, for binding: PracticeSyncBinding) throws {
+        let baseline = try contents.verifiedBaseline(for: binding)
+        guard contents.operations.allSatisfy(\.isBaseline) else {
+            throw PracticeSyncImportError.downloadContainsLaterEdits
+        }
+        let content = try db.read { db in
+            try requireEmptyForRestore(db)
+            return try InitialSyncRecords.content(from: baseline, practiceID: binding.practiceID, in: db)
+        }
+        guard let zone = TimeZone(identifier: content.timeZone) else {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+
+        let staging = try PracticeStore(inMemoryWith: zone, now: now)
+        try staging.db.write { db in
+            try content.install(in: db)
+            try staging.validateRestoredHistory(db)
+        }
+        try db.write { db in
+            try requireEmptyForRestore(db)
+            try content.install(in: db)
+            try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
+        }
+        timeZone = zone
+    }
+
     private func requireEmptyForRestore(_ db: Database) throws {
         try BackupSchema.check(db)
+        guard try !PracticeSyncLocalStore.preventsLocalRestore(in: db) else { throw PracticeBackupError.occupied }
         for table in BackupSchema.tables + ["client_file_location"] {
             if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table))") == true {
                 throw PracticeBackupError.occupied

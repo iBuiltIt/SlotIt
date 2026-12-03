@@ -24,7 +24,17 @@ passed. On-device booking, offline reopen, keyboard and VoiceOver checks
 remain open. [iPhone build guide](building.md#slotit-for-iphone)
 
 Shared sync, local client workflows, and the calendar periods are next
-in integration while the owner tries the booking slice.
+in integration while the owner tries the booking slice. The owner chose
+to recover unfinished iPhone profile and session-note drafts after
+relaunch. Save still submits the edit, with the existing stale-record
+checks. Draft recovery remains to be verified.
+
+The first-publish and initial-download foundations have local coverage.
+The tests cover account and generation checks, a durable publication
+journal, interrupted writes, encrypted CloudKit record encoding, and
+import of a verified baseline into an empty store. The import preserves
+the booking ID and standing schedule. App setup, ordinary delivery, and
+signed iCloud checks remain open.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can

@@ -215,6 +215,7 @@ public final class PracticeStore {
         }
         migrator.registerMigration("profile-and-attendee-heads", migrate: RevisionStream.migrate)
         migrator.registerMigration("scheduled-drop-in-stop-identities", migrate: ScheduledDropIns.migrateStopIDs)
+        migrator.registerMigration(PracticeSyncLocalStore.migration, migrate: PracticeSyncLocalStore.migrate)
         return migrator
     }()
 

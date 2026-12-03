@@ -9,6 +9,7 @@ let package = Package(
     ],
     products: [
         .library(name: "SlotItStore", targets: ["SlotItStore", "SlotItDomain"]),
+        .library(name: "SlotItSync", targets: ["SlotItSync"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
@@ -20,10 +21,12 @@ let package = Package(
             dependencies: ["SlotItDomain", .product(name: "GRDB", package: "GRDB.swift")],
             path: "Packages/SlotItStore"
         ),
+        .target(name: "SlotItSync", dependencies: ["SlotItStore"], path: "Packages/SlotItSync"),
         .testTarget(
             name: "SlotItStoreTests",
             dependencies: ["SlotItStore", "SlotItDomain", .product(name: "GRDB", package: "GRDB.swift")],
             path: "Packages/SlotItStoreTests"
         ),
+        .testTarget(name: "SlotItSyncTests", dependencies: ["SlotItSync", "SlotItStore"], path: "Packages/SlotItSyncTests"),
     ]
 )
