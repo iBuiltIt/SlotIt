@@ -77,7 +77,10 @@ transport work.
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
 exact records and leave the last saved note readable. The two-device trial
-needs a review route before enabling note delivery.
+needs a review route before enabling note delivery. The store can compare
+the latest version on each branch, including an explicit clear and a later
+edit still waiting in the inbox. It reports missing or quarantined history
+when a choice would be unsafe.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention

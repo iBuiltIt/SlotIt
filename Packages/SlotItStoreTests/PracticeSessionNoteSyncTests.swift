@@ -188,6 +188,133 @@ import Testing
         #expect(try Fixture.localIntentIDs(in: store).count == 2)
         #expect(try Fixture.variants(for: echo, in: store) == [echo])
     }
+
+    @Test(arguments: [false, true])
+    func noteReviewComparesTheSameEditAndClearInBothDeliveryOrders(clearFirst: Bool) throws {
+        let fixture = try Fixture(bookVisit: true, body: "Before the edits")
+        let visit = try #require(fixture.visit)
+        let left = try fixture.peer()
+        let right = try fixture.peer()
+        let receiver = try fixture.peer()
+        let common = try #require(try Fixture.note(for: visit, in: left))
+        try left.saveSessionNote("One edit", for: visit.id, expectedRevisionID: common.revisionID)
+        try right.saveSessionNote("", for: visit.id, expectedRevisionID: common.revisionID)
+        let edit = try #require(try left.pendingSessionNoteSyncOperations(for: fixture.binding).first)
+        let clear = try #require(try right.pendingSessionNoteSyncOperations(for: fixture.binding).first)
+        let order = clearFirst ? [clear, edit] : [edit, clear]
+        for entry in order { try receiver.applyReceivedSessionNoteSyncOperations([entry], for: fixture.binding) }
+
+        let firstVisible = try Fixture.note(for: visit, in: receiver)
+        let review = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
+        #expect(review.visibleNote == firstVisible)
+        #expect(review.visibleNote?.revisionID == order.first?.operation.id)
+        #expect(review.visibleNote?.text == (clearFirst ? nil : "One edit"))
+        let expected = [SessionNote(revisionID: edit.operation.id, text: "One edit"),
+                        SessionNote(revisionID: clear.operation.id, text: nil)]
+            .sorted { $0.revisionID.uuidString < $1.revisionID.uuidString }
+        #expect(review.status == .choices(expected))
+        #expect(try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding) == review)
+        #expect(try Fixture.note(for: visit, in: receiver) == firstVisible)
+        #expect(try Fixture.localIntentIDs(in: receiver).isEmpty)
+        for entry in order { #expect(try Fixture.variants(for: entry, in: receiver) == [entry]) }
+    }
+
+    @Test(arguments: [false, true])
+    func noteReviewUsesTheStagedDescendantOnlyWhenItsParentIsKnown(newestFirst: Bool) throws {
+        let fixture = try Fixture(bookVisit: true, body: "Before the edits")
+        let visit = try #require(fixture.visit)
+        let receiver = try fixture.peer()
+        let common = try #require(try Fixture.note(for: visit, in: receiver))
+        let leftID = UUID()
+        let branchID = UUID()
+        let newestID = UUID()
+        let left = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: common.revisionID, body: "Left edit")
+            .entry(id: leftID, binding: fixture.binding)
+        let branch = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: common.revisionID, body: "Earlier draft")
+            .entry(id: branchID, binding: fixture.binding)
+        let newest = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: branchID, body: nil)
+            .entry(id: newestID, binding: fixture.binding)
+
+        try receiver.applyReceivedSessionNoteSyncOperations([left, newestFirst ? newest : branch], for: fixture.binding)
+        let before = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
+        if newestFirst {
+            #expect(before.status == .unavailable(.missingPredecessors([branchID])))
+        } else if case .choices(let notes) = before.status {
+            #expect(Set(notes.map(\.revisionID)) == [leftID, branchID])
+        } else {
+            Issue.record("Expected the two known branch heads")
+        }
+        try receiver.applyReceivedSessionNoteSyncOperations([newestFirst ? branch : newest], for: fixture.binding)
+        let review = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
+        guard case .choices(let notes) = review.status else {
+            Issue.record("Expected the latest head of each branch")
+            return
+        }
+        #expect(Set(notes.map(\.revisionID)) == [leftID, newestID])
+        #expect(notes.first(where: { $0.revisionID == newestID })?.text == nil)
+        #expect(try Fixture.variants(for: newest, in: receiver) == [newest])
+    }
+
+    @Test func noteReviewDistinguishesAnUnknownBookingFromABookedVisitWithNoVisibleNote() throws {
+        let fixture = try Fixture(bookVisit: true)
+        let visit = try #require(fixture.visit)
+        let receiver = try fixture.peer()
+        let absentID = UUID()
+        let missing = try receiver.reviewSessionNoteConflict(for: absentID, binding: fixture.binding)
+        #expect(missing.visitID == absentID)
+        #expect(missing.status == .unavailable(.missingBooking))
+        #expect(missing.visibleNote == nil)
+        let empty = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
+        #expect(empty.status == .noConflict)
+        #expect(empty.visibleNote == nil)
+
+        let first = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: nil, body: "One first note")
+            .entry(id: UUID(), binding: fixture.binding)
+        let second = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: nil, body: "Another first note")
+            .entry(id: UUID(), binding: fixture.binding)
+        try receiver.applyReceivedSessionNoteSyncOperations([first, second], for: fixture.binding)
+        let review = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
+        #expect(review.visibleNote == nil)
+        guard case .choices(let notes) = review.status else { Issue.record("Expected both first notes"); return }
+        #expect(Set(notes.map(\.revisionID)) == [first.operation.id, second.operation.id])
+    }
+
+    @Test func noteReviewRefusesDifferentAccountsAndStaleGenerations() throws {
+        let fixture = try Fixture(bookVisit: true, body: "Known note")
+        let visit = try #require(fixture.visit)
+        let receiver = try fixture.peer()
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.differentBinding(owner: "AnotherFakeOwner"))
+        }
+        #expect(throws: PracticeSyncError.headChanged) {
+            try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.differentBinding(generation: 2))
+        }
+    }
+
+    @Test func noteReviewSeparatesQuarantineAndUnsupportedHistoryFromComparableChoices() throws {
+        let fixture = try Fixture(bookVisit: true, body: "Before the edits")
+        let visit = try #require(fixture.visit)
+        let receiver = try fixture.peer()
+        let common = try #require(try Fixture.note(for: visit, in: receiver))
+        let edit = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: common.revisionID, body: "First bytes")
+            .entry(id: UUID(), binding: fixture.binding)
+        let rival = Fixture.replacingPayload(in: edit, with: edit.operation.payloadJSON.replacingOccurrences(of: "First bytes", with: "Other bytes"))
+        try receiver.applyReceivedSessionNoteSyncOperations([edit, rival], for: fixture.binding)
+        let blocked = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
+        #expect(blocked.status == .unavailable(.quarantined))
+        #expect(blocked.visibleNote == common)
+
+        let olderReader = try fixture.peer()
+        let recordType = "session-note-revision-v2"
+        let newer = PracticeSyncStoredOperation(operation: PracticeSyncOperation(id: edit.operation.id, recordType: recordType,
+            payloadJSON: edit.operation.payloadJSON), address: edit.address, isBaseline: false)
+        #expect(throws: PracticeSyncImportError.unsupportedStream(recordType)) {
+            try olderReader.applyReceivedPracticeSyncOperations([newer], for: fixture.binding)
+        }
+        let unsupported = try olderReader.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
+        #expect(unsupported.status == .unavailable(.unsupportedHistory))
+        #expect(unsupported.visibleNote == common)
+    }
 }
 
 private struct Fixture {
