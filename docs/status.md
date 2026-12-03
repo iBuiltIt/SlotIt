@@ -120,9 +120,12 @@ transaction as the restore. The restore planner and mock-tested executor
 check the exact account and zone, journal the source and attempt, and
 authorize retiring the prior generation only after confirmed cutover.
 Tests cover staged abort, lost acknowledgments, and recovery after losing
-the initiating Mac. A damaged target after cutover stays paused. Live
-restore still needs the authenticated retirement transport, a write fence
-on the open practice, atomic adoption, and backup-to-baseline conversion.
+the initiating Mac. A damaged target after cutover stays paused. Local
+preparation verifies the selected portable backup and checks the same
+practice and binding before and after building its replacement baseline
+in memory. Tests preserved the selected visit, note and recurring attendee
+plan. Live restore still needs the authenticated retirement transport,
+a write fence on the open practice, and atomic adoption.
 The local replacement inventory preserves exact enrolled booking and profile
 operations and pending ledger rows, including same-ID variants with different
 bytes. It checks the accepted account before reading them, and an interrupted
