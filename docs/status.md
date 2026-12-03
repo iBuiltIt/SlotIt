@@ -58,9 +58,19 @@ iPhone download and two-way delivery still need to be checked.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
+The shared store can now review connected bookings that overlap after
+delivery, recheck every visible hold and the new time before saving, and
+move or cancel an eligible booking. Local profile replay preserves competing
+revisions and unknown optional fields. The review screens and live profile
+delivery still need app wiring and checks.
+
 The shared backup tests verify the selected export copy before recording
-the backup date. iPhone Files and practice setup still need app wiring
-and walkthroughs.
+the backup date. The restore planner checks the exact account and zone,
+retains allocation history, and authorizes retiring the prior generation
+only after confirmed cutover. Fake tests cover a staged abort, lost
+acknowledgments, and forward recovery after losing the initiating Mac.
+A damaged target after cutover stays paused. Live restore still needs the
+durable journal, scoped retirement, and atomic local adoption.
 
 The local fixes from the [December 1 code review](code-review-20261201.md)
 are complete. Release 1 will be the local Mac app that practice owners can

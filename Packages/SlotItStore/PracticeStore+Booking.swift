@@ -1220,8 +1220,8 @@ extension PracticeStore {
         if !others.isEmpty { throw BookingError.sameDayVisitNeedsReview }
     }
 
-    private func otherStandingVisits(from sourceDate: String, to target: Appointment, using validation: BookingValidation,
-                                     in db: Database) throws -> [BookingMovePreview.OtherVisit] {
+    func otherStandingVisits(from sourceDate: String, to target: Appointment, using validation: BookingValidation,
+                             in db: Database) throws -> [BookingMovePreview.OtherVisit] {
         guard sourceDate != target.time.civilDate else { return [] }
         let participants = Set(target.participantIDs)
         var others: [BookingMovePreview.OtherVisit] = []
