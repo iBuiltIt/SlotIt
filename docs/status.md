@@ -149,8 +149,12 @@ eligible first stops with verified plan proof for the accepted generation.
 Exact receipts leave the visible cutoff intact. The fake transport lets
 competing first stops reach both peers. A different server payload under the
 same ID retains both exact records and leaves the local stop pending while
-unrelated changes replay. Plan-root sending and the signed competing dates
-trial remain open.
+unrelated changes replay. A closed source preview can prove one new unnamed
+solo plan against the verified baseline and settled tail of the current
+generation. It leaves the practice and pending queue unchanged. Checks hold
+a missing raw intent, changed standing scope and other unsent work. Receiver
+proof for the same standing and owner records, plan-root sending, and the
+signed competing dates trial remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
@@ -363,8 +367,14 @@ both arrival orders kept a proven competing move and the recorded outcome
 visible together, without a debit. Existing outcome rivals stay held.
 The apps and ordinary sync dispatcher still leave this stream closed. Offline
 probes found that an old no-show can block attendance after a concurrent move,
-and that a later clear can remain on one peer. The owner chose to review the
-move and the recorded outcome on either device, and keep existing attendance
+and that a later clear can remain on one peer. A separate local dispatch check
+sent a move whose earlier attendance was still local. The peer could project
+the move, but its portable backup and new baseline could not verify the
+missing attendance. Replaying the original outcome made backup verification
+pass without changing the move. The ordinary booking path needs to hold
+moves with this dependency until the exact attendance is available.
+The owner chose to review the move and recorded outcome on either device
+and keep existing attendance
 and charges until that choice. New dated solo moves and outcomes record the
 other history they saw. Local replay in both orders shows the moved time and
 the original attendance together, holds new attendance, and preserves an

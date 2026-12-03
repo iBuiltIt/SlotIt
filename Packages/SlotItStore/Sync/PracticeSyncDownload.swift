@@ -6,8 +6,13 @@ public struct PracticeSyncDownload: Sendable {
     public let laterOperations: [PracticeSyncStoredOperation]
     public let activeHead: PracticeSyncHeadRevision?
 
-    init(binding: PracticeSyncBinding, baseline: PracticeSyncBaseline, laterOperations: [PracticeSyncStoredOperation],
-         activeHead: PracticeSyncHeadRevision? = nil) {
+    init(binding: PracticeSyncBinding, baseline: PracticeSyncBaseline, laterOperations: [PracticeSyncStoredOperation]) {
+        self.init(binding: binding, baseline: baseline, laterOperations: laterOperations, activeHead: nil)
+    }
+
+    /// A head-bearing download comes from the downloader’s verified manifest and head checks.
+    fileprivate init(binding: PracticeSyncBinding, baseline: PracticeSyncBaseline, laterOperations: [PracticeSyncStoredOperation],
+                     activeHead: PracticeSyncHeadRevision?) {
         self.binding = binding
         self.baseline = baseline
         self.laterOperations = laterOperations
