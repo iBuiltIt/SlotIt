@@ -83,7 +83,16 @@ enum PracticeSyncAttendeeHistory {
         return schedules
     }
 
-    private static func standingScopes(in db: Database) throws -> Set<Scope> {
+    static func hasReplayScope(for plan: PracticeRecurringAttendeeWire.Plan, in db: Database) throws -> Bool {
+        let participant: Participant
+        if let group = plan.groupID { participant = .group(group) }
+        else if let host = plan.soloHostID { participant = .solo(host) }
+        else { return false }
+        return try standingScopes(in: db, excludingQuarantined: true)
+            .contains(Scope(seriesID: plan.seriesID, participant: participant))
+    }
+
+    private static func standingScopes(in db: Database, excludingQuarantined: Bool = false) throws -> Set<Scope> {
         let rows = try Row.fetchAll(db, sql: """
             SELECT COALESCE(recurrence.series_id, slot.id) AS series_id, slot.client_id,
                    slot.group_id, founding.group_id AS transferred_group_id
@@ -91,7 +100,11 @@ enum PracticeSyncAttendeeHistory {
             LEFT JOIN standing_slot_revision recurrence ON recurrence.replacement_id = slot.id
             LEFT JOIN client_group_schedule_handover handover ON handover.standing_id = slot.id
             LEFT JOIN client_group_revision founding ON founding.id = handover.revision_id
-            """)
+            WHERE NOT ? OR NOT EXISTS (
+                SELECT 1 FROM practice_sync_received receipt
+                WHERE receipt.quarantined AND receipt.op_id IN (slot.id, recurrence.series_id, founding.id)
+            )
+            """, arguments: [excludingQuarantined])
         var scopes: Set<Scope> = []
         for row in rows {
             let series: UUID = try row.decode(forColumn: "series_id")

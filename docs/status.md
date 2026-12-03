@@ -81,11 +81,12 @@ and historical booked rosters in the baseline. Recurring attendee edits
 keep their original order, Undo and Redo history, and both parents of a
 resolved plan. Drafts and local file locations stay on their device.
 Ordinary attention, group, and attendee delivery still needs transport work.
-The uncommitted recurring attendee receiver passed 22 focused fake tests
-and an iOS 17 typecheck. It stages initial stops that arrive before their
-plan and exposes competing dates without choosing one. The lead still
-needs to run the integrated checks. Reviewed choices, portable competing
-history, and guards on affected attendance remain open.
+The closed recurring attendee receiver stages initial stops that arrive
+before their plan and exposes competing dates without choosing one. Replay
+preserves booked rosters and recorded charges. Verified backup and baseline
+creation hold when the snapshot would omit received evidence. The 52
+integrated attendee, backup, and replacement checks passed. Reviewed choices,
+portable competing history, and guards on affected attendance remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

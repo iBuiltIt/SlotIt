@@ -270,6 +270,7 @@ private enum InitialSyncRecords {
     }
 
     static func capture(practiceID: UUID, timeZone: TimeZone, in db: Database) throws -> PracticeSyncBaseline {
+        try PracticeRecurringAttendeeReplay.requirePortableProjection(zone: timeZone, in: db)
         let supported = Set(streams.keys).union(relationOwners.keys)
         for table in BackupSchema.tables where !supported.contains(table) && !table.hasSuffix("_outbox") {
             if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table))") == true {
@@ -642,6 +643,7 @@ extension PracticeStore {
         let date = now()
         let content = try db.read { db in
             try BackupSchema.check(db)
+            try PracticeRecurringAttendeeReplay.requirePortableProjection(zone: timeZone, in: db)
             guard let id = try UUID.fetchOne(db, sql: "SELECT practice_id FROM backup_state") else {
                 throw PracticeBackupError.damaged
             }
