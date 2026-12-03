@@ -2,6 +2,7 @@ import Foundation
 import GRDB
 
 extension PracticeStore {
+    /// The recurring end-date trial includes first stops and their reviewed choices.
     public func pendingPracticeSyncOperations(for binding: PracticeSyncBinding, includesClientProfiles: Bool,
                                               includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false,
                                               includesSessionNotes: Bool = false, includesSessionAttention: Bool = false,
@@ -20,9 +21,11 @@ extension PracticeStore {
             let notes = includesSessionNotes ? try PracticeSessionNoteSyncOutbox.pendingIncludingResolutions(for: binding, in: db) : []
             let attention = includesSessionAttention
                 ? try PracticeSessionAttentionSyncOutbox.pending(for: binding, ordinaryDelivery: true, in: self, db: db) : []
+            let recurringStops = includesRecurringStopChoices
+                ? try PracticeRecurringFirstStopDelivery.pending(for: binding, zone: timeZone, in: db) : []
             let recurringChoices = includesRecurringStopChoices
                 ? try PracticeRecurringStopChoiceDelivery.pending(for: binding, zone: timeZone, in: db) : []
-            return profiles + bookings + absences + blackouts + notes + attention + recurringChoices
+            return profiles + bookings + absences + blackouts + notes + attention + recurringStops + recurringChoices
         }
     }
 
@@ -68,6 +71,10 @@ extension PracticeStore {
                 }
             }
             if includesRecurringStopChoices {
+                let stops = confirmed.filter { $0.operation.recordType == PracticeRecurringAttendeeWire.stopType }
+                if !stops.isEmpty {
+                    try PracticeRecurringFirstStopDelivery.acknowledge(stops, for: binding, zone: timeZone, in: db)
+                }
                 let choices = confirmed.filter { $0.operation.recordType == PracticeRecurringStopChoices.recordType }
                 if !choices.isEmpty {
                     try PracticeRecurringStopChoiceDelivery.acknowledge(choices, for: binding, zone: timeZone, in: db)

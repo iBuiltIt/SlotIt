@@ -119,11 +119,13 @@ selection when another head arrived. The development opt-in now connects
 eligible choices to the exact-receipt delivery path. New plans and first
 stops save exact envelopes with their local pending changes. Reopened copies
 keep the same bytes. Older raw pending rows, edits, Undo and Redo do not
-create envelopes. The closed first-stop queue requires verified plan proof
-for the accepted generation. It accepts exact receipts without changing the
-visible cutoff and lets competing first stops reach both peers. Ordinary
-dispatch for plans and first stops and the signed trial with competing
-recurring dates remain open.
+create envelopes. The development **Review End Dates** option also sends
+eligible first stops with verified plan proof for the accepted generation.
+Exact receipts leave the visible cutoff intact. The fake transport lets
+competing first stops reach both peers. A different server payload under the
+same ID retains both exact records and leaves the local stop pending while
+unrelated changes replay. Plan-root sending and the signed competing dates
+trial remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

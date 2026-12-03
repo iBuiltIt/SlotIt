@@ -5,12 +5,13 @@ import SlotItDomain
 import Testing
 
 @Suite struct DevelopmentRecurringStopChoiceSyncTests {
-    @Test @MainActor func theChoiceOptionDispatchesOnlyEligibleChoicesAndKeepsMixedAcknowledgmentsAtomic() async throws {
+    @Test @MainActor func theEndDateOptionDispatchesEligibleStopsAndChoicesAndKeepsMixedAcknowledgmentsAtomic() async throws {
         let fixture = try Fixture()
         let store = fixture.store
         let binding = fixture.binding
         let ready = try fixture.prepareChoice()
         let exact = try #require(store.pendingRecurringStopChoiceSyncOperations(for: binding).first)
+        let firstStop = try fixture.prepareFirstStop()
         let stale = try fixture.prepareStaleChoice()
         let localPlan = try store.previewScheduledDropIn(slotID: fixture.slot.id, person: .guest,
             startDate: "2026-11-26", ending: .through("2027-01-07"), id: UUID())
@@ -26,25 +27,28 @@ import Testing
         let enabled = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: true,
                                                    includesRecurringStopChoices: true, observedWriteAccess: { _ in },
                                                    hasAccess: { true })
-        let choicesOnly = DevelopmentPracticeSyncStore(store: store, binding: binding, includesRecurringStopChoices: true,
-                                                       observedWriteAccess: { _ in }, hasAccess: { true })
+        let endDatesOnly = DevelopmentPracticeSyncStore(store: store, binding: binding, includesRecurringStopChoices: true,
+                                                        observedWriteAccess: { _ in }, hasAccess: { true })
         #expect(try await defaults.pendingOperations(for: binding) == [profile])
-        #expect(try await choicesOnly.pendingOperations(for: binding) == [exact])
-        #expect(try await enabled.pendingOperations(for: binding) == [profile, exact])
+        #expect(try await endDatesOnly.pendingOperations(for: binding) == [firstStop, exact])
+        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact])
         #expect(exact.operation.id == ready.id && exact.operation.recordType == PracticeRecurringStopChoices.recordType)
+        #expect(firstStop.operation.recordType == PracticeRecurringAttendeeWire.stopType)
 
-        try await defaults.acknowledgeOperations([exact], for: binding)
-        try store.acknowledgePracticeSyncOperations([exact.address], for: binding)
-        #expect(try await enabled.pendingOperations(for: binding) == [profile, exact])
+        try await defaults.acknowledgeOperations([firstStop, exact], for: binding)
+        try store.acknowledgePracticeSyncOperations([firstStop.address, exact.address], for: binding)
+        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact])
 
         let unequal = fixture.unequalReceipt(exact)
         await #expect(throws: PracticeSyncError.operationIdentityCollision) {
-            try await enabled.acknowledgeOperations([profile, unequal], for: binding)
+            try await enabled.acknowledgeOperations([profile, firstStop, unequal], for: binding)
         }
-        #expect(try await enabled.pendingOperations(for: binding) == [profile, exact])
-        try await enabled.acknowledgeOperations([profile, exact], for: binding)
-        try await enabled.acknowledgeOperations([profile, exact], for: binding)
+        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact])
+        #expect(try await store.db.read { try PracticeBookingSync.variants(for: firstStop.operation.id, in: $0).isEmpty })
+        try await enabled.acknowledgeOperations([profile, firstStop, exact], for: binding)
+        try await enabled.acknowledgeOperations([profile, firstStop, exact], for: binding)
         #expect(try await enabled.pendingOperations(for: binding).isEmpty)
+        #expect(try await store.db.read { try PracticeBookingSync.variants(for: firstStop.operation.id, in: $0) } == [firstStop])
         #expect(try store.pendingRecurringStopChoiceSyncOperations(for: binding).isEmpty)
         #expect(try store.scheduledDropInPlans(for: fixture.slot.seriesID).contains { $0.id == localPlan.id })
     }
@@ -76,6 +80,51 @@ import Testing
         #expect(try await adapter.pendingOperations(for: binding).isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    @MainActor func aSameIDServerRaceQuarantinesAnEnrolledFirstStopWithoutAReceipt(differentDate: Bool) async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let binding = fixture.binding
+        let local = try fixture.prepareFirstStop()
+        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesRecurringStopChoices: true,
+                                                   observedWriteAccess: { _ in }, hasAccess: { true })
+        #expect(try await adapter.pendingOperations(for: binding) == [local])
+        #expect(try await store.db.read { try PracticeBookingSync.variants(for: local.operation.id, in: $0).isEmpty })
+        let before = try store.reviewRecurringAttendeeStops(for: fixture.activePlan.id, binding: binding)
+
+        let remote: PracticeSyncStoredOperation
+        if differentDate {
+            let stop = PracticeRecurringAttendeeWire.Stop(planID: fixture.activePlan.id, effectiveDate: "2026-12-10")
+            remote = fixture.entry(try PracticeRecurringAttendeeWire.stop(stop).operation(id: local.operation.id))
+        } else {
+            remote = fixture.unequalReceipt(local)
+        }
+        #expect(try !PracticeSyncEngineRecords.receiptMatches(local, remote))
+        await #expect(throws: PracticeSyncError.headChanged) {
+            try await adapter.quarantineCollision(local: remote, remote: local, for: binding)
+        }
+        #expect(try await adapter.pendingOperations(for: binding) == [local])
+
+        try await adapter.quarantineCollision(local: local, remote: remote, for: binding)
+        #expect(try await adapter.pendingOperations(for: binding).isEmpty)
+        let variants = try await store.db.read { try PracticeBookingSync.variants(for: local.operation.id, in: $0) }
+        #expect(variants.count == 2 && variants.contains(local) && variants.contains(remote))
+        let after = try store.reviewRecurringAttendeeStops(for: fixture.activePlan.id, binding: binding)
+        #expect(after.status == .identityConflict)
+        #expect(after.visibleHeadID == before.visibleHeadID && after.visibleStopDate == before.visibleStopDate)
+        #expect(try store.bookingSyncCollisionCount(for: binding) == 1)
+
+        let unrelated = try fixture.planRoot(id: UUID())
+        try await adapter.applyReceivedOperations([remote, unrelated], for: binding)
+        #expect(try store.scheduledDropInPlans(for: fixture.slot.seriesID).contains { $0.id == unrelated.operation.id })
+        #expect(try await adapter.replayBlockReason(for: binding) == nil)
+        try await adapter.acknowledgeOperations([local], for: binding)
+        #expect(try await store.db.read {
+            try PracticeRecurringAttendeeOutbox.enrolled(local.operation.id, for: binding, in: $0)
+        } == local)
+        #expect(throws: RecurringAttendeeReplayError.portableEvidenceRequired) { try store.captureInitialSyncSource() }
+    }
+
     private struct Fixture {
         let store: PracticeStore
         let binding: PracticeSyncBinding
@@ -84,6 +133,7 @@ import Testing
         let host: Client
         let planID: UUID
         let initialStopID: UUID
+        let activePlan: ScheduledDropInPlan
 
         init() throws {
             let start = try AppointmentTime(civilDate: "2026-11-26", minuteOfDay: 540, zone: .gmt, duration: 60)
@@ -97,6 +147,9 @@ import Testing
             let ended = try seed.endScheduledDropIn(plan)
             planID = plan.id
             initialStopID = try ScheduledDropIns.initialStopID(scheduleID: plan.id, date: #require(ended.schedule.stoppedBefore))
+            activePlan = try seed.previewScheduledDropIn(slotID: slot.id, person: .guest, startDate: start.civilDate,
+                                                         ending: .through("2027-01-07"), id: UUID())
+            try seed.saveScheduledDropIn(activePlan)
             let source = try seed.captureInitialSyncSource()
             baseline = source.baseline
             let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Fake", environment: .development,
@@ -120,16 +173,24 @@ import Testing
 
         func prepareStaleChoice() throws -> RecurringAttendeeStopSelection {
             let id = UUID()
-            let plan = PracticeRecurringAttendeeWire.Plan(seriesID: slot.seriesID, groupID: nil, soloHostID: host.id,
-                clientID: nil, startDate: "2026-11-26", visitCount: nil, endDate: "2027-01-07", usesOwnSessions: false)
             let first = try stop(id, on: "2026-12-01")
             let second = try stop(id, on: "2026-12-12")
-            try store.applyReceivedPracticeSyncOperations([first, entry(PracticeRecurringAttendeeWire.plan(plan).operation(id: id)),
-                                                           second], for: binding)
+            try store.applyReceivedPracticeSyncOperations([first, planRoot(id: id), second], for: binding)
             let choice = try store.resolveRecurringAttendeeStop(for: id, keeping: first.operation.id,
                 expectedHeads: [first.operation.id, second.operation.id], binding: binding)
             try store.applyReceivedPracticeSyncOperations([stop(id, on: "2026-12-19")], for: binding)
             return choice
+        }
+
+        func prepareFirstStop() throws -> PracticeSyncStoredOperation {
+            try store.endScheduledDropIn(activePlan)
+            return try #require(store.pendingRecurringFirstStopSyncOperations(for: binding).first)
+        }
+
+        func planRoot(id: UUID) throws -> PracticeSyncStoredOperation {
+            let plan = PracticeRecurringAttendeeWire.Plan(seriesID: slot.seriesID, groupID: nil, soloHostID: host.id,
+                clientID: nil, startDate: "2026-11-26", visitCount: nil, endDate: "2027-01-07", usesOwnSessions: false)
+            return try entry(PracticeRecurringAttendeeWire.plan(plan).operation(id: id))
         }
 
         func unequalReceipt(_ exact: PracticeSyncStoredOperation) -> PracticeSyncStoredOperation {
@@ -142,7 +203,7 @@ import Testing
             return try entry(PracticeRecurringAttendeeWire.stop(stop).operation(id: stop.id))
         }
 
-        private func entry(_ operation: PracticeSyncOperation) -> PracticeSyncStoredOperation {
+        func entry(_ operation: PracticeSyncOperation) -> PracticeSyncStoredOperation {
             PracticeSyncStoredOperation(operation: operation, address: binding.address(for: operation.id), isBaseline: false)
         }
     }

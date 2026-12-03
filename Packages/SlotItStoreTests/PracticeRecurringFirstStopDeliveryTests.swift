@@ -130,8 +130,9 @@ import Testing
         try peer.applyReceivedPracticeSyncOperations([planEnvelope], for: fixture.binding)
         try peer.endScheduledDropIn(fixture.plan)
         #expect(try peer.pendingRecurringFirstStopSyncOperations(for: fixture.binding) == [rawStop])
+        #expect(try peer.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
         #expect(try peer.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
-                                                       includesRecurringStopChoices: true).isEmpty)
+                                                       includesRecurringStopChoices: true) == [rawStop])
     }
 
     enum Hold: CaseIterable, Sendable { case hidden, legacyOverride, pendingRevision, quarantine, rawOnly, absentPlanProof }

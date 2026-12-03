@@ -252,9 +252,12 @@ extension PracticeStore {
                                                for binding: PracticeSyncBinding) throws {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            guard local.address == remote.address,
-                  try PracticeBookingSync.variants(for: local.operation.id, in: db).contains(local)
-            else { throw PracticeSyncError.headChanged }
+            guard local.address == remote.address else { throw PracticeSyncError.headChanged }
+            let id = local.operation.id
+            let exactLocal = try PracticeBookingSync.variants(for: id, in: db).contains(local) ||
+                (local.operation.recordType == PracticeRecurringAttendeeWire.stopType &&
+                 PracticeRecurringAttendeeOutbox.enrolled(id, for: binding, in: db) == local)
+            guard exactLocal else { throw PracticeSyncError.headChanged }
             try PracticeBookingSync.quarantine(local, and: remote, for: binding, in: db)
         }
     }

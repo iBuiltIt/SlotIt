@@ -64,15 +64,15 @@ enum PracticeRecurringAttendeeReplay {
                          in db: Database) throws {
         for entry in entries {
             try PracticeBookingSync.requireAddress(entry, for: binding)
-            let wire = try PracticeRecurringAttendeeWire.decode(entry, in: zone)
             let id = entry.operation.id
             guard id != binding.practiceID else { throw PracticeSyncError.operationIdentityCollision }
+            let variants = try PracticeBookingSync.variants(for: id, in: db)
+            if variants.contains(entry) { continue }
+            let wire = try PracticeRecurringAttendeeWire.decode(entry, in: zone)
             if let enrolled = try PracticeRecurringAttendeeOutbox.enrolled(id, for: binding, in: db), enrolled != entry {
                 try PracticeBookingSync.quarantine(enrolled, and: entry, for: binding, in: db)
                 continue
             }
-            let variants = try PracticeBookingSync.variants(for: id, in: db)
-            if variants.contains(entry) { continue }
             if let rival = variants.first {
                 try PracticeBookingSync.quarantine(rival, and: entry, for: binding, in: db)
             } else {
@@ -265,19 +265,32 @@ enum PracticeRecurringAttendeeReplay {
     }
 
     private static func receipts(zone: TimeZone, in db: Database) throws -> [Arrival] {
-        let rows = try Row.fetchAll(db, sql: """
+        try decodeReceipts(receiptRows(in: db), zone: zone)
+    }
+
+    private static func receiptRows(in db: Database) throws -> [Row] {
+        try Row.fetchAll(db, sql: """
             SELECT op_id, envelope, quarantined FROM practice_sync_received
             WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?, ?)
             ORDER BY op_id, envelope
             """, arguments: [PracticeRecurringAttendeeWire.planType, PracticeRecurringAttendeeWire.stopType,
                               PracticeRecurringStopChoices.recordType])
-        return try rows.map { row in
+    }
+
+    private static func decodeReceipts(_ rows: [Row], zone: TimeZone) throws -> [Arrival] {
+        try rows.compactMap { row in
             let bytes: Data = try row.decode(forColumn: "envelope")
             let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
             guard entry.operation.id == (try row.decode(forColumn: "op_id") as UUID)
             else { throw PracticeSyncImportError.unsupportedPayload }
-            return Arrival(entry: entry, wire: try PracticeRecurringAttendeeWire.decode(entry, in: zone),
-                           quarantined: try row.decode(forColumn: "quarantined"))
+            let quarantined: Bool = try row.decode(forColumn: "quarantined")
+            do {
+                return Arrival(entry: entry, wire: try PracticeRecurringAttendeeWire.decode(entry, in: zone), quarantined: quarantined)
+            } catch PracticeSyncImportError.unsupportedPayload where quarantined {
+                // The collision keeps these exact bytes in the journal. Only a
+                // typed candidate can participate in recurrence projection.
+                return nil
+            }
         }
     }
 
@@ -354,9 +367,11 @@ enum PracticeRecurringAttendeeReplay {
         // These rows are intentionally outside the portable / baseline format.
         // Only export when their exact contents can be reproduced from the
         // installed history, without dropping a competing or pending fact.
-        for arrival in try receipts(zone: zone, in: db) {
+        let rows = try receiptRows(in: db)
+        guard !rows.contains(where: { $0["quarantined"] as Bool }) else { throw RecurringAttendeeReplayError.portableEvidenceRequired }
+        for arrival in try decodeReceipts(rows, zone: zone) {
             let operation = arrival.entry.operation
-            guard !arrival.quarantined, let installed = try PracticeRecurringAttendeeWire.installed(operation.id, in: db)
+            guard let installed = try PracticeRecurringAttendeeWire.installed(operation.id, in: db)
             else { throw RecurringAttendeeReplayError.portableEvidenceRequired }
             let retained = try retainedOperation(id: operation.id, wire: installed, in: db)
                 ?? installed.operation(id: operation.id)
