@@ -79,6 +79,31 @@ final class DevelopmentSyncHost {
 
     var editsPaused: Bool { session.editsPaused }
 
+    func noteComparisonAccess(in store: PracticeStore, reader: PracticeReader,
+                              foreground: @escaping @MainActor @Sendable () -> Bool) -> SessionNoteComparisonAccess? {
+        guard let access, let binding = cachedBinding else { return nil }
+        let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
+            guard let self, let store, foreground(), self.access != nil, self.cachedBinding == binding else { return false }
+            return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
+        }
+        guard isAvailable() else { return nil }
+        return SessionNoteComparisonAccess(isAvailable: isAvailable) { [weak self, weak store] visitID in
+            guard let self, let store else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+            guard isAvailable() else { throw PracticeSyncError.headChanged }
+            let snapshot = try await reader.read { store in
+                guard try store.bookingSyncWriteFence(for: binding)?.isRestorePending != true,
+                      try store.initiatingReplacementHold(for: binding) == nil else { throw PracticeSyncError.headChanged }
+                return try store.reviewSessionNoteConflict(for: visitID, binding: binding)
+            }
+            try Task.checkCancellation()
+            try self.session.verifyLocalAccess(access)
+            guard isAvailable(), try store.bookingSyncWriteFence(for: binding)?.isRestorePending != true,
+                  try store.initiatingReplacementHold(for: binding) == nil else { throw PracticeSyncError.headChanged }
+            return snapshot
+        }
+    }
+
     func verifyAccount() async throws {
         failure = nil
         #if os(iOS)

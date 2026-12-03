@@ -21,6 +21,10 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
 
     func retire() { store = nil }
 
+    func owns(_ store: PracticeStore, binding: PracticeSyncBinding) -> Bool {
+        self.store === store && self.binding == binding
+    }
+
     func engineCheckpoint(for binding: PracticeSyncBinding) async throws -> Data? {
         try currentStore(for: binding).bookingSyncCheckpoint(for: binding)
     }

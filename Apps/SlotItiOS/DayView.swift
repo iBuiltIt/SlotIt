@@ -18,12 +18,14 @@ struct DayView: View {
     @State private var draft: Draft?
     @State private var note: PhoneSessionNoteRequest?
     @State private var previousNote: PreviousNoteSheet?
+    @State private var noteComparison: SessionNoteComparisonRequest?
     @State private var visitSheet: VisitSheet?
     @State private var lastAttendeePlans: DayAttendeePlans?
     @State private var scheduleSheet: ScheduleSheet?
     @State private var cancellation: Cancellation?
     @State private var actionError = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
 
     init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
          scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
@@ -141,6 +143,7 @@ struct DayView: View {
             PhoneSessionNoteEditor(practice: practice, request: $0, didSave: didEdit)
         }
         .sheet(item: $previousNote) { PhonePreviousSessionNoteView(note: $0.note) }
+        .sheet(item: $noteComparison) { SessionNoteConflictComparison(request: $0) }
         .sheet(item: $visitSheet) { sheet in visitEditor(sheet.kind) }
         .sheet(item: $scheduleSheet) { sheet in scheduleEditor(sheet.kind) }
         .confirmationDialog("Cancel this visit?", isPresented: Binding(
@@ -314,6 +317,13 @@ struct DayView: View {
                      noteRequest: developmentSync || hasOverlap ? nil : PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
                                      time: booking.time, note: currentDay?.notes.current[booking.id]),
                      visitID: booking.id, roster: roster, group: booking.group) {
+                if let access = noteComparisonAccess, access.isAvailable() {
+                    Button("Compare Note Versions…") {
+                        guard access.isAvailable() else { return }
+                        noteComparison = SessionNoteComparisonRequest(id: booking.id, access: access)
+                    }
+                    .accessibilityIdentifier("compare-note-versions")
+                }
                 if hasOverlap {
                     Button("Review Booking Conflict…") { visitSheet = VisitSheet(kind: .bookingConflict(booking.id)) }
                 } else if let state, state.canEdit {

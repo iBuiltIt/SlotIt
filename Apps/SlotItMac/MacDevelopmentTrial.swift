@@ -86,6 +86,7 @@ struct MacDevelopmentTrial: View {
             if sync.access != nil, usesLegacyWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
                                practice: $practice, openAttempt: $openAttempt)
+                    .environment(\.sessionNoteComparisonAccess, noteComparisonAccess)
                     .id(sync.cachedBinding?.generation.zone.zoneName)
                     .disabled(sync.editsPaused)
             } else {
@@ -113,6 +114,13 @@ struct MacDevelopmentTrial: View {
                 }
                 .disabled(choosing)
             }
+        }
+    }
+
+    private var noteComparisonAccess: SessionNoteComparisonAccess? {
+        guard let practice else { return nil }
+        return sync.noteComparisonAccess(in: practice.store, reader: practice.reader) {
+            scenePhase == .active && !choosing && !showingReplacementBackup && restoreReview == nil
         }
     }
 

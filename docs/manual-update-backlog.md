@@ -31,6 +31,9 @@ and pictures have been checked in bundled Help. Follow the
   reading the previous eligible visit note, and resuming an unfinished
   note after relaunch. Add `ios-visit-actions.png` and
   `ios-resumed-note.png` with fake data.
+- When note comparison enters the product build, add the **Compare Note
+  Versions** route to [Attendance and notes](../manual/attendance.md).
+  Capture `ios-note-comparison.png` with a fake edit and a cleared note.
 - Add iPhone steps to [Groups](../manual/groups.md), [Purchases](../manual/purchases.md),
   and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
   for the group and purchase actions, `ios-group-attendance.png` for

@@ -13,8 +13,9 @@ and irreversible actions. Production CloudKit schema promotion and public
 release require separate approval. There are no Mac client records to
 carry forward. Email templates are future work.
 
-The first iPhone trial is installed on the owner’s iPhone 13.
-In **Sample practice**, choose **Available** or **Add**, select a fake
+The signed build is installed and open to a fresh iPhone setup workspace on
+the owner’s iPhone 13. In the independent **Sample practice** trial,
+choose **Available** or **Add**, select a fake
 client, and save a dated solo visit. The Simulator walkthrough verified
 date navigation, cancelling a draft, repeated Save, and reopening the
 same booking. The shared store checks verified overlap rejection, civil
@@ -80,7 +81,11 @@ exact records and leave the last saved note readable. The two-device trial
 needs a review route before enabling note delivery. The store can compare
 the latest version on each branch, including an explicit clear and a later
 edit still waiting in the inbox. It reports missing or quarantined history
-when a choice would be unsafe.
+when a choice would be unsafe. Both signed builds include **Compare Note
+Versions** in the booked visit’s Day menu for the verified development
+practice. The signed Mac opened the sheet from an existing fake booking.
+The Simulator showed an edited note and a clear on the same leading edge.
+Choosing a version and live delivery remain open.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention
@@ -124,7 +129,6 @@ separate workspace. Local checks cover retry after interrupted Create,
 restoring a backup with the same practice ID, and reopening a publication
 only under the verified owner account. The Simulator created and reopened
 an empty practice, then reached its iCloud connection choices from Settings.
-The signed build is installed and launched in a fresh iPhone setup workspace.
 The Mac can verify and open a separately stored iCloud sample. An empty Mac
 checks again on activation and offers **Check iCloud Again**. The signed
 Mac reopened its original accepted practice after an update. First

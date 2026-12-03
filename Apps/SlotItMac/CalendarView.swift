@@ -904,6 +904,8 @@ private struct DayTimeline: View {
     @State private var drag: AppointmentDrag?
     @State private var dragWasCancelled = false
     @State private var scroll = TimelineScroll()
+    @State private var noteComparison: SessionNoteComparisonRequest?
+    @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @FocusState private var selectedID: UUID?
     private let hourHeight: CGFloat = 76
     private let labelWidth: CGFloat = 77
@@ -957,6 +959,7 @@ private struct DayTimeline: View {
                 timelineContent(now: context.date, proxy: proxy)
             }
         }
+        .sheet(item: $noteComparison) { SessionNoteConflictComparison(request: $0) }
     }
 
     private func timelineContent(now: Date, proxy: ScrollViewProxy) -> some View {
@@ -1374,6 +1377,13 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func noteAction(for card: Card) -> some View {
+        if card.appointment != nil, card.proposal == nil, let access = noteComparisonAccess, access.isAvailable() {
+            Button("Compare Note Versions…") {
+                guard access.isAvailable() else { return }
+                noteComparison = SessionNoteComparisonRequest(id: card.id, access: access)
+            }
+            .accessibilityIdentifier("compare-note-versions")
+        }
         if sessionNotes != nil && (card.proposal == nil || (card.proposalIssue == nil && !card.isBumped)) {
             let request = noteRequest(for: card)
             Button(request.title) { openNote(request) }

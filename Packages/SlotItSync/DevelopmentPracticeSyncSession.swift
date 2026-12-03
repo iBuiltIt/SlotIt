@@ -109,6 +109,14 @@ public final class DevelopmentPracticeSyncSession {
         _ = try verify(request)
     }
 
+    /// Check a read-only presentation without changing the session from a view update.
+    public func canPresentLocalReview(in store: PracticeStore, binding: PracticeSyncBinding,
+                                      access request: DevelopmentPracticeSyncAccess) -> Bool {
+        account == request.account && request.account == binding.account && self.binding == binding
+            && !editsPaused && replacementRequired == nil && mayUseStore(for: request.id)
+            && adapter?.owns(store, binding: binding) == true
+    }
+
     /// The store must already contain the exact accepted binding. An offline
     /// access value opens the local copy without starting CloudKit operations.
     public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
