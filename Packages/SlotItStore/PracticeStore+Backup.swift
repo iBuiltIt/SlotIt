@@ -36,7 +36,7 @@ private enum BackupSchema {
     static let operations = """
         appointment_op client_profile_op client_schedule_op practice_hours_op ledger_op
         client_group_revision standing_slot standing_slot_end standing_slot_revision standing_series_deletion
-        standing_edit_operation trainer_block_op scheduled_drop_in scheduled_drop_in_stop
+        standing_edit_operation trainer_block_op scheduled_drop_in scheduled_drop_in_stop scheduled_drop_in_stop_choice
         scheduled_drop_in_skip scheduled_drop_in_revision scheduled_drop_in_history planned_attendees_revision
         session_attention_op session_note_op
         """.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -44,7 +44,10 @@ private enum BackupSchema {
     static let noteResolutionTables: Set<String> = [PracticeSessionNoteResolutionRecords.parentsTable,
                                                      PracticeSessionNoteResolutionRecords.evidenceTable]
 
-    static let tables = (operations + noteResolutionTables.sorted() + """
+    static let recurringStopRelations = ["scheduled_drop_in_stop_choice_parent", "scheduled_drop_in_stop_evidence", "scheduled_drop_in_stop_visible"]
+    static let recurringStopTables = Set(recurringStopRelations + ["scheduled_drop_in_stop_choice", "scheduled_drop_in_stop_choice_outbox"])
+
+    static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + ["scheduled_drop_in_stop_choice_outbox"] + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
@@ -61,6 +64,7 @@ private enum BackupSchema {
             "practice_sync_received", "practice_sync_engine", "practice_sync_profile_outbox",
             PracticeSessionNoteSyncOutbox.table,
             PracticeSessionNoteResolutionRecords.outboxTable,
+            "practice_sync_recurring_stop_choice_outbox",
             PracticeSessionAttentionSyncOutbox.table,
             PracticeWeeklyScheduleSyncOutbox.availabilityTable,
             PracticeWeeklyScheduleSyncOutbox.hoursTable,
@@ -212,6 +216,7 @@ private enum InitialSyncRecords {
         "session_note_op": "session-note-v1",
         "scheduled_drop_in": "scheduled-drop-in-v1",
         "scheduled_drop_in_stop": "scheduled-drop-in-stop-v1",
+        "scheduled_drop_in_stop_choice": "scheduled-drop-in-stop-choice-v1",
         "scheduled_drop_in_skip": "scheduled-drop-in-skip-v1",
         "scheduled_drop_in_revision": "scheduled-drop-in-revision-v1",
         "scheduled_drop_in_history": "scheduled-drop-in-history-v1",
@@ -230,6 +235,9 @@ private enum InitialSyncRecords {
         "planned_attendees_parent": (operationTable: "planned_attendees_revision", key: "revision_id"),
         "planned_attendees_restoration": (operationTable: "planned_attendees_revision", key: "id"),
         "standing_slot_revision": (operationTable: "standing_slot", key: "replacement_id"),
+        "scheduled_drop_in_stop_choice_parent": (operationTable: "scheduled_drop_in_stop_choice", key: "choice_id"),
+        "scheduled_drop_in_stop_evidence": (operationTable: "scheduled_drop_in_stop", key: "stop_id"),
+        "scheduled_drop_in_stop_visible": (operationTable: "scheduled_drop_in", key: "schedule_id"),
     ]
     static let operationTables = Dictionary(uniqueKeysWithValues: streams.map { ($0.value, $0.key) })
     static let headerType = "practice-v1"
@@ -414,10 +422,15 @@ private struct BackupContent: Codable {
         let known = Set(BackupSchema.tables)
         // Snapshots predating multi-parent resolutions contain only the
         // predecessor_id columns. They have no extra edges to restore.
-        let previousSchema = known.subtracting(BackupSchema.noteResolutionTables)
+        let previousSchema = known.subtracting(BackupSchema.noteResolutionTables).subtracting(BackupSchema.recurringStopTables)
         let singleParentSchema = previousSchema.subtracting(RevisionStream.allCases.map(\.parents))
+        let roster = Set(tables.keys)
+        let previousRoster = roster.subtracting(BackupSchema.recurringStopTables)
+        let recurring = roster.intersection(BackupSchema.recurringStopTables)
         guard generation == 0, TimeZone(identifier: timeZone) != nil,
-              [known, previousSchema, singleParentSchema].contains(Set(tables.keys)) else { throw PracticeBackupError.unsupported }
+              recurring.isEmpty || recurring == BackupSchema.recurringStopTables,
+              [known.subtracting(BackupSchema.recurringStopTables), previousSchema, singleParentSchema].contains(previousRoster)
+        else { throw PracticeBackupError.unsupported }
         try db.execute(sql: "PRAGMA defer_foreign_keys=ON")
         let legacyStopIDs = tables["scheduled_drop_in_stop"]?.columns == ["id", "effective_date"]
         for name in BackupSchema.tables {
@@ -661,8 +674,9 @@ extension PracticeStore {
                 }
             }
             var tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
-            if BackupSchema.noteResolutionTables.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
-                for name in BackupSchema.noteResolutionTables { tables.removeValue(forKey: name) }
+            for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables]
+                where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
+                for name in optional { tables.removeValue(forKey: name) }
             }
             let inventory = files.values.flatMap { $0.values.flatMap { $0 } }.sorted()
             return BackupContent(practiceID: id, timeZone: timeZone.identifier, generation: 0, tables: tables, linkedFiles: inventory)
@@ -700,6 +714,7 @@ extension PracticeStore {
             let summary = try staging.db.write { db in
                 try file.content.install(in: db)
                 try PracticeSyncSessionHistory.validateNotes(in: db)
+                try PracticeRecurringStopChoices.validate(in: db, zone: zone)
                 try staging.validateRestoredHistory(db)
                 return try staging.backupSummary(file.content, date: file.exportedAt, in: db)
             }

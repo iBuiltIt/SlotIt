@@ -230,9 +230,13 @@ enum ScheduledDropIns {
 
     static func schedules(in db: Database, seriesID: UUID?, includingHidden: Bool = false) throws -> [ScheduledDropIn] {
         try Row.fetchAll(db, sql: """
-            SELECT plan.*, CASE WHEN stop_override.id IS NULL THEN stop.effective_date
+            SELECT plan.*, CASE WHEN stop_override.id IS NULL THEN COALESCE(stop.effective_date, choice.effective_date)
                 ELSE stop_override.effective_date END AS effective_date FROM scheduled_drop_in plan
-            LEFT JOIN scheduled_drop_in_stop stop ON stop.schedule_id = plan.id
+            LEFT JOIN scheduled_drop_in_stop_visible visible ON visible.schedule_id = plan.id
+            LEFT JOIN scheduled_drop_in_stop stop ON stop.id = CASE WHEN visible.schedule_id IS NULL THEN (
+                SELECT CASE WHEN COUNT(*) = 1 THEN MIN(id) END FROM scheduled_drop_in_stop WHERE schedule_id = plan.id
+            ) ELSE visible.head_id END
+            LEFT JOIN scheduled_drop_in_stop_choice choice ON choice.id = visible.head_id
             LEFT JOIN scheduled_drop_in_history stop_override ON stop_override.id = (
                 SELECT id FROM scheduled_drop_in_history WHERE schedule_id = plan.id AND subject = 'stop'
                 ORDER BY rowid DESC LIMIT 1
@@ -358,6 +362,7 @@ extension PracticeStore {
             guard saved == edit else { throw ScheduledDropInError.scheduleChanged }
             return
         }
+        try PracticeRecurringAttendeeReplay.requireUndisputedStop(planID: schedule.id, zone: timeZone, in: db)
         guard !requireExisting, !preview.visits.isEmpty, try previewScheduledDropInEdit(schedule, edit: edit, in: db) == preview else {
             throw ScheduledDropInError.scheduleChanged
         }
@@ -381,6 +386,7 @@ extension PracticeStore {
         try db.write { db in
             guard let current = try scheduledDropInPlans(in: db, seriesID: plan.schedule.seriesID)
                 .first(where: { $0.id == plan.id }) else { throw ScheduledDropInError.scheduleChanged }
+            try PracticeRecurringAttendeeReplay.requireUndisputedStop(planID: plan.id, zone: timeZone, in: db)
             if current.schedule.stoppedBefore != nil { return current }
             guard current == plan else { throw ScheduledDropInError.scheduleChanged }
             try endScheduledDropIn(plan.schedule, in: db)
@@ -415,6 +421,7 @@ extension PracticeStore {
                 """, arguments: [schedule.id, schedule.id]) == true else { throw ScheduledDropInError.scheduleChanged }
             return
         }
+        try PracticeRecurringAttendeeReplay.requireUndisputedStop(planID: schedule.id, zone: timeZone, in: db)
         guard let saved = try ScheduledDropIns.schedules(in: db, seriesID: schedule.seriesID)
             .first(where: { $0.id == schedule.id }) else { throw ScheduledDropInError.scheduleChanged }
         if saved.stoppedBefore != nil { return }
@@ -434,6 +441,9 @@ extension PracticeStore {
         let desired = Dictionary(uniqueKeysWithValues: target.map { ($0.id, $0) })
         let existing = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
         for id in Set(desired.keys).union(existing.keys) {
+            if desired[id] != existing[id] {
+                try PracticeRecurringAttendeeReplay.requireUndisputedStop(planID: id, zone: timeZone, in: db)
+            }
             switch (desired[id], existing[id]) {
             case (let next?, let previous?):
                 let oldRevisions = Set(previous.revisions.map(\.id))
@@ -443,6 +453,8 @@ extension PracticeStore {
                                                        visible: newRevisions.contains(revision), in: db)
                 }
                 if next.schedule.stoppedBefore != previous.schedule.stoppedBefore {
+                    let stops = try PracticeRecurringStopChoices.graph(for: id, in: db)
+                    guard stops.dates.count <= 1 else { throw ScheduledDropInError.scheduleChanged }
                     try ScheduledDropIns.appendHistory(scheduleID: id, subject: "stop".databaseValue,
                                                        effectiveDate: next.schedule.stoppedBefore, in: db)
                 }

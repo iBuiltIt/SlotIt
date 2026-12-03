@@ -82,11 +82,14 @@ keep their original order, Undo and Redo history, and both parents of a
 resolved plan. Drafts and local file locations stay on their device.
 Ordinary attention, group, and attendee delivery still needs transport work.
 The closed recurring attendee receiver stages initial stops that arrive
-before their plan and exposes competing dates without choosing one. Replay
-preserves booked rosters and recorded charges. Verified backup and baseline
-creation hold when the snapshot would omit received evidence. The 52
-integrated attendee, backup, and replacement checks passed. Reviewed choices,
-portable competing history, and guards on affected attendance remain open.
+before their plan and exposes competing dates without choosing one. A local
+choice checks every reviewed date again and keeps its exact pending change.
+A later rival leaves the previous cutoff visible. Replay preserves booked
+rosters and recorded charges. Verified backups and baselines preserve
+supported competing history and hold when a snapshot would omit received
+evidence. Backups with competing stop history need the updated reader.
+Remote choice replay, live delivery, and guards on affected attendance
+remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

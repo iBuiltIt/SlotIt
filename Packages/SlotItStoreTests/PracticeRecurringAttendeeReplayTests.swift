@@ -5,6 +5,36 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeRecurringAttendeeReplayTests {
+    @Test func migratingTheLegacyStopPreservesItsPendingIDAndPauseTrigger() throws {
+        let queue = try DatabaseQueue()
+        let plan = UUID()
+        let stop = ScheduledDropIns.initialStopID(scheduleID: plan, date: "2026-12-01")
+        try queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE scheduled_drop_in(id TEXT PRIMARY KEY);
+                CREATE TABLE scheduled_drop_in_stop(
+                    id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL UNIQUE REFERENCES scheduled_drop_in(id), effective_date TEXT NOT NULL
+                );
+                CREATE TABLE scheduled_drop_in_stop_outbox(
+                    op_id TEXT PRIMARY KEY REFERENCES scheduled_drop_in_stop(id)
+                );
+                INSERT INTO scheduled_drop_in VALUES (?);
+                INSERT INTO scheduled_drop_in_stop VALUES (?, ?, '2026-12-01');
+                INSERT INTO scheduled_drop_in_stop_outbox VALUES (?);
+                CREATE TRIGGER fake_pause BEFORE INSERT ON scheduled_drop_in_stop_outbox
+                BEGIN SELECT RAISE(ABORT, 'fake pause'); END;
+                """, arguments: [plan, stop, plan, stop])
+            try PracticeRecurringStopChoices.migrate(db)
+            #expect(try UUID.fetchAll(db, sql: "SELECT op_id FROM scheduled_drop_in_stop_outbox") == [stop])
+            #expect(try PracticeRecurringStopChoices.graph(for: plan, in: db).visibleID == stop)
+            let later = ScheduledDropIns.initialStopID(scheduleID: plan, date: "2026-12-12")
+            try db.execute(sql: "INSERT INTO scheduled_drop_in_stop VALUES (?, ?, '2026-12-12')", arguments: [later, plan])
+            #expect(throws: DatabaseError.self) {
+                try db.execute(sql: "INSERT INTO scheduled_drop_in_stop_outbox VALUES (?)", arguments: [later])
+            }
+        }
+    }
+
     @Test func anEarlyStopWaitsForItsPlanAndKeepsBookedHistoryAcrossReopen() throws {
         let fixture = try RecurringReplayFixture()
         let file = fixture.directory.appending(path: "Peer.sqlite")
@@ -57,7 +87,7 @@ import Testing
         #expect(simultaneous.visibleStopDate == nil)
         #expect(simultaneous.candidates.map(\.date) == ["2026-12-01", "2026-12-12"])
         #expect(simultaneous.candidates.map(\.receipts) == [[early], [late]])
-        #expect(try together.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_stop") } == 0)
+        #expect(try together.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM scheduled_drop_in_stop") } == 2)
 
         let separately = try fixture.peer()
         try separately.applyReceivedRecurringAttendeeOperations([fixture.root, stops[0]], for: fixture.binding)
@@ -68,8 +98,11 @@ import Testing
         #expect(review.candidates == simultaneous.candidates)
         #expect(try separately.ledgerHistory() == fixture.ledger)
         #expect(try separately.bookingHistory(appointmentID: fixture.moved.id) == fixture.bookingHistory)
-        #expect(throws: RecurringAttendeeReplayError.portableEvidenceRequired) { try separately.prepareBackupExport() }
-        #expect(throws: RecurringAttendeeReplayError.portableEvidenceRequired) { try separately.captureInitialSyncSource() }
+        let baseline = try separately.captureInitialSyncSource().baseline
+        let restored = try fixture.peer(baseline: baseline)
+        #expect(try restored.scheduledDropInPlans(for: fixture.slot.seriesID).first?.schedule.stoppedBefore ==
+            review.visibleStopDate)
+        _ = try separately.prepareBackupExport()
     }
 
     @Test func aNamedPlanWaitsForItsProfileAndAStopKeepsTheMovedVisit() throws {
@@ -147,6 +180,96 @@ import Testing
         #expect(throws: RecurringAttendeeReplayError.portableEvidenceRequired) { try peer.prepareBackupExport() }
     }
 
+    @Test func anAllHeadChoiceRejectsAStaleReviewAndKeepsASecondDisputeVisible() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.peer()
+        let first = try fixture.stop("2026-12-01")
+        let second = try fixture.stop("2026-12-12")
+        let third = try fixture.stop("2026-12-20")
+        try peer.applyReceivedRecurringAttendeeOperations([fixture.root, first], for: fixture.binding)
+        try peer.applyReceivedRecurringAttendeeOperations([second], for: fixture.binding)
+        let reviewed = try fixture.review(in: peer)
+        let oldHeads = Set(reviewed.candidates.map(\.id))
+        try peer.applyReceivedRecurringAttendeeOperations([third], for: fixture.binding)
+
+        let planID = fixture.root.operation.id
+        #expect(throws: ScheduledDropInError.scheduleChanged) {
+            try peer.resolveRecurringAttendeeStop(for: planID, keeping: second.operation.id, expectedHeads: oldHeads, binding: fixture.binding)
+        }
+        #expect(try fixture.review(in: peer).visibleStopDate == "2026-12-01")
+        let exact = oldHeads.union([third.operation.id])
+        let id = UUID()
+        func settle() throws -> RecurringAttendeeStopSelection {
+            try peer.resolveRecurringAttendeeStop(for: planID, keeping: second.operation.id, expectedHeads: exact,
+                                                   binding: fixture.binding, id: id)
+        }
+        try peer.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_stop_choice_intent BEFORE INSERT ON practice_sync_recurring_stop_choice_outbox
+                BEGIN SELECT RAISE(ABORT, 'fake interruption'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) { try settle() }
+        #expect(try fixture.review(in: peer).visibleStopDate == "2026-12-01")
+        #expect(try peer.db.read { try PracticeRecurringStopChoices.choice(id, in: $0) } == nil)
+        try peer.db.write { try $0.execute(sql: "DROP TRIGGER fail_stop_choice_intent") }
+
+        let selected = try settle()
+        #expect(selected.date == "2026-12-12")
+        #expect(try fixture.review(in: peer).visibleHeadID == id)
+        #expect(try fixture.review(in: peer).status == .installed)
+        let graph = try peer.db.read { try PracticeRecurringStopChoices.graph(for: planID, in: $0) }
+        #expect(graph.parents[id] == exact)
+        #expect(graph.dates.count == 4)
+        #expect(try peer.db.read { try PracticeRecurringStopChoices.hasPendingIntent(id, binding: fixture.binding, in: $0) })
+        let later = try fixture.stop("2027-01-02")
+        try peer.applyReceivedRecurringAttendeeOperations([later], for: fixture.binding)
+        let reopened = try fixture.review(in: peer)
+        #expect(reopened.status == .competingDates)
+        #expect(reopened.visibleStopDate == selected.date)
+        #expect(Set(reopened.candidates.map(\.id)) == [id, later.operation.id])
+        #expect(try settle() == selected)
+        #expect(try fixture.review(in: peer) == reopened)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try peer.resolveRecurringAttendeeStop(for: planID, keeping: first.operation.id, expectedHeads: exact,
+                                                   binding: fixture.binding, id: id)
+        }
+        let currentPlan = try #require(try peer.scheduledDropInPlans(for: fixture.slot.seriesID).first)
+        #expect(throws: ScheduledDropInError.scheduleChanged) { try peer.endScheduledDropIn(currentPlan) }
+        let captured = try peer.captureInitialSyncSource().baseline
+        let restored = try fixture.peer(baseline: captured)
+        let portableGraph = try restored.db.read { try PracticeRecurringStopChoices.graph(for: planID, in: $0) }
+        #expect(portableGraph.visibleID == id)
+        #expect(portableGraph.heads == [id, later.operation.id])
+        #expect(portableGraph.parents[id] == exact)
+        #expect(try peer.ledgerHistory() == fixture.ledger)
+        #expect(try peer.bookingHistory(appointmentID: fixture.moved.id) == fixture.bookingHistory)
+    }
+
+    @Test func portableAndVerifiedHistoryKeepExactAlternativesAndAnExplicitlyEmptyAnchor() throws {
+        let fixture = try RecurringReplayFixture()
+        let peer = try fixture.peer()
+        let first = try fixture.stop("2026-12-01")
+        let late = try fixture.stop("2026-12-12")
+        let payload = String(late.operation.payloadJSON.dropLast()) + #", "futureOptional":1.0000000000000000001}"#
+        let operation = PracticeSyncOperation(id: late.operation.id, recordType: late.operation.recordType, payloadJSON: payload)
+        let opaque = PracticeSyncStoredOperation(operation: operation, address: late.address, isBaseline: false)
+        try peer.applyReceivedRecurringAttendeeOperations([opaque, fixture.root, first], for: fixture.binding)
+        let planID = fixture.root.operation.id
+        let url = fixture.directory.appending(path: "Competing.json")
+        _ = try peer.exportBackup(to: url)
+        let portable = try PracticeStore(inMemoryWith: .gmt, now: RecurringReplayFixture.clock)
+        try portable.restoreBackup(portable.previewRestore(from: url))
+        #expect(try portable.scheduledDropInPlans(for: fixture.slot.seriesID).first?.schedule.stoppedBefore == nil)
+        #expect(try portable.db.read { try PracticeRecurringStopChoices.rootEvidence(for: late.operation.id, in: $0) }?
+            .utf8.elementsEqual(payload.utf8) == true)
+        let baseline = try peer.captureInitialSyncSource().baseline
+        let installed = try fixture.peer(baseline: baseline)
+        #expect(try installed.captureInitialSyncSource().baseline == baseline)
+        #expect(try installed.db.read { try PracticeRecurringStopChoices.graph(for: planID, in: $0) }.heads == [first.operation.id, late.operation.id])
+        #expect(try installed.db.read { try PracticeRecurringStopChoices.graph(for: planID, in: $0) }.visibleID == nil)
+    }
+
     @Test func aStopDoesNotBecomeEffectiveWhileThePlanIsHiddenByUndo() throws {
         let fixture = try RecurringReplayFixture()
         let peer = try fixture.peer()
@@ -162,6 +285,19 @@ import Testing
         #expect(review.installedInitialStopID == nil)
         #expect(review.candidates.first?.receipts == [incoming])
         #expect(try peer.scheduledDropInPlans(for: fixture.slot.seriesID).isEmpty)
+
+        let imported = try fixture.peer()
+        let later = try fixture.stop("2026-12-12")
+        try imported.applyReceivedRecurringAttendeeOperations([fixture.root, incoming, later], for: fixture.binding)
+        try imported.db.write { db in
+            try ScheduledDropIns.appendHistory(scheduleID: fixture.root.operation.id, subject: "plan".databaseValue,
+                                                visible: false, in: db)
+        }
+        #expect(try fixture.review(in: imported).status == .stopHistoryNeedsReview)
+        #expect(throws: ScheduledDropInError.scheduleChanged) {
+            try imported.resolveRecurringAttendeeStop(for: fixture.root.operation.id, keeping: incoming.operation.id,
+                expectedHeads: [incoming.operation.id, later.operation.id], binding: fixture.binding)
+        }
     }
 }
 

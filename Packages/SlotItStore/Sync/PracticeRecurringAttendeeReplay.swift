@@ -19,6 +19,7 @@ public struct RecurringAttendeeStopReview: Equatable, Sendable {
 
     public let planID: UUID
     public let installedInitialStopID: UUID?
+    public let visibleHeadID: UUID?
     public let visibleStopDate: String?
     public let candidates: [Candidate]
     public let status: Status
@@ -75,6 +76,13 @@ enum PracticeRecurringAttendeeReplay {
                     // A baseline row can attest to the normalized fact. The
                     // first exact ordinary envelope still comes from delivery.
                     guard installed == wire else { throw PracticeSyncError.operationIdentityCollision }
+                    if case .stop = wire, let payload = try PracticeRecurringStopChoices.rootEvidence(for: id, in: db),
+                       !payload.utf8.elementsEqual(entry.operation.payloadJSON.utf8) {
+                        let operation = PracticeSyncOperation(id: id, recordType: entry.operation.recordType, payloadJSON: payload)
+                        let retained = PracticeSyncStoredOperation(operation: operation, address: entry.address, isBaseline: false)
+                        try PracticeBookingSync.quarantine(entry, and: retained, for: binding, in: db)
+                        continue
+                    }
                 } else if try PracticeStore.containsBaselineOperationID(id, in: db) {
                     throw PracticeSyncError.operationIdentityCollision
                 }
@@ -95,9 +103,24 @@ enum PracticeRecurringAttendeeReplay {
         }
 
         for (planID, stops) in groupStops(arrivals) {
-            let state = try review(planID: planID, stops: stops, in: db)
-            guard state.status == .noStop, let stop = state.candidates.first else { continue }
-            try ScheduledDropIns.insertInitialStop(scheduleID: planID, date: stop.date, pending: false, in: db)
+            guard let plan = try PracticeRecurringAttendeeWire.Plan.installed(planID, in: db),
+                  try planIsReady(plan, in: db) else { continue }
+            let review = try review(planID: planID, stops: stops, in: db)
+            guard review.status != .waitingForDependencies, review.status != .identityConflict,
+                  review.status != .stopHistoryNeedsReview else { continue }
+            let previous = try PracticeRecurringStopChoices.graph(for: planID, in: db)
+            for arrival in stops {
+                guard case .stop(let stop) = arrival.wire else { continue }
+                if previous.dates[stop.id] == nil {
+                    try ScheduledDropIns.insertInitialStop(scheduleID: planID, date: stop.effectiveDate, pending: false, in: db)
+                }
+                try PracticeRecurringStopChoices.storeRootEvidence(for: stop.id, exactPayload: arrival.entry.operation.payloadJSON, in: db)
+            }
+            let added = try PracticeRecurringStopChoices.graph(for: planID, in: db)
+            if !added.dates.isEmpty {
+                let visible = previous.dates.isEmpty && added.heads.count == 1 ? added.heads.first : previous.visibleID
+                try PracticeRecurringStopChoices.keepVisible(visible, for: planID, in: db)
+            }
         }
     }
 
@@ -118,7 +141,7 @@ enum PracticeRecurringAttendeeReplay {
     }
 
     static func review(planID: UUID, stops: [Arrival], in db: Database) throws -> RecurringAttendeeStopReview {
-        let installed = try PracticeRecurringAttendeeWire.Stop.installed(for: planID, in: db)
+        let graph = try PracticeRecurringStopChoices.graph(for: planID, in: db)
         let override = try Row.fetchOne(db, sql: """
             SELECT effective_date FROM scheduled_drop_in_history
             WHERE schedule_id = ? AND subject = 'stop' ORDER BY rowid DESC LIMIT 1
@@ -127,41 +150,37 @@ enum PracticeRecurringAttendeeReplay {
             SELECT visible FROM scheduled_drop_in_history
             WHERE schedule_id = ? AND subject = 'plan' ORDER BY rowid DESC LIMIT 1
             """, arguments: [planID]) == false
+        let visible = graph.visibleID.flatMap { graph.dates[$0] }
         let plan = try PracticeRecurringAttendeeWire.Plan.installed(planID, in: db)
-        let choices = candidates(installed: installed, arrivals: stops)
-        let status: RecurringAttendeeStopReview.Status
-        if try PracticeBookingSync.isQuarantined(planID, in: db) || choices.contains(where: { candidate in
-            try PracticeBookingSync.isQuarantined(candidate.id, in: db)
-        }) {
-            status = .identityConflict
-        } else if override != nil || hidden, choices.contains(where: { $0.id != installed?.id }) {
-            status = .stopHistoryNeedsReview
-        } else if choices.count > 1 {
-            status = .competingDates
-        } else if let installed, choices.first?.id == installed.id {
-            status = .installed
-        } else if let plan, try planIsReady(plan, in: db) {
-            // A sole candidate is ready for the closed receiver to install.
-            status = .noStop
-        } else {
-            status = .waitingForDependencies
+        var dates = graph.dates.filter { graph.heads.contains($0.key) }
+        for arrival in stops {
+            if case .stop(let stop) = arrival.wire, graph.dates[stop.id] == nil { dates[stop.id] = stop.effectiveDate }
         }
-        let visibleDate: String? = override == nil ? installed?.effectiveDate : override?["effective_date"]
-        return RecurringAttendeeStopReview(planID: planID, installedInitialStopID: installed?.id, visibleStopDate: visibleDate,
-                                          candidates: choices, status: status)
-    }
-
-    private static func candidates(installed: PracticeRecurringAttendeeWire.Stop?, arrivals: [Arrival])
-        -> [RecurringAttendeeStopReview.Candidate] {
-        var dates: [UUID: String] = [:]
-        if let installed { dates[installed.id] = installed.effectiveDate }
-        let receipts = Dictionary(grouping: arrivals.map(\.entry), by: \.operation.id)
-        for arrival in arrivals {
-            if case .stop(let stop) = arrival.wire { dates[stop.id] = stop.effectiveDate }
-        }
-        return dates.map {
+        let receipts = Dictionary(grouping: stops.map(\.entry), by: \.operation.id)
+        let candidates = dates.map {
             RecurringAttendeeStopReview.Candidate(id: $0.key, date: $0.value, receipts: receipts[$0.key, default: []])
         }.sorted { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+
+        let status: RecurringAttendeeStopReview.Status
+        if try PracticeBookingSync.isQuarantined(planID, in: db) || stops.contains(where: \.quarantined)
+            || graph.dates.keys.contains(where: { try PracticeBookingSync.isQuarantined($0, in: db) }) {
+            status = .identityConflict
+        } else if override != nil || hidden,
+                  candidates.count > 1 || candidates.contains(where: { graph.dates[$0.id] == nil }) {
+            status = .stopHistoryNeedsReview
+        } else if try plan.map({ try !planIsReady($0, in: db) }) ?? true {
+            status = .waitingForDependencies
+        } else if candidates.count > 1 {
+            status = .competingDates
+        } else if visible != nil {
+            status = .installed
+        } else {
+            status = .noStop
+        }
+        let visibleDate: String? = override == nil ? visible : override?["effective_date"]
+        return RecurringAttendeeStopReview(planID: planID,
+            installedInitialStopID: visible.map { ScheduledDropIns.initialStopID(scheduleID: planID, date: $0) },
+            visibleHeadID: graph.visibleID, visibleStopDate: visibleDate, candidates: candidates, status: status)
     }
 
     private static func planIsReady(_ plan: PracticeRecurringAttendeeWire.Plan, in db: Database) throws -> Bool {
@@ -191,14 +210,28 @@ enum PracticeRecurringAttendeeReplay {
         }
     }
 
+    static func requireUndisputedStop(planID: UUID, zone: TimeZone, in db: Database) throws {
+        let stops = groupStops(try receipts(zone: zone, in: db))[planID, default: []]
+        let review = try review(planID: planID, stops: stops, in: db)
+        switch review.status {
+        case .competingDates, .stopHistoryNeedsReview, .identityConflict:
+            throw ScheduledDropInError.scheduleChanged
+        default:
+            break
+        }
+    }
+
     static func requirePortableProjection(zone: TimeZone, in db: Database) throws {
         // These rows are intentionally outside the portable / baseline format.
         // Only export when their exact contents can be reproduced from the
         // installed history, without dropping a competing or pending fact.
         for arrival in try receipts(zone: zone, in: db) {
             let operation = arrival.entry.operation
-            guard !arrival.quarantined, let installed = try PracticeRecurringAttendeeWire.installed(operation.id, in: db),
-                  try installed.operation(id: operation.id) == operation
+            guard !arrival.quarantined, let installed = try PracticeRecurringAttendeeWire.installed(operation.id, in: db)
+            else { throw RecurringAttendeeReplayError.portableEvidenceRequired }
+            let retained = try PracticeRecurringStopChoices.rootEvidence(for: operation.id, in: db)
+                ?? installed.operation(id: operation.id).payloadJSON
+            guard retained.utf8.elementsEqual(operation.payloadJSON.utf8)
             else { throw RecurringAttendeeReplayError.portableEvidenceRequired }
         }
     }

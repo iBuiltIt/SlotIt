@@ -41,6 +41,7 @@ enum PracticeSyncAttendeeHistory {
 
     static func validate(in db: Database, zone: TimeZone) throws {
         let schedules = try readSchedules(in: db, zone: zone)
+        try PracticeRecurringStopChoices.validate(in: db, zone: zone)
         let stops = try readStops(in: db, schedules: schedules, zone: zone)
         let revisions = try validateRevisions(in: db, schedules: schedules, zone: zone)
         try validateHistory(in: db, schedules: schedules, stops: stops, revisions: revisions, zone: zone)
@@ -127,8 +128,9 @@ enum PracticeSyncAttendeeHistory {
             let id: UUID = try row.decode(forColumn: "id")
             let schedule: UUID = try row.decode(forColumn: "schedule_id")
             let effectiveDate: String = try row.decode(forColumn: "effective_date")
-            guard schedules[schedule] != nil, id == ScheduledDropIns.initialStopID(scheduleID: schedule, date: effectiveDate),
-                  stops.insert(schedule).inserted else { throw PracticeSyncImportError.unsupportedPayload }
+            guard schedules[schedule] != nil, id == ScheduledDropIns.initialStopID(scheduleID: schedule, date: effectiveDate)
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            stops.insert(schedule)
             try validateDate(effectiveDate, zone: zone)
         }
         return stops
