@@ -167,9 +167,8 @@ public enum PracticeSyncImportError: Error, Equatable, Sendable {
 }
 
 private enum InitialSyncRecords {
-    // Flow dependencies for dated solo visits. Pricing and ledger history can
-    // be copied with the initial practice. Live delivery of those edits is
-    // enabled separately when their pending and replay paths are ready.
+    // Complete streams supported by the verified baseline. Ordinary delivery
+    // has its own wire format and enablement.
     static let streams = [
         "appointment_op": "visit-v1",
         "client_profile_op": "client-profile-v1",
@@ -181,6 +180,8 @@ private enum InitialSyncRecords {
         "standing_edit_operation": "standing-edit-v1",
         "trainer_block_op": "blackout-v1",
         "ledger_op": "ledger-v1",
+        "session_attention_op": "session-attention-v1",
+        "session_note_op": "session-note-v1",
     ]
     static let relationOwners = [
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
@@ -232,6 +233,7 @@ private enum InitialSyncRecords {
                 throw PracticeSyncImportError.unsupportedStream(table)
             }
         }
+        try PracticeSyncSessionHistory.validate(in: db, zone: timeZone)
 
         var attached: [String: [UUID: [String: [[String: BackupValue]]]]] = [:]
         for (table, relation) in relationOwners {
@@ -434,6 +436,7 @@ extension PracticeStore {
         let staging = try PracticeStore(inMemoryWith: zone, now: now)
         try staging.db.write { db in
             try content.install(in: db)
+            try PracticeSyncSessionHistory.validate(in: db, zone: zone)
             try staging.validateRestoredHistory(db)
         }
         try db.write { db in

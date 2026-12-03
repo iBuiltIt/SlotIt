@@ -16,9 +16,14 @@ import Testing
         let url = temporary.appending(path: "practice.sqlite")
         let start = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 600, zone: .gmt, duration: 60)
         let later = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 720, zone: .gmt, duration: 60)
-        let mac = try PracticeStore(url: url, initialTimeZone: .gmt, now: { start.start })
+        let mac = try PracticeStore(url: url, initialTimeZone: .gmt, now: { later.start })
         let fake = try mac.addClient(name: "Avery Example")
         let visit = try mac.book(clientID: fake.id, at: start)
+        try mac.saveSessionNote("Fake saved note", for: visit.id, expectedRevisionID: nil)
+        let row = try #require(mac.sessionVisits(for: fake.id, projecting: []).first)
+        let attention = try #require(row.attentionIssues(at: later.start).first)
+        let nextDay = try AppointmentTime(civilDate: "2026-12-04", minuteOfDay: 600, zone: .gmt, duration: 60)
+        try mac.setSessionAttention(attention, for: fake.id, on: row, sleepUntil: nextDay.start)
         let source = try mac.captureInitialSyncSource()
         let initializer = makeInitializer(for: mac)
         await #expect(throws: StopAfterJournal.interrupted) {
@@ -34,7 +39,7 @@ import Testing
         #expect(throws: DatabaseError.self) { try reopened.addClient(name: "Robin Example") }
         #expect(try reopened.appointments() == [visit])
         #expect(try reopened.clients() == [fake])
-        #expect(try pendingCounts(reopened) == [1, 1])
+        #expect(try pendingCounts(reopened) == [1, 1, 1, 1])
 
         let journal = try #require(local.initializationState(for: account).journal)
         let head = journal.stagingHead
@@ -54,7 +59,7 @@ import Testing
                 """)
         }
         #expect(throws: DatabaseError.self) { try local.finalizeInitialization(binding, activeHead: activeRevision) }
-        #expect(try pendingCounts(reopened) == [1, 1])
+        #expect(try pendingCounts(reopened) == [1, 1, 1, 1])
         #expect(try local.areEditsPaused())
         #expect(try local.initializationState(for: account).acceptedBinding == nil)
         try await reopened.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_local_acceptance") }
@@ -63,11 +68,11 @@ import Testing
         #expect(try local.initializationState(for: account).journal == nil)
         #expect(try local.initializationState(for: account).acceptedBinding == binding)
         #expect(try !local.areEditsPaused())
-        #expect(try pendingCounts(reopened) == [0, 0])
+        #expect(try pendingCounts(reopened) == [0, 0, 0, 0])
         #expect(try reopened.appointments() == [visit])
         _ = try reopened.book(clientID: fake.id, at: later)
         try local.finalizeInitialization(binding, activeHead: activeRevision)
-        #expect(try pendingCounts(reopened) == [1, 0])
+        #expect(try pendingCounts(reopened) == [1, 0, 0, 0])
     }
 
     @Test func staleSourceRefusesTheJournalAndLeavesLocalEditingAvailable() async throws {
@@ -109,7 +114,7 @@ import Testing
 
     private func pendingCounts(_ practice: PracticeStore) throws -> [Int] {
         try practice.db.read { db in
-            try ["appointment_outbox", "practice_data_outbox"].map {
+            try ["appointment_outbox", "practice_data_outbox", "session_note_outbox", "session_attention_outbox"].map {
                 try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? 0
             }
         }
