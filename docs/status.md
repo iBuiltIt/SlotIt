@@ -100,7 +100,11 @@ profiles and bookings. Tests preserve exact held records across reopen and
 protect the accepted checkpoint. One read under the accepted binding can
 list ended, hidden, and incomplete plans that still need review. It keeps
 every reviewed head and withholds attendee context when identity is
-disputed. Live sending and the native review route remain open.
+disputed. The closed send queue admits a choice only with exact ordinary
+receipts for its plan and every ancestor. Stale choices stay held. An exact
+in-flight receipt can clear the matching intent without changing the visible
+date. Baseline membership proof, live sending, and the native review route
+remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

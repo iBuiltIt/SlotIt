@@ -249,7 +249,7 @@ enum PracticeRecurringAttendeeReplay {
             visibleHeadID: graph.visibleID, visibleStopDate: visibleDate, candidates: candidates, status: status)
     }
 
-    private static func planIsReady(_ plan: PracticeRecurringAttendeeWire.Plan, in db: Database) throws -> Bool {
+    static func planIsReady(_ plan: PracticeRecurringAttendeeWire.Plan, in db: Database) throws -> Bool {
         guard try PracticeSyncAttendeeHistory.hasReplayScope(for: plan, in: db) else { return false }
         for client in [plan.soloHostID, plan.clientID].compactMap({ $0 }) {
             guard try Bool.fetchOne(db, sql: """

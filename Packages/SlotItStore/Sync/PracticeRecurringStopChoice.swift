@@ -16,8 +16,12 @@ extension PracticeStore {
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
             if let chosen = try PracticeRecurringStopChoices.choice(id, in: db) {
                 guard chosen.planID == planID, chosen.selectedHeadID == headID, Set(chosen.parentIDs) == expectedHeads,
-                      try PracticeRecurringStopChoices.hasPendingIntent(id, binding: binding, in: db),
                       try !PracticeBookingSync.isQuarantined(id, in: db)
+                else { throw PracticeSyncError.operationIdentityCollision }
+                let canonical = PracticeRecurringStopChoices.Choice(planID: planID, selectedHeadID: headID,
+                    parentIDs: expectedHeads.sorted { $0.uuidString < $1.uuidString }, effectiveDate: chosen.effectiveDate)
+                guard try PracticeRecurringStopChoices.hasPendingIntent(id, binding: binding, in: db) ||
+                    PracticeRecurringStopChoiceDelivery.hasDeliveredChoice(canonical, id: id, for: binding, in: db)
                 else { throw PracticeSyncError.operationIdentityCollision }
                 return RecurringAttendeeStopSelection(id: id, planID: planID, selectedHeadID: headID, date: chosen.effectiveDate)
             }

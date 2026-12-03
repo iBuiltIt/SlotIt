@@ -896,6 +896,173 @@ import Testing
     }
 }
 
+@Suite struct PracticeRecurringStopChoiceDeliveryTests {
+    @Test func exactAcknowledgmentRollsBackAndKeepsTheChoiceRetryableAcrossReopen() throws {
+        let fixture = try RecurringReplayFixture()
+        let file = fixture.directory.appending(path: "RecurringDelivery.sqlite")
+        let choice: RecurringAttendeeStopSelection
+        let receipt: PracticeSyncStoredOperation
+        let parents: Set<UUID>
+        do {
+            let store = try fixture.peer(at: file)
+            let reviewed = try prepareChoice(fixture, in: store)
+            (choice, parents) = reviewed
+            receipt = try #require(store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).first)
+            #expect(receipt.operation.id == choice.id)
+            #expect(try store.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+
+            let unequal = fixture.replacingPayload(of: receipt,
+                with: String(receipt.operation.payloadJSON.dropLast()) + #", "futureOptional":1.50000000000000001}"#)
+            #expect(throws: PracticeSyncError.operationIdentityCollision) {
+                try store.acknowledgeRecurringStopChoiceSyncReceipts([receipt, unequal], for: fixture.binding)
+            }
+            try store.db.write { try $0.execute(sql: """
+                CREATE TRIGGER fail_choice_ack BEFORE DELETE ON scheduled_drop_in_stop_choice_outbox
+                BEGIN SELECT RAISE(ABORT, 'fake acknowledgment interruption'); END
+                """) }
+            #expect(throws: DatabaseError.self) {
+                try store.acknowledgeRecurringStopChoiceSyncReceipts([receipt], for: fixture.binding)
+            }
+        }
+        let reopened = try PracticeStore(url: file, now: RecurringReplayFixture.clock)
+        #expect(try reopened.pendingRecurringStopChoiceSyncOperations(for: fixture.binding) == [receipt])
+        try reopened.db.write { try $0.execute(sql: "DROP TRIGGER fail_choice_ack") }
+        try reopened.acknowledgeRecurringStopChoiceSyncReceipts([receipt, receipt], for: fixture.binding)
+        let afterAcknowledgment = try PracticeStore(url: file, now: RecurringReplayFixture.clock)
+        try afterAcknowledgment.acknowledgeRecurringStopChoiceSyncReceipts([receipt], for: fixture.binding)
+        #expect(try afterAcknowledgment.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try afterAcknowledgment.db.read { try PracticeBookingSync.variants(for: choice.id, in: $0) } == [receipt])
+        #expect(try afterAcknowledgment.resolveRecurringAttendeeStop(for: choice.planID, keeping: choice.selectedHeadID,
+            expectedHeads: parents, binding: fixture.binding, id: choice.id) == choice)
+        #expect(try fixture.review(in: afterAcknowledgment).visibleHeadID == choice.id)
+    }
+
+    @Test func aStaleUnsentChoiceAndItsDescendantWaitForExactConfirmationOfTheEarlierChoice() throws {
+        let fixture = try RecurringReplayFixture()
+        let store = try fixture.peer()
+        let (first, firstParents) = try prepareChoice(fixture, in: store)
+        let inFlight = try #require(store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).first)
+        let late = try fixture.stop("2026-12-19")
+        try store.applyReceivedPracticeSyncOperations([late], for: fixture.binding)
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+        let second = try store.resolveRecurringAttendeeStop(for: first.planID, keeping: late.operation.id,
+            expectedHeads: [first.id, late.operation.id], binding: fixture.binding)
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+
+        try store.acknowledgeRecurringStopChoiceSyncReceipts([inFlight], for: fixture.binding)
+        #expect(try fixture.review(in: store).visibleHeadID == second.id)
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).map(\.operation.id) == [second.id])
+        #expect(try store.resolveRecurringAttendeeStop(for: first.planID, keeping: first.selectedHeadID,
+            expectedHeads: firstParents, binding: fixture.binding, id: first.id) == first)
+
+        // A proof of the direct choice parent is insufficient without its own exact ancestry.
+        try store.db.write { try $0.execute(sql: "DELETE FROM practice_sync_received WHERE op_id = ?",
+                                           arguments: [first.selectedHeadID]) }
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+    }
+
+    @Test func baselineOnlyDependenciesWaitForExactReceiptsInTheAcceptedGeneration() throws {
+        let fixture = try RecurringReplayFixture()
+        let sender = try fixture.peer()
+        let before = try fixture.stop("2026-12-01")
+        let after = try fixture.stop("2026-12-12")
+        try sender.applyReceivedPracticeSyncOperations([fixture.root, before, after], for: fixture.binding)
+        let baseline = try sender.captureInitialSyncSource().baseline
+        let accepted = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: baseline))
+        let store = try PracticeStore(inMemoryWith: .gmt, now: RecurringReplayFixture.clock)
+        try store.importInitialSyncDownload(.init(binding: accepted, baseline: baseline, laterOperations: []))
+        let choice = try store.resolveRecurringAttendeeStop(for: fixture.root.operation.id, keeping: before.operation.id,
+            expectedHeads: [before.operation.id, after.operation.id], binding: accepted)
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: accepted).isEmpty)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try store.applyReceivedPracticeSyncOperations([fixture.root, before, after], for: accepted)
+        }
+        func exactReceipt(_ original: PracticeSyncStoredOperation) -> PracticeSyncStoredOperation {
+            fixture.replacingPayload(of: original, with: original.operation.payloadJSON, binding: accepted)
+        }
+        try store.applyReceivedPracticeSyncOperations([exactReceipt(fixture.root), exactReceipt(before)], for: accepted)
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: accepted).isEmpty)
+        try store.applyReceivedPracticeSyncOperations([exactReceipt(after)], for: accepted)
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: accepted).map(\.operation.id) == [choice.id])
+    }
+
+    @Test func quarantinedParentAndTheReplayHoldKeepChoicesPending() throws {
+        let fixture = try RecurringReplayFixture()
+        let store = try fixture.peer()
+        let (choice, _) = try prepareChoice(fixture, in: store)
+        let receipt = try #require(store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).first)
+        let original = try fixture.stop("2026-12-01")
+        let alias = fixture.replacingPayload(of: original,
+            with: String(original.operation.payloadJSON.dropLast()) + #", "opaque":1.00000000000000000001}"#)
+        try store.applyReceivedPracticeSyncOperations([alias], for: fixture.binding)
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+        try store.acknowledgeRecurringStopChoiceSyncReceipts([receipt], for: fixture.binding)
+        #expect(try store.db.read { try PracticeRecurringStopChoices.hasPendingIntent(choice.id, binding: fixture.binding, in: $0) })
+
+        let peer = try fixture.peer()
+        let (unblocked, _) = try prepareChoice(fixture, in: peer)
+        let unknown = PracticeSyncOperation(id: UUID(), recordType: "future-attendee-v100", payloadJSON: "{}")
+        let entry = PracticeSyncStoredOperation(operation: unknown, address: fixture.binding.address(for: unknown.id), isBaseline: false)
+        #expect(throws: PracticeSyncImportError.unsupportedStream(unknown.recordType)) {
+            try peer.applyReceivedPracticeSyncOperations([entry], for: fixture.binding)
+        }
+        #expect(try peer.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try peer.db.read { try PracticeRecurringStopChoices.hasPendingIntent(unblocked.id, binding: fixture.binding, in: $0) })
+    }
+
+    @Test func rawOnlyAndWrongGenerationEnrollmentsCannotDeleteTheIntent() throws {
+        let fixture = try RecurringReplayFixture()
+        let store = try fixture.peer()
+        let (choice, _) = try prepareChoice(fixture, in: store)
+        let receipt = try #require(store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).first)
+        let other = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: fixture.baseline))
+        let wrong = fixture.replacingPayload(of: receipt, with: receipt.operation.payloadJSON, binding: other)
+        try store.db.write { try $0.execute(sql: "UPDATE practice_sync_recurring_stop_choice_outbox SET envelope = ? WHERE op_id = ?",
+                                           arguments: [try JSONEncoder().encode(wrong), choice.id]) }
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try store.acknowledgeRecurringStopChoiceSyncReceipts([wrong], for: fixture.binding)
+        }
+        try store.acknowledgeRecurringStopChoiceSyncReceipts([receipt], for: fixture.binding)
+        #expect(try store.db.read {
+            try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM practice_sync_recurring_stop_choice_outbox") == 1
+        })
+
+        try store.db.write { try $0.execute(sql: "DELETE FROM practice_sync_recurring_stop_choice_outbox WHERE op_id = ?",
+                                           arguments: [choice.id]) }
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+        try store.acknowledgeRecurringStopChoiceSyncReceipts([receipt], for: fixture.binding)
+        #expect(try store.db.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM scheduled_drop_in_stop_choice_outbox") } == [choice.id])
+    }
+
+    @Test func aLegacyStopOverrideKeepsEvenAnExactChoiceOutOfDelivery() throws {
+        let fixture = try RecurringReplayFixture()
+        let store = try fixture.peer()
+        let (choice, _) = try prepareChoice(fixture, in: store)
+        let receipt = try #require(store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).first)
+        try store.db.write { db in
+            try ScheduledDropIns.appendHistory(scheduleID: choice.planID, subject: "stop".databaseValue,
+                                                effectiveDate: choice.date, in: db)
+        }
+        #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
+        try store.acknowledgeRecurringStopChoiceSyncReceipts([receipt], for: fixture.binding)
+        #expect(try store.db.read { try PracticeRecurringStopChoices.hasPendingIntent(choice.id, binding: fixture.binding, in: $0) })
+    }
+
+    private func prepareChoice(_ fixture: RecurringReplayFixture, in store: PracticeStore)
+        throws -> (RecurringAttendeeStopSelection, Set<UUID>) {
+        let before = try fixture.stop("2026-12-01")
+        let after = try fixture.stop("2026-12-12")
+        try store.applyReceivedPracticeSyncOperations([after, fixture.root, before], for: fixture.binding)
+        let parents = Set([before.operation.id, after.operation.id])
+        let choice = try store.resolveRecurringAttendeeStop(for: fixture.root.operation.id, keeping: before.operation.id,
+                                                             expectedHeads: parents, binding: fixture.binding)
+        return (choice, parents)
+    }
+}
+
 private final class RecurringReplayFixture {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     let binding: PracticeSyncBinding
