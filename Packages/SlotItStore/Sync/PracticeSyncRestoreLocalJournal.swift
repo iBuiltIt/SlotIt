@@ -54,15 +54,43 @@ public struct PracticeSyncRestoreLocalJournal: PracticeSyncRestoreJournalStore {
         }
         guard next.observedAttempt == expectedObserved else { throw PracticeSyncError.invalidHead }
 
-        if let original = current.attempt {
-            guard let candidate = next.attempt, candidate.claim == original.claim, candidate.source == original.source,
+        switch (current.attempt, next.attempt) {
+        case (let original?, let candidate?):
+            guard candidate.claim == original.claim, candidate.source == original.source,
                   !original.confirmedTarget || candidate.confirmedTarget else { throw PracticeSyncError.sourceChanged }
+            if candidate.submission != original.submission {
+                guard original.submission == .unsubmitted, candidate.submission == .started || candidate.submission == .cancelled,
+                      current.abortIntent == nil, next.abortIntent == nil,
+                      current.evidence.latest == original.claim.expected, next.evidence.latest == original.claim.expected
+                else { throw PracticeSyncError.headChanged }
+            }
             if candidate.confirmedTarget && !original.confirmedTarget {
                 guard next.evidence.latest?.head == original.claim.replacement else { throw PracticeSyncError.headChanged }
             }
-        } else if let candidate = next.attempt {
-            guard candidate.claim.expected == current.evidence.latest, !candidate.confirmedTarget
+        case (let original?, nil):
+            guard let observed = current.evidence.latest, next.evidence.latest == observed,
+                  next.abortIntent == nil,
+                  original.claim.replacement.abortReplacement == observed.head ||
+                    (original.submission == .cancelled && original.claim.expected == observed)
             else { throw PracticeSyncError.headChanged }
+        case (nil, let candidate?):
+            guard candidate.claim.expected == current.evidence.latest, !candidate.confirmedTarget, candidate.submission == .unsubmitted
+            else { throw PracticeSyncError.headChanged }
+        case (nil, nil): break
+        }
+
+        switch (current.abortIntent, next.abortIntent) {
+        case (let original?, let candidate?):
+            guard original == candidate else { throw PracticeSyncError.headChanged }
+        case (let original?, nil):
+            guard let observed = evidence.latest,
+                  original.lostAbort(to: observed) ||
+                    (observed.head == original.replacement && observed.changeTag != original.expected.changeTag && next.attempt == nil)
+            else { throw PracticeSyncError.headChanged }
+        case (nil, let candidate?):
+            guard candidate.expected == current.evidence.latest, candidate.expected == evidence.latest
+            else { throw PracticeSyncError.headChanged }
+        case (nil, nil): break
         }
     }
 

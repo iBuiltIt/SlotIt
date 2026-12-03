@@ -14,38 +14,128 @@ public struct PracticeSyncRestorePublication: Equatable, Sendable {
 public actor PracticeSyncRestoreExecutor {
     private let transport: any PracticeSyncRestoreTransport
     private let store: any PracticeSyncRestoreJournalStore
+    private let observeAuthenticatedHead: (@Sendable (PracticeSyncHeadRevision) async throws -> Void)?
+    private let prepareClaim: (@Sendable (PracticeSyncRestoreChange) async throws -> Void)?
+    private let authorizeClaim: (@Sendable (PracticeSyncRestoreChange) async throws -> Void)?
     private var running = false
 
-    public init(transport: any PracticeSyncRestoreTransport, store: any PracticeSyncRestoreJournalStore) {
+    /// The observer runs after evidence is persisted. The idempotent preparation
+    /// hook establishes the local hold before submission is started. The
+    /// authorization hook runs after that journal change, before the cloud save.
+    public init(transport: any PracticeSyncRestoreTransport, store: any PracticeSyncRestoreJournalStore,
+                observeAuthenticatedHead: (@Sendable (PracticeSyncHeadRevision) async throws -> Void)? = nil,
+                prepareClaim: (@Sendable (PracticeSyncRestoreChange) async throws -> Void)? = nil,
+                authorizeClaim: (@Sendable (PracticeSyncRestoreChange) async throws -> Void)? = nil) {
         self.transport = transport
         self.store = store
+        self.observeAuthenticatedHead = observeAuthenticatedHead
+        self.prepareClaim = prepareClaim
+        self.authorizeClaim = authorizeClaim
     }
 
     /// Start an owner-approved Replace. A retry can omit the source and will
     /// retain the original attempt, target zone, and source already on disk.
-    public func replace(_ binding: PracticeSyncBinding, source: PracticeSyncBaseline? = nil) async throws -> PracticeSyncRestorePublication {
-        try await execute(account: binding.account, practiceID: binding.practiceID, accepted: binding, source: source)
+    /// Passing a reviewed attempt ID authorizes only continuing that attempt.
+    public func replace(_ binding: PracticeSyncBinding, source: PracticeSyncBaseline? = nil,
+                        expectedAttemptID: UUID? = nil) async throws -> PracticeSyncRestorePublication {
+        try await execute(account: binding.account, practiceID: binding.practiceID, accepted: binding, source: source,
+                          expectedAttemptID: expectedAttemptID)
     }
 
     /// Continue a server-observed attempt from a complete target. A fresh Mac
     /// has no local authority to create a missing target or replace the source.
-    public func recover(account: PracticeSyncAccount, practiceID: UUID) async throws -> PracticeSyncRestorePublication {
-        try await execute(account: account, practiceID: practiceID, accepted: nil, source: nil)
+    public func recover(account: PracticeSyncAccount, practiceID: UUID,
+                        expectedAttemptID: UUID? = nil) async throws -> PracticeSyncRestorePublication {
+        try await execute(account: account, practiceID: practiceID, accepted: nil, source: nil, expectedAttemptID: expectedAttemptID)
     }
 
-    private func execute(account: PracticeSyncAccount, practiceID: UUID, accepted: PracticeSyncBinding?,
-                         source: PracticeSyncBaseline?) async throws -> PracticeSyncRestorePublication {
+    /// Cancel before any submission of the exact claim. The release callback
+    /// must be idempotent so a restart can finish clearing its cancelled claim.
+    public func cancelUnsubmittedClaim(_ binding: PracticeSyncBinding, attemptID: UUID,
+                                       releaseHold: @Sendable (PracticeSyncRestoreChange) async throws -> Void)
+        async throws -> PracticeSyncHeadRevision {
         guard !running else { throw PracticeSyncRestoreError.actionUnavailable }
         running = true
         defer { running = false }
-        guard try await transport.verifiedAccount() == account else { throw PracticeSyncError.wrongAccount }
-        var state = try store.restoreState(for: account, practiceID: practiceID)
-        try state.validate(for: account, practiceID: practiceID)
+        var state = try await loadVerifiedState(account: binding.account, practiceID: binding.practiceID)
+        guard let pending = state.attempt, pending.canCancelBeforeSubmission,
+              case .staging(let staged) = pending.claim.replacement.phase, staged.id == attemptID,
+              staged.prior == binding.generation, state.abortIntent == nil
+        else { throw PracticeSyncRestoreError.actionUnavailable }
+        guard try await readHead(state: &state) == pending.claim.expected else { throw PracticeSyncError.headChanged }
+        var cancelled = state
+        cancelled.attempt?.submission = .cancelled
+        try persist(cancelled, in: &state)
+        try await releaseHold(pending.claim)
+        var finished = state
+        finished.attempt = nil
+        try persist(finished, in: &state)
+        return pending.claim.expected
+    }
+
+    /// Abort the exact attempt the owner reviewed. The same request can retry
+    /// a lost receipt or finish clearing the journal after a restart.
+    public func abort(_ binding: PracticeSyncBinding, attemptID: UUID) async throws -> PracticeSyncHeadRevision {
+        guard !running else { throw PracticeSyncRestoreError.actionUnavailable }
+        running = true
+        defer { running = false }
+        var state = try await loadVerifiedState(account: binding.account, practiceID: binding.practiceID)
+        let head = try await readHead(state: &state)
+        if head.head.phase == .active(binding.generation), head.head.latestDisposition == .aborted(attemptID) {
+            return try await finishAbort(head, restoring: binding, state: &state)
+        }
+        guard case .staging(let attempt) = head.head.phase, attempt.id == attemptID,
+              attempt.prior == binding.generation else { throw PracticeSyncRestoreError.actionUnavailable }
+        guard state.attempt.map({ $0.claim.replacement == head.head }) != false else { throw PracticeSyncError.headChanged }
+
+        let prior = try await readZone(binding)
+        let change = try PracticeSyncRestore.abort(using: state.evidence, prior: prior)
+        guard try await readHead(state: &state) == head else { throw PracticeSyncError.headChanged }
+        if let pending = state.abortIntent {
+            guard pending == change else { throw PracticeSyncError.headChanged }
+        } else {
+            var next = state
+            next.abortIntent = change
+            try persist(next, in: &state)
+        }
+        let confirmed = try await transition(change, state: &state)
+        return try await finishAbort(confirmed, restoring: binding, state: &state)
+    }
+
+    private func finishAbort(_ confirmed: PracticeSyncHeadRevision, restoring binding: PracticeSyncBinding,
+                             state: inout PracticeSyncRestoreJournalState) async throws -> PracticeSyncHeadRevision {
+        if let attempt = state.attempt {
+            guard attempt.claim.replacement.abortReplacement == confirmed.head else { throw PracticeSyncError.headChanged }
+        }
+        if let intent = state.abortIntent {
+            guard try intent.reconcile(with: confirmed, verifiedAccount: binding.account) == .applied(confirmed)
+            else { throw PracticeSyncError.headChanged }
+        }
+        let prior = try await readZone(binding)
+        guard case .present(_, let contents) = prior, (try? contents.verifiedBaseline(for: binding)) != nil
+        else { throw PracticeSyncRestoreError.priorZoneUnverified }
+        guard try await readHead(state: &state) == confirmed else { throw PracticeSyncError.headChanged }
+        var next = state
+        next.attempt = nil
+        next.abortIntent = nil
+        try persist(next, in: &state)
+        return confirmed
+    }
+
+    private func execute(account: PracticeSyncAccount, practiceID: UUID, accepted: PracticeSyncBinding?,
+                         source: PracticeSyncBaseline?, expectedAttemptID: UUID?) async throws -> PracticeSyncRestorePublication {
+        guard !running else { throw PracticeSyncRestoreError.actionUnavailable }
+        running = true
+        defer { running = false }
+        var state = try await loadVerifiedState(account: account, practiceID: practiceID)
         var head = try await readHead(state: &state)
-        if let source, state.attempt == nil, let accepted {
+        guard state.abortIntent == nil, state.attempt?.submission != .cancelled
+        else { throw PracticeSyncRestoreError.actionUnavailable }
+        if let expectedAttemptID { try requireReviewedAttempt(expectedAttemptID, at: head, pending: state.attempt) }
+        if expectedAttemptID == nil, let source, state.attempt == nil, let accepted {
             let claim = try PracticeSyncRestore.claim(source, replacing: accepted, using: state.evidence)
             var next = state
-            next.attempt = .init(claim: claim, source: source, confirmedTarget: false)
+            next.attempt = .init(claim: claim, source: source, confirmedTarget: false, submission: .unsubmitted)
             try persist(next, in: &state)
         }
 
@@ -55,6 +145,13 @@ public actor PracticeSyncRestoreExecutor {
             guard case .staging(let staged) = pending.claim.replacement.phase else { throw PracticeSyncError.invalidHead }
             if let accepted, staged.prior != accepted.generation { throw PracticeSyncError.headChanged }
             if head == pending.claim.expected {
+                try await prepareClaim?(pending.claim)
+                if pending.submission == .unsubmitted {
+                    var submitted = state
+                    submitted.attempt?.submission = .started
+                    try persist(submitted, in: &state)
+                }
+                try await authorizeClaim?(pending.claim)
                 head = try await transition(pending.claim, state: &state)
             } else {
                 let staging = pending.claim.replacement
@@ -77,13 +174,30 @@ public actor PracticeSyncRestoreExecutor {
             head = try await advanceCutover(attempt: attempt, state: &state)
             publishedAttempt = attempt
         }
-        guard let publishedAttempt, head.head.phase == .active(publishedAttempt.target),
-              head.head.latestDisposition == .published(publishedAttempt.id) else { throw PracticeSyncRestoreError.actionUnavailable }
-        let binding = state.evidence.binding(for: publishedAttempt.target)
+        guard let id = expectedAttemptID ?? publishedAttempt?.id, case .active(let active) = head.head.phase,
+              head.head.latestDisposition == .published(id),
+              publishedAttempt.map({ $0.id != id || $0.target == active }) != false
+        else { throw PracticeSyncRestoreError.actionUnavailable }
+        let binding = state.evidence.binding(for: active)
         guard let contents = try await transport.contents(of: binding) else { throw PracticeSyncError.missingZone }
         _ = try contents.verifiedBaseline(for: binding)
         guard try await readHead(state: &state) == head else { throw PracticeSyncError.headChanged }
         return PracticeSyncRestorePublication(binding: binding, activeHead: head)
+    }
+
+    private func requireReviewedAttempt(_ id: UUID, at head: PracticeSyncHeadRevision, pending: PracticeSyncRestoreJournalState.Attempt?) throws {
+        if let pending {
+            guard case .staging(let attempt) = pending.claim.replacement.phase, attempt.id == id else { throw PracticeSyncError.headChanged }
+            if head == pending.claim.expected { return }
+        }
+        switch head.head.phase {
+        case .staging(let attempt), .cutover(let attempt):
+            if attempt.id == id { return }
+        case .active:
+            if head.head.latestDisposition == .published(id) { return }
+        case .uninitialized: break
+        }
+        throw PracticeSyncError.headChanged
     }
 
     private func advanceStaging(attempt: PracticeSyncHead.Attempt, head: PracticeSyncHeadRevision,
@@ -178,6 +292,13 @@ public actor PracticeSyncRestoreExecutor {
         try persist(next, in: &state)
     }
 
+    private func loadVerifiedState(account: PracticeSyncAccount, practiceID: UUID) async throws -> PracticeSyncRestoreJournalState {
+        guard try await transport.verifiedAccount() == account else { throw PracticeSyncError.wrongAccount }
+        let state = try store.restoreState(for: account, practiceID: practiceID)
+        try state.validate(for: account, practiceID: practiceID)
+        return state
+    }
+
     private func readHead(state: inout PracticeSyncRestoreJournalState) async throws -> PracticeSyncHeadRevision {
         let account = state.evidence.account
         guard let revision = try await transport.head(for: account) else { throw PracticeSyncError.missingHead }
@@ -187,7 +308,9 @@ public actor PracticeSyncRestoreExecutor {
         case .staging(let attempt), .cutover(let attempt): next.observedAttempt = attempt
         case .uninitialized, .active: break
         }
+        if next.abortIntent?.lostAbort(to: revision) == true { next.abortIntent = nil }
         try persist(next, in: &state)
+        try await observeAuthenticatedHead?(revision)
         return revision
     }
 

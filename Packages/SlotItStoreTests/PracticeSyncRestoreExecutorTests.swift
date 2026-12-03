@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 @testable import SlotItStore
 import Testing
 
@@ -193,6 +194,257 @@ import Testing
         }
         #expect(await cloud.events.isEmpty)
     }
+
+    @Test func restartConfirmsALostAbortReceiptAndTheNextReplaceUsesANewGeneration() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let cloud = fixture.cloud()
+        await cloud.interruptUpload()
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await #expect(throws: FakeLoss.interrupted) {
+            try await executor.replace(fixture.prior, source: fixture.source)
+        }
+        let staged = await cloud.revision
+        let attempt = try fixture.stagedAttempt(in: staged.head)
+        let saved = try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        let original = try #require(saved.attempt)
+        let abandoned = try fixture.target(from: original)
+        await cloud.loseAbortReceiptAndReadback()
+        await #expect(throws: FakeLoss.interrupted) { try await executor.abort(fixture.prior, attemptID: attempt.id) }
+
+        let reopened = try fixture.journal()
+        let interrupted = try reopened.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        #expect(interrupted.attempt == original)
+        #expect(interrupted.abortIntent?.expected == staged)
+        let resumed = PracticeSyncRestoreExecutor(transport: cloud, store: reopened)
+        let confirmed = try await resumed.abort(fixture.prior, attemptID: attempt.id)
+        #expect(confirmed.head.phase == .active(fixture.prior.generation))
+        #expect(confirmed.head.latestDisposition == .aborted(attempt.id))
+        #expect(try await resumed.abort(fixture.prior, attemptID: attempt.id) == confirmed)
+        #expect(await cloud.submittedAborts.count == 1)
+        #expect(await cloud.retired.isEmpty)
+        #expect(await cloud.contains(abandoned))
+        let cleared = try reopened.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        #expect(cleared.attempt == nil && cleared.abortIntent == nil)
+        #expect(cleared.evidence.highestObservedGeneration == abandoned.generation.number)
+        #expect(cleared.evidence.hasAllocated(abandoned.generation.zone))
+
+        let replacement = try await resumed.replace(fixture.prior, source: fixture.priorSource)
+        #expect(replacement.binding.generation.number == abandoned.generation.number + 1)
+        #expect(replacement.binding.generation.zone != abandoned.generation.zone)
+        #expect(await cloud.retired.map(\.binding) == [fixture.prior])
+    }
+
+    @Test func aPendingAbortFencesForwardProgressAndRetriesTheExactCompareAndSwap() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let attempt = try fixture.stagedAttempt(in: staged.head.head)
+        let cloud = fixture.cloud(with: staged)
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await cloud.failBeforeAbort()
+        await #expect(throws: FakeLoss.interrupted) { try await executor.abort(fixture.prior, attemptID: attempt.id) }
+        let pending = try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        let intent = try #require(pending.abortIntent)
+        var erased = pending
+        erased.abortIntent = nil
+        #expect(throws: PracticeSyncError.headChanged) { try journal.saveRestoreState(erased, replacing: pending) }
+        await #expect(throws: PracticeSyncRestoreError.actionUnavailable) {
+            try await executor.recover(account: fixture.account, practiceID: fixture.prior.practiceID)
+        }
+        #expect(await cloud.revision == staged.head)
+        #expect(await cloud.retired.isEmpty)
+
+        let confirmed = try await executor.abort(fixture.prior, attemptID: attempt.id)
+        #expect(confirmed.head == intent.replacement)
+        #expect(await cloud.submittedAborts == [intent, intent])
+    }
+
+    @Test func cutoverWinningTheAbortRaceLeavesForwardRecoveryAvailable() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let attempt = try fixture.stagedAttempt(in: staged.head.head)
+        let cloud = fixture.cloud(with: staged)
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await cloud.cutoverOnAbort()
+        await #expect(throws: PracticeSyncError.headChanged) { try await executor.abort(fixture.prior, attemptID: attempt.id) }
+        let confirmed = await cloud.revision
+        #expect(confirmed.head.phase == .cutover(attempt))
+        let observed = try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        #expect(observed.evidence.latest == confirmed && observed.abortIntent == nil)
+        #expect(await cloud.retired.isEmpty)
+        await #expect(throws: PracticeSyncRestoreError.actionUnavailable) {
+            try await executor.abort(fixture.prior, attemptID: attempt.id)
+        }
+        #expect(try await executor.recover(account: fixture.account, practiceID: fixture.prior.practiceID).binding == staged.target)
+        #expect(await cloud.retired.map(\.binding) == [fixture.prior])
+    }
+
+    @Test func abortRequiresTheReviewedAttemptAndVerifiedPriorBaseline() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let attempt = try fixture.stagedAttempt(in: staged.head.head)
+        let cloud = fixture.cloud(with: staged)
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await #expect(throws: PracticeSyncRestoreError.actionUnavailable) {
+            try await executor.abort(fixture.prior, attemptID: UUID())
+        }
+        await cloud.dropZone(fixture.prior)
+        await #expect(throws: PracticeSyncRestoreError.priorZoneUnverified) {
+            try await executor.abort(fixture.prior, attemptID: attempt.id)
+        }
+        #expect(await cloud.revision == staged.head)
+        #expect(await cloud.retired.isEmpty)
+        #expect(await cloud.submittedAborts.isEmpty)
+        #expect(try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID).abortIntent == nil)
+    }
+
+    @Test func authorizationAndObservationRunAfterDurableEvidenceAndCanPauseRemoteEffects() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let cloud = fixture.cloud()
+        let journal = try fixture.journal()
+        let hooks = RestoreHooks(journal: journal)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal,
+            observeAuthenticatedHead: { try await hooks.observe($0) }, prepareClaim: { try await hooks.prepare($0) },
+            authorizeClaim: { try await hooks.authorize($0) })
+
+        await #expect(throws: FakeLoss.interrupted) { try await executor.replace(fixture.prior, source: fixture.source) }
+        let journaled = try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        let exact = try #require(journaled.attempt?.claim)
+        #expect(await cloud.claimedHeads.isEmpty)
+        #expect(await cloud.created.isEmpty)
+        #expect(await cloud.revision == fixture.active)
+
+        await #expect(throws: FakeLoss.interrupted) { try await executor.replace(fixture.prior) }
+        #expect(await cloud.claimedHeads == [exact.replacement])
+        let staged = await cloud.revision
+        #expect(try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID).evidence.latest == staged)
+        #expect(await cloud.created.isEmpty)
+
+        let confirmed = try await executor.replace(fixture.prior)
+        #expect(await hooks.prepared == [.unsubmitted, .started])
+        #expect(await hooks.claims == [exact, exact])
+        #expect(await hooks.observed.last == confirmed.activeHead)
+        #expect(await cloud.created == [confirmed.binding])
+    }
+
+    @Test func cancellingAnUnsubmittedClaimSurvivesAnInterruptionAfterReleasingTheHold() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let cloud = fixture.cloud()
+        let journal = try fixture.journal()
+        let hold = RestoreHold(journal: journal)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal, prepareClaim: { try await hold.prepare($0) })
+        await #expect(throws: FakeLoss.interrupted) { try await executor.replace(fixture.prior, source: fixture.source) }
+        let saved = try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        let pending = try #require(saved.attempt)
+        let attempt = try fixture.stagedAttempt(in: pending.claim.replacement)
+        #expect(pending.submission == .unsubmitted)
+        #expect(pending.canCancelBeforeSubmission)
+        #expect(await hold.held == pending.claim)
+
+        await #expect(throws: FakeLoss.interrupted) {
+            try await executor.cancelUnsubmittedClaim(fixture.prior, attemptID: attempt.id, releaseHold: { try await hold.release($0) })
+        }
+        let reopened = try fixture.journal()
+        let paused = try reopened.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        #expect(paused.attempt?.submission == .cancelled)
+        #expect(paused.attempt?.canCancelBeforeSubmission == true)
+        #expect(paused.attempt?.claim == pending.claim)
+        #expect(await hold.held == nil)
+        let resumed = PracticeSyncRestoreExecutor(transport: cloud, store: reopened)
+        await #expect(throws: PracticeSyncRestoreError.actionUnavailable) { try await resumed.replace(fixture.prior) }
+        let active = try await resumed.cancelUnsubmittedClaim(fixture.prior, attemptID: attempt.id,
+                                                              releaseHold: { try await hold.release($0) })
+        #expect(active == fixture.active)
+        #expect(await hold.releases == [pending.claim, pending.claim])
+        #expect(await cloud.claimedHeads.isEmpty)
+        #expect(await cloud.created.isEmpty)
+        #expect(try reopened.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID).attempt == nil)
+        let replacement = try await resumed.replace(fixture.prior, source: fixture.priorSource)
+        #expect(replacement.binding.generation.number == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func cancellingAClaimWithPossibleSubmissionLeavesItsExactJournalAndHold(legacy: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let cloud = fixture.cloud()
+        await cloud.failBeforeClaim()
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await #expect(throws: FakeLoss.interrupted) { try await executor.replace(fixture.prior, source: fixture.source) }
+        var saved = try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        #expect(saved.attempt?.submission == .started)
+        if legacy {
+            saved.attempt?.submission = nil
+            let json = try JSONEncoder().encode(saved)
+            let db = try DatabaseQueue(path: fixture.journalURL.path)
+            try await db.write { try $0.execute(sql: "UPDATE practice_sync_restore SET state = ?", arguments: [json]) }
+        }
+        let pending = try #require(saved.attempt)
+        let attempt = try fixture.stagedAttempt(in: pending.claim.replacement)
+        #expect(!pending.canCancelBeforeSubmission)
+        #expect(await cloud.revision == pending.claim.expected)
+        let reopened = try fixture.journal()
+        let resumed = PracticeSyncRestoreExecutor(transport: cloud, store: reopened)
+        await #expect(throws: PracticeSyncRestoreError.actionUnavailable) {
+            try await resumed.cancelUnsubmittedClaim(fixture.prior, attemptID: attempt.id, releaseHold: { _ in throw FakeLoss.interrupted })
+        }
+        #expect(try reopened.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID) == saved)
+        #expect(await cloud.claimedHeads == [pending.claim.replacement])
+        #expect(await cloud.created.isEmpty)
+    }
+
+    @Test func aReviewedResumeRequiresTheExactRemoteAttemptAndAcceptsItsPublication() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let attempt = try fixture.stagedAttempt(in: staged.head.head)
+        let cloud = fixture.cloud(with: staged, manifest: false)
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await #expect(throws: PracticeSyncError.headChanged) {
+            try await executor.recover(account: fixture.account, practiceID: fixture.prior.practiceID, expectedAttemptID: UUID())
+        }
+        #expect(await cloud.revision == staged.head)
+        #expect(try await cloud.contents(of: staged.target)?.manifest == nil)
+        #expect(await cloud.retired.isEmpty)
+
+        let published = try await executor.recover(account: fixture.account, practiceID: fixture.prior.practiceID,
+                                                  expectedAttemptID: attempt.id)
+        let fresh = try PracticeSyncRestoreLocalJournal(url: fixture.directory.appending(path: "after-publication.sqlite"))
+        let freshExecutor = PracticeSyncRestoreExecutor(transport: cloud, store: fresh)
+        #expect(try await freshExecutor.recover(account: fixture.account, practiceID: fixture.prior.practiceID,
+                                                expectedAttemptID: attempt.id) == published)
+        #expect(await cloud.retired.map(\.binding) == [fixture.prior])
+    }
+
+    @Test func aReviewedResumeRequiresTheExactJournaledClaimBeforeItCanRetrySubmission() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let cloud = fixture.cloud()
+        await cloud.failBeforeClaim()
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await #expect(throws: FakeLoss.interrupted) { try await executor.replace(fixture.prior, source: fixture.source) }
+        let pending = try #require(journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID).attempt)
+        let reviewed = try fixture.stagedAttempt(in: pending.claim.replacement)
+        await #expect(throws: PracticeSyncError.headChanged) { try await executor.replace(fixture.prior, expectedAttemptID: UUID()) }
+        #expect(await cloud.claimedHeads == [pending.claim.replacement])
+        #expect(await cloud.created.isEmpty)
+        let published = try await executor.replace(fixture.prior, expectedAttemptID: reviewed.id)
+        #expect(published.binding.generation == reviewed.target)
+        #expect(try await executor.replace(fixture.prior, expectedAttemptID: reviewed.id) == published)
+        #expect(await cloud.claimedHeads == [pending.claim.replacement, pending.claim.replacement])
+    }
 }
 
 private struct Fixture {
@@ -202,6 +454,7 @@ private struct Fixture {
     let prior: PracticeSyncBinding
     let active: PracticeSyncHeadRevision
     let directory: URL
+    var journalURL: URL { directory.appending(path: "restore.sqlite") }
 
     init() throws {
         let practiceID = UUID()
@@ -219,7 +472,7 @@ private struct Fixture {
     }
 
     func journal() throws -> PracticeSyncRestoreLocalJournal {
-        try PracticeSyncRestoreLocalJournal(url: directory.appending(path: "restore.sqlite"))
+        try PracticeSyncRestoreLocalJournal(url: journalURL)
     }
 
     func cleanUp() { try? FileManager.default.removeItem(at: directory) }
@@ -237,6 +490,11 @@ private struct Fixture {
         let (staged, target) = try staging()
         guard case .staging(let attempt) = staged.head.phase else { throw PracticeSyncError.invalidHead }
         return (PracticeSyncHeadRevision(head: staged.head.replacingPhase(.cutover(attempt)), changeTag: "cutover"), target)
+    }
+
+    func stagedAttempt(in head: PracticeSyncHead) throws -> PracticeSyncHead.Attempt {
+        guard case .staging(let attempt) = head.phase else { throw PracticeSyncError.invalidHead }
+        return attempt
     }
 
     func target(from saved: PracticeSyncRestoreJournalState.Attempt) throws -> PracticeSyncBinding {
@@ -258,6 +516,64 @@ private struct Fixture {
 
 private enum FakeLoss: Error { case interrupted }
 
+private actor RestoreHold {
+    let journal: PracticeSyncRestoreLocalJournal
+    private(set) var held: PracticeSyncRestoreChange?
+    private(set) var releases: [PracticeSyncRestoreChange] = []
+
+    init(journal: PracticeSyncRestoreLocalJournal) { self.journal = journal }
+
+    func prepare(_ claim: PracticeSyncRestoreChange) throws {
+        let state = try journal.restoreState(for: claim.expected.head.account, practiceID: claim.expected.head.practiceID)
+        guard state.attempt?.submission == .unsubmitted, state.attempt?.claim == claim else { throw PracticeSyncError.headChanged }
+        held = claim
+        throw FakeLoss.interrupted
+    }
+
+    func release(_ claim: PracticeSyncRestoreChange) throws {
+        let state = try journal.restoreState(for: claim.expected.head.account, practiceID: claim.expected.head.practiceID)
+        guard state.attempt?.submission == .cancelled, state.attempt?.claim == claim else { throw PracticeSyncError.headChanged }
+        releases.append(claim)
+        if held == claim {
+            held = nil
+            throw FakeLoss.interrupted
+        }
+    }
+}
+
+private actor RestoreHooks {
+    let journal: PracticeSyncRestoreLocalJournal
+    private(set) var prepared: [PracticeSyncRestoreJournalState.Attempt.Submission] = []
+    private(set) var claims: [PracticeSyncRestoreChange] = []
+    private(set) var observed: [PracticeSyncHeadRevision] = []
+    private var pauseStaging = true
+
+    init(journal: PracticeSyncRestoreLocalJournal) { self.journal = journal }
+
+    func prepare(_ claim: PracticeSyncRestoreChange) throws {
+        let state = try journal.restoreState(for: claim.expected.head.account, practiceID: claim.expected.head.practiceID)
+        guard state.attempt?.claim == claim, let submission = state.attempt?.submission else { throw PracticeSyncError.headChanged }
+        prepared.append(submission)
+    }
+
+    func authorize(_ claim: PracticeSyncRestoreChange) throws {
+        let state = try journal.restoreState(for: claim.expected.head.account, practiceID: claim.expected.head.practiceID)
+        guard state.attempt?.claim == claim, state.attempt?.submission == .started else { throw PracticeSyncError.headChanged }
+        claims.append(claim)
+        if claims.count == 1 { throw FakeLoss.interrupted }
+    }
+
+    func observe(_ head: PracticeSyncHeadRevision) throws {
+        let state = try journal.restoreState(for: head.head.account, practiceID: head.head.practiceID)
+        guard state.evidence.latest == head else { throw PracticeSyncError.headChanged }
+        observed.append(head)
+        if pauseStaging, case .staging = head.head.phase {
+            pauseStaging = false
+            throw FakeLoss.interrupted
+        }
+    }
+}
+
 private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
     enum Event: Equatable {
         case readHead(PracticeSyncHeadRevision)
@@ -270,6 +586,7 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
     private(set) var revision: PracticeSyncHeadRevision
     private(set) var created: [PracticeSyncBinding] = []
     private(set) var claimedHeads: [PracticeSyncHead] = []
+    private(set) var submittedAborts: [PracticeSyncRestoreChange] = []
     private(set) var retired: [PracticeSyncRestoreRetirement] = []
     private(set) var events: [Event] = []
     private var zones: [PracticeSyncZoneID: PracticeSyncZoneContents]
@@ -281,6 +598,10 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
     private var raceAbort = false
     private var omitManifest = false
     private var loseTarget = false
+    private var failAbort = false
+    private var loseAbortAndNextRead = false
+    private var failRead = false
+    private var raceCutover = false
 
     init(account: PracticeSyncAccount, revision: PracticeSyncHeadRevision, zones: [PracticeSyncZoneID: PracticeSyncZoneContents]) {
         self.account = account
@@ -297,6 +618,9 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
     func abortOnCutover() { raceAbort = true }
     func skipNextManifestWrite() { omitManifest = true }
     func dropTargetOnRetirement() { loseTarget = true }
+    func failBeforeAbort() { failAbort = true }
+    func loseAbortReceiptAndReadback() { loseAbortAndNextRead = true }
+    func cutoverOnAbort() { raceCutover = true }
     func contains(_ binding: PracticeSyncBinding) -> Bool { zones[binding.generation.zone] != nil }
     func dropZone(_ binding: PracticeSyncBinding) { zones.removeValue(forKey: binding.generation.zone) }
     func operationCount(in binding: PracticeSyncBinding) -> Int { zones[binding.generation.zone]?.operations.count ?? 0 }
@@ -305,6 +629,10 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
 
     func head(for account: PracticeSyncAccount) throws -> PracticeSyncHeadRevision? {
         guard account == self.account else { throw PracticeSyncError.wrongAccount }
+        if failRead {
+            failRead = false
+            throw FakeLoss.interrupted
+        }
         events.append(.readHead(revision))
         return revision
     }
@@ -323,6 +651,23 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
             revision = PracticeSyncHeadRevision(head: head.replacingPhase(.active(prior), disposition: .aborted(attempt.id)),
                                                 changeTag: UUID().uuidString)
             throw PracticeSyncError.headChanged
+        }
+        if case .aborted = head.latestDisposition, let previous, case .staging(let attempt) = previous.head.phase {
+            submittedAborts.append(.init(expected: previous, replacement: head))
+            if failAbort {
+                failAbort = false
+                throw FakeLoss.interrupted
+            }
+            if raceCutover {
+                revision = PracticeSyncHeadRevision(head: previous.head.replacingPhase(.cutover(attempt)), changeTag: UUID().uuidString)
+                throw PracticeSyncError.headChanged
+            }
+            if loseAbortAndNextRead {
+                loseAbortAndNextRead = false
+                failRead = true
+                revision = PracticeSyncHeadRevision(head: head, changeTag: UUID().uuidString)
+                throw FakeLoss.interrupted
+            }
         }
         revision = PracticeSyncHeadRevision(head: head, changeTag: UUID().uuidString)
         if case .active(let generation) = head.phase {

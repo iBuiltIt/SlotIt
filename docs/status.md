@@ -153,6 +153,11 @@ The initiating Mac can hold edits and ordinary delivery before submitting
 the approved claim. The local hold survives offline reopening. Tests covered
 interrupted authorization, release after the exact abort, and clearing the
 hold in the replacement transaction.
+The restore executor records a cancellation before releasing an unsubmitted
+claim. It retries an interrupted release, retains a remotely aborted
+allocation, and checks the attempt the owner reviewed before resuming or
+cancelling. Focused tests covered a lost abort receipt and cutover winning
+the race against abort.
 
 The iPhone development trial covers the practice while backgrounded and
 while rechecking the account. Its open booking, move, and conflict editors

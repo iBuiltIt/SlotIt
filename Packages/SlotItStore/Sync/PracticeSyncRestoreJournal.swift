@@ -2,9 +2,17 @@ import Foundation
 
 public struct PracticeSyncRestoreJournalState: Codable, Equatable, Sendable {
     public struct Attempt: Codable, Equatable, Sendable {
+        enum Submission: String, Codable, Sendable { case unsubmitted, started, cancelled }
+
         public let claim: PracticeSyncRestoreChange
         public let source: PracticeSyncBaseline
         public internal(set) var confirmedTarget: Bool
+        // Older journals omit this field. Their claims may have been submitted.
+        var submission: Submission?
+
+        /// Whether the executor can check the original Active head and release
+        /// this claim's local hold without an authenticated server abort.
+        public var canCancelBeforeSubmission: Bool { submission == .unsubmitted || submission == .cancelled }
 
         func validate(for account: PracticeSyncAccount, practiceID: UUID) throws {
             try claim.expected.verify(for: account)
@@ -14,7 +22,8 @@ public struct PracticeSyncRestoreJournalState: Codable, Equatable, Sendable {
                   case .staging(let staged) = claim.replacement.phase, staged.prior == prior,
                   claim.expected.head.highestAllocatedGeneration < Int.max,
                   staged.target.number == claim.expected.head.highestAllocatedGeneration + 1,
-                  staged.target.baselineCount == source.operations.count, staged.target.baselineDigest == source.digest
+                  staged.target.baselineCount == source.operations.count, staged.target.baselineDigest == source.digest,
+                  !confirmedTarget || submission == nil || submission == .started
             else { throw PracticeSyncError.invalidHead }
         }
     }
@@ -22,6 +31,7 @@ public struct PracticeSyncRestoreJournalState: Codable, Equatable, Sendable {
     public internal(set) var evidence: PracticeSyncRestoreEvidence
     public internal(set) var attempt: Attempt?
     public internal(set) var observedAttempt: PracticeSyncHead.Attempt?
+    public internal(set) var abortIntent: PracticeSyncRestoreChange?
 
     public init(account: PracticeSyncAccount, practiceID: UUID) {
         evidence = PracticeSyncRestoreEvidence(account: account, practiceID: practiceID)
@@ -31,6 +41,29 @@ public struct PracticeSyncRestoreJournalState: Codable, Equatable, Sendable {
         guard evidence.account == account else { throw PracticeSyncError.wrongAccount }
         guard evidence.practiceID == practiceID else { throw PracticeSyncError.wrongPractice }
         try attempt?.validate(for: account, practiceID: practiceID)
+        if let abortIntent {
+            try abortIntent.expected.verify(for: account)
+            try abortIntent.replacement.verify(for: account)
+            guard abortIntent.expected.head.practiceID == practiceID,
+                  abortIntent.expected.head.abortReplacement == abortIntent.replacement,
+                  attempt.map({ $0.claim.replacement == abortIntent.expected.head }) != false
+            else { throw PracticeSyncError.invalidHead }
+        }
+    }
+}
+
+extension PracticeSyncHead {
+    var abortReplacement: PracticeSyncHead? {
+        guard case .staging(let attempt) = phase, let prior = attempt.prior else { return nil }
+        return replacingPhase(.active(prior), disposition: .aborted(attempt.id))
+    }
+}
+
+extension PracticeSyncRestoreChange {
+    func lostAbort(to revision: PracticeSyncHeadRevision) -> Bool {
+        guard case .staging(let attempt) = expected.head.phase, revision.changeTag != expected.changeTag else { return false }
+        return revision.head == expected.head.replacingPhase(.cutover(attempt)) ||
+            revision.head == expected.head.replacingPhase(.active(attempt.target), disposition: .published(attempt.id))
     }
 }
 
