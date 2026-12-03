@@ -6,6 +6,8 @@ struct PhonePracticeSettings: View {
     let didChange: () -> Void
     let didRestore: () -> Void
     var cloudSetup: (() -> PhonePracticeSetupView)?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 24.0
     @State private var sheet: Sheet?
 
     private enum Sheet: String, Identifiable {
@@ -17,16 +19,16 @@ struct PhonePracticeSettings: View {
         NavigationStack {
             List {
                 Section("Practice") {
-                    Button("Pricing", systemImage: "tag") { sheet = .pricing }
-                    Button("Practice Backup", systemImage: "externaldrive") { sheet = .backup }
+                    settingsButton("Pricing", icon: "tag", opens: .pricing)
+                    settingsButton("Practice Backup", icon: "externaldrive", opens: .backup)
                     if cloudSetup != nil {
-                        Button("Connect to iCloud", systemImage: "icloud") { sheet = .cloud }
+                        settingsButton("Connect to iCloud", icon: "icloud", opens: .cloud)
                             .accessibilityIdentifier("settings.connectCloud")
                     }
                 }
                 Section("SlotIt") {
-                    Button("Help", systemImage: "questionmark.circle") { sheet = .help }
-                    Button("About SlotIt", systemImage: "info.circle") { sheet = .about }
+                    settingsButton("Help", icon: "questionmark.circle", opens: .help)
+                    settingsButton("About SlotIt", icon: "info.circle", opens: .about)
                 }
             }
             .buttonStyle(.plain)
@@ -44,6 +46,25 @@ struct PhonePracticeSettings: View {
                 case .about:
                     PhoneAboutView()
                 }
+            }
+        }
+    }
+
+    private func settingsButton(_ title: LocalizedStringKey, icon: String, opens destination: Sheet) -> some View {
+        Button { sheet = destination } label: {
+            if dynamicTypeSize.isAccessibilitySize {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Image(systemName: icon)
+                        .foregroundStyle(.tint)
+                        .frame(width: iconWidth)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            } else {
+                Label(title, systemImage: icon)
             }
         }
     }

@@ -54,7 +54,8 @@ and pictures have been checked in bundled Help. Follow the
 - Add iPhone steps to [Practice setup](../manual/practice-setup.md) and
   [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
   creating a local practice and `ios-files-restore-preview.png` for choosing
-  a backup and reviewing it before restoring to the empty practice.
+  a backup and reviewing it before restoring to the empty practice. Capture
+  `ios-practice-settings.png` with the iPhone Settings entry to Practice Backup.
 - When iPhone-first iCloud setup enters the product build, add the **Connect
   to iCloud** route and how an empty Mac finds the practice to
   [Practice setup](../manual/practice-setup.md). Capture `ios-connect-practice.png`

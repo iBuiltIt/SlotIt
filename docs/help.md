@@ -1,7 +1,6 @@
 # Help and the user manual
 
-SlotIt for Mac bundles offline Help from `manual/`. Reuse this source when
-the iPhone app adds Help.
+SlotIt for Mac and iPhone bundle offline Help from `manual/`.
 
 ## In the app
 

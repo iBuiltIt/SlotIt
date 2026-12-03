@@ -46,6 +46,9 @@ readable. The Day booking menu cleared the tab bar at the largest size.
 The iPhone 13 also showed both arrows and the full Overview range at that
 size. Device Hub verified the booking and availability actions on the same
 trailing edge, readable client rows, and Help search with the software keyboard.
+Wrapped Settings labels keep both lines in the same text column. The signed
+iPhone kept the Help search controls on one row at the largest size. Next
+opened the following match and Results returned to the list.
 The Simulator previewed a one-time blackout with an
 affected booking, saved the blackout, and kept that booking until the
 separate **Cancel Without Charge** confirmation. The full question and

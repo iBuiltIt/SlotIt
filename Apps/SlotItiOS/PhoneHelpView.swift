@@ -126,6 +126,14 @@ struct PhoneHelpView: View {
                 Spacer(minLength: 4)
                 adjacentControls(results, index: index)
             }
+            HStack(spacing: 8) {
+                Button("Results", systemImage: "list.bullet") { readingResult = false }
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("help.results")
+                Spacer(minLength: 4)
+                adjacentControls(results, index: index, compact: true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 resultsButton
                 adjacentControls(results, index: index, vertical: true)
@@ -142,19 +150,32 @@ struct PhoneHelpView: View {
         .accessibilityIdentifier("help.results")
     }
 
-    private func adjacentControls(_ results: [PhoneHelpTopics.Match], index: Int, vertical: Bool = false) -> some View {
+    private func adjacentControls(_ results: [PhoneHelpTopics.Match], index: Int, vertical: Bool = false,
+                                  compact: Bool = false) -> some View {
         let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                              : AnyLayout(HStackLayout(spacing: 12))
+                              : AnyLayout(HStackLayout(spacing: compact ? 8 : 12))
         return layout {
-            Button("Previous") { openAdjacent(results, at: index - 1) }
+            matchStep("Previous", icon: "chevron.left", compact: compact) { openAdjacent(results, at: index - 1) }
                 .disabled(index == 0)
                 .keyboardShortcut(.leftArrow, modifiers: .option)
                 .accessibilityIdentifier("help.previousMatch")
             Text("\(index + 1) of \(results.count)").monospacedDigit().foregroundStyle(.secondary)
-            Button("Next") { openAdjacent(results, at: index + 1) }
+            matchStep("Next", icon: "chevron.right", compact: compact) { openAdjacent(results, at: index + 1) }
                 .disabled(index + 1 == results.count)
                 .keyboardShortcut(.rightArrow, modifiers: .option)
                 .accessibilityIdentifier("help.nextMatch")
+        }
+    }
+
+    private func matchStep(_ title: LocalizedStringKey, icon: String, compact: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if compact {
+                Label(title, systemImage: icon)
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+            } else {
+                Text(title)
+            }
         }
     }
 
