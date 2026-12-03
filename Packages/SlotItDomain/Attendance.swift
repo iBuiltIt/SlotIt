@@ -180,6 +180,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     /// The account credit and settled refunds visible when this legacy debit was recorded.
     public let refundContext: RefundContext?
     public let personalTransferSettlementID: UUID?
+    public let observedBookingHeads: Set<UUID>?
 
     public struct RefundContext: Equatable, Codable, Sendable {
         public let purchases: Set<UUID>
@@ -195,7 +196,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
 
     public init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID> = [],
                 note: String? = nil, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil,
-                personalTransferSettlementID: UUID? = nil) {
+                personalTransferSettlementID: UUID? = nil, observedBookingHeads: Set<UUID>? = nil) {
         self.appointmentID = appointmentID
         self.decision = decision
         self.predecessors = predecessors
@@ -203,6 +204,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
         self.refundContext = refundContext
         self.chosenOperationID = chosenOperationID
         self.personalTransferSettlementID = personalTransferSettlementID
+        self.observedBookingHeads = observedBookingHeads
     }
 }
 

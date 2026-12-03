@@ -17,6 +17,7 @@ struct PracticeBookingSyncWire: Codable {
     let reason: String?
     let chosenOperationID: UUID?
     let recordedAt: Double
+    let observedOutcomeHeads: [UUID]?
 
     private init(_ operation: BookingOperation) {
         appointmentID = operation.appointmentID
@@ -32,6 +33,7 @@ struct PracticeBookingSyncWire: Codable {
         reason = operation.reason
         chosenOperationID = operation.chosenOperationID
         recordedAt = operation.recordedAt.timeIntervalSince1970
+        observedOutcomeHeads = operation.observedOutcomeHeads?.sorted { $0.uuidString < $1.uuidString }
     }
 
     static func entry(for operation: BookingOperation, binding: PracticeSyncBinding) throws -> PracticeSyncStoredOperation {
@@ -48,13 +50,15 @@ struct PracticeBookingSyncWire: Codable {
         guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
         guard let payload = try? JSONDecoder().decode(Self.self, from: Data(operation.payloadJSON.utf8)),
               let zone = TimeZone(identifier: payload.timeZone), let kind = BookingOperation.Kind(rawValue: payload.kind),
-              payload.recordedAt.isFinite, Set(payload.predecessors).count == payload.predecessors.count
+              payload.recordedAt.isFinite, Set(payload.predecessors).count == payload.predecessors.count,
+              payload.observedOutcomeHeads.map({ kind == .move && payload.standingSlotID == nil && Set($0).count == $0.count }) ?? true
         else { throw PracticeSyncImportError.unsupportedPayload }
         let time = try AppointmentTime(civilDate: payload.civilDate, minuteOfDay: payload.minuteOfDay,
                                        zone: zone, duration: payload.duration)
         return BookingOperation(id: operation.id, appointmentID: payload.appointmentID, clientID: payload.clientID,
                                 kind: kind, time: time, predecessors: Set(payload.predecessors), standingSlotID: payload.standingSlotID,
                                 occurrenceDate: payload.occurrenceDate, reason: payload.reason, chosenOperationID: payload.chosenOperationID,
-                                recordedAt: Date(timeIntervalSince1970: payload.recordedAt))
+                                recordedAt: Date(timeIntervalSince1970: payload.recordedAt),
+                                observedOutcomeHeads: payload.observedOutcomeHeads.map { Set($0) })
     }
 }

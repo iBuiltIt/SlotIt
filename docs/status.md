@@ -339,8 +339,13 @@ group bookings, disputed changes, and restore-held work stay local. Offline
 probes found that an old no-show can block attendance after a concurrent move,
 and that a later clear can remain on one peer. The owner chose to review the
 move and the recorded outcome on either device, and keep existing attendance
-and charges until that choice. The review and causal correction and clear
-still need implementation before live dispatch.
+and charges until that choice. New dated solo moves and outcomes record the
+other history they saw. Local replay in both orders shows the moved time and
+the original attendance together, holds new attendance, and preserves an
+existing charge. Sequential edits and older records without that evidence
+retain their behavior. An exact **Keep** survives reopen and verified backup,
+and new evidence reopens review. A paused restore prevents saving a new choice.
+The native review, causal Clear, and ordinary delivery still need work.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used

@@ -33,10 +33,12 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
     public let chosenOperationID: UUID?
     public let recordedAt: Date
     public let group: GroupRoster?
+    public let observedOutcomeHeads: Set<UUID>?
 
     public init(id: UUID = UUID(), appointmentID: UUID, clientID: UUID, kind: Kind, time: AppointmentTime,
                 predecessors: Set<UUID> = [], standingSlotID: UUID? = nil, occurrenceDate: String? = nil,
-                reason: String? = nil, chosenOperationID: UUID? = nil, recordedAt: Date, group: GroupRoster? = nil) {
+                reason: String? = nil, chosenOperationID: UUID? = nil, recordedAt: Date, group: GroupRoster? = nil,
+                observedOutcomeHeads: Set<UUID>? = nil) {
         self.id = id
         self.appointmentID = appointmentID
         self.clientID = clientID
@@ -49,6 +51,7 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
         self.chosenOperationID = chosenOperationID
         self.recordedAt = recordedAt
         self.group = group
+        self.observedOutcomeHeads = observedOutcomeHeads
     }
 
     public var isCancelled: Bool { kind == .cancel || kind == .skipProposal || kind == .resolveCancellation }

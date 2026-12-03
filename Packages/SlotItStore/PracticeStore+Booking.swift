@@ -909,12 +909,20 @@ extension PracticeStore {
             ? try BookingSchedule.withdrawalHeads(in: BookingRecords.operations(in: db, appointmentID: appointment.id))
             : predecessors
         let savedKind = followsWithdrawal && kind == .cancel && !parents.isEmpty ? .skipProposal : kind
+        let group = parent?.group ?? appointment.group
+        let standingSlotID = occurrence?.slot.id ?? parent?.standingSlotID
+        let observedOutcomeHeads: Set<UUID>?
+        if savedKind == .move, group == nil, standingSlotID == nil {
+            observedOutcomeHeads = try ledgerSnapshot(db).outcomes[appointment.id]?.headIDs ?? []
+        } else {
+            observedOutcomeHeads = nil
+        }
         let operation = BookingOperation(
             appointmentID: appointment.id, clientID: appointment.client.id, kind: savedKind, time: appointment.time,
-            predecessors: parents, standingSlotID: occurrence?.slot.id ?? parent?.standingSlotID,
+            predecessors: parents, standingSlotID: standingSlotID,
             occurrenceDate: occurrence?.civilDate ?? parent?.occurrenceDate, reason: reason,
             chosenOperationID: chosenOperationID, recordedAt: now(),
-            group: parent?.group ?? appointment.group
+            group: group, observedOutcomeHeads: observedOutcomeHeads
         )
         try BookingRecords.append(operation, pendingUpload: true, in: db)
         try PracticeBookingSync.enqueue(operation, in: db)

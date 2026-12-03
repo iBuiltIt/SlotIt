@@ -46,8 +46,10 @@ private enum BackupSchema {
 
     static let recurringStopRelations = ["scheduled_drop_in_stop_choice_parent", "scheduled_drop_in_stop_evidence", "scheduled_drop_in_stop_visible"]
     static let recurringStopTables = Set(recurringStopRelations + ["scheduled_drop_in_stop_choice", "scheduled_drop_in_stop_choice_outbox"])
+    static let attendanceMoveRelations = [AttendanceMoveRecords.contextTable, AttendanceMoveRecords.keepTable]
 
-    static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + ["scheduled_drop_in_stop_choice_outbox"] + """
+    static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + attendanceMoveRelations +
+        ["scheduled_drop_in_stop_choice_outbox"] + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
@@ -228,6 +230,8 @@ private enum InitialSyncRecords {
         PracticeSessionNoteResolutionRecords.parentsTable: (operationTable: "session_note_op", key: "revision_id"),
         PracticeSessionNoteResolutionRecords.evidenceTable: (operationTable: "session_note_op", key: "revision_id"),
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
+        AttendanceMoveRecords.contextTable: (operationTable: "appointment_op", key: "booking_op_id"),
+        AttendanceMoveRecords.keepTable: (operationTable: "appointment_op", key: "booking_op_id"),
         "client_group": (operationTable: "client_group_revision", key: "id"),
         "client_group_member": (operationTable: "client_group_revision", key: "added_revision_id"),
         "client_group_revision_member": (operationTable: "client_group_revision", key: "revision_id"),
@@ -421,12 +425,12 @@ private struct BackupContent: Codable {
     }
 
     func install(in db: Database) throws {
-        let known = Set(BackupSchema.tables)
+        let known = Set(BackupSchema.tables).subtracting(BackupSchema.attendanceMoveRelations)
         // Snapshots predating multi-parent resolutions contain only the
         // predecessor_id columns. They have no extra edges to restore.
         let previousSchema = known.subtracting(BackupSchema.noteResolutionTables).subtracting(BackupSchema.recurringStopTables)
         let singleParentSchema = previousSchema.subtracting(RevisionStream.allCases.map(\.parents))
-        let roster = Set(tables.keys)
+        let roster = Set(tables.keys).subtracting(BackupSchema.attendanceMoveRelations)
         let previousRoster = roster.subtracting(BackupSchema.recurringStopTables)
         let recurring = roster.intersection(BackupSchema.recurringStopTables)
         guard generation == 0, TimeZone(identifier: timeZone) != nil,
@@ -678,7 +682,7 @@ extension PracticeStore {
                 }
             }
             var tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
-            for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables]
+            for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables, Set(BackupSchema.attendanceMoveRelations)]
                 where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
                 for name in optional { tables.removeValue(forKey: name) }
             }
@@ -780,6 +784,7 @@ extension PracticeStore {
             guard entry.id == row["id"], entry.clientID == row["client_id"],
                   ledger.updateValue(entry, forKey: entry.id) == nil else { throw PracticeBackupError.damaged }
         }
+        try AttendanceMoveRecords.validateRestoredContext(bookings: byID, ledger: ledger, in: db)
         for entry in ledger.values {
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: ledger)
@@ -811,6 +816,10 @@ extension PracticeStore {
                     required.formUnion(context.appliedRefunds)
                 }
                 guard visitIDs.contains(outcome.appointmentID) else { throw PracticeBackupError.damaged }
+                if let observed = outcome.observedBookingHeads {
+                    guard observed.allSatisfy({ byID[$0]?.appointmentID == outcome.appointmentID })
+                    else { throw PracticeBackupError.damaged }
+                }
                 if let id = outcome.decision?.packagePayment?.purchaseID { required.insert(id) }
                 if let id = outcome.decision?.policyRevision { required.insert(id) }
             case .groupAttendance(let outcome):

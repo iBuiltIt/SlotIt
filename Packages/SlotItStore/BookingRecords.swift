@@ -43,7 +43,8 @@ enum BookingRecords {
             predecessors[row["child_id"], default: []].insert(row["parent_id"])
         }
         return try Row.fetchAll(db, sql: """
-            SELECT * FROM appointment_op
+            SELECT appointment_op.*, context.outcome_heads AS observed_outcome_heads FROM appointment_op
+            LEFT JOIN \(AttendanceMoveRecords.contextTable) context ON context.booking_op_id = appointment_op.id
             WHERE (? IS NULL OR appointment_id = ?) AND (NOT ? OR group_roster IS NOT NULL)
             ORDER BY created_at, id
             """, arguments: [appointmentID, appointmentID, groupOnly]).map { row in
@@ -52,6 +53,7 @@ enum BookingRecords {
             else { throw BookingError.invalidOperation }
             let id: UUID = row["id"]
             let rosterData: Data? = row["group_roster"]
+            let outcomeHeads: Data? = row["observed_outcome_heads"]
             return BookingOperation(
                 id: id, appointmentID: row["appointment_id"], clientID: row["client_id"], kind: kind,
                 time: try AppointmentTime(civilDate: row["civil_date"], minuteOfDay: row["minute_of_day"],
@@ -60,7 +62,8 @@ enum BookingRecords {
                 occurrenceDate: row["occurrence_date"], reason: row["reason"],
                 chosenOperationID: row["chosen_operation_id"],
                 recordedAt: Date(timeIntervalSince1970: row["created_at"]),
-                group: try rosterData.map { try JSONDecoder().decode(GroupRoster.self, from: $0) }
+                group: try rosterData.map { try JSONDecoder().decode(GroupRoster.self, from: $0) },
+                observedOutcomeHeads: try outcomeHeads.map(AttendanceMoveRecords.decode)
             )
         }
     }
@@ -80,6 +83,12 @@ enum BookingRecords {
             ])
         for parent in operation.predecessors {
             try db.execute(sql: "INSERT INTO appointment_parent VALUES (?, ?)", arguments: [operation.id, parent])
+        }
+        if let heads = operation.observedOutcomeHeads {
+            guard operation.kind == .move, operation.group == nil, operation.standingSlotID == nil
+            else { throw BookingError.invalidOperation }
+            try db.execute(sql: "INSERT INTO \(AttendanceMoveRecords.contextTable) VALUES (?, ?)",
+                           arguments: [operation.id, try AttendanceMoveRecords.encode(heads)])
         }
         if pendingUpload {
             try db.execute(sql: "INSERT INTO appointment_outbox (op_id) VALUES (?)", arguments: [operation.id])

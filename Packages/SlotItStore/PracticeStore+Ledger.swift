@@ -446,6 +446,7 @@ extension PracticeStore {
         try db.read { db in
             let booking = try ledgerBooking(appointmentID, in: db)
             let snapshot = try ledgerSnapshot(db)
+            if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
             let proposed = try newDecision(
                 input, booking: booking, cancellingBooking: cancellingBooking, snapshot: snapshot
             )
@@ -461,6 +462,7 @@ extension PracticeStore {
         try db.read { db in
             let booking = try ledgerBooking(appointmentID, in: db)
             let snapshot = try ledgerSnapshot(db)
+            try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
             return try correctionImpact(booking: booking, expectedHeads: expectedHeads,
                                         replacement: replacement, snapshot: snapshot)
         }
@@ -473,7 +475,7 @@ extension PracticeStore {
             guard booking.time == appointment.time, booking.clientID == appointment.client.id
             else { throw BookingError.appointmentChanged }
             let snapshot = try ledgerSnapshot(db)
-            return try correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot)
+            return try correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot, in: db)
         }
     }
 
@@ -490,14 +492,15 @@ extension PracticeStore {
                 case .noShow: replacements = [AttendanceInput(.attended), nil]
                 default: continue
                 }
-                result[booking.id] = try? correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot)
+                result[booking.id] = try? correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot, in: db)
             }
             return result
         }
     }
 
     private func correctionPreviews(for booking: BookingState, replacements: [AttendanceInput?],
-                                    snapshot: LedgerSnapshot) throws -> [AttendanceCorrectionPreview] {
+                                    snapshot: LedgerSnapshot, in db: Database) throws -> [AttendanceCorrectionPreview] {
+        try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
         guard let current = snapshot.outcomes[booking.id] else { throw AttendanceError.outcomeChanged }
         return try replacements.compactMap { replacement in
             do {
@@ -620,12 +623,14 @@ extension PracticeStore {
                 return
             }
             let booking = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
+            try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
             let impact = try correctionImpact(booking: booking, expectedHeads: expectedHeads,
                                               replacement: replacement, snapshot: snapshot)
             if let expectedImpact, impact != expectedImpact { throw AttendanceError.outcomeChanged }
             let op = OutcomeOperation(appointmentID: appointmentID, decision: impact.proposed,
                                       predecessors: expectedHeads, note: note,
-                                      refundContext: snapshot.debitContext(for: impact.proposed, clientID: booking.clientID))
+                                      refundContext: snapshot.debitContext(for: impact.proposed, clientID: booking.clientID),
+                                      observedBookingHeads: observedBookingHeads(for: impact.proposed, booking: booking))
             try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(op)), in: db)
         }
     }
@@ -644,7 +649,8 @@ extension PracticeStore {
             else { throw AttendanceError.invalidEntry }
             let resolution = OutcomeOperation(appointmentID: appointmentID, decision: operation.decision,
                                               predecessors: expectedHeads, chosenOperationID: selectedID,
-                                              refundContext: snapshot.debitContext(for: operation.decision, clientID: selected.clientID))
+                                              refundContext: snapshot.debitContext(for: operation.decision, clientID: selected.clientID),
+                                              observedBookingHeads: operation.observedBookingHeads)
             try LedgerRecords.append(LedgerEntry(clientID: selected.clientID, recordedAt: now(), fact: .outcome(resolution)), in: db)
         }
     }
@@ -660,6 +666,7 @@ extension PracticeStore {
     @discardableResult
     private func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
                         expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot, in db: Database) throws -> AttendanceDecision {
+        if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
         let current = snapshot.outcomes[booking.id]
         if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
            let decision = current?.decision, matches(decision, input: input) { return decision }
@@ -672,7 +679,8 @@ extension PracticeStore {
         }
         if let expectedDecision, expectedDecision != decision { throw AttendanceError.outcomeChanged }
         let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [],
-                                         refundContext: snapshot.debitContext(for: decision, clientID: booking.clientID))
+                                         refundContext: snapshot.debitContext(for: decision, clientID: booking.clientID),
+                                         observedBookingHeads: observedBookingHeads(for: decision, booking: booking))
         try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)), in: db)
         return decision
     }

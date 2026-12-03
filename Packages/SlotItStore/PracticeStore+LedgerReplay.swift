@@ -46,6 +46,10 @@ extension PracticeStore {
             }
         case .outcome(let operation):
             try validateLedgerClient(entry, appointmentID: operation.appointmentID, in: db)
+            if let heads = operation.observedBookingHeads {
+                guard !heads.isEmpty, !heads.contains(entry.id), operation.decision?.kind.isCancellation == false
+                else { throw AttendanceError.invalidEntry }
+            }
             if let settlementID = operation.personalTransferSettlementID {
                 guard settlementID != entry.id, operation.predecessors.count == 1,
                       operation.decision?.packagePayment == .needsPayment, operation.chosenOperationID == nil
