@@ -104,7 +104,10 @@ name below the label at accessibility sizes. Simulator checks switched to a
 longer plan and verified the new quote in **Buy Sessions** and **Record
 Purchase** at standard and the largest text size. The updated picker builds
 and verifies with the development signature. Its hardware walkthrough is
-open. The Simulator saved a purchase at standard size and a payment-review
+open. The **Record Purchase** title wraps in the form at accessibility
+sizes. The largest-text Simulator check showed **Cancel** and **Record** at
+the top, changed the plan, and recorded one fake purchase. The Simulator
+saved a purchase at standard size and a payment-review
 purchase at the largest size. In Purchase History
 the Simulator corrected the
 same receipt to three sessions, transferred two, and found the transfer in

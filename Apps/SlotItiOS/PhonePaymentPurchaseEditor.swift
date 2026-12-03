@@ -42,6 +42,7 @@ struct PhonePaymentPurchaseEditor: View {
     let reviewChanged: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.locale) private var locale
     @State private var offer: GroupPurchaseOffer
     @State private var date: Date
@@ -140,9 +141,21 @@ struct PhonePaymentPurchaseEditor: View {
         return PackagePurchaseOverrides(sessionPrice: unit, discount: discount)
     }
 
+    private var title: String { source.applying ? "Buy & Apply Sessions" : "Record Purchase" }
+    private var showsTitleInForm: Bool { !source.applying && textSize.isAccessibilitySize }
+
     var body: some View {
         NavigationStack {
             Form {
+                if showsTitleInForm {
+                    Text(title)
+                        .font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("record-payment-purchase-title")
+                        .listRowBackground(Color.clear)
+                }
                 if let error { Text(error).foregroundStyle(.secondary) }
                 if updatedQuote {
                     Text("Pricing changed. Review the updated quote before recording.").foregroundStyle(.secondary)
@@ -162,7 +175,7 @@ struct PhonePaymentPurchaseEditor: View {
                 }
                 if let guidance { Text(guidance).foregroundStyle(.secondary) }
             }
-            .navigationTitle(source.applying ? "Buy & Apply Sessions" : "Record Purchase")
+            .navigationTitle(showsTitleInForm ? "" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

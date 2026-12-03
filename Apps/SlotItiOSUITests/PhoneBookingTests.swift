@@ -961,7 +961,8 @@ extension PhoneBookingTests {
         revealPurchaseControl(actions, in: app).tap()
         labelled("Review Payment…", in: app).tap()
         revealPurchaseControl(labelled("Record Purchase for Avery Example", in: app), in: app).tap()
-        XCTAssertTrue(app.navigationBars["Record Purchase"].waitForExistence(timeout: 8), app.debugDescription)
+        let title = largest ? app.staticTexts["record-payment-purchase-title"] : app.navigationBars["Record Purchase"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
         _ = checkPurchaseNumber("payment-purchase-sessions", label: "Sessions", value: "1", in: app)
         keepScreenshot(app, named: "\(size) Record Purchase quantity")
         let price = checkPurchaseNumber("payment-purchase-price", label: "Override session price (CAD)", value: "", in: app)
