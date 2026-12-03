@@ -68,6 +68,36 @@ import Testing
         #expect(throws: PracticeSyncError.headChanged) { try reopened.preservedWorkSummary(for: otherPractice) }
     }
 
+    @Test func aPendingNoteResolutionKeepsItsParentsAndCountsAsOneEdit() throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let visit = fixture.visits[0]
+        try store.saveSessionNote("Original fake note", for: visit.id, expectedRevisionID: nil)
+        let previous = try #require(try store.calendarSessionNotes(for: [visit], proposals: []).current[visit.id])
+        let edited = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: previous.revisionID, body: "Later fake note")
+            .entry(id: UUID(), binding: fixture.source)
+        let cleared = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: previous.revisionID, body: nil)
+            .entry(id: UUID(), binding: fixture.source)
+        try store.applyReceivedSessionNoteSyncOperations([edited, cleared], for: fixture.source)
+        let resolution = try store.resolveSessionNoteConflict(for: visit.id, keeping: cleared.operation.id,
+            expectedHeads: [edited.operation.id, cleared.operation.id], binding: fixture.source)
+
+        let replacement = try fixture.adopt(after: fixture.source)
+        let archive = try store.db.read {
+            try PracticeObsoletePendingInventory.items(from: fixture.source, accessedFrom: replacement, in: $0)
+        }
+        let records = archive.filter { $0.id == resolution.revisionID }.map(\.record)
+        #expect(records.contains { record in
+            if case .enrolledEnvelope(table: PracticeSessionNoteResolutionRecords.outboxTable, _) = record { return true }
+            return false
+        })
+        #expect(records.contains { record in
+            guard case .localPending(let pending) = record else { return false }
+            return pending.relations.filter { $0.table == PracticeSessionNoteResolutionRecords.parentsTable }.count == 2
+        })
+        #expect(try store.preservedWorkSummary(for: replacement).otherChanges == 2)
+    }
+
     @Test func rejectsArchiveSourcesFromADifferentPracticeOrOwner() throws {
         let fixture = try Fixture()
         try fixture.store.saveLocalDraft(.init(id: UUID(), kind: .sessionNote, payload: Data("Example draft".utf8)))

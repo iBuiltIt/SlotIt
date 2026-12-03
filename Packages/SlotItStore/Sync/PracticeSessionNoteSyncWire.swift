@@ -45,8 +45,12 @@ struct PracticeSessionNoteSyncWire: Codable {
     static func decode(_ entry: PracticeSyncStoredOperation) throws -> Self {
         let operation = entry.operation
         guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
-        guard let note = try? JSONDecoder().decode(Self.self, from: Data(operation.payloadJSON.utf8)),
-              note.predecessorID != operation.id,
+        return try decodePayload(operation.payloadJSON, id: operation.id)
+    }
+
+    static func decodePayload(_ payload: String, id: UUID) throws -> Self {
+        guard let note = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)),
+              note.predecessorID != id,
               note.body.map({ SessionNote.content($0) != nil }) ?? (note.predecessorID != nil)
         else { throw PracticeSyncImportError.unsupportedPayload }
         return note

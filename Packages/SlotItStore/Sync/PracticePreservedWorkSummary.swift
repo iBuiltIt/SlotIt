@@ -109,7 +109,7 @@ private struct PreservedEdit {
 
     private static func operationStream(for outbox: String) -> String {
         switch outbox {
-        case PracticeSessionNoteSyncOutbox.table: "session_note_op"
+        case PracticeSessionNoteSyncOutbox.table, PracticeSessionNoteResolutionRecords.outboxTable: "session_note_op"
         case PracticeSessionAttentionSyncOutbox.table: "session_attention_op"
         case PracticeWeeklyScheduleSyncOutbox.availabilityTable, PracticeClientAbsenceSync.table: "client_schedule_op"
         case PracticeWeeklyScheduleSyncOutbox.hoursTable: "practice_hours_op"

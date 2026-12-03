@@ -246,6 +246,7 @@ public final class PracticeStore {
                                     migrate: LocalPracticeRegistration.migratePhoneDevelopmentSetup)
         migrator.registerMigration(PracticeBlackoutSync.migration, foreignKeyChecks: .deferred,
                                     migrate: PracticeBlackoutSync.migrate)
+        migrator.registerMigration(PracticeSessionNoteResolutionRecords.migration, migrate: PracticeSessionNoteResolutionRecords.migrate)
         return migrator
     }()
 

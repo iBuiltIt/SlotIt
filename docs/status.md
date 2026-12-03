@@ -87,7 +87,10 @@ when a choice would be unsafe. Both signed builds include **Compare Note
 Versions** in the booked visit’s Day menu for the verified development
 practice. The signed Mac opened the sheet from an existing fake booking.
 The Simulator showed an edited note and a clear on the same leading edge.
-Choosing a version and live delivery remain open.
+The store saves a choice against every reviewed branch and refuses a changed
+review. Checks preserve drafts, all parents, and exact source payloads
+through backup and restore. A backup with a settled note needs the updated
+build. The in-app Save action and live delivery remain open.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention

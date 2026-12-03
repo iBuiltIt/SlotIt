@@ -105,7 +105,8 @@ enum SessionNoteRecords {
         let arguments: StatementArguments = visitID.map { [$0] } ?? []
         let rows = try Row.fetchAll(db, sql: """
             SELECT id, visit_id, body FROM session_note_op AS op
-            WHERE NOT EXISTS (SELECT 1 FROM session_note_op WHERE predecessor_id = op.id) \(condition)
+            WHERE NOT EXISTS (SELECT 1 FROM session_note_op WHERE predecessor_id = op.id)
+              AND NOT EXISTS (SELECT 1 FROM session_note_resolution_parent WHERE parent_id = op.id) \(condition)
             """, arguments: arguments)
         var notes: [UUID: SessionNote] = [:]
         for row in rows {

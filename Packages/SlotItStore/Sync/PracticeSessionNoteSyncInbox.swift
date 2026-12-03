@@ -42,6 +42,13 @@ enum PracticeSessionNoteSyncInbox {
             if variants.contains(entry) { continue }
             if let rival = variants.first {
                 try PracticeBookingSync.quarantine(rival, and: entry, for: binding, in: db)
+            } else if try PracticeSessionNoteResolutionRecords.storedEntry(for: id, binding: binding, in: db) != nil {
+                // A portable or verified baseline can have note settlement
+                // history without an exact generation-local receipt.
+                throw PracticeSyncError.operationIdentityCollision
+            } else if let payload = try PracticeSessionNoteResolutionRecords.evidence(for: id, in: db) {
+                guard payload.utf8.elementsEqual(entry.operation.payloadJSON.utf8) else { throw PracticeSyncError.operationIdentityCollision }
+                try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
             } else if let local = try PracticeSessionNoteSyncWire.stored(id, in: db)?.entry(id: id, binding: binding), local != entry {
                 try PracticeBookingSync.quarantine(local, and: entry, for: binding, in: db)
             } else {
@@ -84,6 +91,10 @@ enum PracticeSessionNoteSyncInbox {
               AND (quarantined OR NOT EXISTS(SELECT 1 FROM session_note_op note WHERE note.id = received.op_id))
             """, arguments: [PracticeSessionNoteSyncWire.recordType])
         var history = StagedHistory()
+        history.quarantined = try Set(UUID.fetchAll(db, sql: """
+            SELECT DISTINCT note.visit_id FROM session_note_op note
+            JOIN practice_sync_received received ON received.op_id = note.id WHERE received.quarantined
+            """))
         for row in rows {
             let bytes: Data = try row.decode(forColumn: "envelope")
             let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
@@ -98,7 +109,7 @@ enum PracticeSessionNoteSyncInbox {
         }
         guard !history.waiting.isEmpty else { return history }
         let stored = try Row.fetchAll(db, sql: "SELECT id, visit_id, predecessor_id FROM session_note_op")
-        var priorIDs: Set<UUID> = []
+        var priorIDs = try Set(UUID.fetchAll(db, sql: "SELECT parent_id FROM session_note_resolution_parent"))
         for row in stored {
             let id: UUID = try row.decode(forColumn: "id")
             let visit: UUID = try row.decode(forColumn: "visit_id")

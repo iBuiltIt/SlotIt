@@ -77,6 +77,8 @@ enum PracticeObsoleteRawPendingRows {
             keys = [("client_group_member", "added_revision_id"), ("client_group_revision_member", "revision_id"),
                     ("client_group_schedule_handover", "revision_id")]
         case "planned_attendees_revision": keys = [("planned_attendees_parent", "revision_id"), ("planned_attendees_restoration", "id")]
+        case "session_note_op": keys = [(PracticeSessionNoteResolutionRecords.parentsTable, "revision_id"),
+                                         (PracticeSessionNoteResolutionRecords.evidenceTable, "revision_id")]
         case "standing_slot": keys = [("standing_slot_revision", "replacement_id"), ("client_group_schedule_handover", "standing_id")]
         case "standing_slot_revision": keys = [("standing_slot", "id")]
         default: keys = []

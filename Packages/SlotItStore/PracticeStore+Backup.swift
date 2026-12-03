@@ -41,7 +41,10 @@ private enum BackupSchema {
         session_attention_op session_note_op
         """.split(whereSeparator: \.isWhitespace).map(String.init)
 
-    static let tables = (operations + """
+    static let noteResolutionTables: Set<String> = [PracticeSessionNoteResolutionRecords.parentsTable,
+                                                     PracticeSessionNoteResolutionRecords.evidenceTable]
+
+    static let tables = (operations + noteResolutionTables.sorted() + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
@@ -57,6 +60,7 @@ private enum BackupSchema {
             "practice_sync_state", "local_practice_draft", "practice_sync_booking_outbox",
             "practice_sync_received", "practice_sync_engine", "practice_sync_profile_outbox",
             PracticeSessionNoteSyncOutbox.table,
+            PracticeSessionNoteResolutionRecords.outboxTable,
             PracticeSessionAttentionSyncOutbox.table,
             PracticeWeeklyScheduleSyncOutbox.availabilityTable,
             PracticeWeeklyScheduleSyncOutbox.hoursTable,
@@ -214,6 +218,8 @@ private enum InitialSyncRecords {
         "planned_attendees_revision": "planned-attendees-revision-v1",
     ]
     static let relationOwners = [
+        PracticeSessionNoteResolutionRecords.parentsTable: (operationTable: "session_note_op", key: "revision_id"),
+        PracticeSessionNoteResolutionRecords.evidenceTable: (operationTable: "session_note_op", key: "revision_id"),
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
         "client_group": (operationTable: "client_group_revision", key: "id"),
         "client_group_member": (operationTable: "client_group_revision", key: "added_revision_id"),
@@ -407,9 +413,10 @@ private struct BackupContent: Codable {
         let known = Set(BackupSchema.tables)
         // Snapshots predating multi-parent resolutions contain only the
         // predecessor_id columns. They have no extra edges to restore.
-        let singleParentSchema = known.subtracting(RevisionStream.allCases.map(\.parents))
+        let previousSchema = known.subtracting(BackupSchema.noteResolutionTables)
+        let singleParentSchema = previousSchema.subtracting(RevisionStream.allCases.map(\.parents))
         guard generation == 0, TimeZone(identifier: timeZone) != nil,
-              Set(tables.keys) == known || Set(tables.keys) == singleParentSchema else { throw PracticeBackupError.unsupported }
+              [known, previousSchema, singleParentSchema].contains(Set(tables.keys)) else { throw PracticeBackupError.unsupported }
         try db.execute(sql: "PRAGMA defer_foreign_keys=ON")
         let legacyStopIDs = tables["scheduled_drop_in_stop"]?.columns == ["id", "effective_date"]
         for name in BackupSchema.tables {
@@ -479,6 +486,12 @@ extension PracticeStore {
         }
         let baseline = try InitialSyncRecords.capture(practiceID: practiceID, timeZone: zone, in: db)
         return PracticeSyncSource(practiceID: practiceID, baseline: baseline)
+    }
+
+    static func containsBaselineOperationID(_ id: UUID, in db: Database) throws -> Bool {
+        try InitialSyncRecords.streams.keys.contains { table in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table) WHERE id = ?)", arguments: [id]) == true
+        }
     }
 
     public func importInitialSyncBaseline(_ contents: PracticeSyncZoneContents, for binding: PracticeSyncBinding) throws {
@@ -645,7 +658,10 @@ extension PracticeStore {
                     files[profile.client.id, default: [:]][reference.id, default: []].insert(label)
                 }
             }
-            let tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
+            var tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
+            if BackupSchema.noteResolutionTables.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
+                for name in BackupSchema.noteResolutionTables { tables.removeValue(forKey: name) }
+            }
             let inventory = files.values.flatMap { $0.values.flatMap { $0 } }.sorted()
             return BackupContent(practiceID: id, timeZone: timeZone.identifier, generation: 0, tables: tables, linkedFiles: inventory)
         }
@@ -681,6 +697,7 @@ extension PracticeStore {
         do {
             let summary = try staging.db.write { db in
                 try file.content.install(in: db)
+                try PracticeSyncSessionHistory.validateNotes(in: db)
                 try staging.validateRestoredHistory(db)
                 return try staging.backupSummary(file.content, date: file.exportedAt, in: db)
             }

@@ -39,6 +39,15 @@ enum PracticeSessionNoteSyncOutbox {
             LEFT JOIN \(table) enrolled ON enrolled.op_id = intent.op_id
             WHERE enrolled.op_id IS NULL
             UNION
+            SELECT revision_id FROM session_note_resolution_parent
+            UNION
+            SELECT note.id FROM session_note_op note WHERE EXISTS (
+                SELECT 1 FROM session_note_op resolution
+                JOIN session_note_resolution_parent parent ON parent.revision_id = resolution.id
+                JOIN session_note_outbox pending ON pending.op_id = resolution.id
+                WHERE resolution.visit_id = note.visit_id
+            )
+            UNION
             SELECT op_id FROM practice_sync_received WHERE quarantined = 1
             UNION
             SELECT note.id FROM session_note_op note JOIN blocked ON note.predecessor_id = blocked.id
