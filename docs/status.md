@@ -66,11 +66,13 @@ both clients’ histories. All 13 native Simulator regression walkthroughs
 passed, as did the receipt and transfer walkthrough. The Simulator kept an
 unused receipt after Cancel, removed it and its available session after
 confirmation, and preserved a second receipt after its sessions were
-transferred. Other payment paths and the full Files workflow still need
-native checks. The available iPhone Duo Simulator has no Files app and
-showed a blank system picker. Check export and empty-practice restore on
-hardware or a Simulator with Files installed. The iPhone icon uses the
-shared artwork with an iOS 17 fallback and a dark rendition.
+transferred. Other payment paths still need native checks. The signed
+iPhone 13 saved and verified a fake backup through **On My iPhone** in
+Files, then chose it from **Restore Backup** in an empty verification
+workspace. After relaunch, the four client operations, three booking
+operations, and 14 pending edits matched the source. The restored Day
+showed the same fake visits. The iPhone icon uses the shared artwork with
+an iOS 17 fallback and a dark rendition.
 
 The first-publish and initial-download foundations have local coverage.
 The tests cover account and generation checks, a durable publication
@@ -355,8 +357,7 @@ menu restored a settled fake backup. Day showed Morgan’s visit as attended
 and prepaid. Robin’s attended visit showed **Needs Payment** and opened the
 ordinary payment review. The iPhone Simulator restored the same backup
 through the Store and checked both histories and Robin’s payment review.
-The physical Files picker, live settlement transport, and a choice screen
-remain open.
+Live settlement transport and a choice screen remain open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
