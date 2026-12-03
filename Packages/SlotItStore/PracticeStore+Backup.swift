@@ -47,8 +47,10 @@ private enum BackupSchema {
     static let recurringStopRelations = ["scheduled_drop_in_stop_choice_parent", "scheduled_drop_in_stop_evidence", "scheduled_drop_in_stop_visible"]
     static let recurringStopTables = Set(recurringStopRelations + ["scheduled_drop_in_stop_choice", "scheduled_drop_in_stop_choice_outbox"])
     static let attendanceMoveRelations = [AttendanceMoveRecords.contextTable, AttendanceMoveRecords.keepTable]
+    static let reviewedClear = AttendanceMoveClearRecords.table
 
     static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + attendanceMoveRelations +
+        [reviewedClear] +
         ["scheduled_drop_in_stop_choice_outbox"] + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
@@ -232,6 +234,7 @@ private enum InitialSyncRecords {
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
         AttendanceMoveRecords.contextTable: (operationTable: "appointment_op", key: "booking_op_id"),
         AttendanceMoveRecords.keepTable: (operationTable: "appointment_op", key: "booking_op_id"),
+        BackupSchema.reviewedClear: (operationTable: "ledger_op", key: "ledger_op_id"),
         "client_group": (operationTable: "client_group_revision", key: "id"),
         "client_group_member": (operationTable: "client_group_revision", key: "added_revision_id"),
         "client_group_revision_member": (operationTable: "client_group_revision", key: "revision_id"),
@@ -383,6 +386,8 @@ private struct BackupContent: Codable {
     let tables: [String: BackupTable]
     let linkedFiles: [String]
 
+    var hasReviewedClear: Bool { tables[BackupSchema.reviewedClear]?.rows.isEmpty == false }
+
     var operationCount: Int { BackupSchema.operations.reduce(0) { $0 + (tables[$1]?.rows.count ?? 0) } }
     var pending: Int { tables.filter { $0.key.hasSuffix("_outbox") }.values.reduce(0) { $0 + $1.rows.count } }
 
@@ -425,12 +430,12 @@ private struct BackupContent: Codable {
     }
 
     func install(in db: Database) throws {
-        let known = Set(BackupSchema.tables).subtracting(BackupSchema.attendanceMoveRelations)
+        let known = Set(BackupSchema.tables).subtracting(BackupSchema.attendanceMoveRelations + [BackupSchema.reviewedClear])
         // Snapshots predating multi-parent resolutions contain only the
         // predecessor_id columns. They have no extra edges to restore.
         let previousSchema = known.subtracting(BackupSchema.noteResolutionTables).subtracting(BackupSchema.recurringStopTables)
         let singleParentSchema = previousSchema.subtracting(RevisionStream.allCases.map(\.parents))
-        let roster = Set(tables.keys).subtracting(BackupSchema.attendanceMoveRelations)
+        let roster = Set(tables.keys).subtracting(BackupSchema.attendanceMoveRelations + [BackupSchema.reviewedClear])
         let previousRoster = roster.subtracting(BackupSchema.recurringStopTables)
         let recurring = roster.intersection(BackupSchema.recurringStopTables)
         guard generation == 0, TimeZone(identifier: timeZone) != nil,
@@ -482,10 +487,11 @@ private struct PracticeBackupFile: Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
-        guard header.format == "slotit-snapshot", header.formatVersion == 1, header.appSchemaVersion == 1
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, [1, 2].contains(header.appSchemaVersion)
         else { throw PracticeBackupError.unsupported }
         guard let file = try? decoder.decode(Self.self, from: data),
-              file.operationCount == file.content.operationCount, try file.content.digest(exportedAt: file.exportedAt) == file.contentHash,
+              file.operationCount == file.content.operationCount,
+              file.appSchemaVersion == (file.content.hasReviewedClear ? 2 : 1), try file.content.digest(exportedAt: file.exportedAt) == file.contentHash,
               try file.content.operationDigest() == file.operationHash
         else { throw PracticeBackupError.damaged }
         return file
@@ -682,14 +688,16 @@ extension PracticeStore {
                 }
             }
             var tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
-            for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables, Set(BackupSchema.attendanceMoveRelations)]
+            for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables,
+                             Set(BackupSchema.attendanceMoveRelations), [BackupSchema.reviewedClear]]
                 where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
                 for name in optional { tables.removeValue(forKey: name) }
             }
             let inventory = files.values.flatMap { $0.values.flatMap { $0 } }.sorted()
             return BackupContent(practiceID: id, timeZone: timeZone.identifier, generation: 0, tables: tables, linkedFiles: inventory)
         }
-        let file = try PracticeBackupFile(format: "slotit-snapshot", formatVersion: 1, appSchemaVersion: 1, exportedAt: date,
+        let file = try PracticeBackupFile(format: "slotit-snapshot", formatVersion: 1,
+                                          appSchemaVersion: content.hasReviewedClear ? 2 : 1, exportedAt: date,
                                           operationCount: content.operationCount, contentHash: content.digest(exportedAt: date),
                                           operationHash: content.operationDigest(), content: content)
         let summary = try stage(file).summary
@@ -785,6 +793,7 @@ extension PracticeStore {
                   ledger.updateValue(entry, forKey: entry.id) == nil else { throw PracticeBackupError.damaged }
         }
         try AttendanceMoveRecords.validateRestoredContext(bookings: byID, ledger: ledger, in: db)
+        try AttendanceMoveClearRecords.validateRestoredContext(bookings: byID, ledger: ledger, in: db)
         for entry in ledger.values {
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: ledger)

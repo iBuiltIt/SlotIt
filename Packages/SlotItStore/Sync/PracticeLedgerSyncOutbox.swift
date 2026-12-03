@@ -77,7 +77,7 @@ enum PracticeLedgerSyncOutbox {
             return PracticeLedgerSyncWire.personalPurchaseRecordType
         case .reviseGroupPurchase where PracticeLedgerSyncWire.personalPurchaseRevision(entry) != nil:
             return PracticeLedgerSyncWire.personalPurchaseRevisionType
-        case .outcome(let outcome) where outcome.personalTransferSettlementID == nil:
+        case .outcome(let outcome) where outcome.personalTransferSettlementID == nil && outcome.reviewedMoveClear == nil:
             let solo = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(SELECT 1 FROM appointment_op WHERE appointment_id = ? AND kind = 'create' AND group_roster IS NULL)
                 """, arguments: [outcome.appointmentID]) == true

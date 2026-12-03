@@ -14,6 +14,9 @@ extension PracticeStore {
                     guard prior == entry else { throw AttendanceError.invalidEntry }
                     continue
                 }
+                if case .outcome(let operation) = entry.fact, operation.reviewedMoveClear != nil {
+                    throw AttendanceError.invalidEntry
+                }
                 try validateLedgerEntry(entry, in: db)
                 combined[entry.id] = entry
                 incoming.append(entry)

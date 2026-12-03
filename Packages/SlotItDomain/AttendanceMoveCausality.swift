@@ -9,20 +9,7 @@ package enum AttendanceMoveCausality {
         let bookingParents = bookings.mapValues(\.predecessors)
         let outcomeParents = outcomes.mapValues(\.predecessors)
 
-        // Follow the chosen branch of a booking resolution. Discarded move
-        // branches do not explain the active schedule.
-        var active = Array(booking.headIDs)
-        var visited: Set<UUID> = []
-        var moves: [BookingOperation] = []
-        while let id = active.popLast() {
-            guard visited.insert(id).inserted, let change = bookings[id] else { continue }
-            if change.kind == .move, change.time != decision.scheduled { moves.append(change) }
-            if change.kind == .resolve, let chosen = change.chosenOperationID {
-                active.append(chosen)
-            } else {
-                active.append(contentsOf: change.predecessors)
-            }
-        }
+        let moves = activeMoves(from: booking.headIDs, in: bookings).filter { $0.time != decision.scheduled }
 
         let observedBookings = outcomeHeads.compactMap { id -> (UUID, Set<UUID>)? in
             guard let outcome = outcomes[id], outcome.decision?.kind.isCancellation == false,
@@ -39,7 +26,42 @@ package enum AttendanceMoveCausality {
         })
     }
 
-    private static func ancestry(of heads: Set<UUID>, in parents: [UUID: Set<UUID>]) -> Set<UUID>? {
+    package static func unreviewedMovesForClear(in booking: BookingState, history: [BookingOperation],
+                                                outcomes: [UUID: OutcomeOperation], clearID: UUID,
+                                                reviewed: OutcomeOperation.ReviewedMoveClear) -> Set<UUID> {
+        let bookings = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
+        guard let reviewedAncestry = ancestry(of: Set(reviewed.bookingHeads), in: bookings.mapValues(\.predecessors)) else {
+            return []
+        }
+        let outcomeParents = outcomes.mapValues(\.predecessors)
+        return Set(activeMoves(from: booking.headIDs, in: bookings).filter { move in
+            guard !reviewedAncestry.contains(move.id) else { return false }
+            // A move that proves it observed this Clear is sequential. A
+            // newly relevant move without that evidence requires review.
+            return move.observedOutcomeHeads.flatMap { ancestry(of: $0, in: outcomeParents)?.contains(clearID) } != true
+        }.map(\.id))
+    }
+
+    private static func activeMoves(from heads: Set<UUID>, in bookings: [UUID: BookingOperation]) -> [BookingOperation] {
+        // Follow the chosen branch of a booking resolution. Discarded move
+        // branches do not explain the active schedule.
+        var active = Array(heads)
+        var visited: Set<UUID> = []
+        var moves: [BookingOperation] = []
+        while let id = active.popLast() {
+            guard visited.insert(id).inserted, let change = bookings[id] else { continue }
+            if change.kind == .move { moves.append(change) }
+            if change.kind == .resolve, let chosen = change.chosenOperationID {
+                active.append(chosen)
+            } else {
+                active.append(contentsOf: change.predecessors)
+            }
+        }
+
+        return moves
+    }
+
+    package static func ancestry(of heads: Set<UUID>, in parents: [UUID: Set<UUID>]) -> Set<UUID>? {
         var remaining = Array(heads)
         var ancestors: Set<UUID> = []
         while let id = remaining.popLast() {

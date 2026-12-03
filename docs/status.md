@@ -356,7 +356,14 @@ the original attendance together, holds new attendance, and preserves an
 existing charge. Sequential edits and older records without that evidence
 retain their behavior. An exact **Keep** survives reopen and verified backup,
 and new evidence reopens review. A paused restore prevents saving a new choice.
-The native review, causal Clear, and ordinary delivery still need work.
+An internal Clear for one exact zero-effect outcome preserves the reviewed
+move and attendance together. A later move that cannot prove it saw the
+Clear reopens review and holds new attendance. Local checks cover both
+delivery orders, exact retries and paid descendants whose settled debit
+must remain. A verified baseline or portable backup must carry the exact
+Clear evidence. The previous reader rejects backups with it and keeps
+the destination empty. Clear needs a native comparison and settlement for
+a reopened review. Ordinary delivery remains open.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used

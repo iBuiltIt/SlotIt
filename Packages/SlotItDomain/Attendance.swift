@@ -181,6 +181,21 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     public let refundContext: RefundContext?
     public let personalTransferSettlementID: UUID?
     public let observedBookingHeads: Set<UUID>?
+    // The local Clear has separate required portable coverage. This current
+    // format is deliberately ineligible for ordinary ledger replay.
+    package let reviewedMoveClear: ReviewedMoveClear?
+
+    package struct ReviewedMoveClear: Equatable, Codable, Sendable {
+        package let bookingHeads: [UUID]
+        package let bookingTime: AppointmentTime
+        package let competingMoveIDs: [UUID]
+
+        package init(bookingHeads: Set<UUID>, bookingTime: AppointmentTime, competingMoveIDs: Set<UUID>) {
+            self.bookingHeads = bookingHeads.sorted { $0.uuidString < $1.uuidString }
+            self.bookingTime = bookingTime
+            self.competingMoveIDs = competingMoveIDs.sorted { $0.uuidString < $1.uuidString }
+        }
+    }
 
     public struct RefundContext: Equatable, Codable, Sendable {
         public let purchases: Set<UUID>
@@ -197,6 +212,16 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     public init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID> = [],
                 note: String? = nil, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil,
                 personalTransferSettlementID: UUID? = nil, observedBookingHeads: Set<UUID>? = nil) {
+        self.init(appointmentID: appointmentID, decision: decision, predecessors: predecessors, note: note,
+                  chosenOperationID: chosenOperationID, refundContext: refundContext,
+                  personalTransferSettlementID: personalTransferSettlementID, observedBookingHeads: observedBookingHeads,
+                  reviewedMoveClear: nil)
+    }
+
+    package init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID>,
+                 note: String?, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil,
+                 personalTransferSettlementID: UUID? = nil, observedBookingHeads: Set<UUID>? = nil,
+                 reviewedMoveClear: ReviewedMoveClear?) {
         self.appointmentID = appointmentID
         self.decision = decision
         self.predecessors = predecessors
@@ -205,6 +230,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
         self.chosenOperationID = chosenOperationID
         self.personalTransferSettlementID = personalTransferSettlementID
         self.observedBookingHeads = observedBookingHeads
+        self.reviewedMoveClear = reviewedMoveClear
     }
 }
 

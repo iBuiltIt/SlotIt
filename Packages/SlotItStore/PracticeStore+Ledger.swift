@@ -446,7 +446,11 @@ extension PracticeStore {
         try db.read { db in
             let booking = try ledgerBooking(appointmentID, in: db)
             let snapshot = try ledgerSnapshot(db)
-            if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
+            if !input.kind.isCancellation {
+                try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
+            } else if try terminalAttendanceClearReview(for: booking, snapshot: snapshot, in: db) != nil {
+                throw AttendanceError.outcomeNeedsReview
+            }
             let proposed = try newDecision(
                 input, booking: booking, cancellingBooking: cancellingBooking, snapshot: snapshot
             )
@@ -600,6 +604,8 @@ extension PracticeStore {
             let snapshot = try ledgerSnapshot(db)
             if try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) != nil { return }
             let before = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
+            guard try terminalAttendanceClearReview(for: before, snapshot: snapshot, in: db) == nil
+            else { throw AttendanceError.outcomeNeedsReview }
             try cancel(before, reason: reason, in: db)
             let after = try ledgerBooking(appointmentID, in: db)
             try record(input, booking: after, id: id, expectedDecision: expectedDecision, snapshot: snapshot, in: db)
@@ -616,6 +622,7 @@ extension PracticeStore {
             let snapshot = try ledgerSnapshot(db)
             if let saved = snapshot.byID[id] {
                 guard case .outcome(let outcome) = saved.fact, outcome.appointmentID == appointmentID,
+                      outcome.reviewedMoveClear == nil,
                       outcome.predecessors == expectedHeads, outcome.note == note,
                       outcome.decision.map({ decision in replacement.map { matches(decision, input: $0) } ?? false })
                           ?? (replacement == nil)
@@ -652,6 +659,10 @@ extension PracticeStore {
                                               refundContext: snapshot.debitContext(for: operation.decision, clientID: selected.clientID),
                                               observedBookingHeads: operation.observedBookingHeads)
             try LedgerRecords.append(LedgerEntry(clientID: selected.clientID, recordedAt: now(), fact: .outcome(resolution)), in: db)
+            if resolution.decision == nil, let booking = try bookingStates(in: db).first(where: { $0.id == appointmentID }),
+               try terminalAttendanceClearReview(for: booking, snapshot: ledgerSnapshot(db), in: db) != nil {
+                throw AttendanceError.outcomeNeedsReview
+            }
         }
     }
 

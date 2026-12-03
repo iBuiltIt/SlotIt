@@ -35,7 +35,8 @@ extension PracticeStore {
     }
 
     func requireReviewedAttendanceMove(for booking: BookingState, snapshot: LedgerSnapshot, in db: Database) throws {
-        guard try attendanceMoveReview(for: booking, snapshot: snapshot, in: db) == nil
+        guard try attendanceMoveReview(for: booking, snapshot: snapshot, in: db) == nil,
+              try terminalAttendanceClearReview(for: booking, snapshot: snapshot, in: db) == nil
         else { throw AttendanceError.outcomeNeedsReview }
     }
 
@@ -45,7 +46,7 @@ extension PracticeStore {
         return booking.headIDs
     }
 
-    private func attendanceMoveReview(for booking: BookingState, snapshot: LedgerSnapshot, in db: Database) throws
+    func attendanceMoveReview(for booking: BookingState, snapshot: LedgerSnapshot, in db: Database) throws
         -> AttendanceMoveReview? {
         guard booking.group == nil, booking.canEdit, let time = booking.time,
               let outcome = snapshot.outcomes[booking.id], !outcome.needsResolution, !snapshot.hasPendingOutcome(booking.id),

@@ -48,6 +48,9 @@ enum PracticeLedgerSyncWire {
             throw PracticeSyncImportError.unsupportedStream(type)
         }
         var record = try record(id: envelope.operation.id, payload: Data(envelope.operation.payloadJSON.utf8))
+        if case .outcome(let operation) = record.entry.fact, operation.reviewedMoveClear != nil {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
         if type == personalPurchaseRecordType, !isPersonalPurchase(record.entry) {
             throw PracticeSyncImportError.unsupportedPayload
         }
@@ -104,6 +107,7 @@ enum PracticeLedgerSyncWire {
         try Row.fetchAll(db, sql: """
             SELECT ledger.id, ledger.client_id, ledger.created_at, ledger.payload
             FROM ledger_op ledger JOIN ledger_outbox pending ON pending.op_id = ledger.id
+            WHERE ledger.id NOT IN (SELECT ledger_op_id FROM \(AttendanceMoveClearRecords.table))
             ORDER BY ledger.created_at, ledger.id
             """).map(record)
     }
