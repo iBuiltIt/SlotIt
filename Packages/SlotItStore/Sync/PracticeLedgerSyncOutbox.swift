@@ -87,7 +87,7 @@ enum PracticeLedgerSyncOutbox {
         }
     }
 
-    private static func enrolled(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
+    static func enrolled(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT pending.op_id, pending.envelope
             FROM \(table) pending JOIN ledger_op ledger ON pending.op_id = ledger.id
