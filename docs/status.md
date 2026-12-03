@@ -13,13 +13,6 @@ and irreversible actions. Production CloudKit schema promotion and public
 release require separate approval. There are no Mac client records to
 carry forward. Email templates are future work.
 
-The owner requested an overnight pause. The iPhone was already back in its
-ordinary signed launch. The isolated reverse-note probe compiled and signed
-but stayed on the Mac. Resume with the source under
-`.build/phone-reverse-note-probe.CetoGY` and the saved normal app path in
-`.build/ios-normal-after-reverse-note-path.txt`. Verify the exact fake
-binding and note before launching the probe.
-
 The signed build is installed and open to a fresh iPhone setup workspace on
 the owner’s iPhone 13. In the independent **Sample practice** trial,
 choose **Available** or **Add**, select a fake
@@ -124,8 +117,12 @@ Both signed apps have an explicit development trial for notes on existing
 bookings. The iPhone Simulator restored a draft after termination, saved it,
 and refused a late Save after access was withdrawn. The signed Mac saved a
 fake note from Day and cleared its pending change. The signed iPhone received
-that note once on the same booking without **Sync Now**. Reverse delivery
-and signed competing note edits remain open.
+that note once on the same booking without **Sync Now**. A signed probe then
+saved a successor through the iPhone’s normal note-save path while the Mac
+was closed. The exact iPhone revision was acknowledged and the Mac showed
+its text on the same booking on launch without **Sync Now**. The ordinary
+iPhone build was restored. Passive Mac delivery and signed competing note
+edits remain open.
 Local attention checks preserve the Snooze or Wake edit and the practice
 date when a booking, attendance record, or standing occurrence arrives
 later. Competing changes stay available for review. Ordinary attention
