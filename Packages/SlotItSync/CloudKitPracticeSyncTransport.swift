@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import OSLog
 import SlotItStore
 
 public enum CloudKitPracticeSyncError: Error, Equatable, Sendable {
@@ -10,6 +11,7 @@ public enum CloudKitPracticeSyncError: Error, Equatable, Sendable {
 /// The app supplies its separately provisioned development container. All
 /// requests go to the private database and use a zone owned by the verified user.
 public struct CloudKitPracticeSyncTransport: PracticeSyncInitializationTransport {
+    private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Download")
     private static let recordsPerRequest = 100
     private let containerIdentifier: String
     private let container: CKContainer
@@ -80,17 +82,25 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncInitializationTransport
         var token: CKServerChangeToken?
         var manifest: PracticeSyncManifest?
         var operations: [PracticeSyncStoredOperation] = []
-        var seen: Set<CKRecord.ID> = []
+        var seen: Set<String> = []
 
         repeat {
             try await requireAccount(binding.account)
             let page = try await changes(in: zone, since: token)
             try await requireAccount(binding.account)
             guard let page else { return nil }
-            guard page.deletions.isEmpty else { throw PracticeSyncError.invalidBaseline }
+            guard page.deletions.isEmpty else {
+                Self.logger.error("The data zone reported \(page.deletions.count, privacy: .public) deleted records.")
+                throw PracticeSyncError.invalidBaseline
+            }
             for (id, result) in page.modificationResultsByID {
                 let record = try result.get().record
-                guard record.recordID == id, seen.insert(id).inserted else { throw PracticeSyncError.invalidBaseline }
+                guard CloudKitPracticeRecordCodec.receivedZone(id.zoneID, matches: zone),
+                      CloudKitPracticeRecordCodec.receivedZone(record.recordID.zoneID, matches: zone),
+                      record.recordID.recordName == id.recordName, seen.insert(id.recordName).inserted else {
+                    Self.logger.error("The data zone returned an inconsistent record identifier.")
+                    throw PracticeSyncError.invalidBaseline
+                }
                 switch try CloudKitPracticeRecordCodec.readEntry(record, for: binding) {
                 case .manifest(let value): manifest = value
                 case .operation(let value): operations.append(value)
@@ -100,6 +110,7 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncInitializationTransport
             token = page.moreComing ? page.changeToken : nil
         } while token != nil
 
+        Self.logger.info("Read \(operations.count, privacy: .public) operations. Manifest present: \(manifest != nil, privacy: .public).")
         return PracticeSyncZoneContents(manifest: manifest, operations: operations)
     }
 
@@ -163,7 +174,7 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncInitializationTransport
             guard let result = existing[record.recordID] else { throw CloudKitPracticeSyncError.missingResult }
             do {
                 let stored = try result.get()
-                guard stored.recordID == record.recordID,
+                guard CloudKitPracticeRecordCodec.receivedRecord(stored.recordID, matches: record.recordID),
                       try CloudKitPracticeRecordCodec.readEntry(stored, for: binding)
                         == CloudKitPracticeRecordCodec.readEntry(record, for: binding)
                 else { throw PracticeSyncError.operationIdentityCollision }

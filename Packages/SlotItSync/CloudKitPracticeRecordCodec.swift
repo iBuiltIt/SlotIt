@@ -1,8 +1,10 @@
 import CloudKit
 import Foundation
+import OSLog
 import SlotItStore
 
 enum CloudKitPracticeRecordCodec {
+    private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Record")
     private enum Wire {
         static let head = "PracticeHead"
         static let headJSON = "encryptedHead"
@@ -30,6 +32,17 @@ enum CloudKitPracticeRecordCodec {
 
     static func recordID(_ address: PracticeSyncRecordAddress) -> CKRecord.ID {
         CKRecord.ID(recordName: address.recordName, zoneID: zoneID(address.zone))
+    }
+
+    // A verified private-database fetch may return the owner as CloudKit's
+    // current-user alias. Outbound IDs always keep the original explicit owner.
+    static func receivedZone(_ actual: CKRecordZone.ID, matches expected: CKRecordZone.ID) -> Bool {
+        actual.zoneName == expected.zoneName &&
+            (actual.ownerName == expected.ownerName || actual.ownerName == CKCurrentUserDefaultName)
+    }
+
+    static func receivedRecord(_ actual: CKRecord.ID, matches expected: CKRecord.ID) -> Bool {
+        actual.recordName == expected.recordName && receivedZone(actual.zoneID, matches: expected.zoneID)
     }
 
     static func headRecord(_ head: PracticeSyncHead, updating existing: CKRecord?) throws -> CKRecord {
@@ -64,13 +77,19 @@ enum CloudKitPracticeRecordCodec {
     }
 
     static func readEntry(_ record: CKRecord, for binding: PracticeSyncBinding) throws -> Entry {
-        guard record.recordID.zoneID == zoneID(binding.generation.zone) else { throw PracticeSyncError.invalidBaseline }
+        guard receivedZone(record.recordID.zoneID, matches: zoneID(binding.generation.zone)) else {
+            logger.error("Record zone mismatch. Current-owner alias: \(record.recordID.zoneID.ownerName == CKCurrentUserDefaultName, privacy: .public)")
+            throw PracticeSyncError.invalidBaseline
+        }
         switch record.recordType {
         case Wire.manifest:
             guard record.recordID.recordName == Wire.manifest,
                   let data = sealedValue(Wire.manifestJSON, from: record),
                   let manifest = try? JSONDecoder().decode(PracticeSyncManifest.self, from: data),
-                  manifest.binding == binding else { throw PracticeSyncError.invalidBaseline }
+                  manifest.binding == binding else {
+                logger.error("The generation manifest could not be decoded or matched.")
+                throw PracticeSyncError.invalidBaseline
+            }
             return .manifest(manifest)
         case Wire.operation:
             let metadata: Set = [Wire.generation, Wire.baseline]
@@ -78,9 +97,12 @@ enum CloudKitPracticeRecordCodec {
                   let operation = try? JSONDecoder().decode(PracticeSyncOperation.self, from: data),
                   record[Wire.generation] as? NSNumber == NSNumber(value: binding.generation.number),
                   let flag = record[Wire.baseline] as? NSNumber, flag == 0 || flag == 1
-            else { throw PracticeSyncError.invalidBaseline }
+            else {
+                logger.error("An operation had unexpected payload or generation metadata.")
+                throw PracticeSyncError.invalidBaseline
+            }
             let address = binding.address(for: operation.id)
-            guard record.recordID == recordID(address) else { throw PracticeSyncError.invalidBaseline }
+            guard receivedRecord(record.recordID, matches: recordID(address)) else { throw PracticeSyncError.invalidBaseline }
             return .operation(PracticeSyncStoredOperation(operation: operation, address: address, isBaseline: flag.boolValue))
         default:
             throw PracticeSyncError.invalidBaseline
@@ -89,7 +111,11 @@ enum CloudKitPracticeRecordCodec {
 
     private static func sealedValue(_ field: String, from record: CKRecord, metadata: Set<String> = []) -> Data? {
         let encrypted = Set(record.encryptedValues.allKeys())
-        guard encrypted == [field], Set(record.allKeys()).subtracting(encrypted) == metadata else { return nil }
+        let publicFields = Set(record.allKeys()).subtracting(encrypted)
+        guard encrypted == [field], publicFields == metadata else {
+            logger.error("Unexpected field layout for \(record.recordType, privacy: .public): \(encrypted.count, privacy: .public) encrypted, \(publicFields.count, privacy: .public) public.")
+            return nil
+        }
         return record.encryptedValues[field] as? Data
     }
 }

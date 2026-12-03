@@ -190,7 +190,9 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 try buffer(changes)
             case .didFetchRecordZoneChanges(let result):
                 if isPracticeZone(result.zoneID), let error = result.error { fetch?.issue = error }
-                if result.zoneID == dataZone, result.error == nil { fetch?.loadedDataZone = true }
+                if CloudKitPracticeRecordCodec.receivedZone(result.zoneID, matches: dataZone), result.error == nil {
+                    fetch?.loadedDataZone = true
+                }
             case .didFetchChanges:
                 let hasUnappliedRecords = fetch?.operations.isEmpty == false
                 do { try await finishFetch(on: syncEngine) }
@@ -229,8 +231,10 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         }
         for modification in changes.modifications {
             let record = modification.record
-            if record.recordID.zoneID == controlZone { self.fetch?.changedControlZone = true }
-            if record.recordID.zoneID == dataZone,
+            if CloudKitPracticeRecordCodec.receivedZone(record.recordID.zoneID, matches: controlZone) {
+                self.fetch?.changedControlZone = true
+            }
+            if CloudKitPracticeRecordCodec.receivedZone(record.recordID.zoneID, matches: dataZone),
                case .operation(let entry) = try CloudKitPracticeRecordCodec.readEntry(record, for: binding), !entry.isBaseline {
                 self.fetch?.operations.append(entry)
             }
@@ -261,8 +265,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     }
 
     private func acceptSendResults(_ result: CKSyncEngine.Event.SentRecordZoneChanges, on engine: CKSyncEngine) async throws {
-        let confirmed = result.savedRecords.filter { submitted[$0.recordID] != nil }
-        let failed = result.failedRecordSaves.filter { submitted[$0.record.recordID] != nil }
+        let confirmed = result.savedRecords.filter { submitted[canonicalReceiptID($0.recordID)] != nil }
+        let failed = result.failedRecordSaves.filter { submitted[canonicalReceiptID($0.record.recordID)] != nil }
         guard !confirmed.isEmpty || !failed.isEmpty else { return }
         if let loss = failed.lazy.compactMap({ Self.dataLoss($0.error) }).first { throw loss }
         if failed.contains(where: { $0.error.code == .zoneNotFound }) { mustVerifyZone = true }
@@ -270,26 +274,28 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
 
         var acknowledgments: [PracticeSyncRecordAddress] = []
         for record in confirmed {
-            guard let pending = submitted[record.recordID] else { continue }
+            guard let pending = submitted[canonicalReceiptID(record.recordID)] else { continue }
             let remote = try ordinaryEntry(from: record)
             if try await resolveReceipt(local: pending, remote: remote, on: engine) {
                 acknowledgments.append(pending.address)
             }
         }
         for failure in failed {
-            let id = failure.record.recordID
+            let id = canonicalReceiptID(failure.record.recordID)
             guard let pending = submitted[id] else { continue }
             guard failure.error.code == .serverRecordChanged else {
                 report(failure.error)
                 continue
             }
             let remote: PracticeSyncStoredOperation
-            if let server = failure.error.serverRecord, server.recordID == id,
+            if let server = failure.error.serverRecord, CloudKitPracticeRecordCodec.receivedRecord(server.recordID, matches: id),
                let decoded = try? ordinaryEntry(from: server) {
                 remote = decoded
             } else {
                 let server = try await database.record(for: id)
-                guard server.recordID == id else { throw PracticeSyncError.invalidBaseline }
+                guard CloudKitPracticeRecordCodec.receivedRecord(server.recordID, matches: id) else {
+                    throw PracticeSyncError.invalidBaseline
+                }
                 try await requireActiveHead(on: engine)
                 remote = try ordinaryEntry(from: server)
             }
@@ -404,7 +410,15 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         Task { await current?.cancelOperations() }
     }
 
-    private func isPracticeZone(_ zone: CKRecordZone.ID) -> Bool { zone == dataZone || zone == controlZone }
+    private func isPracticeZone(_ zone: CKRecordZone.ID) -> Bool {
+        CloudKitPracticeRecordCodec.receivedZone(zone, matches: dataZone) ||
+            CloudKitPracticeRecordCodec.receivedZone(zone, matches: controlZone)
+    }
+
+    private func canonicalReceiptID(_ id: CKRecord.ID) -> CKRecord.ID {
+        guard CloudKitPracticeRecordCodec.receivedZone(id.zoneID, matches: dataZone) else { return id }
+        return CKRecord.ID(recordName: id.recordName, zoneID: dataZone)
+    }
 
     private func show(_ next: PracticeSyncEngineStatus) {
         guard next != status else { return }

@@ -55,6 +55,35 @@ import Testing
         }
     }
 
+    @Test func receivedCurrentOwnerAliasKeepsTheExactOriginalAddress() throws {
+        let operation = PracticeSyncOperation(id: UUID(), recordType: "appointment", payloadJSON: "{}")
+        let original = try binding(number: 1, operations: [operation])
+        let next = try binding(number: 2, operations: [operation])
+        let entry = PracticeSyncStoredOperation(operation: operation, address: original.address(for: operation.id),
+                                                isBaseline: true)
+        let outgoing = try CloudKitPracticeRecordCodec.operationRecord(entry)
+        let expected = outgoing.recordID
+        func received(owner: String, zoneName: String) -> CKRecord {
+            let zone = CKRecordZone.ID(zoneName: zoneName, ownerName: owner)
+            let incoming = CKRecord(recordType: outgoing.recordType, recordID: CKRecord.ID(recordName: expected.recordName, zoneID: zone))
+            incoming.encryptedValues["encryptedOperation"] = outgoing.encryptedValues["encryptedOperation"]
+            incoming["transportGeneration"] = outgoing["transportGeneration"]
+            incoming["isBaseline"] = outgoing["isBaseline"]
+            return incoming
+        }
+
+        let aliased = received(owner: CKCurrentUserDefaultName, zoneName: expected.zoneID.zoneName)
+        #expect(try CloudKitPracticeRecordCodec.readEntry(aliased, for: original) == .operation(entry))
+        #expect(CloudKitPracticeRecordCodec.recordID(entry.address) == expected)
+        #expect(throws: PracticeSyncError.invalidBaseline) {
+            try CloudKitPracticeRecordCodec.readEntry(aliased, for: next)
+        }
+        let differentOwner = received(owner: "DifferentFakeOwner", zoneName: expected.zoneID.zoneName)
+        #expect(throws: PracticeSyncError.invalidBaseline) {
+            try CloudKitPracticeRecordCodec.readEntry(differentOwner, for: original)
+        }
+    }
+
     private func binding(number: Int, operations: [PracticeSyncOperation]) throws -> PracticeSyncBinding {
         let baseline = try PracticeSyncBaseline(operations: operations)
         let generation = PracticeSyncGeneration(number: number, zone: PracticeSyncZoneID(ownerName: account.userRecordName),

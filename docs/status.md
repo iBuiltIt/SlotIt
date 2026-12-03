@@ -47,8 +47,14 @@ already signed in on both devices. Xcode registered the container and
 associated it with the iPhone and isolated Mac identifiers. The local delivery
 tests cover exact acknowledgments, replay in both orders, retained competing
 payloads and time holds, a paused restore, and an initial download carrying
-a later move. Signed profile verification, app setup, and the signed iCloud
-checks remain open.
+a later move.
+
+Both development app signatures carry the dedicated CloudKit container and
+development push entitlements. The signed Mac published its fake practice.
+The first verification read failed when CloudKit returned its current
+owner alias. The corrected build resumed the existing journal, verified
+all five operations and the manifest, and opened generation 1. Signed
+iPhone download and two-way delivery still need to be checked.
 
 The owner approved iPhone-first practice setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
