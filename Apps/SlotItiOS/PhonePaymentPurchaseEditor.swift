@@ -194,10 +194,7 @@ struct PhonePaymentPurchaseEditor: View {
                 LabeledContent("Purchased by", value: buyer.name)
             }
             if mayChoosePlan {
-                Picker("Pricing plan", selection: $planID) {
-                    if plan == nil { Text("Choose a plan").tag(nil as UUID?) }
-                    ForEach(offer.pricing.plans) { plan in Text(plan.name).tag(Optional(plan.id)) }
-                }
+                PhonePurchasePlanPicker(plans: offer.pricing.plans, selection: $planID, selectedPlanName: plan?.name)
             } else {
                 LabeledContent("Pricing plan", value: plan?.name ?? "Unavailable")
             }

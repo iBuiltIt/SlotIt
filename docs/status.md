@@ -99,8 +99,13 @@ iPhone reopened the same booking and showed one available session. Its
 local ledger held one purchase, one use of that receipt, and one correction
 of that exact use. Purchase fields keep their labels when populated and stack
 label above value at accessibility sizes. The signed iPhone showed all four
-labels at the largest text size. The Simulator saved a purchase at standard
-size and a payment-review purchase at the largest size. In Purchase History
+labels at the largest text size. Selectable pricing plans now show the full
+name below the label at accessibility sizes. Simulator checks switched to a
+longer plan and verified the new quote in **Buy Sessions** and **Record
+Purchase** at standard and the largest text size. The updated picker builds
+and verifies with the development signature. Its hardware walkthrough is
+open. The Simulator saved a purchase at standard size and a payment-review
+purchase at the largest size. In Purchase History
 the Simulator corrected the
 same receipt to three sessions, transferred two, and found the transfer in
 both clients’ histories. All 19 tests in the iPhone Simulator workflow suite

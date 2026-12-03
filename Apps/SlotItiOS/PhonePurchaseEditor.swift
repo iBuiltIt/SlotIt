@@ -239,10 +239,7 @@ struct PhonePurchaseEditor: View {
                 .environment(\.calendar, practice.calendar)
                 .environment(\.timeZone, practice.calendar.timeZone)
             if receipt != nil || offer?.allowsPlanSelection == true {
-                Picker("Pricing plan", selection: $terms.planID) {
-                    if plan == nil { Text("Choose a plan").tag(nil as UUID?) }
-                    ForEach(plans) { plan in Text(plan.name).tag(Optional(plan.id)) }
-                }
+                PhonePurchasePlanPicker(plans: plans, selection: $terms.planID, selectedPlanName: plan?.name)
             } else {
                 LabeledContent("Pricing plan", value: plan?.name ?? "Unavailable")
             }
@@ -385,6 +382,51 @@ struct PhonePurchaseEditor: View {
             saving = false
             staleReceipt = (error as? GroupPurchaseEditError) == .changed
             saveError = phonePurchaseError(error)
+        }
+    }
+}
+
+struct PhonePurchasePlanPicker: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    let plans: [SessionPricing.Plan]
+    @Binding var selection: UUID?
+    let selectedPlanName: String?
+
+    var body: some View {
+        if textSize.isAccessibilitySize {
+            let selected = selectedPlanName ?? "Choose a plan"
+            Menu {
+                picker.pickerStyle(.inline)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Pricing plan").foregroundStyle(.primary)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(selected)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("Pricing plan")
+            .accessibilityValue(selected)
+        } else {
+            picker
+        }
+    }
+
+    private var picker: some View {
+        Picker("Pricing plan", selection: $selection) {
+            if selectedPlanName == nil { Text("Choose a plan").tag(nil as UUID?) }
+            ForEach(plans) { plan in Text(plan.name).tag(Optional(plan.id)) }
         }
     }
 }
