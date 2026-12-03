@@ -514,6 +514,37 @@ extension PracticeStore {
         return PracticeSyncSource(practiceID: practiceID, baseline: baseline)
     }
 
+    static func recurringSoloStandingProof(in baseline: PracticeSyncBaseline)
+        throws -> [UUID: PracticeRecurringBaselineMembership.SoloStandingProof] {
+        var roots: [UUID: [(operation: PracticeSyncOperation, matchesOwner: Bool)]] = [:]
+        for operation in baseline.operations where operation.recordType == InitialSyncRecords.streams["client_profile_op"] {
+            let payload = try InitialSyncRecords.decode(InitialSyncRecords.Payload.self, from: operation)
+            guard case .null? = payload.record["predecessor_id"],
+                  payload.relations["client_profile_parent"]?.isEmpty != false else { continue }
+            let owner = try InitialSyncRecords.id(payload.record["client_id"])
+            let clients = payload.relations["client_revision", default: []]
+            let matchesOwner = try InitialSyncRecords.id(payload.record["id"]) == operation.id &&
+                clients.count == 1 && InitialSyncRecords.id(clients[0]["id"]) == operation.id &&
+                InitialSyncRecords.id(clients[0]["client_id"]) == owner
+            roots[owner, default: []].append((operation, matchesOwner))
+        }
+
+        var scopes: [UUID: PracticeRecurringBaselineMembership.SoloStandingProof] = [:]
+        for operation in baseline.operations where operation.recordType == InitialSyncRecords.streams["standing_slot"] {
+            let payload = try InitialSyncRecords.decode(InitialSyncRecords.Payload.self, from: operation)
+            guard case .null? = payload.record["group_id"],
+                  payload.relations["standing_slot_revision"]?.isEmpty != false else { continue }
+            let owner = try InitialSyncRecords.id(payload.record["client_id"])
+            guard try InitialSyncRecords.id(payload.record["id"]) == operation.id
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            guard let candidates = roots[owner], candidates.count == 1, let root = candidates.first, root.matchesOwner
+            else { continue }
+            let exactScope = try PracticeSyncBaseline(operations: [operation, root.operation])
+            scopes[operation.id] = .init(ownerClientID: owner, ownerRootID: root.operation.id, digest: exactScope.digest)
+        }
+        return scopes
+    }
+
     static func containsBaselineOperationID(_ id: UUID, in db: Database) throws -> Bool {
         try InitialSyncRecords.streams.keys.contains { table in
             try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table) WHERE id = ?)", arguments: [id]) == true

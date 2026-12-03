@@ -97,6 +97,43 @@ import Testing
         #expect(try pendingCounts(reopened) == [1, 0, 0, 0])
     }
 
+    @Test func initializationIndexesStandingProofEvenWhenNoPlansExist() async throws {
+        let store = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        let owner = try store.addClientProfile(name: "Taylor Example")
+        let first = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let slot = try store.addStandingSlot(clientID: owner.client.id, startingAt: first)
+        let source = try store.captureInitialSyncSource()
+        await #expect(throws: StopAfterJournal.interrupted) {
+            try await makeInitializer(for: store).publish(account: account, practiceID: source.practiceID,
+                                                          zoneOwnerName: account.userRecordName, source: source.baseline)
+        }
+        let local = store.syncInitializationStore
+        let journal = try #require(local.initializationState(for: account).journal)
+        guard case .staging(let attempt) = journal.stagingHead.phase else { Issue.record("Expected a staging journal"); return }
+        let binding = PracticeSyncBinding(account: account, practiceID: source.practiceID, generation: attempt.target)
+        let head = journal.stagingHead.replacingPhase(.active(attempt.target), disposition: .published(attempt.id))
+        let active = PracticeSyncHeadRevision(head: head, changeTag: "verified initialization")
+        let operations = source.baseline.operations.filter { $0.id == slot.id || $0.id == owner.revisionID }
+
+        try await store.db.write {
+            try $0.execute(sql: """
+                CREATE TRIGGER interrupt_standing_proof BEFORE UPDATE OF recurring_baseline_membership ON practice_sync_state
+                BEGIN SELECT RAISE(ABORT, 'test interrupted proof'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) { try local.finalizeInitialization(binding, activeHead: active) }
+        #expect(try local.initializationState(for: account).acceptedBinding == nil)
+        #expect(try await store.db.read { try UUID.fetchAll($0, sql: "SELECT standing_id FROM personal_standing_slot_outbox") } == [slot.id])
+        #expect(try await store.db.read { try PracticeRecurringBaselineMembership.read(for: binding, in: $0) } == nil)
+
+        try await store.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_standing_proof") }
+        try local.finalizeInitialization(binding, activeHead: active)
+        let membership = try #require(try await store.db.read { try PracticeRecurringBaselineMembership.read(for: binding, in: $0) })
+        #expect(membership.soloStandingProof(for: slot.id) == .init(ownerClientID: owner.client.id, ownerRootID: owner.revisionID,
+                                                                    digest: try PracticeSyncBaseline(operations: operations).digest))
+        #expect(try await store.db.read { try UUID.fetchAll($0, sql: "SELECT standing_id FROM personal_standing_slot_outbox") }.isEmpty)
+    }
+
     @Test func staleSourceRefusesTheJournalAndLeavesLocalEditingAvailable() async throws {
         let practice = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
         let source = try practice.captureInitialSyncSource()

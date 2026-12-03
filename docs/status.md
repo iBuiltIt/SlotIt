@@ -155,9 +155,13 @@ same ID retains both exact records and leaves the local stop pending while
 unrelated changes replay. A closed source preview can prove one new unnamed
 solo plan against the verified baseline and settled tail of the current
 generation. It leaves the practice and pending queue unchanged. Checks hold
-a missing raw intent, changed standing scope and other unsent work. Receiver
-proof for the same standing and owner records, plan-root sending, and the
-signed competing dates trial remain open.
+a missing raw intent, changed standing scope and other unsent work. Verified
+initialization, download and replacement now retain device-only proof of
+the original solo standing slot and its owner, even with zero recurring
+plans. An authenticated same-generation refresh adds proof to an upgraded
+copy and preserves an update-required hold and its checkpoint. Plain
+portable restore confers no current-generation proof. Receiver validation,
+plan-root sending and the signed competing dates trial remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

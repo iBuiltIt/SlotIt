@@ -16,10 +16,17 @@ struct PracticeRecurringBaselineMembership: Codable, Sendable {
         }
     }
 
+    struct SoloStandingProof: Codable, Equatable, Sendable {
+        let ownerClientID: UUID
+        let ownerRootID: UUID
+        let digest: String
+    }
+
     static let migration = "verified-recurring-baseline-membership"
 
     private let binding: PracticeSyncBinding
     private let members: [UUID: Kind]
+    private let soloStanding: [UUID: SoloStandingProof]?
 
     static func migrate(_ db: Database) throws {
         try db.execute(sql: "ALTER TABLE practice_sync_state ADD COLUMN recurring_baseline_membership BLOB")
@@ -34,8 +41,10 @@ struct PracticeRecurringBaselineMembership: Codable, Sendable {
             guard let kind = Kind(rawValue: operation.recordType) else { return nil }
             return (operation.id, kind)
         })
-        let proof = PracticeRecurringBaselineMembership(binding: binding, members: members)
-        let data = members.isEmpty ? nil : try JSONEncoder().encode(proof)
+        let scopes = try PracticeStore.recurringSoloStandingProof(in: baseline)
+        let proof = PracticeRecurringBaselineMembership(binding: binding, members: members,
+                                                        soloStanding: scopes.isEmpty ? nil : scopes)
+        let data = members.isEmpty && scopes.isEmpty ? nil : try JSONEncoder().encode(proof)
         try db.execute(sql: "UPDATE practice_sync_state SET recurring_baseline_membership = ? WHERE id = 1", arguments: [data])
     }
 
@@ -46,7 +55,26 @@ struct PracticeRecurringBaselineMembership: Codable, Sendable {
         return proof.binding == binding ? proof : nil
     }
 
+    func soloStandingProof(for slotID: UUID) -> SoloStandingProof? {
+        soloStanding?[slotID]
+    }
+
     func contains(_ id: UUID, as kind: Kind) -> Bool {
         members[id] == kind
+    }
+}
+
+extension PracticeStore {
+    /// Refresh device-only proof from the accepted generation’s authenticated
+    /// manifest. The replay block stays in place until its exact records replay.
+    func refreshRecurringBaselineMembership(from download: PracticeSyncDownload) throws {
+        let binding = download.binding
+        guard let active = download.activeHead, active.head.practiceID == binding.practiceID,
+              active.head.phase == .active(binding.generation) else { throw PracticeSyncError.invalidBaseline }
+        try active.verify(for: binding.account)
+        try db.write { db in
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
+            try PracticeRecurringBaselineMembership.record(download.baseline, for: binding, in: db)
+        }
     }
 }
