@@ -55,7 +55,10 @@ The development sync footer sits below the calendar and tabs. At the
 largest text size it stacks the status and actions, with a separate
 scroll area for a long message. Simulator checks opened December 31,
 switched between Calendar and Clients, and reached **Sync Now** in the
-long footer. The updated footer still needs its signed iPhone check.
+long footer. The signed iPhone 13 scrolled Week and Month above the
+footer, switched between Calendar and Clients at both text sizes, and
+updated the sync time from **Sync Now** at the largest size. The iPhone
+returned to the shared December 4 sample at its regular text size.
 Day shows the current-time card only on the practice’s current date. On
 another date, the schedule moves up and still names the practice time zone
 when it differs from the device. Simulator checks covered both dates and
