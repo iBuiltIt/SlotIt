@@ -158,8 +158,7 @@ signed competing dates trial remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
-exact records and leave the last saved note readable. The two-device trial
-needs a review route before enabling note delivery. The store can compare
+exact records and leave the last saved note readable. The store can compare
 the latest version on each branch, including an explicit clear and a later
 edit still waiting in the inbox. It reports missing or quarantined history
 when a choice would be unsafe. Both signed builds include **Compare Note
@@ -269,7 +268,7 @@ iPhone cleared the pending count. A later note exercise verified passive
 Mac delivery. A separate Mac note appeared on the signed iPhone when SlotIt
 returned to the foreground, without **Sync Now**. The exact note was absent
 while SlotIt stayed in the background for roughly four minutes. Passive
-iPhone delivery, VoiceOver, and signed account-switch checks remain open.
+iPhone delivery and spoken VoiceOver checks remain open.
 With Wi-Fi off in Settings and 5G visible, the signed iPhone booked Casey
 on December 4 at 9 a.m. The exact booking was acknowledged and both iPhone
 booking queues were empty before Wi-Fi was restored. The Mac then showed
@@ -371,8 +370,13 @@ and that a later clear can remain on one peer. A separate local dispatch check
 sent a move whose earlier attendance was still local. The peer could project
 the move, but its portable backup and new baseline could not verify the
 missing attendance. Replaying the original outcome made backup verification
-pass without changing the move. The ordinary booking path needs to hold
-moves with this dependency until the exact attendance is available.
+pass without changing the move. The ordinary sender now keeps these moves
+and their dependent edits pending while attendance delivery is being built.
+Both receive paths keep the exact move in the local journal until its booking
+ancestors and matching attendance are present. Independent edits replay
+normally. Exact legacy ledger replay releases a held move and its descendants
+without resending them. Checks verified backups before and after replay.
+Previously projected moves with missing evidence still need recovery.
 The owner chose to review the move and recorded outcome on either device
 and keep existing attendance
 and charges until that choice. New dated solo moves and outcomes record the
@@ -478,8 +482,9 @@ replacement, even if the app stopped before saving the new selection. The
 iPhone keeps the selected practice for each verified account. Fake-account
 checks covered switching selections and keeping the previous account's copy.
 Both signed apps reopened the existing iCloud sample after the upgrade and
-the iPhone retained Casey Example with an empty booking outbox. A signed
-account switch and live replacement still need checks.
+the iPhone retained Casey Example with an empty booking outbox. The owner
+deferred the signed account-switch check. Live replacement still needs
+its signed trial.
 After a replacement, the iPhone can show **Preserved Work** for the verified
 practice. Local checks covered move, attendance, draft and other edit counts,
 duplicate records and account isolation. The signed iPhone build includes

@@ -732,7 +732,7 @@ extension PracticeStore {
     }
 
     func replayBookingOperations(_ operations: [BookingOperation], deferringUnreadyClients: Bool = false,
-                                 in db: Database) throws {
+                                 deferringUnreadySyncDependencies: Bool = false, in db: Database) throws {
         let existing = try BookingRecords.operations(in: db)
         var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
         var identities = Dictionary(grouping: existing, by: \.appointmentID).compactMapValues(\.first)
@@ -775,9 +775,12 @@ extension PracticeStore {
             for child in children[operation.id, default: []] {
                 try validateEffect(child.child, parents: child.child.predecessors.compactMap { byID[$0] })
             }
-            if readyClients?.contains(operation.clientID) != false {
-                try BookingRecords.append(operation, pendingUpload: false, in: db)
-            }
+        }
+        let candidates = incoming.filter { readyClients?.contains($0.clientID) != false }
+        let ready = try deferringUnreadySyncDependencies
+            ? PracticeBookingSync.readyOperations(candidates, after: existing, in: db) : candidates
+        for operation in ready {
+            try BookingRecords.append(operation, pendingUpload: false, in: db)
         }
     }
 

@@ -70,15 +70,22 @@ enum PracticeBookingSync {
     static func pending(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
         try requireBinding(binding, in: db)
         guard try !PracticeInitiatingReplacementHoldRecords.isHeld(in: db) else { return [] }
+        // Ordinary booking delivery cannot establish that an attendance
+        // witness has reached this generation. Retain the exact local move
+        // and hold its pending descendants until such proof is available.
         let data = try Data.fetchAll(db, sql: """
-            WITH RECURSIVE disputed(id) AS (
+            WITH RECURSIVE held(id) AS (
                 SELECT op_id FROM practice_sync_received WHERE quarantined
                 UNION
-                SELECT relation.child_id FROM appointment_parent relation JOIN disputed ON relation.parent_id = disputed.id
+                SELECT context.booking_op_id FROM \(AttendanceMoveRecords.contextTable) context
+                JOIN appointment_outbox pending_move ON pending_move.op_id = context.booking_op_id
+                WHERE json_array_length(CAST(context.outcome_heads AS TEXT)) > 0
+                UNION
+                SELECT relation.child_id FROM appointment_parent relation JOIN held ON relation.parent_id = held.id
             )
             SELECT pending.envelope
             FROM practice_sync_booking_outbox pending JOIN appointment_op visit ON pending.op_id = visit.id
-            WHERE pending.op_id NOT IN (SELECT id FROM disputed) AND NOT EXISTS (
+            WHERE pending.op_id NOT IN (SELECT id FROM held) AND NOT EXISTS (
                 SELECT 1 FROM appointment_parent relation
                 JOIN appointment_outbox unsent_parent ON unsent_parent.op_id = relation.parent_id
                 LEFT JOIN practice_sync_booking_outbox available ON available.op_id = relation.parent_id
@@ -180,6 +187,35 @@ enum PracticeBookingSync {
         }
     }
 
+    static func readyOperations(_ candidates: [BookingOperation], after materialized: [BookingOperation],
+                                in db: Database) throws -> [BookingOperation] {
+        var remaining = try candidates.filter { try hasAttendanceWitnesses(for: $0, in: db) }
+        guard !remaining.isEmpty else { return [] }
+        // A descendant can arrive before the blocked move itself. Keep
+        // missing booking ancestors in the journal as well, rather than
+        // writing a dangling relation into the portable history.
+        var available = Set(materialized.map(\.id))
+        var result: [BookingOperation] = []
+        while !remaining.isEmpty {
+            let ready = remaining.filter { $0.predecessors.isSubset(of: available) }
+            guard !ready.isEmpty else { break }
+            let ids = Set(ready.map(\.id))
+            result.append(contentsOf: ready)
+            available.formUnion(ids)
+            remaining.removeAll { ids.contains($0.id) }
+        }
+        return result
+    }
+
+    private static func hasAttendanceWitnesses(for operation: BookingOperation, in db: Database) throws -> Bool {
+        guard let heads = operation.observedOutcomeHeads else { return true }
+        return try heads.allSatisfy { id in
+            guard try !isQuarantined(id, in: db), let entry = try PracticeLedgerSyncWire.stored(id, in: db)?.entry,
+                  entry.clientID == operation.clientID, case .outcome(let outcome) = entry.fact else { return false }
+            return outcome.appointmentID == operation.appointmentID
+        }
+    }
+
     private static func encode(_ entry: PracticeSyncStoredOperation) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -207,20 +243,26 @@ extension PracticeStore {
     func applyReceivedBookingSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                                             in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        let (incoming, confirmed) = try rememberReceivedBookingSyncOperations(operations, for: binding, in: db)
-        // Keep divergent envelopes and project neither when both arrive in the same batch.
-        let accepted = try incoming.filter { try !PracticeBookingSync.isQuarantined($0.id, in: db) }
-        if !accepted.isEmpty { try replayBookingOperations(accepted, in: db) }
+        let confirmed = try rememberReceivedBookingSyncOperations(operations, for: binding, in: db)
+        try applyStagedBookingSyncOperations(for: binding, deferringUnreadyClients: false, in: db)
         // An exact fetch can confirm a save even if its original acknowledgment was lost.
         try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
     }
 
+    func applyStagedBookingSyncOperations(for binding: PracticeSyncBinding, deferringUnreadyClients: Bool = true,
+                                          in db: Database) throws {
+        let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db)
+        if !staged.isEmpty {
+            try replayBookingOperations(staged, deferringUnreadyClients: deferringUnreadyClients,
+                                        deferringUnreadySyncDependencies: true, in: db)
+        }
+    }
+
     func rememberReceivedBookingSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                                               in db: Database) throws -> ([BookingOperation], [PracticeSyncRecordAddress]) {
-        guard !operations.isEmpty else { return ([], []) }
+                                               in db: Database) throws -> [PracticeSyncRecordAddress] {
+        guard !operations.isEmpty else { return [] }
         let existing = try BookingRecords.operations(in: db)
         let stored = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
-        var replay: [BookingOperation] = []
         var confirmed: [PracticeSyncRecordAddress] = []
         for operation in operations {
             try PracticeBookingSync.requireAddress(operation, for: binding)
@@ -241,11 +283,11 @@ extension PracticeStore {
                 if known == operation { try PracticeBookingSync.remember(operation, asQuarantined: false, in: db) }
                 else { try PracticeBookingSync.quarantine(known, and: operation, for: binding, in: db) }
             } else {
-                replay.append(try PracticeBookingSyncWire.booking(operation))
+                _ = try PracticeBookingSyncWire.booking(operation)
                 try PracticeBookingSync.remember(operation, asQuarantined: false, in: db)
             }
         }
-        return (replay, confirmed)
+        return confirmed
     }
 
     public func quarantineBookingSyncCollision(local: PracticeSyncStoredOperation, remote: PracticeSyncStoredOperation,

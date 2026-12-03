@@ -139,15 +139,14 @@ extension PracticeStore {
         for entry in operations { try requireMaterializedStreamEvidence(for: entry, binding: binding, in: db) }
         // The profile receiver journals all profiles before projecting them.
         // Stage the other streams first so same-ID conflicts cannot project a winner.
-        let (_, confirmed) = try rememberReceivedBookingSyncOperations(bookings, for: binding, in: db)
+        let confirmed = try rememberReceivedBookingSyncOperations(bookings, for: binding, in: db)
         try PracticeClientAbsenceSync.remember(absences, for: binding, zone: timeZone, in: db)
         try PracticeBlackoutSync.remember(blackouts, for: binding, zone: timeZone, in: db)
         try PracticeSessionNoteSyncInbox.remember(notes, for: binding, in: db)
         try PracticeSessionAttentionSyncInbox.remember(attention, for: binding, zone: timeZone, in: db)
         try PracticeRecurringAttendeeReplay.remember(recurringAttendees, for: binding, zone: timeZone, in: db)
         try applyReceivedProfileSyncOperations(profiles, for: binding, in: db)
-        let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db)
-        if !staged.isEmpty { try replayBookingOperations(staged, deferringUnreadyClients: true, in: db) }
+        try applyStagedBookingSyncOperations(for: binding, in: db)
         try PracticeRecurringAttendeeReplay.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeClientAbsenceSync.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeBlackoutSync.applyReady(for: binding, zone: timeZone, in: db)

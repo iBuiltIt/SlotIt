@@ -20,6 +20,7 @@ extension PracticeStore {
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
             try PracticeLedgerSyncReplay.remember(operations, for: binding, in: db)
             try applyReadyLegacyLedger(for: binding, in: db)
+            try applyStagedBookingSyncOperations(for: binding, in: db)
         }
     }
 
