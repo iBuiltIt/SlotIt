@@ -404,15 +404,26 @@ extension PracticeStore {
     }
 
     public func resolveRefunds(purchaseID: UUID, expectedHeads: Set<UUID>, keeping refundIDs: Set<UUID>) throws {
+        try saveRefundResolution(purchaseID: purchaseID, expectedHeads: expectedHeads, keeping: refundIDs, reviewed: nil)
+    }
+
+    func saveRefundResolution(purchaseID: UUID, expectedHeads: Set<UUID>, keeping refundIDs: Set<UUID>,
+                              reviewed: RefundConflictReviewState?) throws {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
-            let (clientID, _) = try purchaseEntry(purchaseID, snapshot: snapshot)
+            let (clientID, purchase) = try purchaseEntry(purchaseID, snapshot: snapshot)
             let refunds = snapshot.refunds(for: clientID)
             if refunds.headIDs.count == 1, let id = refunds.headIDs.first,
                case .resolveRefunds(let saved) = snapshot.byID[id]?.fact,
                saved.purchaseID == purchaseID, saved.predecessors == expectedHeads, saved.keeping == refundIDs { return }
             guard expectedHeads == refunds.headIDs else { throw AttendanceError.outcomeChanged }
             guard !refunds.hasPendingOperations else { throw AttendanceError.outcomeNeedsReview }
+            if let reviewed {
+                let current = try refundConflictReview(purchaseID: purchaseID, purchase: purchase, clientID: clientID,
+                                                       snapshot: snapshot, in: db)
+                guard current == reviewed else { throw AttendanceError.outcomeChanged }
+                guard refundIDs.isSubset(of: Set(current.choices.map(\.id))) else { throw AttendanceError.invalidEntry }
+            }
             guard refunds.needsResolution, Set(refunds.applied.keys).isSubset(of: refundIDs)
             else { throw AttendanceError.invalidEntry }
             let resolution = RefundResolution(purchaseID: purchaseID, predecessors: expectedHeads, keeping: refundIDs,
@@ -421,10 +432,12 @@ extension PracticeStore {
             try validateDependencies(entry, with: snapshot.byID)
             try LedgerRecords.append(entry, in: db)
             let updated = try ledgerSnapshot(db)
-            let extra = updated.refunds(for: clientID).sessions - refunds.sessions
-            guard !updated.refunds(for: clientID).needsResolution,
+            let settled = updated.refunds(for: clientID)
+            let extra = settled.sessions - refunds.sessions
+            guard !settled.needsResolution,
                   extra == 0 || extra * 4 <= snapshot.balance(for: clientID).remainingQuarterUnits
             else { throw AttendanceError.refundExceedsAvailable }
+            if reviewed != nil, Set(settled.applied.keys) != refundIDs { throw AttendanceError.outcomeChanged }
         }
     }
 

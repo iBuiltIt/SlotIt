@@ -94,12 +94,14 @@ public enum LedgerProjection {
         public let headIDs: Set<UUID>
         public let needsResolution: Bool
         public let hasPendingOperations: Bool
+        package let reviewableIDs: Set<UUID>
 
-        package static let empty = RefundState(applied: [:], headIDs: [], needsResolution: false, hasPendingOperations: false)
+        package static let empty = RefundState(applied: [:], headIDs: [], needsResolution: false,
+                                               hasPendingOperations: false, reviewableIDs: [])
 
         public func forReceipt(_ id: UUID) -> Self {
             Self(applied: applied.filter { $0.value.purchaseID == id }, headIDs: headIDs,
-                 needsResolution: needsResolution, hasPendingOperations: hasPendingOperations)
+                 needsResolution: needsResolution, hasPendingOperations: hasPendingOperations, reviewableIDs: reviewableIDs)
         }
 
         public var sessions: Int { applied.values.reduce(0) { $0 + $1.sessions } }
@@ -173,7 +175,8 @@ public enum LedgerProjection {
                 graph.ancestors(of: id).subtracting(resolutions[id]!.keeping)
             })
             let applied = refunds.filter { ids.contains($0.key) && !rejected.contains($0.key) }
-            let state = RefundState(applied: applied, headIDs: heads, needsResolution: false, hasPendingOperations: false)
+            let state = RefundState(applied: applied, headIDs: heads, needsResolution: false,
+                                    hasPendingOperations: false, reviewableIDs: [])
             let disputedIDs = kept.intersection(rejected)
             var disputedReceipts = Set(disputedIDs.compactMap { refunds[$0]?.purchaseID })
             for (receiptID, claims) in Dictionary(grouping: applied.values, by: \.purchaseID) {
@@ -214,7 +217,10 @@ public enum LedgerProjection {
             for (id, refund) in applied where !disputedReceipts.contains(refund.purchaseID) && !competing.contains(id) {
                 settled[id] = refund
             }
-            return RefundState(applied: settled, headIDs: heads, needsResolution: true, hasPendingOperations: false)
+            // An earlier decision that was never contradicted stays in effect during an unrelated dispute.
+            let reviewable = Set(refunds.keys).intersection(ids).subtracting(rejected.subtracting(kept))
+            return RefundState(applied: settled, headIDs: heads, needsResolution: true,
+                               hasPendingOperations: false, reviewableIDs: reviewable)
         }
         let settled = project(graph.ready)
         // A refund or choice can arrive before its funding. It already supersedes
@@ -229,7 +235,8 @@ public enum LedgerProjection {
         guard graph.ready.count != received.count else { return settled }
         let receivedHeads = Set(received.map(\.id)).subtracting(received.flatMap(\.predecessors))
         return RefundState(applied: settled.applied, headIDs: receivedHeads,
-                           needsResolution: settled.needsResolution, hasPendingOperations: true)
+                           needsResolution: settled.needsResolution, hasPendingOperations: true,
+                           reviewableIDs: settled.reviewableIDs)
     }
 
     /// Independently authored refunds can compete for a shared receipt even when neither

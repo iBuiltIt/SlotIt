@@ -88,6 +88,9 @@ profiles and unknown optional fields, and keeps a booking pending until
 its client profile arrives. These checks passed across relaunch and
 interrupted replay. Live profile delivery still needs integration and
 signed checks.
+The refund review checks funding across all receipts on the client’s
+account and keeps previously applied refunds. The store refuses a changed
+selection or funding snapshot before saving the resolution.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
