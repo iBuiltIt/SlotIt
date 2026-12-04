@@ -7,6 +7,39 @@ import Testing
 @Suite struct PracticeSoloMixedAttendanceConflictSyncTests {
     private typealias WireTests = PracticeSoloPrepaidAttendanceSyncWireTests
 
+    @Test(arguments: [true, false])
+    func optInDeliveryKeepsBothOriginalReceiptsEligibleAfterTheRivalArrives(paidArrivesFirst: Bool) throws {
+        let fixture = try Fixture()
+        let first = paidArrivesFirst ? fixture.paidAuthor : fixture.noShowAuthor
+        let second = paidArrivesFirst ? fixture.noShowAuthor : fixture.paidAuthor
+        let firstReceipt = paidArrivesFirst ? fixture.paid : fixture.noShow
+        let secondReceipt = paidArrivesFirst ? fixture.noShow : fixture.paid
+        let binding = fixture.binding
+
+        try second.applyReceivedPracticeSyncOperations([firstReceipt], for: binding,
+            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true)
+        #expect(try second.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+            includesSoloAttendanceChoices: true).isEmpty)
+        #expect(try second.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true) == [secondReceipt])
+
+        try first.applyReceivedPracticeSyncOperations([secondReceipt, secondReceipt], for: binding,
+            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true)
+        #expect(try first.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true) == [firstReceipt])
+        for (peer, local) in [(first, firstReceipt), (second, secondReceipt)] {
+            try peer.acknowledgeVerifiedPracticeSyncOperations([local, local], for: binding, includesSessionNotes: false,
+                includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true)
+            #expect(try peer.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+                includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true).isEmpty)
+            let review = try peer.attendanceReview(appointmentID: fixture.visit.id)
+            #expect(review.headIDs == fixture.heads && review.hasLedgerConflict && review.decision == nil)
+            #expect(try fixture.remainingSessions(in: peer) == 0)
+            try fixture.assertExact(fixture.paid, in: peer)
+            try fixture.assertExact(fixture.noShow, in: peer)
+        }
+    }
+
     @Test func bothFirstOutcomesConvergeWithoutADebitAndHoldTheExactSession() throws {
         let folder = Self.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

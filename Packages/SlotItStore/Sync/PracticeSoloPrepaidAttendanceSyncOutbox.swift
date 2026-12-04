@@ -19,8 +19,8 @@ extension PracticeStore {
 
 enum PracticeSoloPrepaidAttendanceSyncOutbox {
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                            in store: PracticeStore, db: Database) throws {
-        let sendable = try pending(for: binding, in: store, db: db)
+                            includesMixedConflict: Bool = false, in store: PracticeStore, db: Database) throws {
+        let sendable = try pending(for: binding, includesMixedConflict: includesMixedConflict, in: store, db: db)
         for receipt in receipts {
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             guard try exactInstalled(receipt.operation.id, for: binding, in: db) == receipt
@@ -71,7 +71,7 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
         return receipt
     }
 
-    static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database)
+    static func pending(for binding: PracticeSyncBinding, includesMixedConflict: Bool = false, in store: PracticeStore, db: Database)
         throws -> [PracticeSyncStoredOperation] {
         try PracticeBookingSync.requireBinding(binding, in: db)
         guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
@@ -90,6 +90,11 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
         return try envelopes.compactMap { bytes in
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
             let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+            if includesMixedConflict, snapshot.heldAttendanceReviewPurchasesByVisit[record.appointmentID] != nil {
+                let pair = try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: record.appointmentID,
+                    binding: binding, snapshot: snapshot, in: store, db: db)
+                return pair?.paid.receipt == receipt ? receipt : nil
+            }
             let isSingleton = snapshot.soloPackageClaims[record.proof.purchaseID] == 1
             guard try exactInstalled(record.id, for: binding, in: db) == receipt,
                   try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(receipt, for: binding,

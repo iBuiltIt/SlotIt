@@ -59,14 +59,15 @@ enum PracticeSoloAttendanceTypedOutbox {
         try PracticeBookingSync.remember(receipt, asQuarantined: false, in: db)
     }
 
-    static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
+    static func pending(for binding: PracticeSyncBinding, includesMixedConflict: Bool = false,
+                        in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
         guard (state?["replay_block"] as Data?) == nil, try !PracticeBookingSync.areWritesPaused(in: db) else { return [] }
-        return try eligible(enrolled(for: binding, in: db), for: binding, in: store, db: db)
+        return try eligible(enrolled(for: binding, in: db), for: binding, includesMixedConflict: includesMixedConflict, in: store, db: db)
     }
 
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                            in store: PracticeStore, db: Database) throws {
+                            includesMixedConflict: Bool = false, in store: PracticeStore, db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         let queued = Dictionary(uniqueKeysWithValues: try enrolled(for: binding, in: db).map { ($0.operation.id, $0) })
         var confirmed: [UUID: PracticeSyncStoredOperation] = [:]
@@ -82,7 +83,7 @@ enum PracticeSoloAttendanceTypedOutbox {
             confirmed[record.id] = original
         }
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return }
-        for receipt in try eligible(Array(confirmed.values), for: binding, in: store, db: db) {
+        for receipt in try eligible(Array(confirmed.values), for: binding, includesMixedConflict: includesMixedConflict, in: store, db: db) {
             try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [receipt.operation.id])
         }
     }
@@ -105,7 +106,7 @@ enum PracticeSoloAttendanceTypedOutbox {
     }
 
     private static func eligible(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                                 in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
+                                 includesMixedConflict: Bool, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         guard !receipts.isEmpty else { return [] }
         let snapshot = try store.ledgerSnapshot(db)
         let bookings = Dictionary(uniqueKeysWithValues: try store.bookingStates(in: db).map { ($0.id, $0) })
@@ -130,6 +131,10 @@ enum PracticeSoloAttendanceTypedOutbox {
             let observed = attendance[visit, default: []]
             if observed == [record.id], outcome.headIDs == [record.id], !outcome.needsResolution {
                 return outcome.decision == record.decision
+            }
+            if includesMixedConflict, snapshot.heldAttendanceReviewPurchasesByVisit[visit] != nil {
+                return try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: visit, binding: binding,
+                    snapshot: snapshot, in: store, db: db)?.noShow.receipt == receipt
             }
             return try PracticeSoloAttendanceConflictSync.permitsDelivery(of: receipt, with: witnesses[visit, default: []],
                 observed: observed, history: PracticeSoloAttendanceConflictSync.outcomeHistory(for: visit, in: snapshot.entries),
