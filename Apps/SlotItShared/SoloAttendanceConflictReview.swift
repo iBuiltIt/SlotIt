@@ -18,8 +18,13 @@ struct SoloAttendanceTrialAccess: Sendable {
                         binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool) -> [UUID: Action] {
         var actions: [UUID: Action] = [:]
         for id in ids {
-            guard (try? store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding)) == true,
-                  let review = try? store.attendanceReview(appointmentID: id) else { continue }
+            guard let review = try? store.attendanceReview(appointmentID: id) else { continue }
+            if includesFirstSoloPrepaidAttendance, review.hasLedgerConflict,
+               (try? store.reviewSoloMixedAttendanceConflict(appointmentID: id, binding: binding)) != nil {
+                actions[id] = .review
+                continue
+            }
+            guard (try? store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding)) == true else { continue }
             if review.hasLedgerConflict {
                 actions[id] = .review
             } else {
@@ -96,6 +101,7 @@ struct SoloAttendanceConflictReview: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var snapshot: Snapshot?
     @State private var selected: UUID?
+    @State private var operationID = UUID()
     @State private var attempt = 0
     @State private var checking = false
     @State private var loadFailed = false
@@ -115,10 +121,11 @@ struct SoloAttendanceConflictReview: View {
         let exactConflict: Bool
         let isSolo: Bool
         let hasScheduleConflict: Bool
+        var mixedReview: PracticeSoloMixedAttendanceReview? = nil
 
         var canChoose: Bool {
             exactConflict && review?.hasPendingOutcome == false && eligibleHeads == review?.headIDs &&
-                Set(choices.map(\.id)) == eligibleHeads && choices.count > 1
+                Set(choices.map(\.id)) == eligibleHeads && choices.count > 1 && mixedReview?.canChoose != false
         }
     }
 
@@ -239,6 +246,11 @@ struct SoloAttendanceConflictReview: View {
                     Text("Waiting for related attendance or payment records. Check again before choosing an outcome.")
                     Button("Check Again") { reload() }
                 }
+            } else if snapshot.mixedReview?.canChoose == false {
+                Section {
+                    Text("Waiting for iCloud to confirm both attendance records.")
+                    Button("Check Again") { reload() }
+                }
             } else if snapshot.exactConflict && !snapshot.canChoose {
                 Section {
                     Text("Some attendance records are unavailable. Check again before choosing an outcome.")
@@ -271,6 +283,7 @@ struct SoloAttendanceConflictReview: View {
         let format = Date.FormatStyle(locale: locale, timeZone: timezone).month(.abbreviated).day().year().hour().minute()
         return VStack(alignment: .leading, spacing: 6) {
             Button {
+                if selected != choice.id { operationID = UUID() }
                 selected = choice.id
             } label: {
                 Label(outcomeLabel(decision), systemImage: selected == choice.id ? "checkmark.circle.fill" : "circle")
@@ -349,17 +362,27 @@ struct SoloAttendanceConflictReview: View {
         let id = bookingID
         let count = attempt
         let binding = trialAccess?.binding
+        let includesPaid = trialAccess?.includesFirstSoloPrepaidAttendance == true
         checking = true
         do {
             let result = try await reader.read { store -> Snapshot? in
-                if let binding, try !store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding) {
+                let mixedReview: PracticeSoloMixedAttendanceReview?
+                if includesPaid, let binding {
+                    mixedReview = try store.reviewSoloMixedAttendanceConflict(appointmentID: id, binding: binding)
+                } else {
+                    mixedReview = nil
+                }
+                if let binding, mixedReview == nil, try !store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding) {
                     return nil
                 }
-                return try Self.read(id, store: store)
+                var result = try Self.read(id, store: store)
+                result.mixedReview = mixedReview
+                return result
             }
             guard !Task.isCancelled, count == attempt, accessIsAvailable else { return }
             if result != snapshot {
                 selected = nil
+                operationID = UUID()
                 confirming = false
             }
             snapshot = result
@@ -380,9 +403,17 @@ struct SoloAttendanceConflictReview: View {
         defer { saving = false }
         do {
             try trialAccess?.verify()
-            guard try Self.read(bookingID, store: store) == snapshot else { throw AttendanceError.outcomeChanged }
-            try store.resolveAttendance(appointmentID: bookingID, expectedHeads: snapshot.eligibleHeads, choosing: selected,
-                                        soloAttendanceTrialBinding: trialAccess?.binding)
+            var current = try Self.read(bookingID, store: store)
+            if let binding = trialAccess?.binding, snapshot.mixedReview != nil {
+                current.mixedReview = try store.reviewSoloMixedAttendanceConflict(appointmentID: bookingID, binding: binding)
+            }
+            guard current == snapshot else { throw AttendanceError.outcomeChanged }
+            if let review = current.mixedReview {
+                try store.resolveSoloMixedAttendanceConflict(review, choosing: selected, id: operationID)
+            } else {
+                try store.resolveAttendance(appointmentID: bookingID, expectedHeads: snapshot.eligibleHeads, choosing: selected,
+                                            soloAttendanceTrialBinding: trialAccess?.binding)
+            }
             self.selected = nil
             onResolved()
             reload(message: "Attendance saved on this device.")

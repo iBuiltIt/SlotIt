@@ -61,13 +61,17 @@ import Testing
         let pair = try readPair(on: author, fixture: fixture)
         let selected = choosingPaid ? fixture.paid : fixture.noShow
         let id = UUID()
+        let waiting = try #require(try author.reviewSoloMixedAttendanceConflict(appointmentID: fixture.visit.id, binding: binding))
+        #expect(!waiting.canChoose)
         #expect(throws: AttendanceError.outcomeNeedsReview) {
             try author.settleSoloMixedAttendanceConflict(pair, choosing: selected.operation.id, for: binding, id: id, enrollForSync: true)
         }
         #expect(try pending(on: author) == [fixture.paid])
         _ = try ack([fixture.paid], on: author)
-        let decision = try author.settleSoloMixedAttendanceConflict(pair, choosing: selected.operation.id,
-            for: binding, id: id, enrollForSync: true)
+        let review = try #require(try author.reviewSoloMixedAttendanceConflict(appointmentID: fixture.visit.id, binding: binding))
+        #expect(review.canChoose)
+        try author.resolveSoloMixedAttendanceConflict(review, choosing: selected.operation.id, id: id)
+        let decision = try #require(try author.attendanceReview(appointmentID: fixture.visit.id).decision)
         let outbound = try #require(try pending(on: author).first)
         #expect(outbound.operation.id == id)
         #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,

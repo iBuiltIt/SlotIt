@@ -729,8 +729,11 @@ originals in either order and retires each after acknowledgment. Both
 copies held the session for review. The opt-in transport also delivered
 either exact choice when it arrived before its originals. The focused
 checks covered cold reopen, interruption, and exact acknowledgment.
-Two different choices on the same pair remain held. The app review,
-signed handoff and portable export remain open.
+Two different choices on the same pair remain held. Both signed builds now
+compile the shared attendance review for the opted-in paid pair. It shows
+both outcomes and unlocks the choice after both original receipts are
+confirmed. The targeted test saved both choices through the same Store
+entry point. The live signed handoff and portable export remain open.
 The first paid handoff also accepts an unused multi-session personal
 purchase from the verified baseline. With a five-session receipt, the two
 test copies each retained four sessions after a duplicate delivery. Backup
