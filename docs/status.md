@@ -271,9 +271,19 @@ roots for the same series, preserves any previously settled roster, and
 blocks attendance on affected visits. Thirty-four focused tests passed,
 including exact acknowledgment, interrupted saves, the older reader's hold,
 retry after upgrade, and the two delivery orders with a linked booking.
-The signed guest handoff and upgrade with unsent work are pending. Syncing
-further changes to the guest plan, settling competing guest plans, and a
-signed trial of competing stop dates remain open.
+The signed guest handoff and upgrade with unsent work passed. The Mac
+added one recurring Guest to Parker’s two Friday visits. It kept the
+original 2 p.m. booking. The older iPhone saved a separate 8 a.m. booking
+with sync paused in the app. On reconnect it showed **Update SlotIt to
+sync this practice. Your edits are saved here.** Its saved queue held the
+exact booking while it waited for the update. The updated signed iPhone
+cleared the hold, showed **1 planned guest** on the 2 p.m. booking, and
+uploaded the saved 8 a.m. booking automatically. The Mac fetched it via
+**Sync Now**. Restoring its verified backup reproduced both bookings, the
+exact guest plan, the same payer preview, and the single unused session.
+The trial required an unchanged original client profile. Syncing further
+changes to the guest plan, settling competing guest plans, and a signed
+trial of competing stop dates remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
