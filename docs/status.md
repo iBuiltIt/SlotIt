@@ -773,7 +773,8 @@ publishing the replacement. The running signed iPhone used an app-only
 transport pause to queue a move and a zero-charge no-show. After the Mac
 finished, **Sync Now** on the iPhone opened the restored practice without
 relaunch. It kept the original six client IDs and twelve booking IDs,
-including Casey's original time. The exact queued edits remained in the
+including Casey's original time. The settled ledger and solo prepaid
+balances matched the pre-drill copy. The exact queued edits remained in the
 iPhone's old-generation inventory. The restored queue was empty and an
 old-bound receipt was rejected. The regular signed build reopened the
 restored practice and showed **Preserved Work** after reinstallation.
@@ -781,7 +782,8 @@ The signed drill exposed a duplicate count for the no-show under Other
 edits. The Store now counts the typed envelope and its ledger row as one
 attendance change. A focused run passed 30 tests, and the corrected Store
 reported one move and one attendance change from the captured iPhone copy.
-The installed build predates the count correction. The remaining signed
+The updated signed iPhone reopened the restored practice, synced on launch,
+and showed the two correct counts in Device Hub. The remaining signed
 recovery checks include returning during staging, first adoption on relaunch,
 a delayed obsolete write, and recovery after losing the initiating Mac.
 The local replacement inventory preserves enrolled operations, received
