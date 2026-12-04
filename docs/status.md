@@ -642,8 +642,8 @@ Local correction and void replay now require exact evidence of a standalone
 receipt and its linked revisions. Two local peers kept competing choices
 and refused a stale review. A void preserved settled attendance and both
 sides of existing transfers. An unsent receipt can still be corrected on
-its own device. Transfers and compound payments still need live transport
-and conflict checks before personal receipts can be sent.
+its own device. The opt-in trial sends eligible standalone receipts. Live
+transport and conflict checks remain open for transfers and compound payments.
 The Store can assess a proposed personal transfer against its current
 ledger. A competing transfer stays held when it would displace a paid
 visit or an already-applied onward transfer. Independent credit remains
@@ -686,7 +686,7 @@ containing the choice need the updated reader. Both apps compile the
 direct-claim review in the isolated fake workspace. At standard text the
 iPhone Simulator kept the 9 a.m. visit prepaid. At the largest text it
 kept the 11 a.m. visit. After each relaunch, both were attended and the
-other opened payment review. Signed delivery remains open.
+other opened payment review. See the [signed direct-claim trial](#paid-attendance-trial).
 ### Paid attendance trial
 
 The first paid receipt preserves the original attendance bytes and checks
