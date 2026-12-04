@@ -93,6 +93,11 @@ and actions remained readable and the switches shared a trailing edge.
 The Simulator also opened **Planned Attendees** for a dated pair at standard
 and largest text sizes. The full title now wraps at accessibility sizes
 with Cancel and Save still visible above the form.
+At the largest text size, the Simulator marked Robin Example away and
+added Sam Example as a named self-paying drop-in. It recorded Avery and
+Sam present and reopened separate group and personal payer rows in
+**Review Payment**. The original booked pair stayed intact and no prepaid
+session was used.
 From a booked visit, the Simulator returned to its expanded Overview
 subtotal. It searched bundled Help, copied version information,
 opened and closed the full license, and reached the Files backup actions.
@@ -524,6 +529,10 @@ original outcomes and one exact choice per visit. The booked times stayed
 at 1 p.m., with zero charges and empty attendance queues. At the largest
 text size, the signed iPhone showed the review action first, kept both sheet
 controls visible while scrolling, and saved after scrolling the confirmation.
+The later signed Mac and iPhone update reopened the same fake practice.
+The Mac showed Jordan’s settled visit in Day. The iPhone store retained
+the exact bookings and both choices after migration, with empty booking
+and ledger queues.
 
 A separate closed receiver for the first zero-charge outcome waits for the
 original booking creation and checks its exact bytes, client and time in the
