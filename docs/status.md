@@ -783,8 +783,17 @@ December 3 visit at 3:30 p.m. Pacific. The iPhone saved attendance and
 acknowledged the exact receipt without a manual push. The copied phone
 store had one paid attendance, four remaining sessions, and an empty
 ledger outbox. The Mac used **Sync Now**, showed four sessions, and recorded
-one session deducted in History. The paid conflict review still needs its
-own signed trial.
+one session deducted in History.
+
+The signed paid conflict check used a separate fake practice with one
+unused prepaid session in its initial copy. With only SlotIt’s connection
+held, the iPhone recorded Parker’s December 3 visit at 9 a.m. Pacific as
+attended. The Mac recorded No-show. On reconnect, the iPhone compared both
+outcomes and kept the uncharged No-show. The Mac received it after **Sync
+Now**. Both kept the booking time and one available session. A restored
+Mac backup matched the two originals and exact saved choice from the
+iPhone, with no pending attendance writes. The existing support boundary
+for multi-session paid conflicts still applies.
 
 The opt-in pricing stream passed a signed Mac-to-iPhone check. **Share Pricing
 Settings** enrolled the Mac's exact saved rate under the verified active
