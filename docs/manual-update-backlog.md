@@ -123,9 +123,11 @@ and pictures have been checked in bundled Help. Follow the
   Capture `mac-solo-attendance-conflict.png` and
   `ios-solo-attendance-conflict.png` with conflicting fake attended and
   no-show results for the same visit. Show how the owner opens the review
-  from Day and keeps one outcome while the booked time and balance stay the
-  same. Capture `ios-solo-attendance-conflict-large-text.png` with the full
-  title and both sheet controls.
+  from Day and keeps one outcome while the booked time stays the same.
+  Show whether the selected outcome uses a prepaid session. Capture both
+  `ios-solo-attendance-conflict.png` and
+  `ios-solo-attendance-conflict-large-text.png` with the full heading and both
+  sheet controls.
 - Add **Review Refund Conflict** to [Purchases](../manual/purchases.md).
   Show how to keep a recorded refund within the available sessions and find
   refunds already applied. Capture `mac-refund-conflict.png` and

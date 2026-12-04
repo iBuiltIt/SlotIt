@@ -792,6 +792,9 @@ Now**. Both kept the booking time and one available session. A restored
 Mac backup matched the two originals and exact saved choice from the
 iPhone, with no pending attendance writes. The existing support boundary
 for multi-session paid conflicts still applies.
+The iPhone attendance comparison now puts the full title inside the form.
+The Simulator showed the heading and both actions at standard and largest
+text sizes using the two original fake outcomes.
 
 The opt-in pricing stream passed a signed Mac-to-iPhone check. **Share Pricing
 Settings** enrolled the Mac's exact saved rate under the verified active

@@ -146,21 +146,26 @@ struct SoloAttendanceConflictReview: View {
     private var accessIsAvailable: Bool { trialAccess?.isAvailable() ?? true }
     private var canAct: Bool { accessIsAvailable && !saving && !checking && !loadFailed && snapshot?.canChoose == true }
 
-    private var usesCompactTrialActions: Bool {
+    private var showsHeadingInList: Bool {
         #if os(iOS)
-        trialAccess != nil && dynamicType.isAccessibilitySize
+        true
         #else
         false
         #endif
     }
 
+    private var usesCompactActions: Bool { showsHeadingInList && dynamicType.isAccessibilitySize }
+
     var body: some View {
         NavigationStack {
             List {
-                if usesCompactTrialActions {
+                if showsHeadingInList {
                     Text("Review Attendance Conflict")
-                        .font(.headline)
+                        .font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
+                        .listRowBackground(Color.clear)
                 }
                 if !accessIsAvailable {
                     Text("Attendance review is unavailable. Return to the calendar and try again.")
@@ -177,13 +182,16 @@ struct SoloAttendanceConflictReview: View {
                     }
                 }
             }
-            .navigationTitle(usesCompactTrialActions ? "" : "Review Attendance Conflict")
+            .navigationTitle(showsHeadingInList ? "" : "Review Attendance Conflict")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(usesCompactTrialActions ? "Use" : "Use Selected Outcome") { confirming = true }
+                    Button(usesCompactActions ? "Use" : "Use Selected Outcome") { confirming = true }
                         .accessibilityLabel("Use Selected Outcome")
                         .disabled(selected == nil || !canAct)
                         .accessibilityIdentifier("use-attendance-conflict-choice")
