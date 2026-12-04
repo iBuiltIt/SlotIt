@@ -974,7 +974,11 @@ The iPhone build includes arm64 and targets iOS 17. Both bundle the same
 13 Help topics, 15 illustrations, and license notices. On the iOS 27.2
 Simulator, Settings → About displayed version 0.1 and build 1, copied both
 values and the iOS version, and opened both dependency notices. SlotIt
-showed its custom icon on the Home Screen. A signed iPhone 13
+showed its custom icon on the Home Screen. The signed iPhone 13 showed About
+and both dependency notices, searched bundled Help for “session note,”
+opened and enlarged the picture, and returned to the same section and
+Calendar. The note instructions and illustration still depict the Mac
+workflow. The iPhone Help pass remains open. A signed iPhone 13
 walkthrough opened a local fake practice with 30 clients, 36 standing
 rules and 576 historical visits. It searched for a client, jumped from
 History to the selected booking, opened Week and Month, and cleared the

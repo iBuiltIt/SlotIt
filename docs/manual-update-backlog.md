@@ -39,7 +39,9 @@ and pictures have been checked in bundled Help. Follow the
 - Add iPhone steps to [Attendance and notes](../manual/attendance.md) for
   opening a visit’s actions, recording or correcting solo attendance,
   reading the previous eligible visit note, and resuming an unfinished
-  note after relaunch. Add `ios-visit-actions.png` and
+  note after relaunch. In “Keep a note for next time,” show the iPhone
+  actions and add a phone version of the editor pictured in
+  `attendance-note.png`. Add `ios-visit-actions.png` and
   `ios-resumed-note.png` with fake data.
 - When moved-visit review enters the product build, show how to open
   **Review Moved Visit** from Day in [Attendance and notes](../manual/attendance.md).
