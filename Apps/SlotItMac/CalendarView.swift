@@ -167,7 +167,8 @@ enum MacVisitConflictReview: Identifiable {
         #if DEBUG
         case .prepaidSession(let visit):
             if let trial = MacPrepaidReviewTrial.current {
-                MacPrepaidSessionReview(appointment: visit, trial: trial, store: practice.store, reader: practice.reader) {
+                MacPrepaidSessionReview(appointment: visit, trial: trial, store: practice.store, reader: practice.reader,
+                                        dataRevision: practice.ledgerRevision) {
                     practice.refreshPackageBalances()
                 }
             }

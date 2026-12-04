@@ -76,7 +76,7 @@ final class PhonePractice {
                                   clock: @escaping @Sendable () -> Date = Date.init) throws
         -> (PhonePractice, PhonePrepaidReviewScope) {
         let url = try launch.storeURL()
-        let store = try PracticePrepaidReviewVerification.open(at: url, workspaceID: launch.workspaceID, now: clock) {
+        let store = try PracticePrepaidReviewVerification.open(at: url, workspaceID: launch.workspaceID, scenario: launch.scenario, now: clock) {
             let files = FileManager.default
             let directory = url.deletingLastPathComponent()
             let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
@@ -91,7 +91,7 @@ final class PhonePractice {
         let reader = try PracticeReader(url: url, now: clock)
         let practice = PhonePractice(store: store, reader: reader, isFake: true, clock: clock,
                                      workspaceSelection: nil, developmentLocation: nil)
-        return (practice, PhonePrepaidReviewScope(binding: binding))
+        return (practice, PhonePrepaidReviewScope(binding: binding, workspaceID: launch.workspaceID, scenario: launch.scenario))
     }
     #endif
 

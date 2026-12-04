@@ -23,34 +23,35 @@ struct MacPrepaidReviewTrial: Sendable {
             }
         }
 
-        let boundReview: BoundPersonalTransferConflictReview
+        let boundReview: PracticePrepaidReviewVerification.Review
         let visits: [Visit]
     }
 
-    static let flag = "--review-development-prepaid-session"
     let workspaceID: UUID
+    let scenario: PracticePrepaidReviewVerification.Scenario
 
     static let current = selected(arguments: ProcessInfo.processInfo.arguments, bundleIdentifier: Bundle.main.bundleIdentifier)
-    static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains(flag) }
+    static var isRequested: Bool {
+        PracticePrepaidReviewVerification.Scenario.isRequested(in: ProcessInfo.processInfo.arguments)
+    }
 
     static func selected(arguments: [String], bundleIdentifier: String?) -> Self? {
-        let matches = arguments.indices.filter { arguments[$0] == flag }
         guard bundleIdentifier == "dev.slotit.KeyboardVerification", !arguments.contains("--development-sync"),
-              matches.count == 1, let index = matches.first,
-              arguments.indices.contains(index + 1), let id = UUID(uuidString: arguments[index + 1]) else { return nil }
-        return Self(workspaceID: id)
+              let selection = PracticePrepaidReviewVerification.Scenario.selection(in: arguments)
+        else { return nil }
+        return Self(workspaceID: selection.workspaceID, scenario: selection.scenario)
     }
 
     func storeURL(in support: URL = .applicationSupportDirectory) throws -> URL {
         try PracticePrepaidReviewVerification.storeURL(for: workspaceID, in: support)
     }
 
-    private var account: PracticeSyncAccount { PracticePrepaidReviewVerification.account(for: workspaceID) }
+    private var account: PracticeSyncAccount { PracticePrepaidReviewVerification.account(for: workspaceID, scenario: scenario) }
 
     func open(in support: URL = .applicationSupportDirectory, now: @escaping @Sendable () -> Date = Date.init) throws
         -> (store: PracticeStore, url: URL) {
         let url = try storeURL(in: support)
-        return (try PracticePrepaidReviewVerification.open(at: url, workspaceID: workspaceID, now: now), url)
+        return (try PracticePrepaidReviewVerification.open(at: url, workspaceID: workspaceID, scenario: scenario, now: now), url)
     }
 
     func comparison(for appointment: Appointment, in store: PracticeStore) throws -> Comparison? {
@@ -58,22 +59,23 @@ struct MacPrepaidReviewTrial: Sendable {
               let binding = try store.syncInitializationStore.initializationState(for: account).acceptedBinding,
               let booking = try store.bookingStates().first(where: { $0.id == appointment.id }),
               booking.time == appointment.time, booking.clientID == appointment.client.id,
-              let review = try store.reviewPersonalTransferConflict(for: appointment.id,
-                    expectedBookingHeads: booking.headIDs.union(booking.confirmationIDs), binding: binding)
+              let review = try PracticePrepaidReviewVerification.review(for: appointment.id,
+                    expectedBookingHeads: booking.headIDs.union(booking.confirmationIDs),
+                    workspaceID: workspaceID, scenario: scenario, binding: binding, in: store)
         else { return nil }
         let names = Dictionary(uniqueKeysWithValues: try store.clients().map { ($0.id, $0.name) })
-        let visits = review.review.claims.compactMap { claim in
+        let visits = review.claims.compactMap { claim in
             names[claim.clientID].map {
-                Comparison.Visit(id: claim.evidence.visitID, name: $0, time: claim.decision.scheduled, actualTime: claim.decision.actual)
+                Comparison.Visit(id: claim.visitID, name: $0, time: claim.decision.scheduled, actualTime: claim.decision.actual)
             }
         }.sorted { $0.time.start < $1.time.start }
         guard visits.count == 2 else { return nil }
         return Comparison(boundReview: review, visits: visits)
     }
 
-    func save(_ comparison: Comparison, keeping visitID: UUID, id: UUID, in store: PracticeStore) throws -> PersonalTransferSettlement {
-        guard comparison.boundReview.binding.account == account else { throw PracticeSyncError.wrongAccount }
-        return try store.settlePersonalTransferConflict(comparison.boundReview, keeping: visitID, id: id)
+    func save(_ comparison: Comparison, keeping visitID: UUID, id: UUID, in store: PracticeStore) throws {
+        try PracticePrepaidReviewVerification.save(comparison.boundReview, keeping: visitID, id: id,
+                                                   workspaceID: workspaceID, scenario: scenario, in: store)
     }
 }
 
@@ -82,10 +84,12 @@ struct MacPrepaidSessionReview: View {
     let trial: MacPrepaidReviewTrial
     let store: PracticeStore
     let reader: PracticeReader
+    let dataRevision: Int
     let onSaved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
     @State private var comparison: MacPrepaidReviewTrial.Comparison?
     @State private var selected: UUID?
     @State private var checking = true
@@ -126,6 +130,10 @@ struct MacPrepaidSessionReview: View {
         .frame(minWidth: 500, minHeight: 360)
         .privacySensitive()
         .task(id: loadID) { await load() }
+        .onChange(of: dataRevision) { reload() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { reload() }
+        }
     }
 
     private func option(_ visit: MacPrepaidReviewTrial.Comparison.Visit) -> some View {
@@ -161,34 +169,39 @@ struct MacPrepaidSessionReview: View {
     }
 
     private func reload(message: String? = nil) {
-        comparison = nil
-        selected = nil
         checking = true
         self.message = message
         loadID = UUID()
-        saveID = UUID()
     }
 
     private func load() async {
+        let requested = loadID
         do {
             let value = try await reader.read { [appointment, trial] store in try trial.comparison(for: appointment, in: store) }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadID == requested else { return }
+            if comparison != value {
+                selected = nil
+                saveID = UUID()
+            }
             comparison = value
             checking = false
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadID == requested else { return }
+            comparison = nil
+            selected = nil
+            saveID = UUID()
             checking = false
             message = "Couldn’t check the latest records for both visits."
         }
     }
 
     private func save() {
-        guard let comparison, let selected else { return }
+        guard !checking, let comparison, let selected else { return }
         do {
-            _ = try trial.save(comparison, keeping: selected, id: saveID, in: store)
+            try trial.save(comparison, keeping: selected, id: saveID, in: store)
             onSaved()
             dismiss()
-        } catch PersonalTransferSettlementError.reviewChanged {
+        } catch PersonalTransferSettlementError.reviewChanged, AttendanceError.outcomeChanged {
             reload(message: "The visit or payment records changed. Check the updated choices.")
         } catch PracticeSyncError.headChanged, PracticeSyncError.wrongAccount, PracticeSyncError.operationIdentityCollision {
             reload(message: "The review is paused. Check the latest records before saving.")

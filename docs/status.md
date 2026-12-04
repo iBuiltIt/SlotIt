@@ -668,8 +668,11 @@ comparison can now save either choice locally. One visit keeps the session,
 both remain attended, and the other opens normal payment review. The
 choice and payment change commit together. Reopen, stale review, rollback,
 backup, verified baseline, and later booking-move checks passed. Backups
-containing the choice need the updated reader. Native access and signed
-delivery for direct claims are still in development.
+containing the choice need the updated reader. Both apps compile the
+direct-claim review in the isolated fake workspace. At standard text the
+iPhone Simulator kept the 9 a.m. visit prepaid. At the largest text it
+kept the 11 a.m. visit. After each relaunch, both were attended and the
+other opened payment review. Signed delivery remains open.
 The first paid receipt preserves the original attendance bytes and checks
 the exact acknowledged booking and baseline purchase. Focused checks
 kept both contender receipts eligible on the same proof and refused

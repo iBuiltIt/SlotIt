@@ -245,7 +245,7 @@ struct DayView: View {
         #if DEBUG
         case .prepaidSession(let candidate, let scope):
             PhonePrepaidSessionReview(practice: practice, candidate: candidate, scope: scope,
-                                      writesEnabled: canWrite, onSaved: didEdit)
+                                      dataRevision: dataRevision, writesEnabled: canWrite, onSaved: didEdit)
         #endif
         }
     }
