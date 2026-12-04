@@ -40,6 +40,11 @@ consumes it once. The Simulator opened the same dated booking from Year
 through Month and Day, then retraced the date drill-down. It also opened
 Week and verified moving a dated visit, Undo, and Redo. The shared Week
 fixture covers overnight visits, blackouts, filtering and daylight saving.
+The Simulator changed a weekly Thursday series to every two weeks from
+December 10. The review said booked visits would keep their dates and
+times. The locked December 17 visit kept its original ID and 9:00–11:40
+time. The January 7 repeat stayed a proposal, and the edit added no ledger
+entries. The standard-text review heading clipped between its two actions.
 The Simulator skipped a projected weekly visit and restored the same
 occurrence through **Skipped Repeats** in the Day schedule menu.
 Rendered Day captures show the booked ellipsis and Available plus on the
@@ -530,9 +535,10 @@ at 1 p.m., with zero charges and empty attendance queues. At the largest
 text size, the signed iPhone showed the review action first, kept both sheet
 controls visible while scrolling, and saved after scrolling the confirmation.
 The later signed Mac and iPhone update reopened the same fake practice.
-The Mac showed Jordan’s settled visit in Day. The iPhone store retained
-the exact bookings and both choices after migration, with empty booking
-and ledger queues.
+Both showed Jordan’s settled visit in Day. Device Hub showed the booked
+ellipsis and availability controls on the same trailing line. The iPhone
+store retained the exact bookings and both choices after migration, with
+empty booking and ledger queues.
 
 A separate closed receiver for the first zero-charge outcome waits for the
 original booking creation and checks its exact bytes, client and time in the
