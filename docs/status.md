@@ -623,8 +623,13 @@ receiving orders and reopen preserve the original No-show and moved time.
 A paid claim or Clear for the visit keeps the replay held. Canonical
 history survives backup and a fresh generation. Optional outer fields stay
 in the local receipt and hold export when a backup cannot carry them.
-Both signed targets built and 37 focused tests passed. The signed
-two-device comparison and connected **Keep Outcome** are still open.
+Both signed targets built for the comparison. The same opt-in now saves
+**Keep Outcome** after both original changes are acknowledged. The choice
+preserves the moved time, No-show, and balance. Version 12 carries the
+exact choice and both original changes through backup and replacement.
+Forty focused tests passed, including early receipt, cold reopen, an
+interrupted save, a later move, and portable restore. The combined signed
+comparison and Keep walkthrough is pending in the isolated fake practice.
 An internal Clear for one exact zero-effect outcome preserves the reviewed
 move and attendance together. A later move that cannot prove it saw the
 Clear reopens review and holds new attendance. Local checks cover both

@@ -3,8 +3,8 @@ import SlotItStore
 import SwiftUI
 
 struct AttendanceMoveTrialAccess: Sendable {
-    let allowsKeepingOutcome: Bool
     let isAvailable: @MainActor @Sendable () -> Bool
+    let keepOutcome: @MainActor @Sendable (AttendanceMoveReview, UUID) throws -> Void
 }
 
 private struct AttendanceMoveTrialAccessKey: EnvironmentKey {
@@ -20,9 +20,9 @@ extension EnvironmentValues {
 
 struct AttendanceMoveConflictReview: View {
     let appointment: Appointment
-    let store: PracticeStore
     let reader: PracticeReader
     let access: AttendanceMoveTrialAccess
+    let dataRevision: Int
     let onKept: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -54,6 +54,7 @@ struct AttendanceMoveConflictReview: View {
         .privacySensitive()
         .task(id: attempt) { await load() }
         .onChange(of: available) { reload() }
+        .onChange(of: dataRevision) { reload() }
     }
 
     private func details(available: Bool) -> some View {
@@ -139,15 +140,13 @@ struct AttendanceMoveConflictReview: View {
             .buttonStyle(.bordered)
             .keyboardShortcut(.cancelAction)
             .accessibilityIdentifier("close-attendance-move")
-            if access.allowsKeepingOutcome {
-                Button { keep() } label: {
-                    Text(dynamicType.isAccessibilitySize ? "Keep" : "Keep Outcome")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!available || !compared)
-                .accessibilityLabel("Keep Outcome")
-                .accessibilityIdentifier("keep-attendance-move")
+            Button { keep() } label: {
+                Text(dynamicType.isAccessibilitySize ? "Keep" : "Keep Outcome")
             }
+            .buttonStyle(.borderedProminent)
+            .disabled(!available || !compared)
+            .accessibilityLabel("Keep Outcome")
+            .accessibilityIdentifier("keep-attendance-move")
         }
         .frame(maxWidth: .infinity)
     }
@@ -177,9 +176,9 @@ struct AttendanceMoveConflictReview: View {
     }
 
     private func keep() {
-        guard access.allowsKeepingOutcome, access.isAvailable(), case .compared(let review) = state else { return }
+        guard access.isAvailable(), case .compared(let review) = state else { return }
         do {
-            try store.keepRecordedAttendanceAfterMove(review, id: saveID)
+            try access.keepOutcome(review, saveID)
             onKept()
             dismiss()
         } catch AttendanceError.outcomeChanged {
@@ -187,7 +186,7 @@ struct AttendanceMoveConflictReview: View {
         } catch ScheduleError.appointmentUnavailable, AttendanceError.appointmentNotEligible {
             reload(message: "The visit changed. Review the latest details.")
         } catch PracticeSyncError.headChanged {
-            reload(message: "Practice access changed. Check the latest details before keeping the outcome.")
+            reload(message: "Let this visit sync and check the latest details before keeping the outcome.")
         } catch {
             message = "Couldn’t keep this outcome. Try again."
         }

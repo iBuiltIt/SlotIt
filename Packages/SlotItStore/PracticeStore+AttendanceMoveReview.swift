@@ -46,7 +46,8 @@ extension PracticeStore {
         return booking.headIDs
     }
 
-    func attendanceMoveReview(for booking: BookingState, snapshot: LedgerSnapshot, in db: Database) throws
+    func attendanceMoveReview(for booking: BookingState, snapshot: LedgerSnapshot, includingKept: Bool = false,
+                              in db: Database) throws
         -> AttendanceMoveReview? {
         guard booking.group == nil, booking.canEdit, let time = booking.time,
               let outcome = snapshot.outcomes[booking.id], !outcome.needsResolution, !snapshot.hasPendingOutcome(booking.id),
@@ -65,7 +66,8 @@ extension PracticeStore {
         guard !moves.isEmpty else { return nil }
         let review = AttendanceMoveReview(appointmentID: booking.id, bookingTime: time, recordedAttendance: decision,
                                           bookingHeads: booking.headIDs, outcomeHeads: outcome.headIDs, competingMoveIDs: moves)
-        return try AttendanceMoveRecords.contains(AttendanceMoveRecords.Keep(review), in: db) ? nil : review
+        if !includingKept, try AttendanceMoveRecords.contains(AttendanceMoveRecords.Keep(review), in: db) { return nil }
+        return review
     }
 }
 
@@ -86,6 +88,12 @@ enum AttendanceMoveRecords {
             bookingOperationID = anchor
             bookingHeads = try AttendanceMoveRecords.encode(review.bookingHeads)
             outcomeHeads = try AttendanceMoveRecords.encode(review.outcomeHeads)
+        }
+
+        init(moveID: UUID, noShowID: UUID) throws {
+            bookingOperationID = moveID
+            bookingHeads = try AttendanceMoveRecords.encode([moveID])
+            outcomeHeads = try AttendanceMoveRecords.encode([noShowID])
         }
 
         init(row: Row) {
@@ -131,9 +139,10 @@ enum AttendanceMoveRecords {
     }
 
     static func contains(_ keep: Keep, in db: Database) throws -> Bool {
-        try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(SELECT 1 FROM \(keepTable) WHERE booking_op_id = ? AND booking_heads = ? AND outcome_heads = ?)
-            """, arguments: [keep.bookingOperationID, keep.bookingHeads, keep.outcomeHeads]) == true
+        let ids = try UUID.fetchAll(db, sql: """
+            SELECT id FROM \(keepTable) WHERE booking_op_id = ? AND booking_heads = ? AND outcome_heads = ?
+            """, arguments: [keep.bookingOperationID, keep.bookingHeads, keep.outcomeHeads])
+        return try ids.contains { try PracticeAttendanceMoveKeepSync.permitsSuppression($0, in: db) }
     }
 
     static func keep(id: UUID, in db: Database) throws -> Keep? {

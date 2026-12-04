@@ -121,12 +121,13 @@ enum PracticeSoloAttendanceConflictSync {
             binding: binding, in: db)
     }
 
-    static func hasHeldReceipts(in db: Database) throws -> Bool {
+    static func hasHeldReceipts(in db: Database, preservingNoShowPayloads: [UUID: String] = [:]) throws -> Bool {
         guard let binding = try acceptedBinding(in: db) else { return false }
-        return try hasHeldReceipts(for: binding, in: db)
+        return try hasHeldReceipts(for: binding, preservingNoShowPayloads: preservingNoShowPayloads, in: db)
     }
 
-    static func hasHeldReceipts(for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+    static func hasHeldReceipts(for binding: PracticeSyncBinding, preservingNoShowPayloads: [UUID: String] = [:],
+                                in db: Database) throws -> Bool {
         try PracticeBookingSync.requireBinding(binding, in: db)
         let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
         if blocked.contains(where: { $0.operation.recordType == PracticeSoloAttendanceSyncWire.recordType ||
@@ -146,7 +147,8 @@ enum PracticeSoloAttendanceConflictSync {
                     return true
                 }
                 let record = try PracticeSoloAttendanceSyncWire.decode(receipt)
-                if try retainsNonportableMoveEvidence(receipt, record: record, in: db) { return true }
+                let preserved = preservingNoShowPayloads[record.id]?.utf8.elementsEqual(receipt.operation.payloadJSON.utf8) == true
+                if try !preserved && retainsNonportableMoveEvidence(receipt, record: record, in: db) { return true }
                 payload = record.ledger.payload
             } else {
                 let settlement = quarantined ? try? Settlement(receipt) : try Settlement(receipt)

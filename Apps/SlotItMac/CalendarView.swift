@@ -161,7 +161,8 @@ enum MacVisitConflictReview: Identifiable {
                 access.didCommit()
             }
         case .attendanceMove(let visit, let access):
-            AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
+            AttendanceMoveConflictReview(appointment: visit, reader: practice.reader,
+                                         access: access, dataRevision: practice.ledgerRevision) {
                 practice.refreshPackageBalances()
             }
         #if DEBUG

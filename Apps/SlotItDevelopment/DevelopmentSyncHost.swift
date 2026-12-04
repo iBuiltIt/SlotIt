@@ -178,10 +178,20 @@ final class DevelopmentSyncHost {
         let comparesSyncedMoves = Self.includesMovedVisitComparisons
         guard comparesSyncedMoves || ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits"),
               let access, let binding = cachedBinding else { return nil }
-        return AttendanceMoveTrialAccess(allowsKeepingOutcome: !comparesSyncedMoves) { [weak self, weak store] in
+        let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
             guard let self, let store, foreground(), self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
+        return AttendanceMoveTrialAccess(isAvailable: isAvailable, keepOutcome: { [weak self, weak store] review, id in
+            guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
+            if comparesSyncedMoves {
+                try self.session.verifyLocalAccess(access)
+                try store.keepConnectedRecordedAttendanceAfterMove(review, for: binding, id: id)
+                self.localEditCommitted()
+            } else {
+                try store.keepRecordedAttendanceAfterMove(review, id: id)
+            }
+        })
     }
 
     func noteComparisonAccess(in store: PracticeStore, reader: PracticeReader,

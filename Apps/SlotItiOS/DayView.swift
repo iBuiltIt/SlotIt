@@ -244,7 +244,8 @@ struct DayView: View {
             SoloAttendanceConflictReview(store: practice.store, reader: practice.reader, bookingID: id,
                                          trialAccess: access, dataRevision: dataRevision, onResolved: didEdit)
         case .attendanceMove(let visit, let access):
-            AttendanceMoveConflictReview(appointment: visit, store: practice.store, reader: practice.reader, access: access) {
+            AttendanceMoveConflictReview(appointment: visit, reader: practice.reader,
+                                         access: access, dataRevision: dataRevision) {
                 reload += 1
             }
         #if DEBUG

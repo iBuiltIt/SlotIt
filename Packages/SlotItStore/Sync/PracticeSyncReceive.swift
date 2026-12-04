@@ -40,6 +40,8 @@ extension PracticeStore {
                 includesMixedConflict: usesMixedConflict,
                 allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: self, db: db) : []
             let soloChoices = usesSoloAttendance ? try PracticeSoloAttendanceConflictSync.pendingSettlements(for: binding, in: self, db: db) : []
+            let movedVisitChoices = usesSoloAttendance && allowsNoShowOnConcurrentStandaloneMove
+                ? try PracticeAttendanceMoveKeepSync.pending(for: binding, in: db) : []
             let purchases = usesPaidAttendance
                 ? try PracticeLedgerSyncOutbox.pending(for: binding, personalPurchasesOnly: true, in: self, db: db) : []
             let prepaid = usesPaidAttendance
@@ -50,7 +52,7 @@ extension PracticeStore {
             let directChoices = usesPaidAttendance
                 ? try PracticeDirectPrepaidChoiceSync.pending(for: binding, in: self, db: db) : []
             return pricing + pricingChoices + profiles + bookings + absences + blackouts + notes + attention + recurringStops + recurringChoices
-                + soloAttendance + soloChoices + purchases + prepaid + mixedChoices + directChoices
+                + soloAttendance + soloChoices + movedVisitChoices + purchases + prepaid + mixedChoices + directChoices
         }
     }
 
@@ -84,6 +86,8 @@ extension PracticeStore {
             let bookings = confirmed.filter { $0.operation.recordType == PracticeBookingSyncWire.recordType }
             let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
             let usesMixedConflict = usesPaidAttendance && includesSoloAttendanceChoices
+            let usesMovedVisitChoices = includesSoloAttendanceChoices && allowsNoShowOnConcurrentStandaloneMove
+                && binding.account.environment == .development
             var acknowledgedBookings: Set<UUID> = []
             if (replaysStagedSoloAttendance || usesPaidAttendance), binding.account.environment == .development,
                try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
@@ -148,6 +152,10 @@ extension PracticeStore {
                 let choices = confirmed.filter { $0.operation.recordType == PracticeLedgerSyncWire.recordType }
                 try PracticeSoloAttendanceConflictSync.acknowledgeSettlements(choices, for: binding, in: self, db: db)
             }
+            if usesMovedVisitChoices {
+                let choices = confirmed.filter { $0.operation.recordType == PracticeAttendanceMoveKeepSync.recordType }
+                if !choices.isEmpty { try PracticeAttendanceMoveKeepSync.acknowledge(choices, for: binding, in: db) }
+            }
             let prepaid = confirmed.filter { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType }
             let purchases = usesPaidAttendance
                 ? confirmed.filter { $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType } : []
@@ -178,6 +186,9 @@ extension PracticeStore {
                 if usesPaidAttendance, !prepaid.isEmpty {
                     projected += try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
                 }
+                if usesMovedVisitChoices, !zeroAttendance.isEmpty {
+                    projected += try PracticeAttendanceMoveKeepSync.applyReady(for: binding, in: self, db: db)
+                }
                 return projected + acknowledgedPaid
             }
             var projected = pricingProjected
@@ -196,6 +207,9 @@ extension PracticeStore {
             }
             if usesPaidAttendance {
                 projected += try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
+            }
+            if usesMovedVisitChoices {
+                projected += try PracticeAttendanceMoveKeepSync.applyReady(for: binding, in: self, db: db)
             }
             let bookingActionChanges = usesPaidAttendance || includesSoloAttendanceChoices ? acknowledgedBookings.count : 0
             return projected + acknowledgedPaid + bookingActionChanges
@@ -247,6 +261,7 @@ extension PracticeStore {
                     if retriesBlockedMovedAttendance, try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
                         _ = try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: self, db: db,
                             allowsNoShowOnConcurrentStandaloneMove: true)
+                        _ = try PracticeAttendanceMoveKeepSync.applyReady(for: binding, in: self, db: db)
                     }
                     return .commit
                 }
@@ -286,7 +301,9 @@ extension PracticeStore {
         var purchases: [PracticeSyncStoredOperation] = []
         var mixedChoices: [PracticeSyncStoredOperation] = []
         var directChoices: [PracticeSyncStoredOperation] = []
+        var movedVisitChoices: [PracticeSyncStoredOperation] = []
         let usesMixedConflict = usesSoloAttendance && usesPaidAttendance
+        let usesMovedVisitChoices = usesSoloAttendance && allowsNoShowOnConcurrentStandaloneMove
         for entry in operations {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             switch entry.operation.recordType {
@@ -312,6 +329,8 @@ extension PracticeStore {
                 mixedChoices.append(entry)
             case PracticeDirectPrepaidChoiceSync.recordType where usesPaidAttendance:
                 directChoices.append(entry)
+            case PracticeAttendanceMoveKeepSync.recordType where usesMovedVisitChoices:
+                movedVisitChoices.append(entry)
             case PracticeLedgerSyncWire.recordType where usesSoloAttendance:
                 guard try PracticeSoloAttendanceConflictSync.isSettlementReceipt(entry)
                 else { throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType) }
@@ -339,6 +358,7 @@ extension PracticeStore {
         }
         if usesMixedConflict { try PracticeSoloMixedAttendanceChoiceDelivery.remember(mixedChoices, for: binding, in: db) }
         if usesPaidAttendance { try PracticeDirectPrepaidChoiceSync.remember(directChoices, for: binding, in: db) }
+        if !movedVisitChoices.isEmpty { try PracticeAttendanceMoveKeepSync.remember(movedVisitChoices, for: binding, in: db) }
         if usesSessionPricing {
             try PracticeSessionPricingSync.remember(pricing, for: binding, in: db)
             try PracticeSessionPricingChoiceSync.remember(pricingChoices, for: binding, in: db)
@@ -364,6 +384,7 @@ extension PracticeStore {
         if usesPaidAttendance { _ = try PracticeSoloPrepaidAttendanceSyncInbox.applyReady(for: binding, in: self, db: db) }
         if usesMixedConflict { _ = try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db) }
         if usesPaidAttendance { _ = try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db) }
+        if usesMovedVisitChoices { _ = try PracticeAttendanceMoveKeepSync.applyReady(for: binding, in: self, db: db) }
         try PracticeSessionAttentionSyncInbox.applyReady(for: binding, in: self, db: db)
         if !usesSoloAttendance && !usesPaidAttendance { try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db) }
     }
@@ -405,6 +426,9 @@ extension PracticeStore {
         }
         if let noteType = try PracticeSessionNoteSyncInbox.materializedRecordType(for: id, in: db) {
             types.append(noteType)
+        }
+        if try PracticeAttendanceMoveKeepSync.reservesOperationID(id, in: db) {
+            types.append(PracticeAttendanceMoveKeepSync.recordType)
         }
         if protectsLedger, let installed = try PracticeLedgerSyncWire.stored(id, in: db) {
             let variants = try PracticeBookingSync.variants(for: id, in: db)
