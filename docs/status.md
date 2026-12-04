@@ -637,16 +637,16 @@ the move and the choice via **Sync Now** after each activation attempt.
 The signed Mac verified a version 12 backup. A restore of that file and
 the phone's saved records agree on the three booking IDs, the exact
 move, No-show, and choice, and zero change to the balance. The earlier
-prepaid settlement also survived. Automatic Mac catch-up in this flow
-still needs verification.
+prepaid settlement also survived. This run used manual fetching on Mac.
+The later Clear trial verified automatic Mac fetching on application activation.
 An internal Clear for one exact zero-effect outcome preserves the reviewed
 move and attendance together. A later move that cannot prove it saw the
 Clear reopens review and holds new attendance. Local checks cover both
 delivery orders, exact retries and paid descendants whose settled debit
 must remain. A verified baseline or portable backup must carry the exact
 Clear evidence. The previous reader rejects backups with it and keeps
-the destination empty. Clear needs a native comparison and settlement for
-a reopened review. Ordinary delivery remains open.
+the destination empty. A Clear that races a move still needs a native
+comparison and settlement for the reopened review.
 A closed receiver can also preserve a zero-effect Clear written before the
 competing move was known. It requires the exact first outcome and booking
 creation in the accepted generation. A later move that did not see the
@@ -660,8 +660,23 @@ The closed Clear inbox keeps the exact received receipt across restart
 and waits for its first outcome and booking. It holds competing variants
 for review and preserves already settled charges. A received Clear that
 is waiting or quarantined holds portable export and baseline capture so
-neither copy silently drops its evidence. The ordinary sync path still
-holds this record type.
+neither copy silently drops its evidence. The connected development
+opt-in admits one exact **Clear Attendance** for an acknowledged,
+uncharged No-show on an unchanged standalone visit. The action appears
+on both devices after acknowledgment. The booking and balance stay the
+same. Further attendance edits after this Clear and competing Clear
+variants still need ordinary delivery and review.
+In a signed fake-data check, the Mac recorded Parker's 4 p.m. No-show.
+It offered **Clear Attendance** after syncing. Cancelling its confirmation
+left the No-show intact. The iPhone received it, cleared it, and uploaded
+the correction automatically. The Mac still showed No-show while inactive.
+Activating SlotIt fetched the correction within three seconds without
+**Sync Now**. The appointment stayed at 4 p.m. on both devices. The signed
+Mac exported a verified backup. Its restored records matched the phone
+on all four booking IDs and times, the exact Clear and original No-show,
+the same balance, and the two earlier decisions. Forty-four focused tests
+passed for the final Clear and attendance replay, including missing
+dependencies, interrupted saves, exact retries, and verified copies.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used

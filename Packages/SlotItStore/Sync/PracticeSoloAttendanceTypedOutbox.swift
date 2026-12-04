@@ -10,7 +10,7 @@ extension PracticeStore {
 
     public func acknowledgeExactTypedSoloAttendanceSyncOperations(_ receipts: [PracticeSyncStoredOperation],
                                                                  for binding: PracticeSyncBinding) throws {
-        try db.write { try PracticeSoloAttendanceTypedOutbox.acknowledge(receipts, for: binding, in: self, db: $0) }
+        _ = try db.write { try PracticeSoloAttendanceTypedOutbox.acknowledge(receipts, for: binding, in: self, db: $0) }
     }
 }
 
@@ -68,9 +68,10 @@ enum PracticeSoloAttendanceTypedOutbox {
                             allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: store, db: db)
     }
 
+    @discardableResult
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                             includesMixedConflict: Bool = false, allowsNoShowOnConcurrentStandaloneMove: Bool = false,
-                            in store: PracticeStore, db: Database) throws {
+                            in store: PracticeStore, db: Database) throws -> Int {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         let queued = Dictionary(uniqueKeysWithValues: try enrolled(for: binding, in: db).map { ($0.operation.id, $0) })
         var confirmed: [UUID: PracticeSyncStoredOperation] = [:]
@@ -85,11 +86,14 @@ enum PracticeSoloAttendanceTypedOutbox {
             guard original == receipt else { throw PracticeSyncError.operationIdentityCollision }
             confirmed[record.id] = original
         }
-        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return }
+        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return 0 }
+        var acknowledged = 0
         for receipt in try eligible(Array(confirmed.values), for: binding, includesMixedConflict: includesMixedConflict,
                                     allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: store, db: db) {
             try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [receipt.operation.id])
+            acknowledged += db.changesCount
         }
+        return acknowledged
     }
 
     private static func enrolled(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {

@@ -147,6 +147,7 @@ public struct PracticeSyncLocalStore: PracticeSyncInitializationStore {
                 try db.execute(sql: "DELETE FROM \(Self.quoted(outbox))")
             }
             try Self.store(.init(acceptedBinding: binding), for: binding.account, in: db)
+            try PracticeSoloAttendanceClearDelivery.markVerifiedBaseline(in: db)
             try PracticeRecurringBaselineMembership.record(journal.baseline, for: binding, in: db)
             try PracticeDirectPrepaidBaselineMembership.record(journal.baseline, for: binding, in: db)
         }

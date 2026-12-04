@@ -195,7 +195,8 @@ extension PracticeStore {
             throw AttendanceError.outcomeChanged
         }
         if booking.group == nil, try snapshot.heldAttendanceReviewPurchasesByVisit[booking.id] != nil
-            || terminalAttendanceClearReview(for: booking, snapshot: snapshot, in: db) != nil {
+            || terminalAttendanceClearReview(for: booking, snapshot: snapshot, in: db) != nil
+            || PracticeSoloAttendanceClearDelivery.blocksUnsupportedSuccessor(snapshot.outcomes[booking.id]?.headIDs ?? [], in: db) {
             throw AttendanceError.outcomeNeedsReview
         }
         if booking.group == nil, snapshot.outcomes[booking.id]?.decision != nil || snapshot.hasPendingOutcome(booking.id) {

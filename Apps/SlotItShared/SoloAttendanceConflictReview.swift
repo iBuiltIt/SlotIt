@@ -5,6 +5,7 @@ import SwiftUI
 struct SoloAttendanceTrialAccess: Sendable {
     let binding: PracticeSyncBinding
     let includesFirstSoloPrepaidAttendance: Bool
+    let includesSequentialNoShowClear: Bool
     let isAvailable: @MainActor @Sendable () -> Bool
     let verify: @MainActor @Sendable () throws -> Void
     let didCommit: @MainActor @Sendable () -> Void
@@ -12,16 +13,23 @@ struct SoloAttendanceTrialAccess: Sendable {
     enum Action: Sendable {
         case record([AttendanceKind])
         case review
+        case clear(SequentialNoShowClearPreview)
     }
 
     static func actions(for ids: Set<UUID>, in store: PracticeStore,
-                        binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool) -> [UUID: Action] {
+                        binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool,
+                        includesSequentialNoShowClear: Bool) -> [UUID: Action] {
         var actions: [UUID: Action] = [:]
         for id in ids {
             guard let review = try? store.attendanceReview(appointmentID: id) else { continue }
             if includesFirstSoloPrepaidAttendance, review.hasLedgerConflict,
                (try? store.reviewSoloMixedAttendanceConflict(appointmentID: id, binding: binding)) != nil {
                 actions[id] = .review
+                continue
+            }
+            if includesSequentialNoShowClear, review.decision?.kind == .noShow,
+               let preview = try? store.previewSequentialNoShowClear(appointmentID: id, for: binding) {
+                actions[id] = .clear(preview)
                 continue
             }
             guard (try? store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding)) == true else { continue }
@@ -41,6 +49,40 @@ struct SoloAttendanceTrialAccess: Sendable {
         [AttendanceKind.attended, .noShow].filter {
             (try? store.previewAttendance(AttendanceInput($0), appointmentID: id,
                 soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)) != nil
+        }
+    }
+}
+
+struct SequentialNoShowClearRequest: Sendable {
+    let preview: SequentialNoShowClearPreview
+    let access: SoloAttendanceTrialAccess
+    private let operationID = UUID()
+
+    init(preview: SequentialNoShowClearPreview, access: SoloAttendanceTrialAccess) {
+        self.preview = preview
+        self.access = access
+    }
+
+    @MainActor
+    func save(in store: PracticeStore) throws {
+        guard access.includesSequentialNoShowClear else { throw PracticeSyncError.headChanged }
+        try access.verify()
+        try store.clearSequentialNoShow(preview, for: access.binding, id: operationID)
+    }
+}
+
+extension View {
+    @MainActor
+    func confirmSequentialNoShowClear(_ request: Binding<SequentialNoShowClearRequest?>,
+                                      save: @escaping @MainActor (SequentialNoShowClearRequest) -> Void) -> some View {
+        alert("Clear this attendance?", isPresented: Binding(
+            get: { request.wrappedValue != nil }, set: { if !$0 { request.wrappedValue = nil } }
+        ), presenting: request.wrappedValue) { item in
+            Button("Cancel", role: .cancel) {}
+            Button("Clear Attendance", role: .destructive) { save(item) }
+                .accessibilityIdentifier("confirm-clear-trial-solo-attendance")
+        } message: { _ in
+            Text("The no-show will be cleared. The visit will stay booked and the session balance will stay the same.")
         }
     }
 }
@@ -117,7 +159,7 @@ extension DevelopmentSyncHost {
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
         return .scoped(SoloAttendanceTrialAccess(binding: binding, includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
-                                                isAvailable: isAvailable, verify: { [weak self] in
+            includesSequentialNoShowClear: Self.includesSequentialNoShowClear, isAvailable: isAvailable, verify: { [weak self] in
             guard let self, isAvailable() else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
         }, didCommit: { [weak self] in self?.localEditCommitted() }))

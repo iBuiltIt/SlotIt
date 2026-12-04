@@ -127,6 +127,7 @@ struct MacDevelopmentPracticeAdoption {
                 try store.importInitialSyncDownload(download, includesSoloAttendanceChoices: true,
                     includesFirstSoloPrepaidAttendance: DevelopmentSyncHost.includesFirstSoloPrepaidAttendance,
                     allowsNoShowOnConcurrentStandaloneMove: DevelopmentSyncHost.includesMovedVisitComparisons,
+                    includesSequentialNoShowClear: DevelopmentSyncHost.includesSequentialNoShowClear,
                     includesSessionPricing: DevelopmentSyncHost.includesSessionPricing)
             }
             return Opened(binding: binding, store: store, reader: try PracticeReader(url: url), location: location)

@@ -43,6 +43,10 @@ and pictures have been checked in bundled Help. Follow the
   actions and add a phone version of the editor pictured in
   `attendance-note.png`. Add `ios-visit-actions.png` and
   `ios-resumed-note.png` with fake data.
+- When connected No-show correction enters the product build, add
+  **Clear Attendance** in Day to [Attendance and notes](../manual/attendance.md).
+  Capture `ios-clear-no-show.png` with the confirmation showing that the
+  visit stays booked and the session balance stays the same.
 - When moved-visit review enters the product build, show how to open
   **Review Moved Visit** from Day in [Attendance and notes](../manual/attendance.md).
   Capture `mac-moved-visit-review.png` with the new time, original time,

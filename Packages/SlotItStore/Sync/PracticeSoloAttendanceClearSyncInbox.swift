@@ -44,17 +44,27 @@ extension PracticeStore {
 
 enum PracticeSoloAttendanceClearSyncInbox {
     static func requirePortableProjection(in db: Database) throws {
+        if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
+           try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db).contains(where: {
+               $0.operation.recordType == PracticeSoloAttendanceClearSyncWire.recordType
+           }) { throw PracticeSoloAttendanceClearReplayError.portableEvidenceRequired }
         // A clean applied receipt has portable raw ledger bytes and witness
-        // evidence. Pending or disputed receipts still live only in this inbox.
-        let unrepresented = try Bool.fetchOne(db, sql: """
-            SELECT EXISTS (
-                SELECT 1 FROM practice_sync_received received
-                LEFT JOIN \(AttendanceSequentialClearRecords.table) installed ON installed.ledger_op_id = received.op_id
-                WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
-                  AND (received.quarantined OR installed.ledger_op_id IS NULL)
-            )
+        // evidence. V3 cannot hold optional fields on the Clear wrapper.
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT received.envelope, received.quarantined, installed.ledger_op_id IS NOT NULL AS has_evidence
+            FROM practice_sync_received received
+            LEFT JOIN \(AttendanceSequentialClearRecords.table) installed ON installed.ledger_op_id = received.op_id
+            WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
             """, arguments: [PracticeSoloAttendanceClearSyncWire.recordType])
-        guard unrepresented == false else { throw PracticeSoloAttendanceClearReplayError.portableEvidenceRequired }
+        for row in rows {
+            let quarantined: Bool = row["quarantined"]
+            let hasEvidence: Bool = row["has_evidence"]
+            guard !quarantined, hasEvidence else { throw PracticeSoloAttendanceClearReplayError.portableEvidenceRequired }
+            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
+            guard let fields = try JSONSerialization.jsonObject(with: Data(receipt.operation.payloadJSON.utf8)) as? [String: Any],
+                  Set(fields.keys).isSubset(of: ["firstOutcomeID", "firstOutcomeDigest", "ledgerPayload"])
+            else { throw PracticeSoloAttendanceClearReplayError.portableEvidenceRequired }
+        }
     }
 
     static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
@@ -90,7 +100,45 @@ enum PracticeSoloAttendanceClearSyncInbox {
         var id: UUID { record.ledger.id }
     }
 
-    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws
+    static func receipts(for visit: UUID, binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT envelope, quarantined FROM practice_sync_received
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
+            """, arguments: [PracticeSoloAttendanceClearSyncWire.recordType])
+        return try rows.compactMap { row in
+            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
+            let quarantined: Bool = row["quarantined"]
+            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: quarantined)
+            do {
+                return try PracticeSoloAttendanceClearSyncWire.decode(receipt).appointmentID == visit ? receipt : nil
+            } catch where quarantined { return nil }
+        }
+    }
+
+    static func matchesOrdinaryParent(_ noShow: PracticeSoloAttendanceConflictSync.Witness,
+                                      for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        guard !noShow.installed, noShow.record.decision.kind == .noShow,
+              try !PracticeSoloAttendanceConflictSync.hasPrepaidEvidence(for: noShow.record.appointmentID, binding: binding, in: db)
+        else { return false }
+        let candidates = try receipts(for: noShow.record.appointmentID, binding: binding, in: db)
+        guard
+              candidates.count == 1, let clear = candidates.first,
+              try !PracticeBookingSync.isQuarantined(clear.operation.id, in: db),
+              try PracticeBookingSync.variants(for: clear.operation.id, in: db) == [clear]
+        else { return false }
+        let proof = try PracticeSoloAttendanceClearSyncWire.decode(clear).proof
+        return proof.firstOutcomeID == noShow.id &&
+            proof.firstOutcomeDigest == PracticeSoloAttendanceClearSyncWire.firstOutcomeDigest(noShow.receipt.operation)
+    }
+
+    static func applyReadyOrdinary(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
+        guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return 0 }
+        return try applyReady(for: binding, in: store, db: db, ordinaryNoShowOnly: true).values.filter { $0 == .applied }.count
+    }
+
+    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database,
+                           ordinaryNoShowOnly: Bool = false) throws
         -> [UUID: PracticeSoloAttendanceClearReplayStatus] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT received.envelope, received.quarantined, ledger.id IS NOT NULL AS installed
@@ -119,6 +167,16 @@ enum PracticeSoloAttendanceClearSyncInbox {
             let candidates = byVisit[visit, default: []]
             let pending = candidates.filter { !$0.installed && result[$0.id] == nil }
             guard let first = pending.first else { continue }
+            if ordinaryNoShowOnly {
+                guard candidates.count == 1, !first.quarantined,
+                      let prepared = try PracticeSoloAttendanceClearDelivery.preview(visit, applying: first.record.receipt,
+                          for: binding, in: store, db: db),
+                      prepared.noShowID == first.record.proof.firstOutcomeID
+                else {
+                    for candidate in pending { result[candidate.id] = .waitingForEvidence }
+                    continue
+                }
+            }
             let isPair = candidates.count == 2 && candidates[0].id != candidates[1].id &&
                 candidates[0].record.proof.firstOutcomeID == candidates[1].record.proof.firstOutcomeID &&
                 candidates[0].record.proof.firstOutcomeDigest == candidates[1].record.proof.firstOutcomeDigest &&
@@ -137,6 +195,7 @@ enum PracticeSoloAttendanceClearSyncInbox {
                         current = candidate
                         let sibling = isPair ? candidates.first(where: { $0.id != candidate.id })?.record : nil
                         try store.applyVerifiedSequentialAttendanceClear(candidate.record, sibling: sibling, binding: binding, in: db)
+                        if ordinaryNoShowOnly { try PracticeSoloAttendanceClearDelivery.retainApplied(candidate.record.receipt, in: db) }
                     }
                     return .commit
                 }

@@ -138,6 +138,7 @@ public final class DevelopmentPracticeSyncSession {
                       includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
                       includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
                       includesMovedVisitComparisons: Bool = false,
+                      includesSequentialNoShowClear: Bool = false,
                       includesSessionPricing: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
@@ -154,6 +155,7 @@ public final class DevelopmentPracticeSyncSession {
             includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
             includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
             includesMovedVisitComparisons: includesMovedVisitComparisons,
+            includesSequentialNoShowClear: includesSequentialNoShowClear,
             includesSessionPricing: includesSessionPricing,
             observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) },
             projectedAfterAcknowledgment: { [weak self] count in
@@ -194,6 +196,7 @@ public final class DevelopmentPracticeSyncSession {
     public func adoptRequiredReplacement(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess,
                                          includesFirstSoloPrepaidAttendance: Bool = false,
                                          includesMovedVisitComparisons: Bool = false,
+                                         includesSequentialNoShowClear: Bool = false,
                                          includesSessionPricing: Bool = false)
         async throws -> PracticeSyncBinding {
         try beginCommand()
@@ -219,6 +222,7 @@ public final class DevelopmentPracticeSyncSession {
         try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head, includesSoloAttendanceChoices: true,
                                            includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                                            allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
+                                           includesSequentialNoShowClear: includesSequentialNoShowClear,
                                            includesSessionPricing: includesSessionPricing)
         return download.binding
     }

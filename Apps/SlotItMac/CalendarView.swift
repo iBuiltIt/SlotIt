@@ -235,6 +235,7 @@ struct CalendarView: View {
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
     @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
     @State private var soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action] = [:]
+    @State private var sequentialNoShowClear: SequentialNoShowClearRequest?
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
     @State private var bookedStandingStarts: [UUID: StandingBookingStart] = [:]
@@ -330,7 +331,8 @@ struct CalendarView: View {
         .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.ledgerRevision,
                                   planning: practice.visitPlanningRevision, soloAttendanceBinding: soloAttendanceBinding)) {
             let ids = Set(dayAppointments.filter { $0.group == nil }.map(\.id))
-            let includesPaid = soloAttendanceTrial.access?.includesFirstSoloPrepaidAttendance == true
+            let includesPaid = soloAttendanceAccess?.includesFirstSoloPrepaidAttendance == true
+            let includesClear = soloAttendanceAccess?.includesSequentialNoShowClear == true
             #if DEBUG
             let prepaidAccess = MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceAccess)
             let canReviewPrepaid = prepaidAccess?.isAvailable() == true
@@ -351,7 +353,7 @@ struct CalendarView: View {
                 }
                 #endif
                 let trial = soloAttendanceBinding.map { SoloAttendanceTrialAccess.actions(for: ids, in: store, binding: $0,
-                    includesFirstSoloPrepaidAttendance: includesPaid) } ?? [:]
+                    includesFirstSoloPrepaidAttendance: includesPaid, includesSequentialNoShowClear: includesClear) } ?? [:]
                 return (try store.attendanceCorrectionMenus(for: ids), disputed, prepaid, trial)
             }
             guard !Task.isCancelled else { return }
@@ -408,6 +410,10 @@ struct CalendarView: View {
             }
         }
         .sheet(item: $noteRequest) { SessionNoteEditor(practice: practice, request: $0) }
+        .confirmSequentialNoShowClear($sequentialNoShowClear, save: clearSequentialNoShow)
+        .onChange(of: soloAttendanceBinding) { _, binding in
+            if sequentialNoShowClear?.access.binding != binding { sequentialNoShowClear = nil }
+        }
         .referenceOpenAlert($referenceError)
         .saveError($error)
         .environment(\.calendar, practice.calendar)
@@ -546,6 +552,7 @@ struct CalendarView: View {
                            attendanceMoveTrialAccess: attendanceMoveTrialAccess,
                            soloAttendanceTrial: soloAttendanceTrial, soloAttendanceTrialActions: soloAttendanceTrialActions,
                            recordTrialAttendance: recordTrialAttendance,
+                           requestSequentialNoShowClear: { sequentialNoShowClear = $0 },
                            prepaidSessionReviews: prepaidSessionReviews,
                            plannedVisitIDs: Set((attendeePlans?.dropIns ?? [:]).keys).union((attendeePlans?.away ?? [:]).keys),
                            conflictedPlans: attendeePlans?.conflicts ?? [],
@@ -822,6 +829,17 @@ struct CalendarView: View {
         }
     }
 
+    private func clearSequentialNoShow(_ request: SequentialNoShowClearRequest) {
+        do {
+            try request.save(in: practice.store)
+            practice.refreshPackageBalances()
+            request.access.didCommit()
+        } catch {
+            practice.refreshPackageBalances()
+            self.error = "Couldn’t clear attendance. Open the visit’s menu again to check the latest attendance."
+        }
+    }
+
     private func move(_ appointment: Appointment, to time: AppointmentTime) {
         do {
             let preview = try practice.store.previewBookingMove(appointmentID: appointment.id, to: time)
@@ -956,6 +974,7 @@ private struct DayTimeline: View {
     let soloAttendanceTrial: SoloAttendanceTrial
     let soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action]
     let recordTrialAttendance: (AttendanceKind, Appointment, SoloAttendanceTrialAccess) -> Void
+    let requestSequentialNoShowClear: (SequentialNoShowClearRequest) -> Void
     let prepaidSessionReviews: Set<UUID>
     let plannedVisitIDs: Set<UUID>
     let conflictedPlans: Set<UUID>
@@ -1655,6 +1674,14 @@ private struct DayTimeline: View {
                     reviewConflict(.trialAttendance(appointment.id, access))
                 }
                 .accessibilityIdentifier("review-trial-solo-attendance")
+            case .clear(let preview):
+                if access.includesSequentialNoShowClear {
+                    Button("Clear Attendance…") {
+                        guard access.isAvailable() else { return }
+                        requestSequentialNoShowClear(SequentialNoShowClearRequest(preview: preview, access: access))
+                    }
+                    .accessibilityIdentifier("clear-trial-solo-attendance")
+                }
             case nil:
                 EmptyView()
             }

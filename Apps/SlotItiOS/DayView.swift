@@ -24,6 +24,8 @@ struct DayView: View {
     @State private var lastAttendeePlans: DayAttendeePlans?
     @State private var attendanceMoveReviews: Set<UUID> = []
     @State private var soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action] = [:]
+    @State private var sequentialNoShowClear: SequentialNoShowClearRequest?
+    @State private var clearAttendanceError = false
     @State private var scheduleSheet: ScheduleSheet?
     @State private var cancellation: Cancellation?
     @State private var actionError = false
@@ -179,6 +181,9 @@ struct DayView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload += 1 }
         }
+        .onChange(of: soloAttendanceAccess?.binding) { _, binding in
+            if sequentialNoShowClear?.access.binding != binding { sequentialNoShowClear = nil }
+        }
         .sheet(item: $draft) { draft in
             BookingEditor(practice: practice, clients: draft.clients, groups: draft.groups, date: draft.day, opening: draft.opening,
                           recording: { scheduleHistory?.record($0, title: "Book Visit") },
@@ -203,6 +208,12 @@ struct DayView: View {
             Button("Keep Visit", role: .cancel) {}
         } message: { request in
             Text("\(request.appointment.displayName) will keep the cancelled visit in History.")
+        }
+        .confirmSequentialNoShowClear($sequentialNoShowClear, save: clearSequentialNoShow)
+        .alert("Couldn’t clear attendance", isPresented: $clearAttendanceError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Open the visit’s menu again to check the latest attendance.")
         }
         .alert("Couldn’t change the schedule", isPresented: $actionError) {
             Button("OK", role: .cancel) {}
@@ -524,6 +535,14 @@ struct DayView: View {
                 visitSheet = VisitSheet(kind: .trialAttendanceConflict(booking.id, access))
             }
             .accessibilityIdentifier("review-trial-solo-attendance")
+        case .clear(let preview):
+            if access.includesSequentialNoShowClear {
+                Button("Clear Attendance…") {
+                    guard writesEnabled, access.isAvailable() else { return }
+                    sequentialNoShowClear = SequentialNoShowClearRequest(preview: preview, access: access)
+                }
+                .accessibilityIdentifier("clear-trial-solo-attendance")
+            }
         case nil:
             EmptyView()
         }
@@ -640,6 +659,17 @@ struct DayView: View {
         onLocalEdit()
     }
 
+    private func clearSequentialNoShow(_ request: SequentialNoShowClearRequest) {
+        do {
+            guard writesEnabled else { throw PracticeSyncError.headChanged }
+            try request.save(in: practice.store)
+            didEdit()
+        } catch {
+            reload += 1
+            clearAttendanceError = true
+        }
+    }
+
     private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil, isAvailable: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.headline).foregroundStyle(isAvailable ? Color.accentColor : .primary)
@@ -712,7 +742,7 @@ struct DayView: View {
             let access = soloAttendanceAccess
             let loaded = try await practice.day(on: requestedDate, includesVisitDetails: !developmentSync || access != nil)
             let moveReviews = await loadAttendanceMoveReviews(in: loaded)
-            let trialActions = await loadSoloAttendanceTrialActions(in: loaded, binding: access?.binding)
+            let trialActions = await loadSoloAttendanceTrialActions(in: loaded, access: access)
             #if DEBUG
             let paymentReviews = await loadPrepaidReviews(in: loaded)
             #endif
@@ -757,18 +787,18 @@ struct DayView: View {
     }
     #endif
 
-    private func loadSoloAttendanceTrialActions(in day: PhoneDay, binding: PracticeSyncBinding?) async
+    private func loadSoloAttendanceTrialActions(in day: PhoneDay, access: SoloAttendanceTrialAccess?) async
         -> [UUID: SoloAttendanceTrialAccess.Action] {
-        guard let binding else { return [:] }
+        guard let access else { return [:] }
         let ids = Set(day.entries.compactMap { entry -> UUID? in
             guard case .booked(let booking, let state) = entry.kind, booking.group == nil,
                   state?.phase == .scheduled, booking.time.end <= practice.now else { return nil }
             return booking.id
         })
         guard !ids.isEmpty else { return [:] }
-        let includesPaid = soloAttendanceTrial.access?.includesFirstSoloPrepaidAttendance == true
-        return (try? await practice.reader.read { SoloAttendanceTrialAccess.actions(for: ids, in: $0, binding: binding,
-            includesFirstSoloPrepaidAttendance: includesPaid) }) ?? [:]
+        return (try? await practice.reader.read { SoloAttendanceTrialAccess.actions(for: ids, in: $0, binding: access.binding,
+            includesFirstSoloPrepaidAttendance: access.includesFirstSoloPrepaidAttendance,
+            includesSequentialNoShowClear: access.includesSequentialNoShowClear) }) ?? [:]
     }
 
     private func loadAttendanceMoveReviews(in day: PhoneDay) async -> Set<UUID> {

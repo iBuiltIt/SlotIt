@@ -60,6 +60,10 @@ final class DevelopmentSyncHost {
         includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-paid-attendance")
     }
 
+    nonisolated static var includesSequentialNoShowClear: Bool {
+        includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-clear-no-show")
+    }
+
     nonisolated static var includesMovedVisitComparisons: Bool {
         includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-compare-moved-visits")
     }
@@ -355,6 +359,7 @@ final class DevelopmentSyncHost {
                                 includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
                                 includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
                                 includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
+                                includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
                                 includesSessionPricing: Self.includesSessionPricing)
     }
 
@@ -396,6 +401,7 @@ final class DevelopmentSyncHost {
             return try await session.adoptRequiredReplacement(in: store, access: access,
                 includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
                 includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
+                includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
                 includesSessionPricing: Self.includesSessionPricing)
         } catch {
             if session.binding == nil, self.access?.account == access.account,
@@ -409,6 +415,7 @@ final class DevelopmentSyncHost {
                                          includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
                                          includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
                                          includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
+                                         includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
                                          includesSessionPricing: Self.includesSessionPricing)
             }
             throw error

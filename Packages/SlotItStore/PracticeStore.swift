@@ -273,6 +273,7 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeAttendanceMoveKeepSync.migration, migrate: PracticeAttendanceMoveKeepSync.migrate)
         migrator.registerMigration(PracticeAttendanceMoveKeepWireEvidence.migration,
                                    migrate: PracticeAttendanceMoveKeepWireEvidence.migrate)
+        migrator.registerMigration(PracticeSoloAttendanceClearDelivery.migration, migrate: PracticeSoloAttendanceClearDelivery.migrate)
         return migrator
     }()
 

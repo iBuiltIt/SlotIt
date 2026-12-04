@@ -44,7 +44,7 @@ import Testing
                 }
             }
             #expect(try coldMac.previewPendingLedgerSyncOperations(for: binding).map(\.operation.id) == [noShow.operation.id])
-            try coldMac.db.write {
+            _ = try coldMac.db.write {
                 try PracticeSoloAttendanceTypedOutbox.acknowledge([noShow, noShow], for: binding,
                     allowsNoShowOnConcurrentStandaloneMove: true, in: coldMac, db: $0)
             }

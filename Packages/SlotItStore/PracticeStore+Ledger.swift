@@ -240,6 +240,7 @@ extension PracticeStore {
                 guard booking.group == nil, let time = booking.time, time.civilDate == date, time.end <= cutoff,
                       booking.overlappingBookingIDs.isEmpty else { return false }
                 let outcome = snapshot.outcomes[booking.id]
+                if try PracticeSoloAttendanceClearDelivery.blocksUnsupportedSuccessor(outcome?.headIDs ?? [], in: db) { return false }
                 return outcome?.decision == nil && outcome?.needsResolution != true && !snapshot.hasPendingOutcome(booking.id) &&
                     snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true
             }.map(\.id)
@@ -455,6 +456,9 @@ extension PracticeStore {
         try db.read { db in
             let booking = try ledgerBooking(appointmentID, in: db)
             let snapshot = try ledgerSnapshot(db)
+            guard try !PracticeSoloAttendanceClearDelivery.blocksUnsupportedSuccessor(snapshot.outcomes[booking.id]?.headIDs ?? [],
+                                                                                       in: db)
+            else { throw AttendanceError.outcomeNeedsReview }
             if let binding = soloAttendanceTrialBinding {
                 try requireSoloAttendanceTrialBinding(binding, in: db)
                 guard !cancellingBooking, isSoloAttendanceTrialInput(input) else { throw AttendanceError.invalidEntry }
@@ -816,6 +820,8 @@ extension PracticeStore {
                         in db: Database) throws -> AttendanceDecision {
         if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
         let current = snapshot.outcomes[booking.id]
+        guard try !PracticeSoloAttendanceClearDelivery.blocksUnsupportedSuccessor(current?.headIDs ?? [], in: db)
+        else { throw AttendanceError.outcomeNeedsReview }
         if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
            let decision = current?.decision, matches(decision, input: input) { return decision }
         let decision = try newDecision(input, booking: booking, snapshot: snapshot)

@@ -325,7 +325,7 @@ enum PracticeSoloAttendanceConflictSync {
         return true
     }
 
-    private static func hasPrepaidEvidence(for visit: UUID, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+    static func hasPrepaidEvidence(for visit: UUID, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
         let types = [PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeSoloMixedAttendanceChoiceDelivery.recordType,
                      PracticeDirectPrepaidChoiceSync.recordType]
         let envelopes = try Row.fetchAll(db, sql: """
@@ -503,7 +503,8 @@ enum PracticeSoloAttendanceConflictSync {
 
     @discardableResult
     static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database,
-                           allowsNoShowOnConcurrentStandaloneMove: Bool = false) throws -> Int {
+                           allowsNoShowOnConcurrentStandaloneMove: Bool = false,
+                           allowsSequentialNoShowClear: Bool = false) throws -> Int {
         let settlements = try stagedSettlements(for: binding, in: db)
         let candidates = try witnesses(for: binding, in: db).filter { visit, roots in
             settlements[visit] != nil || roots.contains { !$0.installed }
@@ -520,12 +521,21 @@ enum PracticeSoloAttendanceConflictSync {
             let choices = settlements[visit, default: []]
             let choice = choices.first
             guard !held.contains(visit), observed[visit] == Set(roots.map(\.id) + choices.map(\.id)),
-                  Set(history.map(\.id)) == Set(roots.filter(\.installed).map(\.id)),
-                  try !hasSequentialClear(for: visit, binding: binding, in: db),
-                  try hasExactEvidence(roots, for: binding, state: states[visit],
+                  Set(history.map(\.id)) == Set(roots.filter(\.installed).map(\.id))
+            else { continue }
+            if try hasSequentialClear(for: visit, binding: binding, in: db) {
+                guard allowsSequentialNoShowClear, binding.account.environment == .development,
+                      choices.isEmpty, roots.count == 1, let noShow = roots.first,
+                      let booking = states[visit], try store.isEligibleSoloAttendanceTrialBooking(booking, binding: binding, in: db),
+                      try PracticeSoloAttendanceClearSyncInbox.matchesOrdinaryParent(noShow, for: binding, in: db),
+                      try hasExactEvidence(roots, for: binding, state: booking, in: db)
+                else { continue }
+            } else {
+                guard try hasExactEvidence(roots, for: binding, state: states[visit],
                                        concurrentMoveEntries: allowsNoShowOnConcurrentStandaloneMove && choices.isEmpty ? entries : nil,
                                        in: db)
-            else { continue }
+                else { continue }
+            }
             if let choice {
                 guard choices.count == 1, isPair(roots), choice.matches(roots), try hasCanonicalReceipt(choice, in: db)
                 else { continue }

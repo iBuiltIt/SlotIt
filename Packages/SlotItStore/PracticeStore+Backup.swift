@@ -95,7 +95,7 @@ private enum BackupSchema {
             PracticeWeeklyScheduleSyncOutbox.hoursTable,
             PracticeClientAbsenceSync.table,
             PracticeLedgerSyncOutbox.table, PracticeSoloAttendanceTypedOutbox.table,
-            PracticeAttendanceMoveKeepSync.table,
+            PracticeAttendanceMoveKeepSync.table, PracticeSoloAttendanceClearDelivery.table,
             PracticeBlackoutSync.table,
             PracticeObsoletePendingInventory.table,
             PracticeReplacementWriters.table,
@@ -820,6 +820,7 @@ extension PracticeStore {
     public func importInitialSyncDownload(_ download: PracticeSyncDownload, includesSoloAttendanceChoices: Bool = false,
                                           includesFirstSoloPrepaidAttendance: Bool = false,
                                           allowsNoShowOnConcurrentStandaloneMove: Bool = false,
+                                          includesSequentialNoShowClear: Bool = false,
                                           includesSessionPricing: Bool = false) throws {
         let binding = download.binding
         let content = try db.read { db in
@@ -831,6 +832,7 @@ extension PracticeStore {
             try requireEmptyForRestore(db)
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
+            try PracticeSoloAttendanceClearDelivery.markVerifiedBaseline(in: db)
             try PracticeRecurringBaselineMembership.record(download.baseline, for: binding, in: db)
             try PracticeDirectPrepaidBaselineMembership.record(download.baseline, for: binding, in: db)
             if !download.laterOperations.isEmpty {
@@ -838,6 +840,7 @@ extension PracticeStore {
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                     allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
+                    includesSequentialNoShowClear: includesSequentialNoShowClear,
                     includesSessionPricing: includesSessionPricing, in: db)
             }
         }
@@ -851,6 +854,7 @@ extension PracticeStore {
                                          includesSoloAttendanceChoices: Bool = false,
                                          includesFirstSoloPrepaidAttendance: Bool = false,
                                          allowsNoShowOnConcurrentStandaloneMove: Bool = false,
+                                         includesSequentialNoShowClear: Bool = false,
                                          includesSessionPricing: Bool = false) throws {
         let unlock = try databaseURL.map { try MigrationBackups.lockDirectory(for: $0) }
         defer { unlock?() }
@@ -881,6 +885,7 @@ extension PracticeStore {
             try clearReplacedProjection(in: db)
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptReplacementBinding(replacement, from: source, in: db)
+            try PracticeSoloAttendanceClearDelivery.markVerifiedBaseline(in: db)
             try PracticeRecurringBaselineMembership.record(download.baseline, for: replacement, in: db)
             try PracticeDirectPrepaidBaselineMembership.record(download.baseline, for: replacement, in: db)
             try PracticeBookingSyncEngineState.rebind(sourceFence, to: replacement, in: db)
@@ -889,6 +894,7 @@ extension PracticeStore {
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                     allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
+                    includesSequentialNoShowClear: includesSequentialNoShowClear,
                     includesSessionPricing: includesSessionPricing, in: db)
             }
             try Self.restoreSurvivingFileLocations(localFiles, from: source, in: db)
