@@ -84,7 +84,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         let pending = group.filter { !$0.installed }
         let entries = try LedgerRecords.entries(in: db)
         let before = try store.ledgerSnapshot(db, entries: entries)
-        let uses = Set(entries.filter { touches($0, purchase: purchase, visits: visits, in: store) }.map(\.id))
+        let uses = relatedLedgerIDs(in: entries, purchase: purchase, visits: visits, store: store)
         guard uses == installed, before.soloPackageClaims[purchase, default: 0] == installed.count else { return 0 }
 
         let after = try store.ledgerSnapshot(db, entries: entries + pending.map { $0.record.ledger.entry })
@@ -106,6 +106,11 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
             try PracticeSoloPrepaidAttendanceWireEvidence.record(candidate.receipt, for: binding, in: db)
         }
         return pending.count
+    }
+
+    static func relatedLedgerIDs(in entries: [LedgerEntry], purchase: UUID, visits: Set<UUID>,
+                                 store: PracticeStore) -> Set<UUID> {
+        Set(entries.filter { touches($0, purchase: purchase, visits: visits, in: store) }.map(\.id))
     }
 
     private static func touches(_ entry: LedgerEntry, purchase: UUID, visits: Set<UUID>, in store: PracticeStore) -> Bool {

@@ -697,7 +697,12 @@ The development adapter can now exchange the exact paid receipt when
 explicitly enabled in tests. A normal app launch still keeps this route
 closed. Focused checks passed for the default-off behavior, a retry after
 reopening, booking acknowledgment, initial download, replacement, and
-an obsolete generation. Authoring and signed delivery through the app
+an obsolete generation. An exact pending transfer funded by the same
+purchase blocks a new paid attendance save and holds an existing paid
+receipt in its queue. An acknowledgment leaves a held receipt queued.
+A transfer from a different purchase leaves
+the save and delivery eligible. The focused tests reproduced the older gap
+and verified the correction. Authoring and signed delivery through the app
 remain open, along with a same-visit paid versus no-show comparison.
 
 The shared backup tests verify the selected export copy before recording

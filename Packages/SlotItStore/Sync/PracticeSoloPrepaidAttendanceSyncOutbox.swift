@@ -49,6 +49,10 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
                                                                        for: binding, in: db),
               try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)[booking.id] == nil
         else { throw AttendanceError.outcomeChanged }
+        let funding = try LedgerRecords.entries(in: db) + unprojectedLedger(for: binding, in: db)
+        guard PracticeSoloPrepaidAttendanceSyncInbox.relatedLedgerIDs(in: funding, purchase: purchaseID,
+                                                                       visits: [booking.id], store: store) == [id]
+        else { throw AttendanceError.outcomeChanged }
         try db.execute(sql: "INSERT INTO ledger_outbox VALUES (?)", arguments: [id])
         try PracticeSoloAttendanceTypedOutbox.insert(receipt, in: db)
         try PracticeSoloPrepaidAttendanceWireEvidence.record(receipt, for: binding, in: db)
@@ -81,6 +85,7 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
             """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType])
         guard !envelopes.isEmpty else { return [] }
         let snapshot = try store.ledgerSnapshot(db)
+        let funding = try snapshot.entries + unprojectedLedger(for: binding, in: db)
         let otherAttendance = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
         return try envelopes.compactMap { bytes in
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
@@ -98,7 +103,10 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
             if isSingleton {
                 let exact = try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([receipt], purchaseID: record.proof.purchaseID,
                     visits: [record.appointmentID], for: binding, in: db)
-                return exact && !snapshot.soloPackageConflicts.contains(record.appointmentID) ? receipt : nil
+                let fundingIDs = PracticeSoloPrepaidAttendanceSyncInbox.relatedLedgerIDs(in: funding,
+                    purchase: record.proof.purchaseID, visits: [record.appointmentID], store: store)
+                return exact && fundingIDs == [record.id] && !snapshot.soloPackageConflicts.contains(record.appointmentID)
+                    ? receipt : nil
             }
             // The peer’s claim may arrive before our first upload. Send the exact
             // installed original so both devices can receive both choices.
@@ -106,5 +114,9 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
                                                          mayIncludeUnacknowledgedClaims: true, in: db)
             return review?.claims.contains(where: { $0.attendanceReceipt == receipt }) == true ? receipt : nil
         }
+    }
+
+    private static func unprojectedLedger(for binding: PracticeSyncBinding, in db: Database) throws -> [LedgerEntry] {
+        try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db).map(\.entry)
     }
 }
