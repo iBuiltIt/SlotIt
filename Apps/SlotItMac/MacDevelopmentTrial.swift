@@ -22,6 +22,7 @@ struct MacDevelopmentTrial: View {
     @State private var showingReplacementBackup = false
     @State private var showingRecurringEndDates = false
     @State private var restoreReview: RestoreReview?
+    @State private var pricingReview: PricingReview?
     @State private var reverifiedThisActivation = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -40,6 +41,12 @@ struct MacDevelopmentTrial: View {
         let action: RestoreAction
         let source: PracticeSyncBinding
         let attemptID: UUID
+    }
+
+    private struct PricingReview: Identifiable {
+        let review: SessionPricingConflictReview
+        let binding: PracticeSyncBinding
+        var id: PracticeSyncZoneID { binding.generation.zone }
     }
 
     var body: some View {
@@ -189,6 +196,10 @@ struct MacDevelopmentTrial: View {
                     Button("Cancel Replacement…") { Task { await reviewRestoreAction(.abort) } }
                         .disabled(sync.session.isBusy || choosing)
                 } else {
+                    if let conflict = pendingPricingReview {
+                        Button("Review Pricing Conflict…") { pricingReview = conflict }
+                            .disabled(sync.session.isBusy || choosing)
+                    }
                     if let store = practice?.store, let reviewed = sync.reviewPendingSessionPricing(in: store) {
                         Button("Share Pricing Settings") { Task { await sync.shareSessionPricing(reviewed, in: store) } }
                             .disabled(sync.session.isBusy || choosing)
@@ -207,9 +218,31 @@ struct MacDevelopmentTrial: View {
         .background(.regularMaterial)
     }
 
+    private var pendingPricingReview: PricingReview? {
+        guard DevelopmentSyncHost.includesSessionPricing, let practice,
+              let binding = try? practice.pricingSyncBinding?(),
+              let review = try? practice.store.reviewSessionPricingConflict(), review.versions.count == 2
+        else { return nil }
+        return PricingReview(review: review, binding: binding)
+    }
+
     private var restoreViews: some View {
         workspace
             .safeAreaInset(edge: .bottom) { syncBar }
+            .sheet(item: $pricingReview) { selection in
+                if let practice {
+                    let heads = Set(selection.review.versions.map(\.id))
+                    SessionPricingConflictComparison(review: selection.review, isAvailable: {
+                        (try? practice.pricingSyncBinding?()) == selection.binding
+                    }, canChoose: {
+                        (try? practice.store.canResolveSessionPricingConflict(expectedHeads: heads, for: selection.binding)) == true
+                    }) { chosen in
+                        guard try practice.pricingSyncBinding?() == selection.binding else { throw PracticeSyncError.headChanged }
+                        try practice.store.resolveSessionPricingConflict(keeping: chosen, expectedHeads: heads, for: selection.binding)
+                        practice.refreshDevelopmentPricingSettings()
+                    }
+                }
+            }
             .sheet(isPresented: $showingRecurringEndDates) {
                 if let recurringEndDateAccess {
                     RecurringAttendeeStopInventorySheet(access: recurringEndDateAccess, revision: sync.revision)
@@ -245,6 +278,7 @@ struct MacDevelopmentTrial: View {
         attemptedReplacement = nil
         showingReplacementBackup = false
         restoreReview = nil
+        pricingReview = nil
         usesLegacyWorkspace = false
         cloudChoice = nil
     }

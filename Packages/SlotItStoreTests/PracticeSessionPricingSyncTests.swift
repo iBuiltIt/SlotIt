@@ -137,9 +137,13 @@ import Testing
         try peer.applyReceivedSessionPricingSyncOperations([first], for: binding)
         for store in [source, peer] {
             #expect(throws: AttendanceError.billingTermsNeedReview) { try store.sessionPricing() }
-            let heads = try store.db.read { try store.ledgerSnapshot($0).billingHeads(for: .sessionPricing).map(\.id) }
-            #expect(Set(heads) == [first.operation.id, rival.operation.id])
+            let review = try #require(try store.reviewSessionPricingConflict())
+            let amounts = Dictionary(uniqueKeysWithValues: review.versions.map { version in
+                (version.id, version.settings.plans.first?.price(duration: 60, people: 1))
+            })
+            #expect(amounts == [first.operation.id: 8_800, rival.operation.id: 9_500])
         }
+        #expect(try source.reviewSessionPricingConflict() == peer.reviewSessionPricingConflict())
         #expect(try source.pendingSessionPricingSyncOperations(for: binding) == [first])
 
         let settlement = try fixture.receipt(fixture.pricing(cents: 9_000), parents: [first.operation.id, rival.operation.id])

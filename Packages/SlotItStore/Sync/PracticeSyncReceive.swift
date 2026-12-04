@@ -20,6 +20,8 @@ extension PracticeStore {
             let profiles = includesClientProfiles ? try PracticeProfileSyncOutbox.pending(for: binding, in: db) : []
             let pricing = includesSessionPricing && binding.account.environment == .development
                 ? try PracticeSessionPricingSync.pending(for: binding, in: db) : []
+            let pricingChoices = includesSessionPricing && binding.account.environment == .development
+                ? try PracticeSessionPricingChoiceSync.pending(for: binding, in: db) : []
             let bookings = try PracticeBookingSync.pending(for: binding, in: db)
             let absences = includesDatedAbsences ? try PracticeClientAbsenceSync.pending(for: binding, zone: timeZone, in: db) : []
             let blackouts = includesDatedBlackouts ? try PracticeBlackoutSync.pending(for: binding, zone: timeZone, in: db) : []
@@ -43,7 +45,7 @@ extension PracticeStore {
                     includesMixedConflict: usesMixedConflict, in: self, db: db) : []
             let mixedChoices = usesMixedConflict
                 ? try PracticeSoloMixedAttendanceChoiceDelivery.pending(for: binding, in: self, db: db) : []
-            return pricing + profiles + bookings + absences + blackouts + notes + attention + recurringStops + recurringChoices
+            return pricing + pricingChoices + profiles + bookings + absences + blackouts + notes + attention + recurringStops + recurringChoices
                 + soloAttendance + soloChoices + purchases + prepaid + mixedChoices
         }
     }
@@ -91,9 +93,11 @@ extension PracticeStore {
             var pricingProjected = 0
             if includesSessionPricing, binding.account.environment == .development {
                 let pricing = confirmed.filter { $0.operation.recordType == PracticeSessionPricingSync.recordType }
-                if !pricing.isEmpty {
-                    try PracticeSessionPricingSync.acknowledge(pricing, for: binding, in: db)
-                    pricingProjected = try PracticeSessionPricingSync.applyReady(for: binding, in: self, db: db)
+                let choices = confirmed.filter { $0.operation.recordType == PracticeSessionPricingChoiceSync.recordType }
+                if !pricing.isEmpty || !choices.isEmpty {
+                    if !pricing.isEmpty { try PracticeSessionPricingSync.acknowledge(pricing, for: binding, in: db) }
+                    if !choices.isEmpty { try PracticeSessionPricingChoiceSync.acknowledge(choices, for: binding, in: db) }
+                    pricingProjected = try applyReadySessionPricing(for: binding, in: db)
                     if pricingProjected > 0 {
                         try applyReceivedProfileSyncOperations([], for: binding, defersMissingPricingPlans: true, in: db)
                     }
@@ -198,7 +202,7 @@ extension PracticeStore {
                         includesSessionPricing: includesSessionPricing, in: db)
                     try PracticeBookingSyncEngineState.recordProcessedReplay(operations, for: binding, in: db)
                     if retriesBlockedPricing, try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
-                        _ = try PracticeSessionPricingSync.applyReady(for: binding, in: self, db: db)
+                        _ = try applyReadySessionPricing(for: binding, in: db)
                         try applyReceivedProfileSyncOperations([], for: binding, defersMissingPricingPlans: true, in: db)
                     }
                     if retriesBlockedPaidReplay, try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
@@ -234,6 +238,7 @@ extension PracticeStore {
         let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
         let usesSessionPricing = includesSessionPricing && binding.account.environment == .development
         var pricing: [PracticeSyncStoredOperation] = []
+        var pricingChoices: [PracticeSyncStoredOperation] = []
         var profiles: [PracticeSyncStoredOperation] = []
         var bookings: [PracticeSyncStoredOperation] = []
         var absences: [PracticeSyncStoredOperation] = []
@@ -251,6 +256,7 @@ extension PracticeStore {
             switch entry.operation.recordType {
             case PracticeProfileSyncWire.recordType: profiles.append(entry)
             case PracticeSessionPricingSync.recordType where usesSessionPricing: pricing.append(entry)
+            case PracticeSessionPricingChoiceSync.recordType where usesSessionPricing: pricingChoices.append(entry)
             case PracticeBookingSyncWire.recordType: bookings.append(entry)
             case PracticeClientAbsenceSyncWire.recordType: absences.append(entry)
             case PracticeBlackoutSyncWire.recordType: blackouts.append(entry)
@@ -295,7 +301,8 @@ extension PracticeStore {
         if usesMixedConflict { try PracticeSoloMixedAttendanceChoiceDelivery.remember(mixedChoices, for: binding, in: db) }
         if usesSessionPricing {
             try PracticeSessionPricingSync.remember(pricing, for: binding, in: db)
-            _ = try PracticeSessionPricingSync.applyReady(for: binding, in: self, db: db)
+            try PracticeSessionPricingChoiceSync.remember(pricingChoices, for: binding, in: db)
+            _ = try applyReadySessionPricing(for: binding, in: db)
         }
         try applyReceivedProfileSyncOperations(profiles, for: binding, defersMissingPricingPlans: true, in: db)
         if usesPaidAttendance { try applyReadyStandalonePersonalPurchases(for: binding, in: db) }
@@ -315,6 +322,16 @@ extension PracticeStore {
         if usesMixedConflict { _ = try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db) }
         try PracticeSessionAttentionSyncInbox.applyReady(for: binding, in: self, db: db)
         if !usesSoloAttendance && !usesPaidAttendance { try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db) }
+    }
+
+    private func applyReadySessionPricing(for binding: PracticeSyncBinding, in db: Database) throws -> Int {
+        var total = 0
+        while true {
+            let revisions = try PracticeSessionPricingSync.applyReady(for: binding, in: self, db: db)
+            let choices = try PracticeSessionPricingChoiceSync.applyReady(for: binding, in: self, db: db)
+            guard revisions + choices > 0 else { return total }
+            total += revisions + choices
+        }
     }
 
     private func requireMaterializedStreamEvidence(for entry: PracticeSyncStoredOperation, binding: PracticeSyncBinding,
@@ -361,6 +378,8 @@ extension PracticeStore {
                     payload = try? PracticeSoloMixedAttendanceChoiceDelivery.decode(receipt).ledger.payload
                 case PracticeSessionPricingSync.recordType:
                     payload = try? PracticeSessionPricingSync.decode(receipt).payload
+                case PracticeSessionPricingChoiceSync.recordType:
+                    payload = try? PracticeSessionPricingChoiceSync.decode(receipt).payload
                 case PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType,
                      PracticeLedgerSyncWire.personalPurchaseRevisionType:
                     payload = try? PracticeLedgerSyncWire.decode(receipt).payload

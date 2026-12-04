@@ -98,7 +98,9 @@ enum PracticeSessionPricingSync {
     static func requireEditable(_ binding: PracticeSyncBinding, in db: Database) throws {
         try requireDevelopmentBinding(binding, in: db)
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
-              try !hasHeldReceipts(for: binding, in: db) else { throw AttendanceError.billingTermsNeedReview }
+              try !hasHeldReceipts(for: binding, in: db),
+              try !PracticeSessionPricingChoiceSync.hasHeldReceipts(for: binding, in: db)
+        else { throw AttendanceError.billingTermsNeedReview }
     }
 
     /// Call from the feature-enabled authoring transaction, after its raw append.
@@ -215,7 +217,12 @@ enum PracticeSessionPricingSync {
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             var typed = ledger
             typed.recordType = recordType
-            guard variants.isEmpty || variants == [PracticeLedgerSyncWire.envelope(typed, for: binding)] else { return false }
+            if !variants.isEmpty && variants != [PracticeLedgerSyncWire.envelope(typed, for: binding)] {
+                guard variants.count == 1, let choice = variants.first,
+                      choice.operation.recordType == PracticeSessionPricingChoiceSync.recordType,
+                      try PracticeSessionPricingChoiceSync.decode(choice).payload == ledger.payload else { return false }
+                try PracticeBookingSync.requireAddress(choice, for: binding)
+            }
             waiting.append(contentsOf: parent.predecessors)
         }
         return true

@@ -983,8 +983,10 @@ extension PracticeStore {
         guard let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
               binding.account.environment == .development else { return }
         let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
-        guard !blocked.contains(where: { $0.operation.recordType == PracticeSessionPricingSync.recordType }),
-              try !PracticeSessionPricingSync.hasHeldReceipts(for: binding, in: db)
+        let pricingTypes = [PracticeSessionPricingSync.recordType, PracticeSessionPricingChoiceSync.recordType]
+        guard !blocked.contains(where: { pricingTypes.contains($0.operation.recordType) }),
+              try !PracticeSessionPricingSync.hasHeldReceipts(for: binding, in: db),
+              try !PracticeSessionPricingChoiceSync.hasUnportableEvidence(in: db)
         else { throw PracticeBackupError.pricingChangesHeld }
     }
 }

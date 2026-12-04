@@ -78,6 +78,9 @@ and pictures have been checked in bundled Help. Follow the
 - When connected pricing enters the product build, add the iPhone
   **Settings > Pricing** save and undo steps to [Purchases](../manual/purchases.md).
   Capture `ios-pricing-reload.png` with the stale-draft message and Save disabled.
+  Show how to compare and keep one complete version when both devices have
+  saved different pricing. Capture `ios-pricing-conflict.png` with a fake
+  price difference and the Keep action.
 - When recurring end-date review enters the product build, add its route to
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from

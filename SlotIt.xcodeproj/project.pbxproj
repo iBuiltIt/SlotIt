@@ -44,6 +44,8 @@
 		DD0000000000000000000224 /* SoloAttendanceConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */; };
 		DD0000000000000000000296 /* AttendanceMoveConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000296 /* AttendanceMoveConflictReview.swift */; };
 		DD0000000000000000000234 /* SoloAttendanceConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */; };
+		DD0000000000000000000380 /* SessionPricingConflictComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000380 /* SessionPricingConflictComparison.swift */; };
+		DD0000000000000000000381 /* SessionPricingConflictComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000380 /* SessionPricingConflictComparison.swift */; };
 		DD0000000000000000000297 /* AttendanceMoveConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000296 /* AttendanceMoveConflictReview.swift */; };
 		DD0000000000000000000217 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000217 /* Assets.xcassets */; };
 		DD0000000000000000000216 /* PhonePracticeWorkspaceSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000216 /* PhonePracticeWorkspaceSelection.swift */; };
@@ -160,6 +162,7 @@
 		AA0000000000000000000222 /* ClientProfileConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClientProfileConflictReview.swift; path = Apps/SlotItShared/ClientProfileConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlannedAttendeeConflictReview.swift; path = Apps/SlotItShared/PlannedAttendeeConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SoloAttendanceConflictReview.swift; path = Apps/SlotItShared/SoloAttendanceConflictReview.swift; sourceTree = SOURCE_ROOT; };
+		AA0000000000000000000380 /* SessionPricingConflictComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionPricingConflictComparison.swift; path = Apps/SlotItShared/SessionPricingConflictComparison.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000296 /* AttendanceMoveConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AttendanceMoveConflictReview.swift; path = Apps/SlotItShared/AttendanceMoveConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000217 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA0000000000000000000216 /* PhonePracticeWorkspaceSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePracticeWorkspaceSelection.swift; sourceTree = "<group>"; };
@@ -383,6 +386,7 @@
 				AA0000000000000000000262 /* RecurringAttendeeStopConflictReview.swift */,
 				AA0000000000000000000252 /* RefundConflictReview.swift */,
 				AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */,
+				AA0000000000000000000380 /* SessionPricingConflictComparison.swift */,
 				AA0000000000000000000296 /* AttendanceMoveConflictReview.swift */,
 				AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */,
 				AA0000000000000000000222 /* ClientProfileConflictReview.swift */,
@@ -584,6 +588,7 @@
 				DD0000000000000000000241 /* PhoneGroupAttendanceChargePreview.swift in Sources */,
 				DD0000000000000000000240 /* PhoneAttendeeRosterState.swift in Sources */,
 				DD0000000000000000000224 /* SoloAttendanceConflictReview.swift in Sources */,
+				DD0000000000000000000380 /* SessionPricingConflictComparison.swift in Sources */,
 				DD0000000000000000000296 /* AttendanceMoveConflictReview.swift in Sources */,
 				DD0000000000000000000223 /* PlannedAttendeeConflictReview.swift in Sources */,
 				DD0000000000000000000222 /* ClientProfileConflictReview.swift in Sources */,
@@ -638,6 +643,7 @@
 				DD0000000000000000000219 /* MacDevelopmentPracticeAdoption.swift in Sources */,
 				DD0000000000000000000254 /* MacPracticeReplacementPreview.swift in Sources */,
 				DD0000000000000000000234 /* SoloAttendanceConflictReview.swift in Sources */,
+				DD0000000000000000000381 /* SessionPricingConflictComparison.swift in Sources */,
 				DD0000000000000000000297 /* AttendanceMoveConflictReview.swift in Sources */,
 				DD0000000000000000000233 /* PlannedAttendeeConflictReview.swift in Sources */,
 				DD0000000000000000000232 /* ClientProfileConflictReview.swift in Sources */,

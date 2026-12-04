@@ -806,7 +806,14 @@ kept the draft, disabled Save, and offered to reload the saved pricing. The
 check restored the original $80 rate. The signed phone retained seven exact
 pricing receipts and four prepaid sessions, with an empty ledger outbox.
 Ten focused tests passed, including a save blocked by held pricing evidence.
-Settling two already-saved competing pricing changes remains open.
+Both trial apps now offer **Review Pricing Conflict** for two different saved
+pricing revisions. A choice keeps one complete set of pricing settings and
+records the exact two revisions it settles. Thirteen focused tests passed,
+including delayed originals, stale review, and a second saved choice that
+arrives later. Both development builds compiled and signed. Reviewing two
+competing choices, backup and restore of exact choices, and one signed
+two-device review remain open. Keep choices out of the shared sample practice
+until the portable evidence check passes.
 
 ### Signed recovery and release checks
 

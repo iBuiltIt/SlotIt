@@ -249,7 +249,7 @@ struct PhoneDevelopmentTrial: View {
                 }
                 if DevelopmentSyncHost.includesSessionPricing {
                     PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
-                        syncRevision: sync.revision, didSave: localEdit)
+                        syncRevision: sync.revision + localWorkspaceRevision, didSave: localEdit)
                         .id(sync.cachedBinding?.generation.zone.zoneName)
                         .tabItem { Label("Settings", systemImage: "gearshape") }
                 }
@@ -532,17 +532,23 @@ private struct PhoneDevelopmentPricingSettings: View {
     let didSave: () -> Void
     @State private var history = PhoneScheduleHistory()
     @State private var editing = false
+    @State private var pricingConflict: SessionPricingConflictReview?
+    @State private var shownConflict: SessionPricingConflictReview?
     @State private var error: String?
 
     var body: some View {
         NavigationStack {
             List {
-                Button("Pricing", systemImage: "tag") { editing = true }
-                if let undo = history.undoTitle {
-                    Button("Undo \(undo)", systemImage: "arrow.uturn.backward") { reverse(.undo) }
-                }
-                if let redo = history.redoTitle {
-                    Button("Redo \(redo)", systemImage: "arrow.uturn.forward") { reverse(.redo) }
+                if let pricingConflict {
+                    Button("Review Pricing Conflict…", systemImage: "exclamationmark.circle") { shownConflict = pricingConflict }
+                } else {
+                    Button("Pricing", systemImage: "tag") { editing = true }
+                    if let undo = history.undoTitle {
+                        Button("Undo \(undo)", systemImage: "arrow.uturn.backward") { reverse(.undo) }
+                    }
+                    if let redo = history.redoTitle {
+                        Button("Redo \(redo)", systemImage: "arrow.uturn.forward") { reverse(.redo) }
+                    }
                 }
             }
             .disabled(syncAccess.binding() == nil)
@@ -550,6 +556,24 @@ private struct PhoneDevelopmentPricingSettings: View {
             .sheet(isPresented: $editing) {
                 PhonePricingSettingsView(practice: practice, onEdit: history.record, didSave: didSave,
                                          syncAccess: syncAccess, syncRevision: syncRevision)
+            }
+            .sheet(isPresented: Binding(get: { shownConflict != nil }, set: { if !$0 { shownConflict = nil } })) {
+                if let shownConflict, let binding = syncAccess.binding() {
+                    let heads = Set(shownConflict.versions.map(\.id))
+                    SessionPricingConflictComparison(review: shownConflict, isAvailable: { syncAccess.binding() == binding },
+                        canChoose: { (try? practice.store.canResolveSessionPricingConflict(expectedHeads: heads, for: binding)) == true }) { chosen in
+                        guard syncAccess.binding() == binding else { throw PracticeSyncError.headChanged }
+                        try practice.store.resolveSessionPricingConflict(keeping: chosen, expectedHeads: heads, for: binding)
+                        history.invalidate(pricing: true)
+                        pricingConflict = nil
+                        didSave()
+                    }
+                }
+            }
+            .task(id: syncRevision) {
+                let review = try? await practice.reader.read { try $0.reviewSessionPricingConflict() }
+                guard !Task.isCancelled else { return }
+                pricingConflict = review?.versions.count == 2 ? review : nil
             }
         }
         .alert("Couldn’t change pricing", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
