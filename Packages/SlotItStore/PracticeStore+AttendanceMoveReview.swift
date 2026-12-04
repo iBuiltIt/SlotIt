@@ -52,10 +52,16 @@ extension PracticeStore {
               let outcome = snapshot.outcomes[booking.id], !outcome.needsResolution, !snapshot.hasPendingOutcome(booking.id),
               let decision = outcome.decision, decision.scheduled != time, !decision.kind.isCancellation else { return nil }
         let outcomes = AttendanceMoveRecords.outcomes(for: booking.id, clientID: booking.clientID, entries: snapshot.entries)
-        guard outcome.headIDs.contains(where: { outcomes[$0]?.observedBookingHeads != nil }) else { return nil }
+        // A paired payment release changes how the visit is paid. The original
+        // attendance still determines whether a later move saw that attendance.
+        let attendanceHeads = Set(outcome.headIDs.flatMap { id -> Set<UUID> in
+            guard let operation = outcomes[id], operation.directPrepaidSettlementID != nil else { return [id] }
+            return operation.predecessors
+        })
+        guard attendanceHeads.contains(where: { outcomes[$0]?.observedBookingHeads != nil }) else { return nil }
         let history = try BookingRecords.operations(in: db, appointmentID: booking.id)
         let moves = AttendanceMoveCausality.competingMoves(in: booking, history: history, outcomes: outcomes,
-                                                           outcomeHeads: outcome.headIDs, decision: decision)
+                                                           outcomeHeads: attendanceHeads, decision: decision)
         guard !moves.isEmpty else { return nil }
         let review = AttendanceMoveReview(appointmentID: booking.id, bookingTime: time, recordedAttendance: decision,
                                           bookingHeads: booking.headIDs, outcomeHeads: outcome.headIDs, competingMoveIDs: moves)

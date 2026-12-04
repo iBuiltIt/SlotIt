@@ -63,7 +63,8 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
         let ledger = try PracticeLedgerSyncWire.record(id: operation.id, payload: Data(proof.ledgerPayload.utf8))
         guard let clientID = ledger.entry.clientID, case .outcome(let outcome) = ledger.entry.fact,
               outcome.predecessors.isEmpty, outcome.note == nil, outcome.chosenOperationID == nil,
-              outcome.refundContext == nil, outcome.personalTransferSettlementID == nil, outcome.reviewedMoveClear == nil,
+              outcome.refundContext == nil, outcome.personalTransferSettlementID == nil,
+              outcome.directPrepaidSettlementID == nil, outcome.reviewedMoveClear == nil,
               outcome.observedBookingHeads == [proof.bookingCreateID], let decision = outcome.decision,
               decision.kind == .attended, decision.noCharge != true, !decision.chargedMissedVisit,
               decision.actual == nil, decision.reportedCancellation == nil, decision.policyRevision == nil,

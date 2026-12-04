@@ -69,7 +69,7 @@ enum PracticeLedgerSyncOutbox {
     }
 
     private static func deliveryType(for entry: LedgerEntry, standalonePurchase: Bool, in db: Database) throws -> String? {
-        guard entry.clientID != nil else { return nil }
+        guard entry.clientID != nil, !entry.isDirectPrepaidSettlementEvidence else { return nil }
         switch entry.fact {
         case .purchase, .refund, .resolveRefunds:
             return PracticeLedgerSyncWire.recordType

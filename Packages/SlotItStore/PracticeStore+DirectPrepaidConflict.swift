@@ -26,54 +26,56 @@ extension PracticeStore {
                                             binding: PracticeSyncBinding) throws -> BoundDirectPrepaidConflictReview? {
         try db.read { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            guard binding.account.environment == .development,
-                  try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return nil }
             let snapshot = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
-            guard snapshot.soloPackageConflicts.contains(visitID),
-                  let purchaseID = snapshot.outcomes[visitID]?.decision?.packagePayment?.purchaseID,
-                  snapshot.soloPackageClaims[purchaseID] == 2,
-                  let purchase = try PracticeLedgerSyncWire.stored(purchaseID, in: db),
-                  let clientID = purchase.entry.clientID,
-                  let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
-                  try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
-                  try !PracticeBookingSync.isQuarantined(purchaseID, in: db),
-                  try snapshot.packagePurchaseVersion(id: purchaseID).headIDs == [purchaseID]
-            else { return nil }
-
-            let uses = snapshot.entries.filter {
-                PracticeLedgerSyncReplay.dependencies($0, predecessors: previousEntries(for: $0)).contains(purchaseID)
-            }
-            guard uses.count == 2 else { return nil }
-            let bookings = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
-            let claims = try uses.compactMap {
-                try directPrepaidClaim($0, purchaseID: purchaseID, clientID: clientID, duration: terms.package.duration,
-                                      snapshot: snapshot, bookings: bookings, binding: binding, in: db)
-            }
-            guard claims.count == 2, Set(claims.map(\.visitID)).count == 2,
-                  let selected = claims.first(where: { $0.visitID == visitID }),
-                  expectedBookingHeads == nil || expectedBookingHeads == [selected.bookingCreateID],
-                  try !hasPendingDirectPrepaidEvidence(for: claims, purchaseID: purchaseID, binding: binding, in: db)
-            else { return nil }
-            return BoundDirectPrepaidConflictReview(binding: binding, purchaseID: purchaseID, clientID: clientID,
-                claims: claims.sorted { ($0.decision.scheduled.start, $0.visitID.uuidString) < ($1.decision.scheduled.start, $1.visitID.uuidString) })
+            return try directPrepaidConflict(for: visitID, expectedBookingHeads: expectedBookingHeads, binding: binding,
+                                             snapshot: snapshot, in: db)
         }
+    }
+
+    func directPrepaidConflict(for visitID: UUID, expectedBookingHeads: Set<UUID>? = nil,
+                               binding: PracticeSyncBinding, snapshot: LedgerSnapshot,
+                               in db: Database) throws -> BoundDirectPrepaidConflictReview? {
+        guard binding.account.environment == .development,
+              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return nil }
+        guard snapshot.soloPackageConflicts.contains(visitID),
+              let purchaseID = snapshot.outcomes[visitID]?.decision?.packagePayment?.purchaseID,
+              snapshot.soloPackageClaims[purchaseID] == 2,
+              let purchase = try PracticeLedgerSyncWire.stored(purchaseID, in: db),
+              let clientID = purchase.entry.clientID,
+              let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
+              try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
+              try !PracticeBookingSync.isQuarantined(purchaseID, in: db),
+              try snapshot.packagePurchaseVersion(id: purchaseID).headIDs == [purchaseID]
+        else { return nil }
+
+        let uses = snapshot.entries.filter {
+            PracticeLedgerSyncReplay.dependencies($0, predecessors: previousEntries(for: $0)).contains(purchaseID)
+        }
+        guard uses.count == 2 else { return nil }
+        let bookings = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
+        let claims = try uses.compactMap {
+            try directPrepaidClaim($0, purchaseID: purchaseID, clientID: clientID, duration: terms.package.duration,
+                                  snapshot: snapshot, bookings: bookings, binding: binding, in: db)
+        }
+        guard claims.count == 2, Set(claims.map(\.visitID)).count == 2,
+              let selected = claims.first(where: { $0.visitID == visitID }),
+              expectedBookingHeads == nil || expectedBookingHeads == [selected.bookingCreateID],
+              try !hasPendingDirectPrepaidEvidence(for: claims, purchaseID: purchaseID, binding: binding, in: db)
+        else { return nil }
+        return BoundDirectPrepaidConflictReview(binding: binding, purchaseID: purchaseID, clientID: clientID,
+            claims: claims.sorted { ($0.decision.scheduled.start, $0.visitID.uuidString) < ($1.decision.scheduled.start, $1.visitID.uuidString) })
     }
 
     private func directPrepaidClaim(_ entry: LedgerEntry, purchaseID: UUID, clientID: UUID, duration: Int,
                                     snapshot: LedgerSnapshot, bookings: [UUID: BookingState], binding: PracticeSyncBinding,
                                     in db: Database) throws -> BoundDirectPrepaidConflictReview.Claim? {
-        guard entry.clientID == clientID, case .outcome(let operation) = entry.fact,
-              operation.predecessors.isEmpty, operation.chosenOperationID == nil, operation.note == nil,
-              operation.refundContext == nil, operation.personalTransferSettlementID == nil, operation.reviewedMoveClear == nil,
-              let decision = operation.decision, decision.kind == .attended, decision.noCharge != true,
-              decision.packagePayment == .prepaid(purchaseID), decision.requiredPeople == 1,
-              decision.guestUsage == .none, decision.guestValue == 0, decision.policyRevision == nil,
-              !decision.chargedMissedVisit, decision.reportedCancellation == nil,
-              decision.scheduled.duration == duration, decision.scheduled.end <= entry.recordedAt,
+        guard case .outcome(let operation) = entry.fact,
               let booking = bookings[operation.appointmentID], booking.clientID == clientID,
               booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty,
               let bookingCreate = booking.headIDs.first, booking.headIDs == [bookingCreate],
-              operation.observedBookingHeads == [bookingCreate],
+              let decision = DirectPrepaidSettlement.chargedVisit(
+                .init(visitID: booking.id, bookingCreateID: bookingCreate, attendanceID: entry.id),
+                purchaseID: purchaseID, clientID: clientID, duration: duration, in: snapshot.byID),
               let outcome = snapshot.outcomes[booking.id], outcome.headIDs == [entry.id], outcome.decision == decision,
               !outcome.needsResolution, !snapshot.hasPendingOutcome(booking.id),
               snapshot.groupAttendance.reviews[booking.id] == nil,
@@ -104,7 +106,14 @@ extension PracticeStore {
         let staged = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
         return staged.contains {
             let entry = $0.entry
-            return !funding.isDisjoint(with: PracticeLedgerSyncReplay.dependencies(entry, predecessors: previousEntries(for: entry)))
+            if !funding.isDisjoint(with: PracticeLedgerSyncReplay.dependencies(entry, predecessors: previousEntries(for: entry))) {
+                return true
+            }
+            switch entry.fact {
+            case .outcome(let operation): return visits.contains(operation.appointmentID)
+            case .groupAttendance(let operation): return visits.contains(operation.appointmentID)
+            default: return false
+            }
         }
     }
 }

@@ -115,6 +115,21 @@ public struct AttendanceDecision: Equatable, Codable, Sendable {
     public let requiredPeople: Int?
     public let noCharge: Bool?
 
+    init(releasingPrepaid previous: Self) {
+        kind = previous.kind
+        scheduled = previous.scheduled
+        actual = previous.actual
+        reportedCancellation = previous.reportedCancellation
+        regularValue = previous.regularValue
+        guestValue = previous.guestValue
+        guestUsage = previous.guestUsage
+        chargedMissedVisit = previous.chargedMissedVisit
+        policyRevision = previous.policyRevision
+        packagePayment = .needsPayment
+        requiredPeople = previous.requiredPeople
+        noCharge = previous.noCharge
+    }
+
     public var visitDate: String { (actual ?? scheduled).civilDate }
     public var quarterUnits: Int {
         if noCharge == true { return 0 }
@@ -180,6 +195,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     /// The account credit and settled refunds visible when this legacy debit was recorded.
     public let refundContext: RefundContext?
     public let personalTransferSettlementID: UUID?
+    package let directPrepaidSettlementID: UUID?
     public let observedBookingHeads: Set<UUID>?
     // The local Clear has separate required portable coverage. This current
     // format is deliberately ineligible for ordinary ledger replay.
@@ -221,7 +237,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     package init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID>,
                  note: String?, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil,
                  personalTransferSettlementID: UUID? = nil, observedBookingHeads: Set<UUID>? = nil,
-                 reviewedMoveClear: ReviewedMoveClear?) {
+                 reviewedMoveClear: ReviewedMoveClear?, directPrepaidSettlementID: UUID? = nil) {
         self.appointmentID = appointmentID
         self.decision = decision
         self.predecessors = predecessors
@@ -229,6 +245,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
         self.refundContext = refundContext
         self.chosenOperationID = chosenOperationID
         self.personalTransferSettlementID = personalTransferSettlementID
+        self.directPrepaidSettlementID = directPrepaidSettlementID
         self.observedBookingHeads = observedBookingHeads
         self.reviewedMoveClear = reviewedMoveClear
     }
@@ -341,6 +358,7 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
         case refund(SessionRefund)
         case resolveRefunds(RefundResolution)
         case settlePersonalTransfer(PersonalTransferSettlement)
+        case settleDirectPrepaid(DirectPrepaidSettlement)
     }
 
     public let id: UUID

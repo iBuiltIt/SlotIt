@@ -138,6 +138,7 @@ enum PracticeLedgerSyncReplay {
             break
         case .outcome(let outcome):
             if let settlement = outcome.personalTransferSettlementID { ids.insert(settlement) }
+            if let settlement = outcome.directPrepaidSettlementID { ids.insert(settlement) }
             if let choice = outcome.chosenOperationID { ids.insert(choice) }
             if let payment = outcome.decision?.packagePayment?.purchaseID { ids.insert(payment) }
             if let billing = outcome.decision?.policyRevision { ids.insert(billing) }
@@ -148,6 +149,7 @@ enum PracticeLedgerSyncReplay {
         case .reviseGroupPurchase(let revision): ids.insert(revision.purchaseID)
         case .packageCreditMove(let move): ids.formUnion(move.allocations.keys)
         case .settlePersonalTransfer(let settlement): ids.formUnion(settlement.fundingEntries)
+        case .settleDirectPrepaid(let settlement): ids.formUnion(settlement.fundingEntries)
         case .groupAttendance(let attendance):
             if let decision = attendance.decision {
                 if let purchase = decision.purchaseID { ids.insert(purchase) }

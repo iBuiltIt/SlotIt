@@ -643,8 +643,13 @@ single-session purchase directly. The comparison checks the unused
 purchase from the accepted baseline and both exact booking and attendance
 receipts. Focused checks covered reopened peers, wrong owner and generation,
 portable restore, an additive upgrade and interrupted publication. This
-comparison is available locally for testing. Paid attendance delivery and
-settlement for direct claims are still in development.
+comparison can now save either choice locally. One visit keeps the session,
+both remain attended, and the other opens normal payment review. The
+choice and payment change commit together. Reopen, stale review, rollback,
+backup, verified baseline, and later booking-move checks passed. Backups
+containing the choice need the updated reader. The full shared run passed
+670 Store and 26 Sync tests. Native access and signed delivery for direct
+claims are still in development.
 The first paid receipt preserves the original attendance bytes and checks
 the exact acknowledged booking and baseline purchase. Focused checks
 kept both contender receipts eligible on the same proof and refused

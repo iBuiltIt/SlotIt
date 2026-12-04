@@ -38,7 +38,7 @@ enum PracticeSoloAttendanceClearSyncWire {
         guard clear.id != firstOutcomeID, clear.entry.clientID != nil, case .outcome(let operation) = clear.entry.fact,
               operation.predecessors == [firstOutcomeID], operation.decision == nil, operation.chosenOperationID == nil,
               operation.refundContext == nil, operation.observedBookingHeads == nil, operation.personalTransferSettlementID == nil,
-              operation.reviewedMoveClear == nil, let note = operation.note,
+              operation.directPrepaidSettlementID == nil, operation.reviewedMoveClear == nil, let note = operation.note,
               !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw PracticeSyncImportError.unsupportedPayload }
         return operation

@@ -327,6 +327,12 @@ private enum InitialSyncRecords {
         let groupRoots = try PracticeSyncGroupHistory.validate(in: db, zone: timeZone)
         try PracticeSyncAttendeeHistory.validate(in: db, zone: timeZone)
         try PracticeScopedRecurringPlanRootEvidence.validateAll(zone: timeZone, in: db)
+        let ledger = try LedgerRecords.entries(in: db)
+        if ledger.contains(where: \.isDirectPrepaidSettlementEvidence) {
+            try PracticeStore.validateDirectPrepaidHistory(
+                ledger: Dictionary(uniqueKeysWithValues: ledger.map { ($0.id, $0) }),
+                bookings: Dictionary(uniqueKeysWithValues: try BookingRecords.operations(in: db).map { ($0.id, $0) }))
+        }
 
         var attached: [String: [UUID: [String: [[String: BackupValue]]]]] = [:]
         for (table, relation) in relationOwners {
@@ -444,6 +450,13 @@ private struct BackupContent: Codable {
     let linkedFiles: [String]
 
     var appSchemaVersion: Int {
+        if let ledger = tables["ledger_op"], let payload = ledger.columns.firstIndex(of: "payload"),
+           ledger.rows.contains(where: { row in
+               guard row.indices.contains(payload), case .string(let json) = row[payload],
+                     let entry = try? JSONDecoder().decode(LedgerEntry.self, from: Data(json.utf8))
+               else { return false }
+               return entry.isDirectPrepaidSettlementEvidence
+           }) { return 6 }
         if tables[BackupSchema.bookingWireEvidence]?.rows.isEmpty == false { return 5 }
         if tables[BackupSchema.scopedPlanRoot]?.rows.isEmpty == false { return 4 }
         if tables[BackupSchema.sequentialClear]?.rows.isEmpty == false { return 3 }
@@ -550,7 +563,7 @@ private struct PracticeBackupFile: Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
-        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...5).contains(header.appSchemaVersion)
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...6).contains(header.appSchemaVersion)
         else { throw PracticeBackupError.unsupported }
         guard let file = try? decoder.decode(Self.self, from: data),
               file.operationCount == file.content.operationCount,
@@ -936,6 +949,7 @@ extension PracticeStore {
         try AttendanceMoveRecords.validateRestoredContext(bookings: byID, ledger: ledger, in: db)
         try AttendanceMoveClearRecords.validateRestoredContext(bookings: byID, ledger: ledger, in: db)
         try AttendanceSequentialClearRecords.validateRestoredContext(bookings: byID, in: db)
+        try Self.validateDirectPrepaidHistory(ledger: ledger, bookings: byID)
         for entry in ledger.values {
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: ledger)
@@ -957,11 +971,14 @@ extension PracticeStore {
                 }
             case .reviseGroupPurchase(let revision): required.insert(revision.purchaseID)
             case .packageCreditMove(let move): required.formUnion(move.allocations.keys)
+            case .settleDirectPrepaid(let settlement):
+                required.formUnion(settlement.fundingEntries.union([settlement.releaseID]))
             case .settlePersonalTransfer(let settlement):
                 required.formUnion(settlement.fundingEntries)
                 required.insert(settlement.releaseID)
             case .outcome(let outcome):
                 if let settlement = outcome.personalTransferSettlementID { required.insert(settlement) }
+                if let settlement = outcome.directPrepaidSettlementID { required.insert(settlement) }
                 if let context = outcome.refundContext {
                     required.formUnion(context.purchases)
                     required.formUnion(context.appliedRefunds)

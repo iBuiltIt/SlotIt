@@ -48,6 +48,7 @@ enum PracticeLedgerSyncWire {
             throw PracticeSyncImportError.unsupportedStream(type)
         }
         var record = try record(id: envelope.operation.id, payload: Data(envelope.operation.payloadJSON.utf8))
+        guard !record.entry.isDirectPrepaidSettlementEvidence else { throw PracticeSyncImportError.unsupportedPayload }
         if case .outcome(let operation) = record.entry.fact, operation.reviewedMoveClear != nil {
             throw PracticeSyncImportError.unsupportedPayload
         }

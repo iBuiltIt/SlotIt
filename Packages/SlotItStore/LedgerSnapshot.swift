@@ -29,13 +29,13 @@ struct LedgerSnapshot {
         byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
         let soloHeadcounts = SoloPackageHeadcounts(entries)
         self.soloHeadcounts = soloHeadcounts
-        let personalTransfers = SettledPersonalTransfers(entries: entries, byID: byID)
+        let settlements = PrepaidSettlements(entries: entries, byID: byID)
         let purchaseProjection = Self.projectPurchases(entries, headcounts: soloHeadcounts, bookingClients: bookingClients,
-                                                       groupBookingRevisions: groupBookingRevisions, personalTransfers: personalTransfers)
+                                                       groupBookingRevisions: groupBookingRevisions, settlements: settlements)
         purchaseVersions = purchaseProjection.versions
         let attendance = Self.resolveCredits(entries, headcounts: soloHeadcounts, purchases: purchaseProjection.records,
                                              history: purchaseProjection.history, bookingClients: bookingClients,
-                                             groupBookingRevisions: groupBookingRevisions, personalTransfers: personalTransfers)
+                                             groupBookingRevisions: groupBookingRevisions, settlements: settlements)
         credits = attendance.credits
         outcomes = attendance.outcomes
         outcomesWaitingForDependency = attendance.waiting
@@ -106,10 +106,11 @@ struct LedgerSnapshot {
         let incompatible: Set<UUID>
     }
 
-    private struct SettledPersonalTransfers {
+    private struct PrepaidSettlements {
         var excludedTransfers: Set<UUID> = []
         var historicalOutcomes: Set<UUID> = []
         var releaseOutcomes: Set<UUID> = []
+        var directReleases: Set<UUID> = []
 
         init(entries: [LedgerEntry], byID: [UUID: LedgerEntry]) {
             let settlements = entries.compactMap { entry -> (LedgerEntry, PersonalTransferSettlement)? in
@@ -123,11 +124,20 @@ struct LedgerSnapshot {
                 historicalOutcomes.insert(settlement.released.attendanceID)
                 releaseOutcomes.insert(settlement.releaseID)
             }
+            let direct = entries.compactMap { entry -> (LedgerEntry, DirectPrepaidSettlement)? in
+                guard case .settleDirectPrepaid(let settlement) = entry.fact else { return nil }
+                return (entry, settlement)
+            }
+            for group in Dictionary(grouping: direct, by: { $0.1.purchaseID }).values where group.count == 1 {
+                guard let (entry, settlement) = group.first, settlement.matches(id: entry.id, clientID: entry.clientID, in: byID)
+                else { continue }
+                directReleases.insert(settlement.releaseID)
+            }
         }
     }
 
     private static func projectPurchases(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts, bookingClients: [UUID: UUID],
-                                         groupBookingRevisions: [UUID: BookingOperation], personalTransfers: SettledPersonalTransfers)
+                                         groupBookingRevisions: [UUID: BookingOperation], settlements: PrepaidSettlements)
         -> (records: [UUID: GroupPurchaseRecord], versions: [UUID: GroupPurchaseVersion], history: [UUID: [GroupPurchaseRecord]]) {
         var records: [UUID: GroupPurchaseRecord] = [:]
         var revisions: [UUID: [UUID: GroupPurchaseRevision]] = [:]
@@ -161,7 +171,7 @@ struct LedgerSnapshot {
                 proposed[id] = record(for: prior)
                 let before = resolveCredits(entries, headcounts: headcounts, purchases: proposed, history: history,
                                             bookingClients: bookingClients, groupBookingRevisions: groupBookingRevisions,
-                                            personalTransfers: personalTransfers)
+                                            settlements: settlements)
                 if let replacement, replacement.package.people < prior.package.people,
                    before.outcomes.values.contains(where: {
                        $0.decision?.packagePayment?.purchaseID == id && headcounts.people(for: $0) == nil
@@ -169,7 +179,7 @@ struct LedgerSnapshot {
                 proposed[id] = record(for: replacement)
                 let after = resolveCredits(entries, headcounts: headcounts, purchases: proposed, history: history,
                                            bookingClients: bookingClients, groupBookingRevisions: groupBookingRevisions,
-                                           personalTransfers: personalTransfers)
+                                           settlements: settlements)
                 guard !after.overclaimed.contains(id), !after.incompatible.contains(id),
                       before.credits.applied.isSubset(of: after.credits.applied)
                 else { return false }
@@ -188,12 +198,12 @@ struct LedgerSnapshot {
     private static func resolveCredits(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts, purchases: [UUID: GroupPurchaseRecord],
                                        history: [UUID: [GroupPurchaseRecord]], bookingClients: [UUID: UUID],
                                        groupBookingRevisions: [UUID: BookingOperation],
-                                       personalTransfers: SettledPersonalTransfers) -> CreditState {
-        var excluded = personalTransfers.excludedTransfers
+                                       settlements: PrepaidSettlements) -> CreditState {
+        var excluded = settlements.excludedTransfers
         while true {
             var state = projectCreditState(entries, headcounts: headcounts, purchases: purchases, history: history,
                                            bookingClients: bookingClients, groupBookingRevisions: groupBookingRevisions,
-                                           excluding: excluded, personalTransfers: personalTransfers)
+                                           excluding: excluded, settlements: settlements)
             // A competing move cannot spend a session already claimed by a settled visit.
             let disputed = entries.compactMap { entry -> UUID? in
                 guard state.credits.applied.contains(entry.id), case .packageCreditMove(let move) = entry.fact,
@@ -211,7 +221,7 @@ struct LedgerSnapshot {
     private static func projectCreditState(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts, purchases: [UUID: GroupPurchaseRecord],
                                            history: [UUID: [GroupPurchaseRecord]], bookingClients: [UUID: UUID],
                                            groupBookingRevisions: [UUID: BookingOperation],
-                                           excluding: Set<UUID>, personalTransfers: SettledPersonalTransfers) -> CreditState {
+                                           excluding: Set<UUID>, settlements: PrepaidSettlements) -> CreditState {
         let credits = PackageCreditProjection(entries: entries, purchases: purchases, excluding: excluding)
         let entryIDs = Set(entries.map(\.id))
         let historicalOutcomeIDs = history.isEmpty ? [] : Set(entries.flatMap { entry -> Set<UUID> in
@@ -222,13 +232,14 @@ struct LedgerSnapshot {
         let knownOutcomes = entries.filter { entry in
             guard case .outcome(let operation) = entry.fact, entry.clientID != nil,
                   entry.clientID == bookingClients[operation.appointmentID] else { return false }
-            if operation.personalTransferSettlementID != nil, !personalTransfers.releaseOutcomes.contains(entry.id) {
+            if (operation.personalTransferSettlementID != nil && !settlements.releaseOutcomes.contains(entry.id)) ||
+                (operation.directPrepaidSettlementID != nil && !settlements.directReleases.contains(entry.id)) {
                 waiting.insert(operation.appointmentID)
                 return false
             }
             if let decision = operation.decision {
                 if let purchaseID = decision.packagePayment?.purchaseID,
-                   !personalTransfers.historicalOutcomes.contains(entry.id),
+                   !settlements.historicalOutcomes.contains(entry.id),
                    credits.records[purchaseID]?.purchase.package.duration != decision.scheduled.duration,
                    !historicalOutcomeIDs.contains(entry.id) || history[purchaseID]?.contains(where: {
                        $0.purchase.package.duration == decision.scheduled.duration

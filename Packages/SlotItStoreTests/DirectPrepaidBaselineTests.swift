@@ -67,7 +67,7 @@ import Testing
         }
         let attendedA = UUID(), attendedB = UUID()
         try mac.recordAttendance(.init(.attended), appointmentID: a.id, id: attendedA)
-        try phone.recordAttendance(.init(.attended), appointmentID: b.id, id: attendedB)
+        try phone.recordAttendance(.init(.attended, actual: Self.time(670)), appointmentID: b.id, id: attendedB)
         let claimA = try #require(try mac.previewPendingLedgerSyncOperations(for: binding).first)
         let claimB = try #require(try phone.previewPendingLedgerSyncOperations(for: binding).first)
         #expect(claimA.operation.id == attendedA && claimB.operation.id == attendedB)
@@ -190,6 +190,141 @@ import Testing
             let variant = try PracticeLedgerSyncWire.record(id: purchase, payload: stored.payload + Data("\n".utf8))
             #expect(try PracticeDirectPrepaidBaselineMembership.confirms(stored, for: binding, in: db))
             #expect(try !PracticeDirectPrepaidBaselineMembership.confirms(variant, for: binding, in: db))
+        }
+
+        let saveID = UUID()
+        let choiceIDs = [saveID, DirectPrepaidSettlement.releaseID(for: saveID)]
+        let preChoice = try coldMac.ledgerHistory()
+        let preChoicePending = try coldMac.previewPendingLedgerSyncOperations(for: binding)
+        try await coldMac.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER break_prepaid_release BEFORE INSERT ON ledger_op
+                WHEN json_type(CAST(NEW.payload AS TEXT), '$.fact.outcome._0.directPrepaidSettlementID') IS NOT NULL
+                BEGIN SELECT RAISE(ABORT, 'Fake interrupted prepaid release'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) {
+            try coldMac.settleDirectPrepaidConflict(expected, keeping: a.id, id: saveID)
+        }
+        #expect(try coldMac.ledgerHistory() == preChoice)
+        #expect(try coldMac.previewPendingLedgerSyncOperations(for: binding) == preChoicePending)
+        try await coldMac.db.write { try $0.execute(sql: "DROP TRIGGER break_prepaid_release") }
+
+        let choice = try coldMac.settleDirectPrepaidConflict(expected, keeping: a.id, id: saveID)
+        #expect(choice.kept.attendanceID == attendedA && choice.released.attendanceID == attendedB)
+        #expect(try coldMac.settleDirectPrepaidConflict(expected, keeping: a.id, id: saveID) == choice)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try coldMac.settleDirectPrepaidConflict(expected, keeping: b.id, id: saveID)
+        }
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try coldMac.settleDirectPrepaidConflict(expected, keeping: b.id, id: UUID())
+        }
+        let opposite = try upgraded.settleDirectPrepaidConflict(expected, keeping: b.id, id: UUID())
+        try Self.checkSettlement(choice, in: coldMac, comparison: expected)
+        try Self.checkSettlement(opposite, in: upgraded, comparison: expected)
+
+        let fenced = try peer()
+        try fenced.applyReceivedPracticeSyncOperations(bookings, for: binding, includesSoloAttendanceChoices: true)
+        try fenced.applyReceivedLegacyLedgerSyncOperations([claimA, claimB], for: binding)
+        #expect(try fenced.reviewDirectPrepaidConflict(for: a.id, binding: binding) == expected)
+        let restoreAttempt = PracticeSyncHead.Attempt(id: UUID(), target: replacement.generation, prior: binding.generation)
+        let stagedRestore = PracticeSyncHeadRevision(head: .init(account: account, practiceID: binding.practiceID,
+            phase: .staging(restoreAttempt), highestAllocatedGeneration: 2), changeTag: "Fake restore paused")
+        #expect(try fenced.observeBookingSyncHead(stagedRestore, for: binding, verifiedAccount: account) == .restoring)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try fenced.settleDirectPrepaidConflict(expected, keeping: a.id, id: UUID())
+        }
+
+        let restart = try PracticeStore(url: macFile, initialTimeZone: .gmt, now: Self.clock)
+        try Self.checkSettlement(choice, in: restart, comparison: expected)
+        #expect(try restart.settleDirectPrepaidConflict(expected, keeping: a.id, id: saveID) == choice)
+        let rawPair = try restart.previewPendingLedgerSyncOperations(for: binding).filter { choiceIDs.contains($0.operation.id) }
+        #expect(Set(rawPair.map(\.operation.id)) == Set(choiceIDs))
+        let eligibleLedger = try Set(restart.pendingLedgerSyncOperations(for: binding).map(\.operation.id))
+        #expect(eligibleLedger.isDisjoint(with: choiceIDs))
+        #expect(try restart.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+                                                         includesSoloAttendanceChoices: true).isEmpty)
+        for receipt in rawPair {
+            #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+                try unrelated.applyReceivedLegacyLedgerSyncOperations([receipt], for: binding)
+            }
+            #expect(try await unrelated.db.read { try PracticeBookingSync.variants(for: receipt.operation.id, in: $0) }.isEmpty)
+        }
+
+        _ = try restart.exportBackup(to: archive)
+        var exported = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: archive)) as? [String: Any])
+        #expect(exported["appSchemaVersion"] as? Int == 6)
+        let recovered = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
+        try recovered.restoreBackup(recovered.previewRestore(from: archive))
+        try Self.checkSettlement(choice, in: recovered, comparison: expected)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try recovered.settleDirectPrepaidConflict(expected, keeping: a.id, id: saveID)
+        }
+        exported["appSchemaVersion"] = 5
+        try JSONSerialization.data(withJSONObject: exported).write(to: archive)
+        #expect(throws: PracticeBackupError.damaged) { try vacant.previewRestore(from: archive) }
+
+        let resolvedBaseline = try restart.captureInitialSyncSource().baseline
+        func reimport(_ baseline: PracticeSyncBaseline) throws -> PracticeStore {
+            let copy = try PracticeStore(inMemoryWith: .gmt, now: Self.clock)
+            let target = PracticeSyncBinding(account: account, practiceID: binding.practiceID,
+                generation: .init(number: 2, zone: .init(ownerName: account.userRecordName), baseline: baseline))
+            try copy.importInitialSyncDownload(.init(binding: target, baseline: baseline, laterOperations: []))
+            return copy
+        }
+        let staged = try reimport(resolvedBaseline)
+        try Self.checkSettlement(choice, in: staged, comparison: expected)
+        for id in choiceIDs {
+            let incomplete = try PracticeSyncBaseline(operations: resolvedBaseline.operations.filter { $0.id != id })
+            #expect(throws: PracticeBackupError.damaged) { try reimport(incomplete) }
+        }
+
+        let move = try BookingOperation(appointmentID: b.id, clientID: client.id, kind: .move, time: Self.time(800),
+            predecessors: [choice.released.bookingCreateID], recordedAt: Self.clock(), observedOutcomeHeads: [attendedB])
+        let conflicting = try BookingOperation(appointmentID: b.id, clientID: client.id, kind: .move, time: Self.time(800),
+            predecessors: [choice.released.bookingCreateID], recordedAt: Self.clock(), observedOutcomeHeads: [])
+        try await restart.db.write { try BookingRecords.append(move, pendingUpload: false, in: $0) }
+        #expect(try restart.attendanceMoveReview(appointmentID: b.id) == nil)
+        try await staged.db.write { try BookingRecords.append(conflicting, pendingUpload: false, in: $0) }
+        let movedReview = try #require(try staged.attendanceMoveReview(appointmentID: b.id))
+        #expect(movedReview.outcomeHeads == [choice.releaseID] && movedReview.competingMoveIDs == [conflicting.id])
+        #expect(movedReview.recordedAttendance.kind == .attended)
+        #expect(movedReview.recordedAttendance.packagePayment == .needsPayment)
+
+        try unrelated.applyReceivedPracticeSyncOperations(bookings, for: binding, includesSoloAttendanceChoices: true)
+        try unrelated.applyReceivedLegacyLedgerSyncOperations([claimA, claimB], for: binding)
+        #expect(try unrelated.reviewDirectPrepaidConflict(for: a.id, binding: binding) == expected)
+        try await unrelated.db.write { try BookingRecords.append(move, pendingUpload: false, in: $0) }
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try unrelated.settleDirectPrepaidConflict(expected, keeping: a.id, id: UUID())
+        }
+    }
+
+    private static func checkSettlement(_ choice: DirectPrepaidSettlement, in store: PracticeStore,
+                                        comparison: BoundDirectPrepaidConflictReview) throws {
+        let kept = try #require(comparison.claims.first { $0.visitID == choice.kept.visitID })
+        let released = try #require(comparison.claims.first { $0.visitID == choice.released.visitID })
+        let balance = try store.soloPackageBalances()
+        #expect(balance[comparison.clientID]?[GroupPackage(duration: 60, people: 1)] == 0)
+        #expect(try claimCount(for: choice.purchaseID, in: store) == 1)
+        let paid = try store.attendanceReview(appointmentID: kept.visitID)
+        let unpaid = try store.attendanceReview(appointmentID: released.visitID)
+        #expect(paid.headIDs == [kept.attendanceID] && paid.decision == kept.decision && !paid.hasLedgerConflict)
+        #expect(unpaid.headIDs == [choice.releaseID] && !unpaid.hasLedgerConflict)
+        let history = try store.ledgerHistory()
+        let audit = try #require(history.first { $0.fact == .settleDirectPrepaid(choice) })
+        let release = choice.releasedPayment(from: released.decision, settlementID: audit.id)
+        #expect(history.first { $0.id == choice.releaseID }?.fact == .outcome(release))
+        #expect(unpaid.decision == release.decision)
+        #expect(unpaid.decision?.kind == .attended && unpaid.decision?.packagePayment == .needsPayment)
+        #expect(unpaid.decision?.scheduled == released.decision.scheduled && unpaid.decision?.actual == released.decision.actual)
+        let visit = try #require(try store.appointments().first { $0.id == released.visitID })
+        #expect(try !store.reviewVisitPayment(for: visit).isEmpty)
+        try store.db.read { db in
+            for claim in comparison.claims {
+                let original = try PracticeLedgerSyncWire.stored(claim.attendanceID, in: db)
+                #expect(original?.payload == Data(claim.attendanceReceipt.operation.payloadJSON.utf8))
+            }
         }
     }
 

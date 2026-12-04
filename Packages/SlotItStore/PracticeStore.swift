@@ -258,6 +258,8 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeBookingWireEvidence.migration, migrate: PracticeBookingWireEvidence.migrate)
         migrator.registerMigration(PracticeDirectPrepaidBaselineMembership.migration,
                                    migrate: PracticeDirectPrepaidBaselineMembership.migrate)
+        // Older builds cannot project this ledger fact or its paired release.
+        migrator.registerMigration("direct-prepaid-settlement") { _ in }
         return migrator
     }()
 
