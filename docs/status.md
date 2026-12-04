@@ -628,8 +628,17 @@ Both signed targets built for the comparison. The same opt-in now saves
 preserves the moved time, No-show, and balance. Version 12 carries the
 exact choice and both original changes through backup and replacement.
 Forty focused tests passed, including early receipt, cold reopen, an
-interrupted save, a later move, and portable restore. The combined signed
-comparison and Keep walkthrough is pending in the isolated fake practice.
+interrupted save, a later move, and portable restore. In the signed fake
+trial, the iPhone moved Parker's 1 p.m. booking to 2 p.m. with sync paused
+in the app. The Mac recorded a No-show at the original time. Both apps
+offered the same comparison and **Keep Outcome** after reconnect. The
+iPhone saved the choice and uploaded it automatically. The Mac fetched
+the move and the choice via **Sync Now** after each activation attempt.
+The signed Mac verified a version 12 backup. A restore of that file and
+the phone's saved records agree on the three booking IDs, the exact
+move, No-show, and choice, and zero change to the balance. The earlier
+prepaid settlement also survived. Automatic Mac catch-up in this flow
+still needs verification.
 An internal Clear for one exact zero-effect outcome preserves the reviewed
 move and attendance together. A later move that cannot prove it saw the
 Clear reopens review and holds new attendance. Local checks cover both
