@@ -63,8 +63,8 @@ extension PracticeStore {
         }
     }
 
-    /// Returns the number of changes that require a reader refresh. A paid claim
-    /// acknowledged after its peer arrives can make a conflict review available.
+    /// Returns the number of changes that require a reader refresh. Exact
+    /// acknowledgment can make a scoped attendance or review action available.
     @discardableResult
     public func acknowledgeVerifiedPracticeSyncOperations(_ confirmed: [PracticeSyncStoredOperation],
                                                            for binding: PracticeSyncBinding, includesDatedAbsences: Bool = false,
@@ -81,14 +81,14 @@ extension PracticeStore {
             let bookings = confirmed.filter { $0.operation.recordType == PracticeBookingSyncWire.recordType }
             let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
             let usesMixedConflict = usesPaidAttendance && includesSoloAttendanceChoices
-            var acknowledgedBooking = false
+            var acknowledgedBookings: Set<UUID> = []
             if (replaysStagedSoloAttendance || usesPaidAttendance), binding.account.environment == .development,
                try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
                 for receipt in bookings {
                     let id = receipt.operation.id
                     guard let local = try PracticeBookingSync.pendingEntry(id, in: db) else { continue }
                     guard local == receipt else { throw PracticeSyncError.operationIdentityCollision }
-                    if try !PracticeBookingSync.isQuarantined(id, in: db) { acknowledgedBooking = true }
+                    if try !PracticeBookingSync.isQuarantined(id, in: db) { acknowledgedBookings.insert(id) }
                 }
             }
             try PracticeBookingSync.acknowledge(bookings.map(\.address), for: binding, in: db)
@@ -166,7 +166,7 @@ extension PracticeStore {
                 }
             }
             let acknowledgedPurchase = try !purchases.isEmpty && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
-            if !acknowledgedBooking && !acknowledgedPurchase {
+            if acknowledgedBookings.isEmpty && !acknowledgedPurchase {
                 var projected = pricingProjected
                 if usesMixedConflict, !zeroAttendance.isEmpty || !prepaid.isEmpty {
                     projected += try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
@@ -192,7 +192,8 @@ extension PracticeStore {
             if usesPaidAttendance {
                 projected += try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
             }
-            return projected + acknowledgedPaid
+            let bookingActionChanges = usesPaidAttendance || includesSoloAttendanceChoices ? acknowledgedBookings.count : 0
+            return projected + acknowledgedPaid + bookingActionChanges
         }
     }
 

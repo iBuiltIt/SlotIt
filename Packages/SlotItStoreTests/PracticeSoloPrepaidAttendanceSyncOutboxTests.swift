@@ -24,7 +24,12 @@ import Testing
                                                         expectedDecision: decision, binding: binding, id: id)
         }
         #expect(try author.attendanceReview(appointmentID: visit.id).decision == nil)
-        try author.acknowledgeVerifiedPracticeSyncOperations([create], for: binding, includesSessionNotes: false)
+        let bookingRefresh = try author.acknowledgeVerifiedPracticeSyncOperations([create, create], for: binding,
+            includesSessionNotes: false, includesFirstSoloPrepaidAttendance: true)
+        #expect(bookingRefresh == 1)
+        let duplicateRefresh = try author.acknowledgeVerifiedPracticeSyncOperations([create], for: binding,
+            includesSessionNotes: false, includesFirstSoloPrepaidAttendance: true)
+        #expect(duplicateRefresh == 0)
         #expect(throws: AttendanceError.outcomeChanged) {
             try author.previewAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
         }
