@@ -276,7 +276,8 @@ struct BookingConflictReview: View {
                     }
                     if booking.state.phase == .conflict && booking.id != (focus ?? bookingID) {
                         Button("Review This Visit’s Changes") { focusOn(booking.id) }.buttonStyle(.borderless)
-                    } else if permitsActions && booking.state.canEdit && !booking.hasAttendance {
+                    } else if permitsActions && booking.state.canEdit && !booking.hasAttendance,
+                              let time = booking.state.time {
                         Menu("Resolve This Overlap") {
                             if booking.state.phase != .confirmed {
                                 Button("Move Visit…") { overlapAction = .init(booking: booking, review: review, intent: .move) }
@@ -285,7 +286,7 @@ struct BookingConflictReview: View {
                                 overlapAction = .init(booking: booking, review: review, intent: .cancel)
                             }
                         }
-                        .accessibilityLabel("Resolve overlap for \(booking.displayName)")
+                        .accessibilityLabel("Resolve overlap for \(booking.displayName), \(conflictTimeLabel(time, locale: locale))")
                     }
                 }
                 .padding(.vertical, 3)

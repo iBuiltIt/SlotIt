@@ -80,6 +80,9 @@ trailing edge, readable client rows, and Help search with the software keyboard.
 The Day action menu’s accessibility label includes the visit’s practice-local
 time. A largest-text Simulator check opened both actions for two visits with
 the same client and read a different time for each.
+The shared overlap review also names each visit's time in its action menu.
+A largest-text Simulator check distinguished two visits for Avery at 9 a.m.
+and 9:30 a.m. and opened Move Visit and Cancel Visit for the 9:30 visit.
 Wrapped Settings labels keep both lines in the same text column. The signed
 iPhone kept the Help search controls on one row at the largest size. Next
 opened the following match and Results returned to the list.
