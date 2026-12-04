@@ -467,12 +467,8 @@ extension PracticeStore {
                       case .prepaid(let purchaseID) = proposed.packagePayment,
                       let purchase = try PracticeLedgerSyncWire.stored(purchaseID, in: db),
                       try PracticeSoloPrepaidAttendanceSyncWire.hasFundingEvidence(purchase, for: binding, in: db),
-                      try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([], purchaseID: purchaseID,
-                          visits: [booking.id], for: binding, in: db)
-                else { throw AttendanceError.outcomeChanged }
-                let staged = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
-                guard PracticeSoloPrepaidAttendanceSyncInbox.relatedLedgerIDs(in: snapshot.entries + staged.map(\.entry),
-                    purchase: purchaseID, visits: [booking.id], store: self).isEmpty
+                      try PracticeSoloPrepaidAttendanceSyncInbox.permitsAdditionalClaim(purchase, on: booking.id,
+                                                                                       for: binding, in: self, db: db)
                 else { throw AttendanceError.outcomeChanged }
             }
             if booking.group == nil, !input.kind.isCancellation {

@@ -61,17 +61,27 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         var projectedCount = 0
         for (purchase, group) in Dictionary(grouping: candidates, by: \.purchase) {
             let visits = Set(group.map(\.visit))
-            let move: PracticeSoloPrepaidAttendanceSyncWire.SequentialMove = group.count == 1 ? .waitingToReceive : .none
-            guard group.count <= 2, group.count == visits.count, visits.isDisjoint(with: heldChoices),
+            guard let root = try PracticeLedgerSyncWire.stored(purchase, in: db),
+                  let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: root.entry)
+            else { continue }
+            let competingForOneSession = terms.sessions == 1 && group.count == 2
+            guard (group.count <= terms.sessions || competingForOneSession),
+                  group.count == visits.count, visits.isDisjoint(with: heldChoices),
                   group.contains(where: { !$0.installed }), !group.contains(where: \.quarantined),
                   group.allSatisfy({ byVisit[$0.visit]?.count == 1 && otherVisits[$0.visit, default: []].isEmpty }),
                   !otherLedger.contains(where: { touches($0.entry, purchase: purchase, visits: visits, in: store) }),
                   try group.allSatisfy({
-                      try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies($0.receipt, for: binding, allowing: move,
-                                                                                    in: store, db: db)
+                      let move: PracticeSoloPrepaidAttendanceSyncWire.SequentialMove =
+                          competingForOneSession ? .none : ($0.installed ? .locallyPending : .waitingToReceive)
+                      return try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies($0.receipt, for: binding, allowing: move,
+                                                                                           in: store, db: db)
                   })
             else { continue }
-            projectedCount += try project(group, purchase: purchase, visits: visits, for: binding, in: store, db: db)
+            if competingForOneSession, try !PracticeDirectPrepaidBaselineMembership.confirms(root, for: binding, in: db) {
+                continue
+            }
+            projectedCount += try project(group, purchase: purchase, visits: visits, competingForOneSession: competingForOneSession,
+                                          for: binding, in: store, db: db)
         }
         // A proven sequential move may have arrived first and waited for its
         // observed attendance. Project both before publishing the transaction.
@@ -79,7 +89,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         return projectedCount
     }
 
-    private static func project(_ group: [Candidate], purchase: UUID, visits: Set<UUID>,
+    private static func project(_ group: [Candidate], purchase: UUID, visits: Set<UUID>, competingForOneSession: Bool,
                                 for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
         let installed = Set(group.filter(\.installed).map(\.id))
         let pending = group.filter { !$0.installed }
@@ -88,17 +98,11 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         let uses = relatedLedgerIDs(in: entries, purchase: purchase, visits: visits, store: store)
         guard uses == installed, before.soloPackageClaims[purchase, default: 0] == installed.count else { return 0 }
 
-        if group.count > 1 {
-            // A later ordinary purchase can fund only an unopposed first use.
-            guard let root = try PracticeLedgerSyncWire.stored(purchase, in: db),
-                  try PracticeDirectPrepaidBaselineMembership.confirms(root, for: binding, in: db)
-            else { return 0 }
-        }
         let after = try store.ledgerSnapshot(db, entries: entries + pending.map { $0.record.ledger.entry })
-        guard let original = after.credits.records[purchase], group.count == 1 || original.purchase.sessions == 1,
+        guard let original = after.credits.records[purchase],
               after.soloPackageClaims[purchase, default: 0] == group.count,
               after.remainingSoloSessions(in: original) == max(0, original.purchase.sessions - group.count),
-              after.soloPackageConflicts == before.soloPackageConflicts.union(group.count == 2 ? visits : []),
+              after.soloPackageConflicts == before.soloPackageConflicts.union(competingForOneSession ? visits : []),
               group.allSatisfy({ item in
                   let outcome = after.outcomes[item.visit]
                   return outcome?.headIDs == [item.id] && outcome?.decision == item.record.decision &&
@@ -118,6 +122,24 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
     static func relatedLedgerIDs(in entries: [LedgerEntry], purchase: UUID, visits: Set<UUID>,
                                  store: PracticeStore) -> Set<UUID> {
         Set(entries.filter { touches($0, purchase: purchase, visits: visits, in: store) }.map(\.id))
+    }
+
+    static func permitsAdditionalClaim(_ purchase: PracticeLedgerSyncWire.Record, on visit: UUID, adding id: UUID? = nil,
+                                       for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Bool {
+        guard let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry) else { return false }
+        let claims = try records(for: binding, in: db).filter { $0.purchase == purchase.id || $0.visit == visit }
+        let visits = Set(claims.map(\.visit))
+        guard claims.count < terms.sessions, visits.count == claims.count, !visits.contains(visit),
+              claims.allSatisfy({ $0.installed && !$0.quarantined }) else { return false }
+        let otherAttendance = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
+        guard visits.union([visit]).allSatisfy({ otherAttendance[$0] == nil }),
+              try claims.allSatisfy({ try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(
+                  $0.receipt, for: binding, in: store, db: db) })
+        else { return false }
+        let funding = try LedgerRecords.entries(in: db) +
+            PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db).map(\.entry)
+        return relatedLedgerIDs(in: funding, purchase: purchase.id, visits: visits.union([visit]), store: store) ==
+            Set(claims.map(\.id)).union(id.map { [$0] } ?? [])
     }
 
     private static func touches(_ entry: LedgerEntry, purchase: UUID, visits: Set<UUID>, in store: PracticeStore) -> Bool {

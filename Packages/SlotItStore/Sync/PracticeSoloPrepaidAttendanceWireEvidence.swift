@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import SlotItDomain
 
-/// Historical evidence for one first paid result. The operation and its exact
+/// Historical evidence for a visit's first paid result. The operation and its exact
 /// booking witness carry no old account, zone, or delivery state.
 enum PracticeSoloPrepaidAttendanceWireEvidence {
     static let table = "ledger_paid_attendance_wire_evidence"
@@ -60,9 +60,9 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
     private static func validate(currentReceiptIDs: Set<UUID>, binding: PracticeSyncBinding?, in db: Database) throws {
         let receipts = try records(in: db)
         guard !receipts.isEmpty else { return }
-        guard Set(receipts.map(\.proof.purchaseID)).count == receipts.count,
-              Set(receipts.map(\.appointmentID)).count == receipts.count
+        guard Set(receipts.map(\.appointmentID)).count == receipts.count
         else { throw PracticeBackupError.damaged }
+        let receiptsByPurchase = Dictionary(grouping: receipts, by: \.proof.purchaseID)
 
         let entries = try LedgerRecords.entries(in: db)
         let bookingOperations = try BookingRecords.operations(in: db)
@@ -78,8 +78,16 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
         } ?? []
         for receipt in receipts {
             let (booking, purchase) = try originalRows(for: receipt, in: db)
+            guard let related = receiptsByPurchase[purchase.id],
+                  let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
+                  related.count <= terms.sessions
+            else { throw PracticeBackupError.damaged }
+            let siblingVisits = Set(related.map(\.appointmentID)).subtracting([receipt.appointmentID])
             let historical = entries.filter {
-                Self.touches($0, visit: receipt.appointmentID, purchase: purchase.id)
+                guard Self.touches($0, visit: receipt.appointmentID, purchase: purchase.id) else { return false }
+                // Each of these visits validates its own original bytes and successors.
+                if case .outcome(let outcome) = $0.fact, siblingVisits.contains(outcome.appointmentID) { return false }
+                return true
             }
             let requiresCurrent = currentReceiptIDs.contains(receipt.id)
             if requiresCurrent {

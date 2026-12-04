@@ -45,13 +45,8 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
         let receipt = try PracticeSoloPrepaidAttendanceSyncWire.envelope(
             id: id, ledgerPayload: stored.payload, bookingCreate: create, purchase: purchase, for: binding)
         guard try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(receipt, for: binding, in: store, db: db),
-              try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([], purchaseID: purchaseID, visits: [booking.id],
-                                                                       for: binding, in: db),
-              try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)[booking.id] == nil
-        else { throw AttendanceError.outcomeChanged }
-        let funding = try LedgerRecords.entries(in: db) + unprojectedLedger(for: binding, in: db)
-        guard PracticeSoloPrepaidAttendanceSyncInbox.relatedLedgerIDs(in: funding, purchase: purchaseID,
-                                                                       visits: [booking.id], store: store) == [id]
+              try PracticeSoloPrepaidAttendanceSyncInbox.permitsAdditionalClaim(purchase, on: booking.id, adding: id,
+                                                                               for: binding, in: store, db: db)
         else { throw AttendanceError.outcomeChanged }
         try db.execute(sql: "INSERT INTO ledger_outbox VALUES (?)", arguments: [id])
         try PracticeSoloAttendanceTypedOutbox.insert(receipt, in: db)
@@ -87,6 +82,7 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
         let snapshot = try store.ledgerSnapshot(db)
         let funding = try snapshot.entries + unprojectedLedger(for: binding, in: db)
         let otherAttendance = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
+        let allClaims = try PracticeSoloPrepaidAttendanceSyncInbox.records(for: binding, in: db)
         return try envelopes.compactMap { bytes in
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
             let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
@@ -95,23 +91,32 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
                     binding: binding, snapshot: snapshot, allowingHeldChoice: true, in: store, db: db)
                 return pair?.paid.receipt == receipt ? receipt : nil
             }
-            let isSingleton = snapshot.soloPackageClaims[record.proof.purchaseID] == 1
+            let purchaseID = record.proof.purchaseID
+            let count = snapshot.soloPackageClaims[purchaseID, default: 0]
+            let capacity = snapshot.credits.records[purchaseID]?.purchase.sessions ?? 0
+            let fits = count > 0 && count <= capacity
             guard try exactInstalled(record.id, for: binding, in: db) == receipt,
                   try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(receipt, for: binding,
-                                                                                allowing: isSingleton ? .locallyPending : .none,
+                                                                                allowing: fits ? .locallyPending : .none,
                                                                                 in: store, db: db),
                   otherAttendance[record.appointmentID] == nil,
                   !snapshot.hasPendingOutcome(record.appointmentID),
                   let outcome = snapshot.outcomes[record.appointmentID],
                   outcome.headIDs == [record.id], !outcome.needsResolution, outcome.decision == record.decision
             else { return nil }
-            if isSingleton {
-                let exact = try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([receipt], purchaseID: record.proof.purchaseID,
-                    visits: [record.appointmentID], for: binding, in: db)
+            if fits {
+                let claims = allClaims.filter { $0.purchase == purchaseID }
+                let visits = Set(claims.map(\.visit))
+                guard claims.count == count, visits.count == count,
+                      claims.allSatisfy({ $0.installed && !$0.quarantined &&
+                          otherAttendance[$0.visit] == nil && !snapshot.soloPackageConflicts.contains($0.visit) }),
+                      !allClaims.contains(where: { $0.purchase != purchaseID && visits.contains($0.visit) }),
+                      try claims.allSatisfy({ try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(
+                          $0.receipt, for: binding, allowing: .locallyPending, in: store, db: db) })
+                else { return nil }
                 let fundingIDs = PracticeSoloPrepaidAttendanceSyncInbox.relatedLedgerIDs(in: funding,
-                    purchase: record.proof.purchaseID, visits: [record.appointmentID], store: store)
-                return exact && fundingIDs == [record.id] && !snapshot.soloPackageConflicts.contains(record.appointmentID)
-                    ? receipt : nil
+                    purchase: purchaseID, visits: visits, store: store)
+                return fundingIDs == Set(claims.map(\.id)) ? receipt : nil
             }
             // The peer’s claim may arrive before our first upload. Send the exact
             // installed original so both devices can receive both choices.

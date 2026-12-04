@@ -230,14 +230,20 @@ import Testing
         try peer.importInitialSyncDownload(download)
         let time = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 540, zone: .gmt, duration: 60)
         let visit = try author.book(clientID: client.id, at: time)
+        var visits = [visit.id]
+        if sessions == 5 {
+            let next = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 660, zone: .gmt, duration: 60)
+            visits.append(try author.book(clientID: client.id, at: next).id)
+        }
         let disabled = DevelopmentPracticeSyncStore(store: author, binding: binding, observedWriteAccess: { _ in }, hasAccess: { true })
         let sender = DevelopmentPracticeSyncStore(store: author, binding: binding, includesFirstSoloPrepaidAttendance: true,
                                                observedWriteAccess: { _ in }, hasAccess: { true })
         let receiver = DevelopmentPracticeSyncStore(store: peer, binding: binding, includesFirstSoloPrepaidAttendance: true,
                                                  observedWriteAccess: { _ in }, hasAccess: { true })
-        let create = try #require(try await sender.pendingOperations(for: binding).first)
-        try await receiver.applyReceivedOperations([create], for: binding)
-        try await sender.acknowledgeOperations([create], for: binding)
+        let creates = try await sender.pendingOperations(for: binding)
+        #expect(creates.count == visits.count)
+        try await receiver.applyReceivedOperations(creates, for: binding)
+        try await sender.acknowledgeOperations(creates, for: binding)
         if sessions == 5 {
             try author.recordPackagePurchase(quote, for: .personal(client.id), id: purchaseID)
             let purchases = try await sender.pendingOperations(for: binding)
@@ -258,29 +264,70 @@ import Testing
             try await sender.acknowledgeOperations([purchase], for: binding)
             #expect(try await sender.pendingOperations(for: binding).isEmpty)
         }
-        let preview = try author.previewAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding,
-                                                   includesFirstSoloPrepaidAttendance: true)
-        let decision = try #require(preview.proposed)
-        #expect(decision.packagePayment == .prepaid(purchaseID))
-        try author.recordAttendance(.init(.attended), appointmentID: visit.id, expectedBookingHeads: [create.operation.id],
-            expectedDecision: decision, soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: true)
+        var decisions: [UUID: AttendanceDecision] = [:]
+        for visitID in visits {
+            let create = try #require(try creates.first { try PracticeBookingSyncWire.booking($0).appointmentID == visitID })
+            let preview = try author.previewAttendance(.init(.attended), appointmentID: visitID, soloAttendanceTrialBinding: binding,
+                                                       includesFirstSoloPrepaidAttendance: true)
+            let decision = try #require(preview.proposed)
+            #expect(decision.packagePayment == .prepaid(purchaseID))
+            try author.recordAttendance(.init(.attended), appointmentID: visitID, expectedBookingHeads: [create.operation.id],
+                expectedDecision: decision, soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: true)
+            decisions[visitID] = decision
+        }
 
         #expect(try await disabled.pendingOperations(for: binding).isEmpty)
-        let receipt = try #require(try await sender.pendingOperations(for: binding).first)
-        try await disabled.acknowledgeOperations([receipt], for: binding)
-        #expect(try await sender.pendingOperations(for: binding) == [receipt])
+        let receipts = try await sender.pendingOperations(for: binding)
+        #expect(receipts.count == visits.count)
+        let lastVisit = try #require(visits.last)
+        let last = try #require(try receipts.first { try PracticeSoloPrepaidAttendanceSyncWire.decode($0).appointmentID == lastVisit })
+        try await disabled.acknowledgeOperations(receipts, for: binding)
+        #expect(try await sender.pendingOperations(for: binding) == receipts)
         let other = PracticeSyncBinding(account: account, practiceID: binding.practiceID,
             generation: .init(number: 2, zone: .init(ownerName: account.userRecordName), baseline: captured.baseline))
         await #expect(throws: PracticeSyncError.headChanged) {
-            try await receiver.applyReceivedOperations([receipt], for: other)
+            try await receiver.applyReceivedOperations(receipts, for: other)
         }
-        try await receiver.applyReceivedOperations([receipt, receipt], for: binding)
-        try await sender.acknowledgeOperations([receipt], for: binding)
+        #expect(try author.soloPackageBalances()[client.id]?[package] == sessions - visits.count)
+        #expect(try peer.soloPackageBalances()[client.id]?[package] == sessions)
+        try await receiver.applyReceivedOperations([last, last], for: binding)
+        #expect(try peer.soloPackageBalances()[client.id]?[package] == sessions - 1)
+        try await sender.acknowledgeOperations([last], for: binding)
+        let remaining = receipts.filter { $0 != last }
+        #expect(try await sender.pendingOperations(for: binding) == remaining)
+        if !remaining.isEmpty {
+            try await receiver.applyReceivedOperations(receipts, for: binding)
+            try await sender.acknowledgeOperations(remaining, for: binding)
+        }
         #expect(try await sender.pendingOperations(for: binding).isEmpty)
         for copy in [author, peer] {
-            let result = try copy.attendanceReview(appointmentID: visit.id)
-            #expect(result.decision == decision && result.headIDs == [receipt.operation.id] && !result.hasLedgerConflict)
-            #expect(try copy.soloPackageBalances()[client.id]?[package] == sessions - 1)
+            for receipt in receipts {
+                let decoded = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+                let result = try copy.attendanceReview(appointmentID: decoded.appointmentID)
+                #expect(result.decision == decisions[decoded.appointmentID] && result.headIDs == [receipt.operation.id] &&
+                        !result.hasLedgerConflict)
+            }
+            #expect(try copy.soloPackageBalances()[client.id]?[package] == sessions - visits.count)
+        }
+        if sessions == 5 {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            _ = try peer.exportBackup(to: url)
+            let local = try PracticeStore(inMemoryWith: .gmt, now: clock)
+            try local.restoreBackup(local.previewRestore(from: url))
+            let baseline = try peer.captureInitialSyncSource()
+            let next = PracticeSyncBinding(account: account, practiceID: binding.practiceID,
+                generation: .init(number: 2, zone: .init(ownerName: account.userRecordName), baseline: baseline.baseline))
+            let connected = try PracticeStore(inMemoryWith: .gmt, now: clock)
+            try connected.importInitialSyncDownload(.init(binding: next, baseline: baseline.baseline, laterOperations: []))
+            for copy in [local, connected] {
+                #expect(try copy.soloPackageBalances()[client.id]?[package] == 3)
+                for receipt in receipts {
+                    let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+                    #expect(try copy.attendanceReview(appointmentID: record.appointmentID).headIDs == [record.id])
+                    #expect(try await copy.db.read { try PracticeSoloPrepaidAttendanceWireEvidence.matches(receipt, in: $0) })
+                }
+            }
         }
     }
 

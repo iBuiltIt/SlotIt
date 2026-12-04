@@ -737,8 +737,13 @@ entry point. The live signed handoff and portable export remain open.
 The first paid handoff also accepts an unused multi-session personal
 purchase from the verified baseline. With a five-session receipt, the two
 test copies each retained four sessions after a duplicate delivery. Backup
-and verified replacement retained the same balance. Further spends on the
-same package and mixed outcomes for multi-session packages remain held.
+and verified replacement retained the same balance. Two visits saved
+before reconnecting, delivered in reverse order with a duplicate, left
+three sessions on both test copies. Portable restore and verified
+replacement kept the three sessions and both exact historical receipts.
+Spending beyond capacity, spending again after replacement of an already
+used package, and mixed outcomes for multi-session packages remain held.
+The signed trial builds cover the first paid visit.
 The same scoped trial also accepts a standalone personal purchase made in
 an existing connected copy. The first paid visit waits for the exact
 purchase acknowledgment. The targeted adapter test recorded a five-session
@@ -746,9 +751,16 @@ receipt, delivered it twice, and left four on each copy after attendance.
 This path can use the existing fake practice for a signed trial without
 replacing it again.
 The signed Mac saved Taylor Example’s standalone 3:30 p.m. visit in the
-existing fake practice. Its five-session purchase is drafted. Save the
-purchase after the signed iPhone can open the same paid trial. The previous
-iPhone build does not read the new opt-in purchase stream.
+existing fake practice. The signed iPhone opened its restored copy but
+reported a sync error before the purchase. One retry gave the same result.
+The copied iPhone store had its original twelve bookings, zero pending
+booking or ledger writes, and no replay block. Its paid queue read and
+empty fetch replay passed locally, as did replaying an equivalent new Taylor
+booking on the captured copy. Both previously verified builds had the
+same signing entitlements as the trial builds. The iPhone returned to the
+previous signed build and reopened the twelve-booking sample. The Mac
+completed a manual sync and the five-session purchase remains unsaved.
+Resolve the live iPhone sync failure before publishing the paid receipt.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

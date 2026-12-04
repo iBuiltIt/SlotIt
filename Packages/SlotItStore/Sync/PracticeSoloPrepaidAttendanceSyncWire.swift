@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 import SlotItDomain
 
-/// A first use of an exact single-session baseline purchase on one unchanged dated booking.
+/// First paid attendance on an unchanged dated booking using an exact personal purchase.
 /// The wrapper keeps the authored ledger row bytes, including any optional fields.
 enum PracticeSoloPrepaidAttendanceSyncWire {
     static let recordType = "dated-solo-first-prepaid-attendance-v1"

@@ -157,7 +157,7 @@ import Testing
     }
 
     @Test(arguments: [false, true])
-    func aMultiSessionPurchaseKeepsASecondExactUseHeld(firstWasReceived: Bool) throws {
+    func aMultiSessionPurchaseAppliesDistinctExactVisitsWithinItsCapacity(firstWasReceived: Bool) throws {
         let fixture = try Fixture(sessions: 5)
         let inputs = try competingClaims(2, fixture: fixture)
         let peer = try fixture.openPeer()
@@ -166,13 +166,14 @@ import Testing
         if firstWasReceived {
             #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([first], for: fixture.binding) == 1)
         }
-        #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([first, second], for: fixture.binding) == 0)
-        #expect(try peer.soloPackageBalances()[fixture.clientID]?[fixture.package] == (firstWasReceived ? 4 : 5))
+        #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([first, second], for: fixture.binding) == (firstWasReceived ? 1 : 2))
+        #expect(try peer.soloPackageBalances()[fixture.clientID]?[fixture.package] == 3)
         for (visit, receipt) in zip(inputs.visits, inputs.receipts) {
             #expect(try variants(of: receipt, in: peer) == [receipt])
+            let review = try peer.attendanceReview(appointmentID: visit.id)
+            #expect(review.headIDs == [receipt.operation.id] && !review.hasLedgerConflict)
             #expect(try peer.reviewDirectPrepaidConflict(for: visit.id, binding: fixture.binding) == nil)
         }
-        #expect(try peer.attendanceReview(appointmentID: inputs.visits[1].id).decision == nil)
     }
 
     @Test func aPresentPurchaseCannotProjectUntilItsAcceptedGenerationProofIsAvailable() throws {
