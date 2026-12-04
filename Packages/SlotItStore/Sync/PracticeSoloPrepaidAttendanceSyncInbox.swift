@@ -143,7 +143,11 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
     static func holdsOrdinaryCorrection(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
         guard !heads.isEmpty, let binding = try acceptedBinding(in: db) else { return false }
         let current = try records(for: binding, in: db).filter { $0.visit == visit && $0.installed }
-        if !current.isEmpty { return current.contains { heads.contains($0.id) } }
+        if !current.isEmpty {
+            let paid = Set(current.map(\.id))
+            return try !heads.isDisjoint(with: paid) || PracticeSoloMixedAttendanceConflictSync.holdsLocalChoice(
+                for: visit, heads: heads, paidRoots: paid, binding: binding, in: db)
+        }
         return try PracticeSoloPrepaidAttendanceWireEvidence.containsVisit(visit, in: db)
     }
 

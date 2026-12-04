@@ -33,11 +33,15 @@ extension PracticeStore {
 }
 
 enum PracticeSoloMixedAttendanceConflictSync {
-    private struct Pair {
+    struct Pair {
         let paid: PracticeSoloPrepaidAttendanceSyncInbox.Candidate
         let noShow: PracticeSoloAttendanceConflictSync.Witness
 
         var heads: Set<UUID> { [paid.id, noShow.id] }
+
+        func matches(_ reviewed: Pair) -> Bool {
+            paid.receipt == reviewed.paid.receipt && noShow.receipt == reviewed.noShow.receipt
+        }
 
         init?(paid: PracticeSoloPrepaidAttendanceSyncInbox.Candidate, noShow: PracticeSoloAttendanceConflictSync.Witness) {
             let first = paid.record, second = noShow.record
@@ -66,9 +70,7 @@ enum PracticeSoloMixedAttendanceConflictSync {
                   let pair = Pair(paid: paid, noShow: noShow), !paid.installed || !noShow.installed,
                   observed[visit] == [noShow.id],
                   paidReceipts.filter({ $0.visit == visit || $0.purchase == paid.purchase }).count == 1,
-                  try PracticeBookingSync.variants(for: paid.id, in: db) == [paid.receipt],
-                  try PracticeSoloAttendanceConflictSync.hasExactEvidence([noShow], for: binding, state: bookings[visit], in: db),
-                  try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(paid.receipt, for: binding, in: store, db: db)
+                  try hasExactEvidence(pair, booking: bookings[visit], binding: binding, in: store, db: db)
             else { continue }
 
             let entries = try LedgerRecords.entries(in: db)
@@ -93,6 +95,50 @@ enum PracticeSoloMixedAttendanceConflictSync {
             inserted += missing.count
         }
         return inserted
+    }
+
+    /// The exact open pair can also prove delivery of its original receipts
+    /// while either of those originals is still waiting for acknowledgment.
+    static func exactOpenPair(for visit: UUID, binding: PracticeSyncBinding, snapshot: LedgerSnapshot,
+                              in store: PracticeStore, db: Database) throws -> Pair? {
+        guard let pair = try installedPair(for: visit, binding: binding, in: store, db: db),
+              let outcome = snapshot.outcomes[visit], outcome.headIDs == pair.heads, outcome.decision == nil,
+              outcome.needsResolution, !snapshot.hasPendingOutcome(visit),
+              snapshot.heldAttendanceReviewPurchasesByVisit[visit] == pair.paid.purchase,
+              try hasOnlyLedgerIDs(pair.heads, for: pair, binding: binding, snapshot: snapshot, in: store, db: db)
+        else { return nil }
+        return pair
+    }
+
+    static func installedPair(for visit: UUID, binding: PracticeSyncBinding, in store: PracticeStore,
+                              db: Database) throws -> Pair? {
+        let paid = try PracticeSoloPrepaidAttendanceSyncInbox.records(for: binding, in: db)
+        let visitReceipts = paid.filter { $0.visit == visit }
+        let noShows = try PracticeSoloAttendanceConflictSync.witnesses(for: binding, in: db)[visit, default: []]
+        guard visitReceipts.count == 1, let first = visitReceipts.first, first.installed,
+              paid.filter({ $0.visit == visit || $0.purchase == first.purchase }).count == 1,
+              noShows.count == 1, let noShow = noShows.first, noShow.installed,
+              let pair = Pair(paid: first, noShow: noShow),
+              try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)[visit] == [noShow.id],
+              let booking = try store.bookingStates(in: db).first(where: { $0.id == visit }),
+              try PracticeSoloPrepaidAttendanceWireEvidence.matches(first.receipt, in: db),
+              try hasExactEvidence(pair, booking: booking, binding: binding, in: store, db: db)
+        else { return nil }
+        return pair
+    }
+
+    static func hasOnlyLedgerIDs(_ expected: Set<UUID>, for pair: Pair, binding: PracticeSyncBinding,
+                                 snapshot: LedgerSnapshot, in store: PracticeStore, db: Database) throws -> Bool {
+        let staged = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db).map(\.entry)
+        return PracticeSoloPrepaidAttendanceSyncInbox.relatedLedgerIDs(in: snapshot.entries + staged,
+            purchase: pair.paid.purchase, visits: [pair.paid.visit], store: store) == expected
+    }
+
+    private static func hasExactEvidence(_ pair: Pair, booking: BookingState?, binding: PracticeSyncBinding,
+                                         in store: PracticeStore, db: Database) throws -> Bool {
+        try !pair.paid.quarantined && PracticeBookingSync.variants(for: pair.paid.id, in: db) == [pair.paid.receipt] &&
+            PracticeSoloAttendanceConflictSync.hasExactEvidence([pair.noShow], for: binding, state: booking, in: db) &&
+            PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(pair.paid.receipt, for: binding, in: store, db: db)
     }
 
     /// A later quarantined variant must not replenish credit held by the

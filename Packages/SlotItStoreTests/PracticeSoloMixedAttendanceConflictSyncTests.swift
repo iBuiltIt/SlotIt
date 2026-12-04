@@ -116,6 +116,114 @@ import Testing
         #expect(try fixture.remainingSessions(in: destination) == 0)
     }
 
+    @Test(arguments: [true, false])
+    func localChoiceKeepsOneExactDecisionAndTheSameSaveIDAcrossReopen(choosingPaid: Bool) throws {
+        let fixture = try Fixture()
+        let folder = Self.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Fake mixed choice.sqlite")
+        let store = try fixture.peer(at: file)
+        let pair = try openPair(on: store, fixture: fixture)
+        let selected = choosingPaid ? fixture.paid.operation.id : fixture.noShow.operation.id
+        let other = choosingPaid ? fixture.noShow.operation.id : fixture.paid.operation.id
+        let id = UUID()
+        let decision = try store.settleSoloMixedAttendanceConflict(pair, choosing: selected, for: fixture.binding, id: id)
+        #expect(decision.packagePayment == (choosingPaid ? .prepaid(fixture.purchaseID) : nil))
+        let cold = try PracticeStore(url: file, initialTimeZone: .gmt, now: WireTests.clock)
+        #expect(try cold.settleSoloMixedAttendanceConflict(pair, choosing: selected, for: fixture.binding, id: id) == decision)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try cold.settleSoloMixedAttendanceConflict(pair, choosing: other, for: fixture.binding, id: id)
+        }
+        let after = try cold.attendanceReview(appointmentID: fixture.visit.id)
+        #expect(after.headIDs == [id] && after.decision == decision && !after.hasLedgerConflict)
+        #expect(try fixture.remainingSessions(in: cold) == (choosingPaid ? 0 : 1))
+        let saved = try cold.db.read { db in
+            let snapshot = try cold.ledgerSnapshot(db)
+            #expect(snapshot.heldAttendanceReviewPurchasesByVisit.isEmpty)
+            #expect(snapshot.soloPackageClaims[fixture.purchaseID, default: 0] == (choosingPaid ? 1 : 0))
+            #expect(try UUID.fetchAll(db, sql: "SELECT op_id FROM ledger_outbox") == [id])
+            #expect(try PracticeLedgerSyncOutbox.enrolled(for: fixture.binding, in: db).isEmpty)
+            return try #require(snapshot.byID[id])
+        }
+        guard case .outcome(let outcome) = saved.fact else { throw AttendanceError.invalidEntry }
+        #expect(outcome.predecessors == fixture.heads && outcome.chosenOperationID == selected)
+        #expect(outcome.observedBookingHeads == [pair.paid.record.proof.bookingCreateID])
+        for receipt in [fixture.paid, fixture.noShow] { try fixture.assertExact(receipt, in: cold) }
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try cold.previewAttendanceCorrection(appointmentID: fixture.visit.id, expectedHeads: [id], replacement: nil)
+        }
+        #expect(try cold.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true).isEmpty)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try cold.prepareBackupExport() }
+    }
+
+    @Test func openPairIsReviewableBeforeBothAcknowledgmentsButCannotBeChosen() throws {
+        let fixture = try Fixture()
+        let author = fixture.paidAuthor
+        #expect(try author.applyReceivedSoloMixedAttendanceConflictOperations([fixture.noShow], for: fixture.binding) == 1)
+        let pair = try readPair(on: author, fixture: fixture)
+        let id = UUID()
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try author.settleSoloMixedAttendanceConflict(pair, choosing: fixture.noShow.operation.id, for: fixture.binding, id: id)
+        }
+        #expect(try author.db.read { try PracticeLedgerSyncWire.stored(id, in: $0) } == nil)
+        #expect(try fixture.remainingSessions(in: author) == 0)
+    }
+
+    @Test func aChangedReceiptAndAnExistingOperationIDCannotSaveAStaleChoice() throws {
+        let fixture = try Fixture()
+        let store = try fixture.peer()
+        let pair = try openPair(on: store, fixture: fixture)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try store.settleSoloMixedAttendanceConflict(pair, choosing: fixture.noShow.operation.id,
+                                                       for: fixture.binding, id: fixture.purchaseID)
+        }
+        let id = UUID()
+        let before = try store.ledgerHistory()
+        #expect(try store.applyReceivedSoloMixedAttendanceConflictOperations([changed(fixture.noShow)], for: fixture.binding) == 0)
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try store.settleSoloMixedAttendanceConflict(pair, choosing: fixture.paid.operation.id, for: fixture.binding, id: id)
+        }
+        #expect(try store.ledgerHistory() == before)
+        #expect(try store.attendanceReview(appointmentID: fixture.visit.id).headIDs == fixture.heads)
+        #expect(try fixture.remainingSessions(in: store) == 0)
+    }
+
+    @Test func interruptedChoiceSaveRollsBackTheDecisionAndKeepsTheHeldSession() throws {
+        let fixture = try Fixture()
+        let store = try fixture.peer()
+        let pair = try openPair(on: store, fixture: fixture)
+        let id = UUID()
+        try store.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_mixed_choice BEFORE INSERT ON ledger_outbox
+                BEGIN SELECT RAISE(ABORT, 'fake interruption'); END;
+                """)
+        }
+        #expect(throws: DatabaseError.self) {
+            try store.settleSoloMixedAttendanceConflict(pair, choosing: fixture.noShow.operation.id, for: fixture.binding, id: id)
+        }
+        #expect(try store.db.read { try PracticeLedgerSyncWire.stored(id, in: $0) } == nil)
+        #expect(try store.attendanceReview(appointmentID: fixture.visit.id).headIDs == fixture.heads)
+        #expect(try fixture.remainingSessions(in: store) == 0)
+        try store.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_mixed_choice") }
+        _ = try store.settleSoloMixedAttendanceConflict(pair, choosing: fixture.noShow.operation.id, for: fixture.binding, id: id)
+        #expect(try fixture.remainingSessions(in: store) == 1)
+    }
+
+    private func openPair(on store: PracticeStore, fixture: Fixture) throws -> PracticeSoloMixedAttendanceConflictSync.Pair {
+        #expect(try store.applyReceivedSoloMixedAttendanceConflictOperations([fixture.paid, fixture.noShow], for: fixture.binding) == 2)
+        return try readPair(on: store, fixture: fixture)
+    }
+
+    private func readPair(on store: PracticeStore, fixture: Fixture) throws -> PracticeSoloMixedAttendanceConflictSync.Pair {
+        try store.db.read { db in
+            let snapshot = try store.ledgerSnapshot(db)
+            return try #require(try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: fixture.visit.id,
+                binding: fixture.binding, snapshot: snapshot, in: store, db: db))
+        }
+    }
+
     private func changed(_ receipt: PracticeSyncStoredOperation) -> PracticeSyncStoredOperation {
         .init(operation: .init(id: receipt.operation.id, recordType: receipt.operation.recordType,
                               payloadJSON: receipt.operation.payloadJSON + "\n"),
@@ -187,8 +295,9 @@ import Testing
             noShow = try #require(try noShowAuthor.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
         }
 
-        func peer() throws -> PracticeStore {
-            let store = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+        func peer(at file: URL? = nil) throws -> PracticeStore {
+            let store = try file.map { try PracticeStore(url: $0, initialTimeZone: .gmt, now: WireTests.clock) }
+                ?? PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
             try store.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
             try store.applyReceivedPracticeSyncOperations(bookings, for: binding)
             return store
