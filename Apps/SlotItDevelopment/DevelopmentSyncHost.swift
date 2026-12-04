@@ -305,6 +305,10 @@ final class DevelopmentSyncHost {
         cachedLocation = selection?.location
         #else
         let settings = try loadSettings()
+        if ProcessInfo.processInfo.arguments.contains("--simulate-development-sync-offline") {
+            let identity = FileManager.default.ubiquityIdentityToken
+            Self.logger.info("Offline fixture proof: saved \(settings.identity != nil, privacy: .public), local \(identity != nil, privacy: .public), secure coding \(identity is NSSecureCoding, privacy: .public).")
+        }
         let verified = try await session.resolveAccount(cachedIdentity: settings.identity)
         if let binding = settings.binding, binding.account != verified.account {
             await session.stop()

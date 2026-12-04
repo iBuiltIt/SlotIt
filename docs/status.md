@@ -699,7 +699,7 @@ evidence. The new backup and baseline records carry historical evidence
 without the old CloudKit address. A previous reader refused the update
 before installing the new record. Pending, quarantined, and disputed claims
 still hold export. The focused run passed 116 tests. Ordinary paid delivery
-remains closed.
+requires the development trial flag.
 The same local choice now accepts two exact typed claims. Both choices and
 an exact retry passed after reopen. Mixed receipt types, changed payloads,
 and missing purchase proof leave the comparison held.
@@ -742,7 +742,7 @@ Two different choices on the same pair remain held. Both signed builds now
 compile the shared attendance review for the opted-in paid pair. It shows
 both outcomes and unlocks the choice after both original receipts are
 confirmed. The targeted test saved both choices through the same Store
-entry point. The live signed handoff remains open.
+entry point.
 Both fully acknowledged outcomes of that one-session review now survive
 portable export, initial download, and verified replacement. The focused
 checks retained the exact original No-show and choice payloads, preserved
@@ -764,8 +764,6 @@ The same scoped trial also accepts a standalone personal purchase made in
 an existing connected copy. The first paid visit waits for the exact
 purchase acknowledgment. The targeted adapter test recorded a five-session
 receipt, delivered it twice, and left four on each copy after attendance.
-This path can use the existing fake practice for a signed trial without
-replacing it again.
 On the signed iPhone, a new Mac pricing plan had not reached the phone.
 Six profile revisions referenced it and rejected the whole fetch, which
 included Taylor's new booking. The exact fake batch reproduced that failure
@@ -857,9 +855,11 @@ sessions. Competing saved choices have local replay evidence.
 
 The signed Mac development build did not reopen the cached sample after an
 app-only iCloud lookup failure on cold launch. The error occurred before
-SlotIt began opening the local practice. Verify the cached identity path
-before relying on connected Mac cold launch offline. The signed iPhone
-opened its last accepted practice under the same simulated failure.
+SlotIt began opening the local practice. A redacted probe found that macOS
+provided no local iCloud identity token and the app had no cached identity
+proof. The signed iPhone reopened its last accepted practice under the same
+simulated failure. Keep connected Mac cold launch offline open until a
+same-account check works with the intended Mac configuration.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
