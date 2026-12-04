@@ -221,3 +221,11 @@ SLOTIT_VERIFY_PRACTICE=1 swift test -c release --filter verifyRepresentativePrac
 Run without `--filter` to include the full package suite. Keep Release and
 Debug timings separate. The benchmark prints warm read times, record counts,
 and the size of the recovered SQLite file.
+
+For signed iPhone screen-load timing, attach the device console to a Debug
+launch with `--fake-practice --local-verification-workspace <UUID>
+--measure-verification-loads`. Use the populated fake workspace, then open
+Day, Clients, a client’s History, and Year Overview. The console logs the
+screen name and elapsed time from the start of the load until its data reaches
+the view. Use Device Hub to verify the displayed result. Relaunch the regular
+signed practice without the timing flag after the check.

@@ -186,6 +186,7 @@ struct PhoneClientsView: View {
     }
 
     private func load() async {
+        let start = PhoneVerificationLoadTiming.begin()
         let request = refresh
         do {
             let (loaded, pricing) = try await practice.reader.read { store in
@@ -196,6 +197,7 @@ struct PhoneClientsView: View {
             self.profiles = sorted(loaded)
             self.pricing = pricing
             loadFailed = false
+            PhoneVerificationLoadTiming.record(.clients, since: start)
             if opening, let pendingClient { openRelated(pendingClient) }
         } catch {
             guard !Task.isCancelled, request == refresh else { return }

@@ -981,9 +981,14 @@ History to the selected booking, opened Week and Month, and cleared the
 recorded attendance. History showed one returned session. The saved copy
 kept all bookings and added exactly one correction. Year Overview showed
 532 worked hours and returned to the expanded subtotal after opening an
-August booking. This was a functional walkthrough. Instrumented timing
-and the oldest supported iOS runtime still need checks. The only locally
-installed Simulator runtime is iOS 27.2.
+August booking. A later signed Debug run measured the same practice on the
+iPhone 13. Local opening took 137 ms and the first Clients load took 43 ms.
+Median screen-load times were 85 ms for seven Day loads, 62 ms for three
+History loads, and 82 ms for three Year Overview loads. The interval ran
+from the start of each load until data reached the view. Device Hub showed
+the November booking, Example Client 1’s history, and 532 worked hours.
+Touch-to-render timing and the oldest supported iOS runtime remain open.
+The only locally installed Simulator runtime is iOS 27.2.
 
 ## Mac capabilities and verification
 

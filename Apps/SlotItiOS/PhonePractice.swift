@@ -5,6 +5,31 @@ import SlotItStore
 import SlotItSync
 #endif
 
+enum PhoneVerificationLoadTiming {
+    enum Screen: String {
+        case opening, day, clients, history, overview, yearOverview
+    }
+
+    private static let isEnabled: Bool = {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--local-verification-workspace") && arguments.contains("--measure-verification-loads")
+        #else
+        return false
+        #endif
+    }()
+
+    static func begin() -> ContinuousClock.Instant? { isEnabled ? .now : nil }
+
+    static func record(_ screen: Screen, since start: ContinuousClock.Instant?) {
+        guard let start else { return }
+        let elapsed = start.duration(to: .now).components
+        let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+        let line = "SlotIt verification load \(screen.rawValue) \(milliseconds) ms\n"
+        try? FileHandle.standardError.write(contentsOf: Data(line.utf8))
+    }
+}
+
 @MainActor
 final class PhonePractice {
     enum DevelopmentLocation: Codable, Equatable, Sendable {

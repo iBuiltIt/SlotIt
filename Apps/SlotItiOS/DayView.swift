@@ -700,6 +700,7 @@ struct DayView: View {
     }
 
     private func loadDay(for requestedDate: Date) async {
+        let start = PhoneVerificationLoadTiming.begin()
         dayFailed = false
         do {
             let access = soloAttendanceAccess
@@ -717,6 +718,7 @@ struct DayView: View {
             #endif
             if let plans = loaded.attendeePlans { lastAttendeePlans = plans }
             day = loaded
+            PhoneVerificationLoadTiming.record(.day, since: start)
         } catch is CancellationError {
             return
         } catch {

@@ -78,6 +78,7 @@ private struct PhoneWorkspace: View {
     }
 
     private func open() {
+        let start = PhoneVerificationLoadTiming.begin()
         openError = nil
         do {
             let opened = try PhonePractice.open()
@@ -106,6 +107,7 @@ private struct PhoneWorkspace: View {
                 }
             }
             practice = opened
+            PhoneVerificationLoadTiming.record(.opening, since: start)
         } catch PracticeOpenError.newerPractice {
             openError = "Update SlotIt to open this practice."
         } catch {

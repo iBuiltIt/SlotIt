@@ -226,10 +226,12 @@ struct PhoneOverviewView: View {
     private func load(_ requested: DateInterval) async {
         failed = nil
         while !Task.isCancelled {
+            let start = PhoneVerificationLoadTiming.begin()
             do {
                 let report = try await practice.reader.read { try $0.practiceOverview(in: requested) }
                 guard !Task.isCancelled, requested == period, isVisible else { return }
                 loaded = Loaded(period: requested, report: report)
+                PhoneVerificationLoadTiming.record(mode == .year ? .yearOverview : .overview, since: start)
                 guard let refresh = report.refreshAt else { return }
                 try await Task.sleep(for: .seconds(max(0.1, refresh.timeIntervalSince(practice.now))))
             } catch is CancellationError {

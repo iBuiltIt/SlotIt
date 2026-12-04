@@ -491,6 +491,7 @@ struct PhoneClientHistoryView: View {
     }
 
     private func load(_ request: Request) async {
+        let start = PhoneVerificationLoadTiming.begin()
         let cutoff = practice.now
         let clientID = client.id
         do {
@@ -519,6 +520,7 @@ struct PhoneClientHistoryView: View {
             reviewAvailability = availability
             loadedRequest = request
             loadFailed = false
+            PhoneVerificationLoadTiming.record(.history, since: start)
         } catch {
             guard !Task.isCancelled, request == self.request else { return }
             loadFailed = true
