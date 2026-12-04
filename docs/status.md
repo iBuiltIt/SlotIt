@@ -763,8 +763,11 @@ outcomes and generated the replacement baseline. Rehearsing adoption on
 a copy of the signed iPhone’s store restored the same six clients and 12
 booking IDs. An unsent move, no-show and draft survived reopening in
 Preserved Work. The new queue stayed empty, and the old writer and receipt
-could no longer change the replacement. Approval is pending for the signed
-trial that retires the old fake data zone.
+could no longer change the replacement. The owner approved one signed
+replacement of this fake practice with the verified 12-booking backup and
+retirement of its old zone. A temporary fake booking added after the backup
+reached the signed iPhone automatically. The Mac has verified the selected
+backup for the drill.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,
