@@ -90,8 +90,11 @@ The Simulator created an empty practice and reopened it after termination.
 It created and booked a pair, recorded attendance and found its unpaid
 visit in payment review. At Accessibility Medium, the attendance heading
 and actions remained readable and the switches shared a trailing edge.
-It returned from a booked visit to its expanded
-Overview subtotal. It searched bundled Help, copied version information,
+The Simulator also opened **Planned Attendees** for a dated pair at standard
+and largest text sizes. The full title now wraps at accessibility sizes
+with Cancel and Save still visible above the form.
+From a booked visit, the Simulator returned to its expanded Overview
+subtotal. It searched bundled Help, copied version information,
 opened and closed the full license, and reached the Files backup actions.
 The Simulator and the signed iPhone 13 saved a fake solo purchase, used one
 session for attendance, and returned it by clearing attendance. The signed

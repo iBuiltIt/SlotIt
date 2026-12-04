@@ -54,7 +54,9 @@ and pictures have been checked in bundled Help. Follow the
   for the group and purchase actions, `ios-group-attendance.png` for
   reviewing payer and credit, and `ios-overview-visit.png` for opening a
   visit from the selected subtotal and returning to it. Include a large-text
-  Overview example with the full range and totals visible.
+  Overview example with the full range and totals visible. Capture
+  `ios-planned-attendees-large-text.png` with the complete heading for a
+  dated pair and Cancel and Save visible.
 - In [Purchases](../manual/purchases.md), capture `ios-buy-sessions.png`
   with the session count, price and discount labels visible beside their
   values, and `ios-record-payment-purchase.png` with the labels above their

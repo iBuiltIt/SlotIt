@@ -13,6 +13,7 @@ struct PhonePlannedAttendeesEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var review: PlannedAttendeesReview?
     @State private var recurringOnly: StandingSlot?
     @State private var catalog = PhoneAttendeeCatalog()
@@ -95,10 +96,21 @@ struct PhonePlannedAttendeesEditor: View {
     }
 
     private var canEdit: Bool { health == .current && !validating }
+    private let title = "Planned Attendees"
+    private var showsTitleInForm: Bool { textSize.isAccessibilitySize }
 
     private var visitEditor: some View {
         NavigationStack {
             Form {
+                if showsTitleInForm {
+                    Text(title)
+                        .font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("planned-attendees-title")
+                        .listRowBackground(Color.clear)
+                }
                 if let explanation, let health {
                     statusSection(explanation, health: health)
                 }
@@ -126,7 +138,7 @@ struct PhonePlannedAttendeesEditor: View {
                     ProgressView("Loading planned attendees")
                 }
             }
-            .navigationTitle("Planned Attendees")
+            .navigationTitle(showsTitleInForm ? "" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
