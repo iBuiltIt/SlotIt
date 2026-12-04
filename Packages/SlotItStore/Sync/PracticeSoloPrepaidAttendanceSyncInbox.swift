@@ -88,9 +88,9 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         guard uses == installed, before.soloPackageClaims[purchase, default: 0] == installed.count else { return 0 }
 
         let after = try store.ledgerSnapshot(db, entries: entries + pending.map { $0.record.ledger.entry })
-        guard let original = after.credits.records[purchase],
+        guard let original = after.credits.records[purchase], group.count == 1 || original.purchase.sessions == 1,
               after.soloPackageClaims[purchase, default: 0] == group.count,
-              after.remainingSoloSessions(in: original) == 0,
+              after.remainingSoloSessions(in: original) == max(0, original.purchase.sessions - group.count),
               after.soloPackageConflicts == before.soloPackageConflicts.union(group.count == 2 ? visits : []),
               group.allSatisfy({ item in
                   let outcome = after.outcomes[item.visit]

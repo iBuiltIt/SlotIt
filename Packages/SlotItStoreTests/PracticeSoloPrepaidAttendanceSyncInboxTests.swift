@@ -156,6 +156,25 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func aMultiSessionPurchaseKeepsASecondExactUseHeld(firstWasReceived: Bool) throws {
+        let fixture = try Fixture(sessions: 5)
+        let inputs = try competingClaims(2, fixture: fixture)
+        let peer = try fixture.openPeer()
+        try peer.applyReceivedPracticeSyncOperations(inputs.bookings, for: fixture.binding)
+        let first = inputs.receipts[0], second = inputs.receipts[1]
+        if firstWasReceived {
+            #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([first], for: fixture.binding) == 1)
+        }
+        #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([first, second], for: fixture.binding) == 0)
+        #expect(try peer.soloPackageBalances()[fixture.clientID]?[fixture.package] == (firstWasReceived ? 4 : 5))
+        for (visit, receipt) in zip(inputs.visits, inputs.receipts) {
+            #expect(try variants(of: receipt, in: peer) == [receipt])
+            #expect(try peer.reviewDirectPrepaidConflict(for: visit.id, binding: fixture.binding) == nil)
+        }
+        #expect(try peer.attendanceReview(appointmentID: inputs.visits[1].id).decision == nil)
+    }
+
     @Test func aPresentPurchaseCannotProjectUntilItsAcceptedGenerationProofIsAvailable() throws {
         let fixture = try Fixture()
         let inputs = try competingClaims(1, fixture: fixture)

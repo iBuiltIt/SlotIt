@@ -43,7 +43,7 @@ extension PracticeStore {
               snapshot.soloPackageClaims[purchaseID] == 2,
               let purchase = try PracticeLedgerSyncWire.stored(purchaseID, in: db),
               let clientID = purchase.entry.clientID,
-              let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
+              let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry), terms.sessions == 1,
               try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
               try !PracticeBookingSync.isQuarantined(purchaseID, in: db),
               try snapshot.packagePurchaseVersion(id: purchaseID).headIDs == [purchaseID]

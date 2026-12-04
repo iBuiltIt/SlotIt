@@ -136,9 +136,15 @@ enum PracticeSoloMixedAttendanceConflictSync {
 
     private static func hasExactEvidence(_ pair: Pair, booking: BookingState?, binding: PracticeSyncBinding,
                                          in store: PracticeStore, db: Database) throws -> Bool {
-        try !pair.paid.quarantined && PracticeBookingSync.variants(for: pair.paid.id, in: db) == [pair.paid.receipt] &&
+        try usesSingleSessionPurchase(pair.paid.purchase, in: db) &&
+            !pair.paid.quarantined && PracticeBookingSync.variants(for: pair.paid.id, in: db) == [pair.paid.receipt] &&
             PracticeSoloAttendanceConflictSync.hasExactEvidence([pair.noShow], for: binding, state: booking, in: db) &&
             PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(pair.paid.receipt, for: binding, in: store, db: db)
+    }
+
+    private static func usesSingleSessionPurchase(_ id: UUID, in db: Database) throws -> Bool {
+        guard let row = try PracticeLedgerSyncWire.stored(id, in: db) else { return false }
+        return PracticeDirectPrepaidBaselineMembership.purchase(in: row.entry)?.sessions == 1
     }
 
     /// A later quarantined variant must not replenish credit held by the
@@ -153,7 +159,8 @@ enum PracticeSoloMixedAttendanceConflictSync {
         var held: [UUID: UUID] = [:]
         for first in paid where first.installed {
             let visit = first.visit
-            guard let outcome = snapshot.outcomes[visit], outcome.needsResolution, outcome.decision == nil,
+            guard try usesSingleSessionPurchase(first.purchase, in: db),
+                  let outcome = snapshot.outcomes[visit], outcome.needsResolution, outcome.decision == nil,
                   outcome.headIDs.contains(first.id), try PracticeSoloPrepaidAttendanceWireEvidence.matches(first.receipt, in: db)
             else { continue }
             for other in noShows[visit, default: []] where other.installed && outcome.headIDs.contains(other.id) {

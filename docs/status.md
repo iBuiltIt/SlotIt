@@ -725,6 +725,11 @@ interrupted save rolls back. Opted-in shared delivery sends the two exact
 originals in either order and retires each after acknowledgment. Both
 copies held the session for review. The app review, signed handoff, choice
 delivery and portable export remain open.
+The first paid handoff also accepts an unused multi-session personal
+purchase from the verified baseline. With a five-session receipt, the two
+test copies each retained four sessions after a duplicate delivery. Backup
+and verified replacement retained the same balance. Further spends on the
+same package and mixed outcomes for multi-session packages remain held.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

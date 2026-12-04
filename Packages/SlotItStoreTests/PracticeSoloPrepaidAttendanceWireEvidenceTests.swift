@@ -7,13 +7,13 @@ import Testing
 @Suite struct PracticeSoloPrepaidAttendanceWireEvidenceTests {
     private typealias WireTests = PracticeSoloPrepaidAttendanceSyncWireTests
 
-    @Test(arguments: [true, false])
-    func exactPaidBookingSurvivesBackupAndConnectedAdoption(hasUnknownBookingField: Bool) throws {
+    @Test(arguments: [true, false], [1, 5])
+    func exactPaidBookingSurvivesBackupAndConnectedAdoption(hasUnknownBookingField: Bool, sessions: Int) throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appending(path: "Fake connected receiver.sqlite")
-        let example = try Example(hasUnknownBookingField: hasUnknownBookingField, receiverAt: database)
+        let example = try Example(hasUnknownBookingField: hasUnknownBookingField, receiverAt: database, sessions: sessions)
         let original = try example.receiver.captureInitialSyncSource()
         let paidID = example.receipt.operation.id
         let paid = try #require(original.baseline.operations.first { $0.id == paidID })
@@ -35,11 +35,11 @@ import Testing
         try unbound.restoreBackup(unbound.previewRestore(from: backup))
         try assertOriginalEvidence(in: unbound, example: example)
         #expect(try unbound.captureInitialSyncSource().baseline == original.baseline)
-        #expect(try unbound.soloPackageBalances()[example.fixture.clientID]?[example.fixture.package] == 0)
+        #expect(try unbound.soloPackageBalances()[example.fixture.clientID]?[example.fixture.package] == sessions - 1)
         try unbound.correctAttendance(appointmentID: example.visit.id, expectedHeads: [paidID], replacement: nil,
                                       note: "Fake local clear")
         #expect(try unbound.attendanceReview(appointmentID: example.visit.id).decision == nil)
-        #expect(try unbound.soloPackageBalances()[example.fixture.clientID]?[example.fixture.package] == 1)
+        #expect(try unbound.soloPackageBalances()[example.fixture.clientID]?[example.fixture.package] == sessions)
         let changedBackup = directory.appending(path: "Locally corrected.json")
         _ = try unbound.exportBackup(to: changedBackup)
         let secondLocal = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
@@ -58,7 +58,7 @@ import Testing
         #expect(try connected.db.read { try PracticeBookingSync.variants(for: paidID, in: $0) }.isEmpty)
         #expect(try connected.attendanceReview(appointmentID: example.visit.id).headIDs == [paidID])
         #expect(try connected.reviewVisitPayment(for: example.visit).first?.status == .covered)
-        #expect(try connected.soloPackageBalances()[example.fixture.clientID]?[example.fixture.package] == 0)
+        #expect(try connected.soloPackageBalances()[example.fixture.clientID]?[example.fixture.package] == sessions - 1)
         #expect(throws: AttendanceError.outcomeNeedsReview) {
             try connected.correctAttendance(appointmentID: example.visit.id, expectedHeads: [paidID],
                                             replacement: nil, note: "Fake connected clear")
@@ -162,8 +162,8 @@ import Testing
         let receipt: PracticeSyncStoredOperation
         let receiver: PracticeStore
 
-        init(hasUnknownBookingField: Bool, receiverAt file: URL? = nil) throws {
-            let fixture = try WireTests.Fixture()
+        init(hasUnknownBookingField: Bool, receiverAt file: URL? = nil, sessions: Int = 1) throws {
+            let fixture = try WireTests.Fixture(sessions: sessions)
             self.fixture = fixture
             let visit = try fixture.author.book(clientID: fixture.clientID, at: WireTests.time(540))
             self.visit = visit

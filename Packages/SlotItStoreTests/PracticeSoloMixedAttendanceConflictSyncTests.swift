@@ -40,6 +40,21 @@ import Testing
         }
     }
 
+    @Test func aMultiSessionPurchaseCannotOpenTheSingleSessionMixedReview() throws {
+        let fixture = try Fixture(sessions: 5)
+        let peer = try fixture.peer()
+        #expect(try peer.applyReceivedSoloMixedAttendanceConflictOperations([fixture.paid, fixture.noShow],
+                                                                              for: fixture.binding) == 0)
+        #expect(try fixture.variants(fixture.paid, in: peer) == [fixture.paid])
+        #expect(try fixture.variants(fixture.noShow, in: peer) == [fixture.noShow])
+        #expect(try fixture.remainingSessions(in: peer) == 5)
+        let comparison = try peer.db.read { db in
+            try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: fixture.visit.id, binding: fixture.binding,
+                snapshot: peer.ledgerSnapshot(db), in: peer, db: db)
+        }
+        #expect(comparison == nil)
+    }
+
     @Test func bothFirstOutcomesConvergeWithoutADebitAndHoldTheExactSession() throws {
         let folder = Self.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -284,7 +299,7 @@ import Testing
 
         var heads: Set<UUID> { [paid.operation.id, noShow.operation.id] }
 
-        init(paidAuthorAt file: URL? = nil) throws {
+        init(paidAuthorAt file: URL? = nil, sessions: Int = 1) throws {
             let source = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
             let client = try source.addClient(name: "Robin Example")
             clientID = client.id
@@ -294,7 +309,7 @@ import Testing
             let plan = SessionPricing.Plan(name: "Example session", prices: [.init(duration: 60, people: 1, cents: 8_800)])
             try source.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
             let quote = try #require(try source.packagePurchaseOffer(for: .personal(client.id))
-                .quote(package, sessions: 1, date: "2026-11-29", planID: plan.id))
+                .quote(package, sessions: sessions, date: "2026-11-29", planID: plan.id))
             purchaseID = UUID()
             try source.recordPackagePurchase(quote, for: .personal(client.id), id: purchaseID)
             let captured = try source.captureInitialSyncSource()

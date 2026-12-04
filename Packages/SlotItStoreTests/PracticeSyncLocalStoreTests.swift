@@ -167,14 +167,14 @@ import Testing
         }
     }
 
-    @Test func publicationIndexesOnlyUnusedSingleSessionPersonalPurchases() async throws {
+    @Test func publicationIndexesOnlyUnusedSoloPersonalPurchases() async throws {
         let store = try PracticeStore(inMemoryWith: .gmt, now: { Date(timeIntervalSince1970: 1_798_560_000) })
         let client = try store.addClient(name: "Taylor Example")
         let plan = SessionPricing.Plan(name: "Example Rates", prices: [.init(duration: 60, people: 1, cents: 8_800)])
         try store.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
         let package = GroupPackage(duration: 60, people: 1)
         let used = UUID(), unused = UUID(), multiple = UUID()
-        for (id, date, quantity) in [(used, "2026-11-25", 1), (unused, "2026-11-26", 1), (multiple, "2026-11-27", 2)] {
+        for (id, date, quantity) in [(used, "2026-11-25", 2), (unused, "2026-11-26", 1), (multiple, "2026-11-27", 5)] {
             let offer = try store.packagePurchaseOffer(for: .personal(client.id))
             let quote = try #require(offer.quote(package, sessions: quantity, date: date, planID: plan.id))
             try store.recordPackagePurchase(quote, for: .personal(client.id), id: id)
@@ -210,7 +210,7 @@ import Testing
         #expect(try local.initializationState(for: account).acceptedBinding == binding)
         #expect(try !local.areEditsPaused())
         try await store.db.read { db in
-            for (id, expected) in [(unused, true), (used, false), (multiple, false)] {
+            for (id, expected) in [(unused, true), (used, false), (multiple, true)] {
                 let row = try #require(try PracticeLedgerSyncWire.stored(id, in: db))
                 #expect(try PracticeDirectPrepaidBaselineMembership.confirms(row, for: binding, in: db) == expected)
             }

@@ -208,7 +208,8 @@ import Testing
         #expect(try store.trainerBlocks() == [blackout])
     }
 
-    @Test @MainActor func developmentAdapterKeepsPrepaidDeliveryScopedToTheOptInBinding() async throws {
+    @Test(arguments: [1, 5]) @MainActor
+    func developmentAdapterKeepsPrepaidDeliveryScopedToTheOptInBinding(sessions: Int) async throws {
         let clock: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_796_320_000) }
         let source = try PracticeStore(inMemoryWith: .gmt, now: clock)
         let client = try source.addClient(name: "Robin Example")
@@ -216,7 +217,7 @@ import Testing
         try source.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
         let package = GroupPackage(duration: 60, people: 1)
         let quote = try #require(try source.packagePurchaseOffer(for: .personal(client.id))
-            .quote(package, sessions: 1, date: "2026-11-29", planID: plan.id))
+            .quote(package, sessions: sessions, date: "2026-11-29", planID: plan.id))
         try source.recordPackagePurchase(quote, for: .personal(client.id))
         let captured = try source.captureInitialSyncSource()
         let generation = PracticeSyncGeneration(number: 1, zone: .init(ownerName: account.userRecordName), baseline: captured.baseline)
@@ -252,8 +253,11 @@ import Testing
         try await receiver.applyReceivedOperations([receipt, receipt], for: binding)
         try await sender.acknowledgeOperations([receipt], for: binding)
         #expect(try await sender.pendingOperations(for: binding).isEmpty)
-        #expect(try peer.attendanceReview(appointmentID: visit.id).decision == decision)
-        #expect(try peer.soloPackageBalances()[client.id]?[package] == 0)
+        for copy in [author, peer] {
+            let result = try copy.attendanceReview(appointmentID: visit.id)
+            #expect(result.decision == decision && result.headIDs == [receipt.operation.id] && !result.hasLedgerConflict)
+            #expect(try copy.soloPackageBalances()[client.id]?[package] == sessions - 1)
+        }
     }
 
     @Test func outboundAliasesSelectOneCanonicalSaveAndNeverRetargetForeignWork() throws {

@@ -129,14 +129,14 @@ import Testing
         let purchaseID: UUID
         let package = GroupPackage(duration: 60, people: 1)
 
-        init() throws {
+        init(sessions: Int = 1) throws {
             let seed = try PracticeStore(inMemoryWith: .gmt, now: PracticeSoloPrepaidAttendanceSyncWireTests.clock)
             let client = try seed.addClient(name: "Robin Example")
             clientID = client.id
             let plan = SessionPricing.Plan(name: "Example Rates", prices: [.init(duration: 60, people: 1, cents: 8_800)])
             try seed.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
             let quote = try #require(try seed.packagePurchaseOffer(for: .personal(client.id))
-                .quote(package, sessions: 1, date: "2026-11-29", planID: plan.id))
+                .quote(package, sessions: sessions, date: "2026-11-29", planID: plan.id))
             purchaseID = UUID()
             try seed.recordPackagePurchase(quote, for: .personal(client.id), id: purchaseID)
             let source = try seed.captureInitialSyncSource()

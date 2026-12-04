@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 import SlotItDomain
 
-/// Device-only proof of unused single-session personal purchases in the installed baseline.
+/// Device-only proof of unused solo personal purchases in the installed baseline.
 struct PracticeDirectPrepaidBaselineMembership: Codable {
     static let migration = "verified-direct-prepaid-baseline-membership"
 
@@ -16,7 +16,7 @@ struct PracticeDirectPrepaidBaselineMembership: Codable {
 
     static func purchase(in entry: LedgerEntry) -> GroupPackagePurchase? {
         guard PracticeLedgerSyncWire.isPersonalPurchase(entry), case .groupPurchase(let purchase) = entry.fact,
-              purchase.sessions == 1, purchase.package.people == 1 else { return nil }
+              purchase.package.people == 1 else { return nil }
         return purchase
     }
 

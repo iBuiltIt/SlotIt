@@ -117,7 +117,8 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
                   original.outcomes[receipt.appointmentID]?.headIDs == [receipt.id],
                   original.outcomes[receipt.appointmentID]?.decision == receipt.decision,
                   original.soloPackageClaims[purchase.id] == 1,
-                  original.soloPackageConflicts.isEmpty, original.remainingSoloSessions(in: package) == 0
+                  original.soloPackageConflicts.isEmpty,
+                  original.remainingSoloSessions(in: package) == package.purchase.sessions - 1
             else { throw PracticeBackupError.damaged }
 
             if historical.count > 1 {
