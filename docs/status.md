@@ -704,9 +704,13 @@ sheet can also save a verified copy of the current practice. Both signed
 builds compile the replacement protocol. The Mac review offers Replace and
 the paused workspace offers attempt-specific Continue and Cancel. The signed
 Mac verified a backup of the current sample with six clients, 12 bookings
-and empty queues. An isolated restore recovered both of Jordan's settled
-outcomes and generated the replacement baseline. Approval is pending for
-the signed trial that retires the old fake data zone.
+and empty queues. An isolated restore recovered both of Jordan’s settled
+outcomes and generated the replacement baseline. Rehearsing adoption on
+a copy of the signed iPhone’s store restored the same six clients and 12
+booking IDs. An unsent move, no-show and draft survived reopening in
+Preserved Work. The new queue stayed empty, and the old writer and receipt
+could no longer change the replacement. Approval is pending for the signed
+trial that retires the old fake data zone.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,
