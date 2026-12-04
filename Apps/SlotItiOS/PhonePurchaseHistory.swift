@@ -6,6 +6,11 @@ struct PhonePurchaseSection: View {
     enum Mode {
         case local(transfer: () -> Void)
         case connected(canBuy: Bool)
+
+        var allowsHistoryEdits: Bool {
+            if case .local = self { return true }
+            return false
+        }
     }
 
     let practice: PhonePractice
@@ -34,12 +39,11 @@ struct PhonePurchaseSection: View {
 
     var body: some View {
         Section("Purchases") {
-            if case .local = mode {
-                NavigationLink("Purchase History") {
-                    PhonePurchaseHistory(practice: practice, client: client, dataRevision: dataRevision, onEdit: onEdit, didChange: changed)
-                }
-                .accessibilityIdentifier("open-purchase-history")
+            NavigationLink("Purchase History") {
+                PhonePurchaseHistory(practice: practice, client: client, dataRevision: dataRevision,
+                                     allowsEdits: mode.allowsHistoryEdits, onEdit: onEdit, didChange: changed)
             }
+            .accessibilityIdentifier("open-purchase-history")
             Button("Buy Sessions", systemImage: "cart.badge.plus", action: buy)
                 .disabled(client.isArchived(on: today) || !canBuy)
                 .accessibilityIdentifier("buy-sessions")
@@ -106,6 +110,7 @@ struct PhonePurchaseHistory: View {
     let practice: PhonePractice
     let client: Client
     let dataRevision: Int
+    let allowsEdits: Bool
     let onEdit: (PhonePurchaseEditReceipt) -> Void
     let didChange: () -> Void
 
@@ -136,7 +141,7 @@ struct PhonePurchaseHistory: View {
                         if let receipt = item.receipt, case .transaction(let id) = item.id {
                             NavigationLink {
                                 PhonePurchaseDetails(practice: practice, purchaseID: id, initial: receipt,
-                                    needsReview: item.needsReview, buyerName: client.name, onEdit: onEdit) {
+                                    needsReview: item.needsReview, buyerName: client.name, allowsEdits: allowsEdits, onEdit: onEdit) {
                                         changed()
                                     }
                             } label: {
@@ -180,20 +185,20 @@ struct PhonePurchaseHistory: View {
             if phase == .active { refresh += 1 }
         }
         .sheet(item: $refundReview) { item in
-            if let id = item.legacyReceiptID {
+            if allowsEdits, let id = item.legacyReceiptID {
                 RefundConflictReview(store: practice.store, reader: practice.reader, purchaseID: id, onResolved: changed)
             }
         }
     }
 
     private func refundConflictID(_ item: PurchaseHistoryItem) -> UUID? {
-        guard !loadFailed, loadedRefresh == refresh, let id = item.legacyReceiptID,
+        guard allowsEdits, !loadFailed, loadedRefresh == refresh, let id = item.legacyReceiptID,
               refundConflictIDs.contains(id) else { return nil }
         return id
     }
 
     private func openRefundReview(_ item: PurchaseHistoryItem) async {
-        guard let id = item.legacyReceiptID else { return }
+        guard allowsEdits, let id = item.legacyReceiptID else { return }
         defer { if checkingRefund?.id == item.id { checkingRefund = nil } }
         let conflict = try? await practice.reader.read { try $0.refundState(purchaseID: id).needsResolution }
         guard !Task.isCancelled else { return }
@@ -241,10 +246,12 @@ struct PhonePurchaseHistory: View {
     private func load() async {
         let clientID = client.id
         let request = refresh
+        let includesRefundReview = allowsEdits
         do {
             let (entries, conflicts) = try await practice.reader.read { store in
                 let entries = try store.sessionLog(for: clientID, includingCharges: true)
-                return (entries, refundConflictReceiptIDs(in: entries, store: store))
+                let conflicts = includesRefundReview ? refundConflictReceiptIDs(in: entries, store: store) : []
+                return (entries, conflicts)
             }
             guard !Task.isCancelled, request == refresh else { return }
             items = entries.compactMap { PurchaseHistoryItem($0, clientID: clientID) }
@@ -330,6 +337,7 @@ private struct PhonePurchaseDetails: View {
     let initial: GroupPackagePurchase
     let needsReview: Bool
     let buyerName: String
+    let allowsEdits: Bool
     let onEdit: (PhonePurchaseEditReceipt) -> Void
     let didChange: () -> Void
 
@@ -373,18 +381,20 @@ private struct PhonePurchaseDetails: View {
                 }
                 PhonePurchaseTotals(quote: purchase, currency: purchase.currency,
                                     taxRate: purchase.taxBasisPoints, taxIncluded: purchase.taxIncludedInPrice)
-                Section {
-                    Button("Edit Purchase…") { edit = revision }
-                        .disabled(pricingUnavailable)
-                        .accessibilityIdentifier("edit-purchase")
-                    Button("Delete Purchase…", role: .destructive) { deletion = revision }
-                        .accessibilityIdentifier("delete-purchase")
-                    if pricingUnavailable {
-                        Text("Review Pricing Settings before editing this purchase.").foregroundStyle(.secondary)
-                        Button("Try Again") { refresh += 1 }
+                if allowsEdits {
+                    Section {
+                        Button("Edit Purchase…") { edit = revision }
+                            .disabled(pricingUnavailable)
+                            .accessibilityIdentifier("edit-purchase")
+                        Button("Delete Purchase…", role: .destructive) { deletion = revision }
+                            .accessibilityIdentifier("delete-purchase")
+                        if pricingUnavailable {
+                            Text("Review Pricing Settings before editing this purchase.").foregroundStyle(.secondary)
+                            Button("Try Again") { refresh += 1 }
+                        }
                     }
+                    .disabled(loadFailed || revision == nil)
                 }
-                .disabled(loadFailed || revision == nil)
             }
         }
         .navigationTitle("Purchase Details")
@@ -394,13 +404,15 @@ private struct PhonePurchaseDetails: View {
             if phase == .active { refresh += 1 }
         }
         .sheet(item: $edit) { request in
-            PhonePurchaseEditor(practice: practice, receipt: request, onEdit: onEdit) {
-                refresh += 1
-                didChange()
+            if allowsEdits {
+                PhonePurchaseEditor(practice: practice, receipt: request, onEdit: onEdit) {
+                    refresh += 1
+                    didChange()
+                }
             }
         }
         .alert("Delete purchase?", isPresented: Binding(
-            get: { deletion != nil }, set: { if !$0 { deletion = nil } }
+            get: { allowsEdits && deletion != nil }, set: { if !$0 { deletion = nil } }
         ), presenting: deletion) { request in
             Button("Cancel", role: .cancel) {}
             Button("Delete Purchase", role: .destructive) { delete(request) }
@@ -429,9 +441,12 @@ private struct PhonePurchaseDetails: View {
     private func load() async {
         let id = purchaseID
         let request = refresh
+        let includesPricing = allowsEdits
         do {
             let (version, pricing) = try await practice.reader.read { store in
-                (try store.packagePurchaseVersion(id: id), try? store.sessionPricing().settings)
+                let version = try store.packagePurchaseVersion(id: id)
+                let pricing = includesPricing ? (try? store.sessionPricing().settings) : nil
+                return (version, pricing)
             }
             guard !Task.isCancelled, request == refresh else { return }
             if let purchase = version.purchase {
@@ -441,7 +456,7 @@ private struct PhonePurchaseDetails: View {
                 revision = nil
             }
             removed = version.purchase == nil
-            pricingUnavailable = pricing == nil
+            pricingUnavailable = includesPricing && pricing == nil
             loadFailed = false
         } catch {
             guard !Task.isCancelled, request == refresh else { return }
@@ -450,6 +465,7 @@ private struct PhonePurchaseDetails: View {
     }
 
     private func delete(_ request: PhonePurchaseRevisionRequest) {
+        guard allowsEdits else { return }
         do {
             let deleted = try practice.store.revisePackagePurchase(id: purchaseID, to: nil, ifCurrent: request.version)
             if deleted != request.version {

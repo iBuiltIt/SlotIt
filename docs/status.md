@@ -777,8 +777,10 @@ The connected iPhone trial now offers **Buy Sessions** and **Available
 Sessions** on an active client's profile. The signed iPhone recorded two
 60-minute solo sessions for Casey Example at CAD $80 each. The Mac showed
 one CAD $160 receipt and the same two available sessions after **Sync Now**.
-Both builds are open on Casey's sample profile for the owner to try. The
-purchase save checks the accepted practice, buyer, and quote and enrolls
+Connected **Purchase History** opened that exact receipt on the signed
+iPhone and showed the saved price, quantity, and tax. Its details are
+read-only. Both builds are on Casey's sample client for the owner to try.
+The purchase save checks the accepted practice, buyer, and quote and enrolls
 the exact receipt in the same transaction. Focused Store and adapter
 checks passed for stale pricing, account and restore holds, interrupted
 enrollment, exact retry, and duplicate delivery.
