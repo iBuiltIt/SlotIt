@@ -745,6 +745,10 @@ purchase acknowledgment. The targeted adapter test recorded a five-session
 receipt, delivered it twice, and left four on each copy after attendance.
 This path can use the existing fake practice for a signed trial without
 replacing it again.
+The signed Mac saved Taylor Example’s standalone 3:30 p.m. visit in the
+existing fake practice. Its five-session purchase is drafted. Save the
+purchase after the signed iPhone can open the same paid trial. The previous
+iPhone build does not read the new opt-in purchase stream.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
