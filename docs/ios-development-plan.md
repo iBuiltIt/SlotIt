@@ -12,8 +12,8 @@ templates and other features outside the scope baseline stay deferred.
 The owner confirmed that the Mac meets their daily-use needs and gave
 standing **Go** for all stages, including signed checks with fake data.
 The Mac Release 1 declaration and distribution checks remain separate.
-Use the simulator for iteration and get permission to use the owner's
-iPhone and Apple ID for signed checks.
+Use the simulator for iteration and the approved iPhone and Apple ID for
+routine signed checks. Ask before using a different device or Apple ID.
 [Mac acceptance contract](Phase-B-design.md#8-milestones-and-acceptance)
 
 Each stage below describes a trial. Deliver verified slices and continue

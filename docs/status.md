@@ -19,6 +19,13 @@ and one iPhone on the same Apple ID. Keep supported conflicts resolvable on
 either device. Use a sequential handoff with one offline device for signed
 conflict checks.
 
+Resume with the end-to-end personal session transfer. The local receiver
+already verifies the exact transfer and holds competing claims. First make
+verified backups carry the transfer and its dependencies, then verify that a
+session transferred on one device can be used on the other and that the
+result survives recovery. The signed recurring guest and older-build upgrade
+check is complete. Spoken VoiceOver and the iOS 17 runtime check remain open.
+
 The signed fake recovery drill and first paid handoff passed. In the sample
 practice, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
 **Attended**. The fake five-session purchase has four sessions left on both

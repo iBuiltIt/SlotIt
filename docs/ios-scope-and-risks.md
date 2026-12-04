@@ -104,13 +104,13 @@ exceptions, blackouts, attendee plans, notes, and attention deferrals. Use the
 current store’s [backup stream inventory](../Packages/SlotItStore/PracticeStore+Backup.swift)
 and outboxes as a cross-check. Define import dependencies, stable IDs,
 duplicate handling, and what an older peer can preserve or must pause on.
-Closed replay now produces the same roster and attendance preview when a
-scoped plan and one unchanged linked solo booking arrive in either order.
-Before opening ordinary delivery, check linked moves, roster overrides and
-attendance in both orders. Competing initial stop dates have a shared
-replay and choice rule.
-Their signed trial remains open. Exercise interrupted writes, retries,
-shuffled and repeated deliveries, and reception while a
+The signed development trial shares one unnamed recurring guest for an
+unchanged solo series with one acknowledged linked booking. It also verified
+that an older iPhone kept an unsent booking while it waited for an update.
+Verify linked moves, roster overrides, and recorded attendance before opening
+delivery for those cases. Competing initial stop dates have a shared replay
+and choice rule, and their signed trial remains open. Exercise interrupted
+writes, retries, shuffled and repeated deliveries, and reception while a
 review is open. A saved move keeps the booking ID. Browsing and time passing
 leave the booking and ledger logs alone. [Operation and conflict contract](Phase-B-design.md#5-offline-conflicts-and-sync-visibility)
 
@@ -148,7 +148,8 @@ sidecars. An existing verified practice can open and save offline, with
 transmission paused until the account and generation are verified again.
 Positive restore evidence is different from a network failure. It makes the
 old projection stale and pauses writes while the phone verifies the active
-generation. Test real sign-out and a second Apple ID, including pending-work
+generation. The owner deferred the signed account-switch check. The release
+check covers real sign-out and a second Apple ID, including pending-work
 Export or Discard, re-verification of the original account, and waiting for
 an acknowledgement that may have been lost. Verify cloud recovery against a
 running and a relaunched phone, including an unsent move and attendance,

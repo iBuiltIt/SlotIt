@@ -158,6 +158,27 @@ check that both devices keep the booked time and the prepaid balance. Repeat
 with the other device saving the final choice. Keep **Lock Time** unused for
 this trial.
 
+For the standalone No-show correction, add `--sync-development-clear-no-show`
+to both signed builds’ solo attendance flags. Record **No-show** for a synced,
+unchanged fake solo booking. After it syncs, use **Clear Attendance…** on
+the other device. Verify that the booking time and session balance stay the
+same and that the correction reaches the first device.
+
+For the recurring-guest and upgrade trial, use a disposable fake practice
+with one solo standing series and an unchanged original client profile.
+Assign the price plan as part of creating that profile if the trial needs
+prepaid credit. Launch the current builds with
+`--development-sync --sync-development-recurring-guest`. On Mac, use
+**History > Scheduled > Actions > Book This Visit** to book one original
+occurrence and wait for it to sync.
+Add one recurring **Guest** in **Planned Attendees** on the Mac booking.
+To check an upgrade, first open the same practice in an older signed iPhone
+build and queue a separate fake booking with `--simulate-development-sync-offline`.
+After the guest syncs from Mac, reconnect the older app. Check that it asks
+for an update and keeps the queued booking. Install the updated build and
+verify that both bookings sync and **1 planned guest** appears on the linked
+booking. [Signed result](status.md#current-focus)
+
 For the paid attendance trial, add `--sync-development-paid-attendance` to
 both signed builds’ solo attendance flags. Verify that both devices opened
 the same fake practice and received the same finished standalone booking.
