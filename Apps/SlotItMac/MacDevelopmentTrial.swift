@@ -24,6 +24,7 @@ struct MacDevelopmentTrial: View {
     @State private var restoreReview: RestoreReview?
     @State private var pricingReview: PricingReview?
     @State private var reverifiedThisActivation = false
+    @State private var pendingActivationSync: PracticeSyncBinding?
     @Environment(\.scenePhase) private var scenePhase
 
     private enum RestoreAction: Equatable {
@@ -63,7 +64,13 @@ struct MacDevelopmentTrial: View {
             checkCloudOnActivation()
         }
         .onChange(of: sync.session.replacementRequired) { considerReplacement() }
-        .onChange(of: sync.session.isBusy) { considerReplacement() }
+        .onChange(of: sync.session.isBusy) {
+            considerReplacement()
+            syncAfterActivationIfReady()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            pendingActivationSync = nil
+        }
         .onChange(of: choosing) { considerReplacement() }
         .onChange(of: showingReplacementBackup) { considerReplacement() }
         .onChange(of: restoreReview) { considerReplacement() }
@@ -288,11 +295,21 @@ struct MacDevelopmentTrial: View {
             guard initialized, !reverifiedThisActivation else { return }
             reverifiedThisActivation = true
             Task { await verify() }
-        } else if sync.cachedBinding != nil {
-            guard !sync.session.isBusy else { return }
-            Task { await sync.syncNow() }
+        } else if let binding = sync.cachedBinding {
+            pendingActivationSync = binding
+            syncAfterActivationIfReady()
         } else if initialized, !usesLegacyWorkspace, practice == nil {
             Task { await verify() }
+        }
+    }
+
+    private func syncAfterActivationIfReady() {
+        guard pendingActivationSync != nil, !sync.session.isBusy else { return }
+        Task { @MainActor in
+            guard let requested = pendingActivationSync, !sync.session.isBusy else { return }
+            pendingActivationSync = nil
+            guard NSApplication.shared.isActive, sync.cachedBinding == requested else { return }
+            await sync.syncNow()
         }
     }
 

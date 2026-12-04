@@ -685,6 +685,9 @@ on all four booking IDs and times, the exact Clear and original No-show,
 the same balance, and the two earlier decisions. Forty-four focused tests
 passed for the final Clear and attendance replay, including missing
 dependencies, interrupted saves, exact retries, and verified copies.
+The Mac now keeps a foreground catch-up request for the selected practice
+when a sync is already busy and runs it when that command finishes. The
+signed Mac build passed. Returning to a busy Mac still needs a signed check.
 Local replay also covers standalone personal package receipts from the
 current purchase editor. Checks preserved the buyer, original price and tax,
 and exact payload through reordered delivery and retry. Solo attendance used
