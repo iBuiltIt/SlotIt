@@ -53,9 +53,13 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
     }
 
     static func decode(_ receipt: PracticeSyncStoredOperation) throws -> Record {
-        let operation = receipt.operation
+        guard !receipt.isBaseline else { throw PracticeSyncImportError.unsupportedPayload }
+        return try decode(receipt.operation)
+    }
+
+    static func decode(_ operation: PracticeSyncOperation) throws -> Record {
         guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
-        guard !receipt.isBaseline, let proof = try? JSONDecoder().decode(Payload.self, from: Data(operation.payloadJSON.utf8)),
+        guard let proof = try? JSONDecoder().decode(Payload.self, from: Data(operation.payloadJSON.utf8)),
               Set([operation.id, proof.bookingCreateID, proof.purchaseID]).count == 3,
               isDigest(proof.bookingCreateDigest), isDigest(proof.purchaseDigest)
         else { throw PracticeSyncImportError.unsupportedPayload }
@@ -78,7 +82,12 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
 
     static func matchesWitnesses(_ record: Record, bookingCreate: PracticeSyncStoredOperation,
                                  purchase: PracticeLedgerSyncWire.Record) -> Bool {
-        record.proof.bookingCreateID == bookingCreate.operation.id &&
+        matchesWitnesses(record, bookingCreate: bookingCreate.operation, purchase: purchase)
+    }
+
+    static func matchesWitnesses(_ record: Record, bookingCreate: PracticeSyncOperation,
+                                 purchase: PracticeLedgerSyncWire.Record) -> Bool {
+        record.proof.bookingCreateID == bookingCreate.id &&
             record.proof.bookingCreateDigest == PracticeSoloAttendanceSyncWire.bookingCreateDigest(bookingCreate) &&
             record.proof.purchaseID == purchase.id && record.proof.purchaseDigest == digest(purchase.payload)
     }

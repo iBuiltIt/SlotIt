@@ -36,6 +36,7 @@ import Testing
         #expect(legacyEnrollments.isEmpty)
         #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
                                                         includesSoloAttendanceChoices: true).isEmpty)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try author.prepareBackupExport() }
 
         let reopened = try PracticeStore(url: file, initialTimeZone: .gmt, now: WireTests.clock)
         #expect(try reopened.pendingFirstSoloPrepaidAttendance(for: binding) == [exact])
@@ -50,6 +51,8 @@ import Testing
         try reopened.acknowledgeFirstSoloPrepaidAttendance([exact], for: binding)
         #expect(try reopened.pendingFirstSoloPrepaidAttendance(for: binding).isEmpty)
         #expect(try reopened.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
+        let exported = try reopened.prepareBackupExport()
+        #expect(exported.summary.pending == 0 && exported.summary.bookings == 1)
 
         let peer = try fixture.openPeer()
         try peer.applyReceivedPracticeSyncOperations([create], for: binding)

@@ -673,8 +673,13 @@ kept both contender receipts eligible on the same proof and refused
 changed booking or purchase evidence. Closed replay waits for those
 witnesses, keeps both received claims without choosing one, and applies an
 exact duplicate only once. A verified replacement archives old paid receipts
-under their original binding. Exports wait while paid receipt proof would
-be lost, and ordinary delivery remains closed.
+under their original binding. A settled, acknowledged single claim can now
+be backed up and restored with its exact booking, purchase and attendance
+evidence. The new backup and baseline records carry historical evidence
+without the old CloudKit address. A previous reader refused the update
+before installing the new record. Pending, quarantined, and disputed claims
+still hold export. The focused run passed 116 tests. Ordinary paid delivery
+remains closed.
 The same local choice now accepts two exact typed claims. Both choices and
 an exact retry passed after reopen. Mixed receipt types, changed payloads,
 and missing purchase proof leave the comparison held.

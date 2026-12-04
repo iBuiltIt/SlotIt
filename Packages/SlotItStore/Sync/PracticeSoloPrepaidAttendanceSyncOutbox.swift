@@ -46,6 +46,7 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
         else { throw AttendanceError.outcomeChanged }
         try db.execute(sql: "INSERT INTO ledger_outbox VALUES (?)", arguments: [id])
         try PracticeSoloAttendanceTypedOutbox.insert(receipt, in: db)
+        try PracticeSoloPrepaidAttendanceWireEvidence.record(receipt, for: binding, in: db)
     }
 
     static func exactInstalled(_ id: UUID, for binding: PracticeSyncBinding, in db: Database)

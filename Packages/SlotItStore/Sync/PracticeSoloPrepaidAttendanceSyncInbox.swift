@@ -68,13 +68,13 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
                       try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies($0.receipt, for: binding, in: store, db: db)
                   })
             else { continue }
-            projectedCount += try project(group, purchase: purchase, visits: visits, in: store, db: db)
+            projectedCount += try project(group, purchase: purchase, visits: visits, for: binding, in: store, db: db)
         }
         return projectedCount
     }
 
     private static func project(_ group: [Candidate], purchase: UUID, visits: Set<UUID>,
-                                in store: PracticeStore, db: Database) throws -> Int {
+                                for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
         let installed = Set(group.filter(\.installed).map(\.id))
         let pending = group.filter { !$0.installed }
         let entries = try LedgerRecords.entries(in: db)
@@ -98,6 +98,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
             try store.validateLedgerEntry(ledger.entry, in: db)
             try store.validateDependencies(ledger.entry, with: after.byID)
             try PracticeLedgerSyncWire.insert(ledger, in: db)
+            try PracticeSoloPrepaidAttendanceWireEvidence.record(candidate.receipt, for: binding, in: db)
         }
         return pending.count
     }
@@ -131,22 +132,32 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
     /// Clear and correction successors of typed paid history have no closed receiver.
     static func holdsOrdinaryCorrection(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
         guard !heads.isEmpty, let binding = try acceptedBinding(in: db) else { return false }
-        return try records(for: binding, in: db).contains { $0.visit == visit && heads.contains($0.id) && $0.installed }
+        let current = try records(for: binding, in: db).filter { $0.visit == visit && $0.installed }
+        if !current.isEmpty { return current.contains { heads.contains($0.id) } }
+        return try PracticeSoloPrepaidAttendanceWireEvidence.containsVisit(visit, in: db)
     }
 
-    /// No portable format currently carries the outer paid receipt and its witnesses.
-    /// A raw projected ledger row cannot safely substitute for either of them.
     static func requirePortableProjection(in db: Database) throws {
-        let found = try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(SELECT 1 FROM practice_sync_received
-            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?)
-            """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType]) == true
-        if found { throw PracticeBackupError.attendanceChangesHeld }
-        if let binding = try acceptedBinding(in: db),
-           try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
-                .contains(where: { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType }) {
-            throw PracticeBackupError.attendanceChangesHeld
+        guard let binding = try acceptedBinding(in: db) else {
+            let unboundReceipt = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS(SELECT 1 FROM practice_sync_received
+                WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?)
+                """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType]) == true
+            guard !unboundReceipt else { throw PracticeBackupError.attendanceChangesHeld }
+            try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: [], binding: nil, in: db)
+            return
         }
+        let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
+        guard !blocked.contains(where: { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType })
+        else { throw PracticeBackupError.attendanceChangesHeld }
+        let claims = try records(for: binding, in: db)
+        for claim in claims {
+            guard !claim.quarantined, claim.installed,
+                  try PracticeSoloPrepaidAttendanceWireEvidence.matches(claim.receipt, in: db)
+            else { throw PracticeBackupError.attendanceChangesHeld }
+        }
+        try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: Set(claims.map(\.id)),
+                                                                         binding: binding, in: db)
     }
 
     private static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Candidate] {

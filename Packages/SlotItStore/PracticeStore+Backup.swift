@@ -53,11 +53,12 @@ private enum BackupSchema {
     static let clearRelations = [reviewedClear, sequentialClear]
     static let scopedPlanRoot = PracticeScopedRecurringPlanRootEvidence.table
     static let bookingWireEvidence = PracticeBookingWireEvidence.table
-    static let optionalEvidence = attendanceMoveRelations + clearRelations + [scopedPlanRoot, bookingWireEvidence]
+    static let paidAttendanceWireEvidence = PracticeSoloPrepaidAttendanceWireEvidence.table
+    static let optionalEvidence = attendanceMoveRelations + clearRelations + [scopedPlanRoot, bookingWireEvidence, paidAttendanceWireEvidence]
 
     static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + attendanceMoveRelations +
         clearRelations +
-        [scopedPlanRoot, bookingWireEvidence, "scheduled_drop_in_stop_choice_outbox"] + """
+        [scopedPlanRoot, bookingWireEvidence, paidAttendanceWireEvidence, "scheduled_drop_in_stop_choice_outbox"] + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
@@ -251,6 +252,7 @@ private enum InitialSyncRecords {
         AttendanceMoveRecords.keepTable: (operationTable: "appointment_op", key: "booking_op_id"),
         BackupSchema.reviewedClear: (operationTable: "ledger_op", key: "ledger_op_id"),
         BackupSchema.sequentialClear: (operationTable: "ledger_op", key: "ledger_op_id"),
+        BackupSchema.paidAttendanceWireEvidence: (operationTable: "ledger_op", key: "ledger_op_id"),
         "client_group": (operationTable: "client_group_revision", key: "id"),
         "client_group_member": (operationTable: "client_group_revision", key: "added_revision_id"),
         "client_group_revision_member": (operationTable: "client_group_revision", key: "revision_id"),
@@ -270,6 +272,7 @@ private enum InitialSyncRecords {
             (AttendanceSequentialClearRecords.baselineRecordType, "ledger_op"),
             (PracticeScopedRecurringPlanRootEvidence.baselineRecordType, "scheduled_drop_in"),
             (PracticeBookingWireEvidence.baselineRecordType, "appointment_op"),
+            (PracticeSoloPrepaidAttendanceWireEvidence.baselineRecordType, "ledger_op"),
         ])
     static let headerType = "practice-v1"
 
@@ -357,6 +360,8 @@ private enum InitialSyncRecords {
                     AttendanceSequentialClearRecords.baselineRecordType
                 } else if relations[BackupSchema.bookingWireEvidence] != nil {
                     PracticeBookingWireEvidence.baselineRecordType
+                } else if relations[BackupSchema.paidAttendanceWireEvidence] != nil {
+                    PracticeSoloPrepaidAttendanceWireEvidence.baselineRecordType
                 } else {
                     type
                 }
@@ -391,6 +396,12 @@ private enum InitialSyncRecords {
                 guard sequentialEvidence?.count == 1 else { throw PracticeSyncImportError.unsupportedPayload }
             } else {
                 guard sequentialEvidence == nil else { throw PracticeSyncImportError.unsupportedPayload }
+            }
+            let paidEvidence = value.relations[BackupSchema.paidAttendanceWireEvidence]
+            if operation.recordType == PracticeSoloPrepaidAttendanceWireEvidence.baselineRecordType {
+                guard paidEvidence?.count == 1 else { throw PracticeSyncImportError.unsupportedPayload }
+            } else {
+                guard paidEvidence == nil else { throw PracticeSyncImportError.unsupportedPayload }
             }
             let scopedPlanEvidence = value.relations[BackupSchema.scopedPlanRoot]
             if operation.recordType == PracticeScopedRecurringPlanRootEvidence.baselineRecordType {
@@ -450,6 +461,7 @@ private struct BackupContent: Codable {
     let linkedFiles: [String]
 
     var appSchemaVersion: Int {
+        if tables[BackupSchema.paidAttendanceWireEvidence]?.rows.isEmpty == false { return 7 }
         if let ledger = tables["ledger_op"], let payload = ledger.columns.firstIndex(of: "payload"),
            ledger.rows.contains(where: { row in
                guard row.indices.contains(payload), case .string(let json) = row[payload],
@@ -563,7 +575,7 @@ private struct PracticeBackupFile: Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
-        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...6).contains(header.appSchemaVersion)
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...7).contains(header.appSchemaVersion)
         else { throw PracticeBackupError.unsupported }
         guard let file = try? decoder.decode(Self.self, from: data),
               file.operationCount == file.content.operationCount,
@@ -596,7 +608,8 @@ extension PracticeStore {
 
     static func directPrepaidPurchases(in baseline: PracticeSyncBaseline) throws -> [PracticeLedgerSyncWire.Record] {
         let records = try baseline.operations.filter {
-            $0.recordType == InitialSyncRecords.streams["ledger_op"] || $0.recordType == AttendanceSequentialClearRecords.baselineRecordType
+            $0.recordType == InitialSyncRecords.streams["ledger_op"] || $0.recordType == AttendanceSequentialClearRecords.baselineRecordType ||
+                $0.recordType == PracticeSoloPrepaidAttendanceWireEvidence.baselineRecordType
         }.map { operation in
             let payload = try InitialSyncRecords.decode(InitialSyncRecords.Payload.self, from: operation)
             guard try InitialSyncRecords.id(payload.record["id"]) == operation.id,
@@ -843,7 +856,7 @@ extension PracticeStore {
             tables[BackupSchema.bookingWireEvidence] = try BackupTable.bookingWireEvidence(in: db)
             for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables,
                              Set(BackupSchema.attendanceMoveRelations), [BackupSchema.reviewedClear], [BackupSchema.sequentialClear],
-                             [BackupSchema.scopedPlanRoot], [BackupSchema.bookingWireEvidence]]
+                             [BackupSchema.scopedPlanRoot], [BackupSchema.bookingWireEvidence], [BackupSchema.paidAttendanceWireEvidence]]
                 where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
                 for name in optional { tables.removeValue(forKey: name) }
             }
@@ -921,6 +934,7 @@ extension PracticeStore {
     private func validateRestoredHistory(_ db: Database) throws {
         try PracticeScopedRecurringPlanRootEvidence.validateAll(zone: timeZone, in: db)
         try PracticeBookingWireEvidence.validateRestored(in: db)
+        try PracticeSoloPrepaidAttendanceWireEvidence.validateRestored(in: db)
         let bookings = try BookingRecords.operations(in: db)
         let byID = Dictionary(uniqueKeysWithValues: bookings.map { ($0.id, $0) })
         let visitIDs = Set(bookings.map(\.appointmentID))

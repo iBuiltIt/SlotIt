@@ -47,7 +47,7 @@ import Testing
         #expect(try again.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
                                                        includesSoloAttendanceChoices: true).isEmpty)
         try assertOrdinaryCorrectionIsHeld(visit: visit, receipt: receipt, in: again)
-        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try again.prepareBackupExport() }
+        _ = try again.prepareBackupExport()
     }
 
     @Test func twoExactClaimsRemainInPaymentReviewInEitherDeliveryOrder() throws {
@@ -81,6 +81,8 @@ import Testing
             }
             #expect(try peer.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
             #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations(inputs.receipts, for: fixture.binding) == 0)
+            #expect(throws: PracticeBackupError.attendanceChangesHeld) { try peer.prepareBackupExport() }
+            #expect(throws: PracticeBackupError.attendanceChangesHeld) { try peer.captureInitialSyncSource() }
         }
     }
 
@@ -253,6 +255,7 @@ import Testing
         }
         #expect(try again.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
                                                        includesSoloAttendanceChoices: true).isEmpty)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try again.prepareBackupExport() }
     }
 
     @Test func mixedOrChangedPaidReceiptsCannotAuthorizeAChoice() throws {

@@ -15,6 +15,22 @@ enum PracticeBookingWireEvidence {
             """)
     }
 
+    static func installedPayload(for id: UUID, in db: Database) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT payload_json FROM \(table) WHERE booking_op_id = ?", arguments: [id])
+    }
+
+    static func retain(_ operation: PracticeSyncOperation, in db: Database) throws {
+        guard operation.recordType == PracticeBookingSyncWire.recordType else {
+            throw PracticeSyncImportError.unsupportedStream(operation.recordType)
+        }
+        if let prior = try installedPayload(for: operation.id, in: db) {
+            guard prior.utf8.elementsEqual(operation.payloadJSON.utf8) else { throw PracticeSyncError.operationIdentityCollision }
+            return
+        }
+        try validate([operation.id: operation.payloadJSON], in: db)
+        try db.execute(sql: "INSERT INTO \(table) VALUES (?, ?)", arguments: [operation.id, operation.payloadJSON])
+    }
+
     /// Carry the applied booking’s original JSON across a portable restore or a new generation.
     /// The receipt’s old zone address and delivery state stay in its device journal.
     static func snapshotPayloads(in db: Database) throws -> [(id: UUID, payload: String)] {
