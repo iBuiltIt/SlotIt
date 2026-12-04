@@ -15,6 +15,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let includesFirstSoloPrepaidAttendance: Bool
     private let includesMovedVisitComparisons: Bool
     private let includesSequentialNoShowClear: Bool
+    private let includesScopedRecurringPlanRoots: Bool
     private let includesSessionPricing: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
@@ -26,6 +27,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
          includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
          includesMovedVisitComparisons: Bool = false,
          includesSequentialNoShowClear: Bool = false,
+         includesScopedRecurringPlanRoots: Bool = false,
          includesSessionPricing: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
          projectedAfterAcknowledgment: @escaping @MainActor (Int) -> Void = { _ in },
@@ -42,6 +44,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         self.includesFirstSoloPrepaidAttendance = includesFirstSoloPrepaidAttendance
         self.includesMovedVisitComparisons = includesMovedVisitComparisons
         self.includesSequentialNoShowClear = includesSequentialNoShowClear
+        self.includesScopedRecurringPlanRoots = includesScopedRecurringPlanRoots
         self.includesSessionPricing = includesSessionPricing
         self.observedWriteAccess = observedWriteAccess
         self.projectedAfterAcknowledgment = projectedAfterAcknowledgment
@@ -120,6 +123,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
                                                                      includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                                                                      allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
                                                                      includesSequentialNoShowClear: includesSequentialNoShowClear,
+                                                                     includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
                                                                      includesSessionPricing: includesSessionPricing)
     }
 
@@ -129,6 +133,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
             includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
             allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
             includesSequentialNoShowClear: includesSequentialNoShowClear,
+            includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
             includesSessionPricing: includesSessionPricing)
     }
 
@@ -140,6 +145,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
             replaysStagedSoloAttendance: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
             allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
             includesSequentialNoShowClear: includesSequentialNoShowClear,
+            includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
             includesSessionPricing: includesSessionPricing)
         if projected > 0 { projectedAfterAcknowledgment(projected) }
     }

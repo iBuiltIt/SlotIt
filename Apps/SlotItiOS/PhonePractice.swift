@@ -142,6 +142,7 @@ final class PhonePractice {
                              includesFirstSoloPrepaidAttendance: Bool = false,
                              allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                              includesSequentialNoShowClear: Bool = false,
+                             includesScopedRecurringPlanRoots: Bool = false,
                              includesSessionPricing: Bool = false) throws -> PhonePractice {
         let files = FileManager.default
         let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
@@ -159,6 +160,7 @@ final class PhonePractice {
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                     allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
                     includesSequentialNoShowClear: includesSequentialNoShowClear,
+                    includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
                     includesSessionPricing: includesSessionPricing)
             } else if state.acceptedBinding != binding {
                 throw PracticeSyncError.headChanged
@@ -230,6 +232,7 @@ final class PhonePractice {
                         includesFirstSoloPrepaidAttendance: DevelopmentSyncHost.includesFirstSoloPrepaidAttendance,
                         allowsNoShowOnConcurrentStandaloneMove: DevelopmentSyncHost.includesMovedVisitComparisons,
                         includesSequentialNoShowClear: DevelopmentSyncHost.includesSequentialNoShowClear,
+                        includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots,
                         includesSessionPricing: DevelopmentSyncHost.includesSessionPricing)
     }
 

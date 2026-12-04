@@ -10,7 +10,7 @@ enum PracticeRecurringPlanRootReceivePreview: Equatable, Sendable {
     case linkedBookingNeedsReview
 }
 
-struct PracticeRecurringScopedPlanRootWire: Decodable {
+struct PracticeRecurringScopedPlanRootWire: Codable {
     static let recordType = "scheduled-drop-in-plan-root-v2"
 
     let plan: PracticeRecurringAttendeeWire.Plan
@@ -71,6 +71,9 @@ enum PracticeRecurringPlanRootReceiveChecks {
         else { return .standingOrOwnerChanged }
         guard try permitsLinkedBooking(series: series, owner: scope.ownerClientID, for: binding, in: store, db: db)
         else { return .linkedBookingNeedsReview }
+        let visits = try store.scopedRecurringGuestVisits(wire.plan, id: entry.operation.id, in: db)
+        let overrides = try UUID.fetchAll(db, sql: "SELECT DISTINCT visit_id FROM planned_attendees_revision")
+        guard !visits.isEmpty, Set(visits.map(\.id)).isDisjoint(with: overrides) else { return .linkedBookingNeedsReview }
         return .ready(entry)
     }
 

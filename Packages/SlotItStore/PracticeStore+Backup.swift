@@ -90,6 +90,7 @@ private enum BackupSchema {
             "practice_sync_recurring_stop_choice_outbox",
             PracticeRecurringAttendeeOutbox.planTable,
             PracticeRecurringAttendeeOutbox.stopTable,
+            PracticeRecurringScopedPlanRootDelivery.table,
             PracticeSessionAttentionSyncOutbox.table,
             PracticeWeeklyScheduleSyncOutbox.availabilityTable,
             PracticeWeeklyScheduleSyncOutbox.hoursTable,
@@ -821,6 +822,7 @@ extension PracticeStore {
                                           includesFirstSoloPrepaidAttendance: Bool = false,
                                           allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                           includesSequentialNoShowClear: Bool = false,
+                                          includesScopedRecurringPlanRoots: Bool = false,
                                           includesSessionPricing: Bool = false) throws {
         let binding = download.binding
         let content = try db.read { db in
@@ -841,6 +843,7 @@ extension PracticeStore {
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                     allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
                     includesSequentialNoShowClear: includesSequentialNoShowClear,
+                    includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
                     includesSessionPricing: includesSessionPricing, in: db)
             }
         }
@@ -855,6 +858,7 @@ extension PracticeStore {
                                          includesFirstSoloPrepaidAttendance: Bool = false,
                                          allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                          includesSequentialNoShowClear: Bool = false,
+                                         includesScopedRecurringPlanRoots: Bool = false,
                                          includesSessionPricing: Bool = false) throws {
         let unlock = try databaseURL.map { try MigrationBackups.lockDirectory(for: $0) }
         defer { unlock?() }
@@ -895,6 +899,7 @@ extension PracticeStore {
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                     allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
                     includesSequentialNoShowClear: includesSequentialNoShowClear,
+                    includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
                     includesSessionPricing: includesSessionPricing, in: db)
             }
             try Self.restoreSurvivingFileLocations(localFiles, from: source, in: db)

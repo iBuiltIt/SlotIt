@@ -91,6 +91,10 @@ and pictures have been checked in bundled Help. Follow the
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from
   the chosen date onward omit the attendee.
+- When connected recurring guests enter the product build, add the Mac
+  **Planned Attendees** route and the booked iPhone Day guest label to
+  [Groups](../manual/groups.md). Capture `ios-synced-recurring-guest.png`
+  with a fake solo booking and its planned guest.
 - Add iPhone steps to [Practice setup](../manual/practice-setup.md) and
   [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
   creating a local practice and `ios-files-restore-preview.png` for choosing

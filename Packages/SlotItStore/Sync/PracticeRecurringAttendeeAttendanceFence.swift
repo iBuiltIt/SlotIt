@@ -27,6 +27,9 @@ extension PracticeStore {
 
     private func requireCertainRecurringAttendees(visitID: UUID, time: AppointmentTime, seriesID: UUID, rosterID: UUID,
                                                   regularClientIDs: [UUID], bookings: [BookingState]? = nil, in db: Database) throws {
+        if try PracticeScopedRecurringPlanRootReplay.hasUnsettledRoot(seriesID: seriesID, on: time.civilDate, in: db) {
+            throw AttendanceError.attendeesNeedReview
+        }
         let saved = try PlannedAttendeeRecords.current(for: visitID, in: db)
         let fixedAttendees = Set(regularClientIDs.map(PlannedAttendeeID.client) + saved.dropIns.map(\.attendeeID))
         let schedules = try ScheduledDropIns.schedules(in: db, seriesID: seriesID).filter { schedule in

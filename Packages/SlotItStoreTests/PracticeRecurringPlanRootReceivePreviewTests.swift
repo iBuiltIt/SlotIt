@@ -5,6 +5,66 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeRecurringPlanRootReceivePreviewTests {
+    @Test func theScopedReceiverResumesAnOldHoldAndKeepsTheUnrelatedLocalBooking() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let writer = try fixture.peer()
+        let occurrence = try Fixture.time("2026-12-03")
+        let booked = try writer.bookStandingVisit(slotID: fixture.slot.id, on: occurrence.start)
+        let create = try #require(try writer.pendingBookingSyncOperations(for: binding).first)
+        let peer = try fixture.peer()
+        try peer.applyReceivedPracticeSyncOperations([create], for: binding)
+        let local = try peer.book(clientID: fixture.other.id, at: Fixture.time("2026-12-04"))
+        let pending = try #require(try peer.pendingBookingSyncOperations(for: binding).first)
+        let root = try fixture.scopedRoot(extra: #", "futureOptional":1.0000000000000000001"#)
+        let cursor = Data("Older signed reader checkpoint".utf8)
+        try peer.saveBookingSyncCheckpoint(cursor, for: binding)
+
+        #expect(throws: PracticeSyncImportError.unsupportedStream(root.operation.recordType)) {
+            try peer.applyReceivedPracticeSyncOperations([root], for: binding)
+        }
+        #expect(try peer.bookingSyncCheckpoint(for: binding) == cursor)
+        #expect(try peer.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false).isEmpty)
+        #expect(try peer.scheduledDropInPlans(for: fixture.slot.id).isEmpty)
+
+        try peer.applyReceivedPracticeSyncOperations([root], for: binding, includesScopedRecurringPlanRoots: true)
+        try peer.applyReceivedPracticeSyncOperations([root], for: binding, includesScopedRecurringPlanRoots: true)
+        #expect(try peer.scheduledDropInPlans(for: fixture.slot.id).map(\.id) == [root.operation.id])
+        #expect(try peer.db.read { try PracticeBookingSync.variants(for: root.operation.id, in: $0) } == [root])
+        #expect(try peer.db.read { try PracticeScopedRecurringPlanRootEvidence.stored(root.operation.id, in: $0) } == root.operation)
+        #expect(try peer.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false,
+            includesScopedRecurringPlanRoots: true) == [pending])
+        #expect(try Set(peer.appointments().map(\.id)) == [booked.id, local.id])
+        #expect(try peer.ledgerHistory().isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func competingScopedGuestsHoldTheRosterForNewAttendance(arrivesAfterProjection: Bool) throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let writer = try fixture.peer()
+        let time = try Fixture.time("2026-12-03")
+        let booked = try writer.bookStandingVisit(slotID: fixture.slot.id, on: time.start)
+        let create = try #require(try writer.pendingBookingSyncOperations(for: binding).first)
+        let original = try fixture.scopedRoot()
+        let rival = try fixture.scopedRoot(operationID: UUID())
+        let peer = try fixture.peer()
+        try peer.applyReceivedPracticeSyncOperations([create], for: binding)
+        if arrivesAfterProjection {
+            try peer.applyReceivedPracticeSyncOperations([original], for: binding, includesScopedRecurringPlanRoots: true)
+        }
+        try peer.applyReceivedPracticeSyncOperations([rival, original], for: binding, includesScopedRecurringPlanRoots: true)
+
+        #expect(try peer.scheduledDropInPlans(for: fixture.slot.id).map(\.id) == (arrivesAfterProjection ? [original.operation.id] : []))
+        #expect(try peer.appointments() == [booked])
+        #expect(try peer.ledgerHistory().isEmpty)
+        let booking = try #require(try peer.bookingStates().first)
+        #expect(throws: AttendanceError.attendeesNeedReview) {
+            try peer.db.read { try peer.requireCertainRecurringAttendees(for: booking, in: $0) }
+        }
+        #expect(throws: RecurringAttendeeReplayError.portableEvidenceRequired) { try peer.captureInitialSyncSource() }
+    }
+
     @Test func exactCandidateProofLeavesTheUnknownStreamHoldAndCheckpointInPlace() throws {
         let fixture = try Fixture()
         let peer = try fixture.peer()

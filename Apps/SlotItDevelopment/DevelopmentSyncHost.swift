@@ -60,6 +60,10 @@ final class DevelopmentSyncHost {
         includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-paid-attendance")
     }
 
+    nonisolated static var includesScopedRecurringPlanRoots: Bool {
+        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-recurring-guest")
+    }
+
     nonisolated static var includesSequentialNoShowClear: Bool {
         includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-clear-no-show")
     }
@@ -360,6 +364,7 @@ final class DevelopmentSyncHost {
                                 includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
                                 includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
                                 includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
+                                includesScopedRecurringPlanRoots: Self.includesScopedRecurringPlanRoots,
                                 includesSessionPricing: Self.includesSessionPricing)
     }
 
@@ -402,6 +407,7 @@ final class DevelopmentSyncHost {
                 includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
                 includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
                 includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
+                includesScopedRecurringPlanRoots: Self.includesScopedRecurringPlanRoots,
                 includesSessionPricing: Self.includesSessionPricing)
         } catch {
             if session.binding == nil, self.access?.account == access.account,
@@ -416,6 +422,7 @@ final class DevelopmentSyncHost {
                                          includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
                                          includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
                                          includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
+                                         includesScopedRecurringPlanRoots: Self.includesScopedRecurringPlanRoots,
                                          includesSessionPricing: Self.includesSessionPricing)
             }
             throw error

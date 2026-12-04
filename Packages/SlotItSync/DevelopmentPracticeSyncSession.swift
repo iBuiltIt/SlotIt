@@ -139,6 +139,7 @@ public final class DevelopmentPracticeSyncSession {
                       includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
                       includesMovedVisitComparisons: Bool = false,
                       includesSequentialNoShowClear: Bool = false,
+                      includesScopedRecurringPlanRoots: Bool = false,
                       includesSessionPricing: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
@@ -156,6 +157,7 @@ public final class DevelopmentPracticeSyncSession {
             includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
             includesMovedVisitComparisons: includesMovedVisitComparisons,
             includesSequentialNoShowClear: includesSequentialNoShowClear,
+            includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
             includesSessionPricing: includesSessionPricing,
             observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) },
             projectedAfterAcknowledgment: { [weak self] count in
@@ -197,6 +199,7 @@ public final class DevelopmentPracticeSyncSession {
                                          includesFirstSoloPrepaidAttendance: Bool = false,
                                          includesMovedVisitComparisons: Bool = false,
                                          includesSequentialNoShowClear: Bool = false,
+                                         includesScopedRecurringPlanRoots: Bool = false,
                                          includesSessionPricing: Bool = false)
         async throws -> PracticeSyncBinding {
         try beginCommand()
@@ -223,6 +226,7 @@ public final class DevelopmentPracticeSyncSession {
                                            includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
                                            allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
                                            includesSequentialNoShowClear: includesSequentialNoShowClear,
+                                           includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
                                            includesSessionPricing: includesSessionPricing)
         return download.binding
     }

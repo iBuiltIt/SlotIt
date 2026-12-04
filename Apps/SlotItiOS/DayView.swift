@@ -8,6 +8,7 @@ struct DayView: View {
     let dataRevision: Int
     let scheduleHistory: PhoneScheduleHistory?
     let developmentSync: Bool
+    private let includesScopedRecurringPlanRoots: Bool
     private let canWrite: () -> Bool
     let onLocalEdit: () -> Void
     let onOpenClient: (UUID) -> Void
@@ -22,6 +23,7 @@ struct DayView: View {
     @State private var noteComparison: SessionNoteComparisonRequest?
     @State private var visitSheet: VisitSheet?
     @State private var lastAttendeePlans: DayAttendeePlans?
+    @State private var scopedRecurringGuestVisits: Set<UUID> = []
     @State private var attendanceMoveReviews: Set<UUID> = []
     @State private var soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action] = [:]
     @State private var sequentialNoShowClear: SequentialNoShowClearRequest?
@@ -45,6 +47,7 @@ struct DayView: View {
 
     init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
          scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
+         includesScopedRecurringPlanRoots: Bool = false,
          writesEnabled: @escaping () -> Bool = { true }, onLocalEdit: @escaping () -> Void = {},
          onOpenClient: @escaping (UUID) -> Void = { _ in }) {
         self.practice = practice
@@ -52,6 +55,7 @@ struct DayView: View {
         self.dataRevision = dataRevision
         self.scheduleHistory = scheduleHistory
         self.developmentSync = developmentSync
+        self.includesScopedRecurringPlanRoots = includesScopedRecurringPlanRoots
         self.canWrite = writesEnabled
         self.onLocalEdit = onLocalEdit
         self.onOpenClient = onOpenClient
@@ -60,6 +64,7 @@ struct DayView: View {
 
     private var writesEnabled: Bool { canWrite() }
     private var offersAttendanceMoveReview: Bool { attendanceMoveTrialAccess?.isAvailable() == true }
+    private var showsScopedRecurringGuests: Bool { developmentSync && includesScopedRecurringPlanRoots && writesEnabled }
 
     private var soloAttendanceAccess: SoloAttendanceTrialAccess? {
         guard developmentSync, let access = soloAttendanceTrial.access, access.isAvailable() else { return nil }
@@ -106,6 +111,7 @@ struct DayView: View {
         let reload: Int
         let dataRevision: Int
         let reviewsAttendanceMoves: Bool
+        let showsScopedRecurringGuests: Bool
         let soloAttendanceBinding: PracticeSyncBinding?
     }
 
@@ -176,6 +182,7 @@ struct DayView: View {
         }
         .task(id: Load(date: date, reload: reload, dataRevision: dataRevision,
                        reviewsAttendanceMoves: offersAttendanceMoveReview,
+                       showsScopedRecurringGuests: showsScopedRecurringGuests,
                        soloAttendanceBinding: soloAttendanceAccess?.binding)) { await loadDay(for: date) }
         .task(id: developmentNoteAccess != nil) { await restoreDevelopmentNoteDraft() }
         .onChange(of: scenePhase) { _, phase in
@@ -183,6 +190,9 @@ struct DayView: View {
         }
         .onChange(of: soloAttendanceAccess?.binding) { _, binding in
             if sequentialNoShowClear?.access.binding != binding { sequentialNoShowClear = nil }
+        }
+        .onChange(of: showsScopedRecurringGuests) { _, visible in
+            if !visible { scopedRecurringGuestVisits = [] }
         }
         .sheet(item: $draft) { draft in
             BookingEditor(practice: practice, clients: draft.clients, groups: draft.groups, date: draft.day, opening: draft.opening,
@@ -578,6 +588,11 @@ struct DayView: View {
                     } else if let label = roster.status.label {
                         Text(label).font(.subheadline).foregroundStyle(.secondary)
                     }
+                } else if showsScopedRecurringGuests, scopedRecurringGuestVisits.contains(visitID) {
+                    Text("1 planned guest")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -741,12 +756,14 @@ struct DayView: View {
         do {
             let access = soloAttendanceAccess
             let loaded = try await practice.day(on: requestedDate, includesVisitDetails: !developmentSync || access != nil)
+            let recurringGuests = await loadScopedRecurringGuestVisits(in: loaded)
             let moveReviews = await loadAttendanceMoveReviews(in: loaded)
             let trialActions = await loadSoloAttendanceTrialActions(in: loaded, access: access)
             #if DEBUG
             let paymentReviews = await loadPrepaidReviews(in: loaded)
             #endif
             try Task.checkCancellation()
+            scopedRecurringGuestVisits = recurringGuests
             attendanceMoveReviews = moveReviews
             soloAttendanceTrialActions = trialActions
             #if DEBUG
@@ -760,6 +777,31 @@ struct DayView: View {
         } catch {
             if !Task.isCancelled { dayFailed = true }
         }
+    }
+
+    private func loadScopedRecurringGuestVisits(in day: PhoneDay) async -> Set<UUID> {
+        guard showsScopedRecurringGuests else { return [] }
+        let candidates = day.entries.compactMap { entry -> (Appointment, BookingOperation)? in
+            guard case .booked(let appointment, let state?) = entry.kind, appointment.group == nil,
+                  state.phase == .scheduled, state.overlappingBookingIDs.isEmpty, state.heads.count == 1,
+                  let booking = state.heads.first, booking.kind == .create, booking.standingSlotID != nil,
+                  booking.predecessors.isEmpty
+            else { return nil }
+            return (appointment, booking)
+        }
+        guard !candidates.isEmpty else { return [] }
+        return (try? await practice.reader.read { store in
+            Set(candidates.compactMap { appointment, booking -> UUID? in
+                guard let review = try? store.reviewPlannedAttendees(for: .booking(appointment)),
+                      let slot = review.standingStart?.slot, slot.group == nil,
+                      let occurrence = slot.visit(on: booking.time.start), occurrence.id == appointment.id,
+                      occurrence.civilDate == booking.occurrenceDate, occurrence.time == appointment.time,
+                      review.oneTimeDropIns.isEmpty, review.away.isEmpty
+                else { return nil }
+                let guests = review.recurringDropIns
+                return guests.count == 1 && guests.first?.person == .guest ? appointment.id : nil
+            })
+        }) ?? []
     }
 
     private func hasPrepaidReview(for id: UUID) -> Bool {

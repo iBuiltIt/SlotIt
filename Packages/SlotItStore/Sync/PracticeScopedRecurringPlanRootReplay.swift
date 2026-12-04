@@ -68,9 +68,16 @@ enum PracticeScopedRecurringPlanRootReplay {
         }
     }
 
-    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws {
+    @discardableResult
+    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database,
+                           limitsToOneRootPerSeries: Bool = false) throws -> Int {
         let zone = store.timeZone
-        for receipt in try receipts(in: db) {
+        let roots = try receipts(in: db).map { receipt in
+            (receipt, try PracticeRecurringScopedPlanRootWire.decode(receipt.entry.operation, in: zone))
+        }
+        let bySeries = limitsToOneRootPerSeries ? Dictionary(grouping: roots) { $0.1.plan.seriesID } : [:]
+        var applied = 0
+        for (receipt, wire) in roots {
             let entry = receipt.entry
             try PracticeBookingSync.requireAddress(entry, for: binding)
             guard !receipt.quarantined, try !PracticeBookingSync.isQuarantined(entry.operation.id, in: db),
@@ -78,12 +85,31 @@ enum PracticeScopedRecurringPlanRootReplay {
             else { continue }
             guard try !PracticeStore.containsBaselineOperationID(entry.operation.id, in: db)
             else { throw PracticeSyncError.operationIdentityCollision }
-            let wire = try PracticeRecurringScopedPlanRootWire.decode(entry.operation, in: zone)
             guard case .ready = try PracticeRecurringPlanRootReceiveChecks.readiness(of: wire, entry: entry, for: binding, in: store, db: db)
             else { continue }
+            // The connected trial holds a second root without choosing by receipt order.
+            if limitsToOneRootPerSeries {
+                guard bySeries[wire.plan.seriesID]?.count == 1,
+                      try Row.fetchOne(db, sql: "SELECT 1 FROM scheduled_drop_in WHERE series_id = ? LIMIT 1",
+                                       arguments: [wire.plan.seriesID]) == nil else { continue }
+            }
             try wire.plan.insert(id: entry.operation.id, in: db)
             try PracticeScopedRecurringPlanRootEvidence.retain(entry.operation, zone: zone, in: db)
+            applied += 1
         }
+        return applied
+    }
+
+    static func hasUnsettledRoot(seriesID: UUID, on civilDate: String, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(SELECT 1 FROM practice_sync_received receipt
+                LEFT JOIN \(PracticeScopedRecurringPlanRootEvidence.table) evidence ON evidence.schedule_id = receipt.op_id
+                WHERE json_extract(CAST(receipt.envelope AS TEXT), '$.operation.recordType') = ?
+                  AND lower(json_extract(json_extract(CAST(receipt.envelope AS TEXT), '$.operation.payloadJSON'), '$.plan.seriesID')) = ?
+                  AND json_extract(json_extract(CAST(receipt.envelope AS TEXT), '$.operation.payloadJSON'), '$.plan.startDate') <= ?
+                  AND (receipt.quarantined OR evidence.payload_json IS NULL OR
+                    evidence.payload_json != json_extract(CAST(receipt.envelope AS TEXT), '$.operation.payloadJSON')))
+            """, arguments: [PracticeRecurringScopedPlanRootWire.recordType, seriesID.uuidString.lowercased(), civilDate]) == true
     }
 
     static func requirePortableProjection(zone: TimeZone, in db: Database) throws {

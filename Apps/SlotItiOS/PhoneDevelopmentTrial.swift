@@ -286,6 +286,7 @@ struct PhoneDevelopmentTrial: View {
         return PhoneCalendarView(practice: practice, dataRevision: revision) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
                     dataRevision: revision, developmentSync: true,
+                    includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots && sync.cachedBinding != nil,
                     writesEnabled: { canEditWorkspace },
                     onLocalEdit: sync.localEditCommitted)
                 .environment(\.attendanceMoveTrialAccess,

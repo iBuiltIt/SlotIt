@@ -296,7 +296,21 @@ extension PracticeStore {
         try db.write { try saveScheduledDropIn(preview, in: $0) }
     }
 
-    func saveScheduledDropIn(_ preview: ScheduledDropInPlan, in db: Database, requireExisting: Bool = false) throws {
+    /// Save the reviewed, new unnamed Guest without a dated attendee override.
+    public func saveScopedRecurringGuest(_ reviewed: ScheduledDropInPlan, for binding: PracticeSyncBinding) throws {
+        try db.write { db in
+            guard reviewed.edit == nil, reviewed.revisions.isEmpty, reviewed.schedule.stoppedBefore == nil,
+                  reviewed.schedule.person == .guest, !reviewed.schedule.usesOwnSessions,
+                  reviewed.schedule.groupID == reviewed.schedule.soloHostID else {
+                throw ScheduledDropInError.scheduleChanged
+            }
+            try PracticeRecurringScopedPlanRootDelivery.requireAuthority(binding, in: db)
+            try saveScheduledDropIn(reviewed, in: db, scopedRootBinding: binding)
+        }
+    }
+
+    func saveScheduledDropIn(_ preview: ScheduledDropInPlan, in db: Database, requireExisting: Bool = false,
+                            scopedRootBinding: PracticeSyncBinding? = nil) throws {
         if let edit = preview.edit {
             try saveScheduledDropInEdit(preview, edit: edit, in: db, requireExisting: requireExisting)
         } else {
@@ -307,6 +321,11 @@ extension PracticeStore {
                       saved.ending == schedule.ending, saved.groupID == schedule.groupID,
                       saved.usesOwnSessions == schedule.usesOwnSessions, saved.soloHostID == schedule.soloHostID
                 else { throw ScheduledDropInError.scheduleChanged }
+                if let binding = scopedRootBinding {
+                    guard try PracticeRecurringScopedPlanRootDelivery.ownsSavedRoot(schedule.id, for: binding,
+                                                                                    zone: timeZone, in: db)
+                    else { throw ScheduledDropInError.scheduleChanged }
+                }
                 return
             }
             guard !requireExisting, !preview.visits.isEmpty,
@@ -324,10 +343,15 @@ extension PracticeStore {
                 groupID: schedule.soloHostID == nil ? schedule.groupID : nil, soloHostID: schedule.soloHostID,
                 clientID: client, startDate: schedule.startDate, visitCount: count, endDate: end,
                 usesOwnSessions: schedule.usesOwnSessions)
-            let enrollment = try PracticeRecurringAttendeeOutbox.prepare(.plan(root), id: schedule.id, zone: timeZone, in: db)
+            let scoped = try scopedRootBinding.map {
+                try PracticeRecurringScopedPlanRootDelivery.prepare(root, id: schedule.id, for: $0, in: self, db: db)
+            }
+            let enrollment = scoped == nil
+                ? try PracticeRecurringAttendeeOutbox.prepare(.plan(root), id: schedule.id, zone: timeZone, in: db) : nil
             try root.insert(id: schedule.id, in: db)
             try db.execute(sql: "INSERT INTO scheduled_drop_in_outbox VALUES (?)", arguments: [schedule.id])
             try enrollment?.save(in: db)
+            if let scoped { try PracticeRecurringScopedPlanRootDelivery.enroll(scoped, zone: timeZone, in: db) }
         }
     }
 
@@ -581,6 +605,20 @@ extension PracticeStore {
         }
         let projection = dropInProjection(slots: series, bookings: try bookingStates(in: db))
         return ScheduledDropInPlan(schedule: schedule, visits: projection.visits(for: schedule, skipping: skipped))
+    }
+
+    func scopedRecurringGuestVisits(_ root: PracticeRecurringAttendeeWire.Plan, id: UUID, in db: Database) throws
+        -> [ScheduledDropInVisit] {
+        guard let host = root.soloHostID, root.groupID == nil, root.clientID == nil, !root.usesOwnSessions else {
+            throw PracticeSyncImportError.unsupportedPayload
+        }
+        let ending: ScheduledDropIn.Ending
+        if let count = root.visitCount { ending = .visits(count) }
+        else if let end = root.endDate { ending = .through(end) }
+        else { throw PracticeSyncImportError.unsupportedPayload }
+        let schedule = ScheduledDropIn(id: id, seriesID: root.seriesID, groupID: host, person: .guest,
+                                       startDate: root.startDate, ending: ending, soloHostID: host)
+        return try previewScheduledDropIn(schedule, slots: standingSlots(in: db), in: db).visits
     }
 
     func scheduledDropInPlans(in db: Database, seriesID: UUID?, bookingStates: [BookingState]? = nil) throws

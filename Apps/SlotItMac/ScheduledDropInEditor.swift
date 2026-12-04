@@ -82,6 +82,9 @@ private struct PlannedAttendeesEditor: View {
     let viewGroup: (UUID) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    @Environment(DevelopmentSyncHost.self) private var developmentSync: DevelopmentSyncHost?
+    #endif
     @State private var addMode = AddMode.once
     @State private var pickerFocusRequest = 0
     @State private var newestAttendeeID: UUID?
@@ -441,6 +444,20 @@ private struct PlannedAttendeesEditor: View {
 
     private func save() {
         do {
+            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            if let developmentSync, DevelopmentSyncHost.includesScopedRecurringPlanRoots,
+               let plan = scopedRecurringGuest {
+                guard let access = developmentSync.access, let binding = developmentSync.cachedBinding,
+                      developmentSync.session.canPresentLocalReview(in: practice.store, binding: binding, access: access)
+                else { throw PracticeSyncError.headChanged }
+                try developmentSync.session.verifyLocalAccess(access)
+                try practice.store.saveScopedRecurringGuest(plan, for: binding)
+                practice.visitPlanningChanged()
+                developmentSync.localEditCommitted()
+                dismiss()
+                return
+            }
+            #endif
             let storedAttendees = PlannedDropIn.attendees(oneTime: draft.oneTime, recurring: recurring, roster: review.group)
             let validIDs = Set(review.group.members.map { PlannedAttendeeID.client($0.id) } + storedAttendees.map(\.attendeeID))
             let history = try practice.store.savePlannedAttendees(draft.away.intersection(validIDs), oneTimeDropIns: draft.oneTime,
@@ -473,6 +490,17 @@ private struct PlannedAttendeesEditor: View {
             self.error = "SlotIt couldn’t save the planned attendees. Review the list and try again."
         }
     }
+
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    private var scopedRecurringGuest: ScheduledDropInPlan? {
+        guard activeRecurringChanges.count == 1, let plan = activeRecurringChanges.first,
+              plan.schedule.person == .guest, plan.schedule.soloHostID != nil,
+              !review.recurringPlans.contains(where: { $0.id == plan.id }),
+              draft.away == review.away, draft.oneTime == review.oneTimeDropIns,
+              occurrenceRemovals == review.removedRecurring, savedPlansToEnd.isEmpty else { return nil }
+        return plan
+    }
+    #endif
 }
 
 private struct ScheduledDropInEditor: View {

@@ -263,9 +263,17 @@ quarantined root. Closed replay now gives one unchanged, acknowledged solo
 booking the same roster and attendance preview in either arrival order.
 The focused checks reopened both copies and compared the original booking,
 ledger, and export evidence. A changed booking, roster override, or existing
-or staged attendance still holds the plan. Ordinary delivery stays closed
-pending checks of other linked edits. The signed competing dates trial
-remains open.
+or staged attendance still holds the plan. The connected development flag
+shares one new unnamed recurring Guest for an unchanged solo series. Mac
+saves it through **Planned Attendees** as an exact scoped root. iPhone Day
+can show the guest on its original booked visit. The store holds competing
+roots for the same series, preserves any previously settled roster, and
+blocks attendance on affected visits. Thirty-four focused tests passed,
+including exact acknowledgment, interrupted saves, the older reader's hold,
+retry after upgrade, and the two delivery orders with a linked booking.
+The signed guest handoff and upgrade with unsent work are pending. Syncing
+further changes to the guest plan, settling competing guest plans, and a
+signed trial of competing stop dates remain open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their
