@@ -33,4 +33,5 @@ public enum PracticeSyncEngineStatus: Equatable, Sendable {
 public enum PracticeSyncEngineEvent: Equatable, Sendable {
     case status(PracticeSyncEngineStatus)
     case received(Int)
+    case failureDiagnostic(String)
 }

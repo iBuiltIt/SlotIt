@@ -539,6 +539,8 @@ public final class DevelopmentPracticeSyncSession {
         case .received:
             refreshHeldAttendanceMoveCount()
             onEvent(event)
+        case .failureDiagnostic:
+            onEvent(event)
         }
     }
 
@@ -669,15 +671,20 @@ public final class DevelopmentPracticeSyncSession {
             case .wrongAccount: lockAccount()
             case .initializationInProgress: show(.restoring)
             case .missingHead, .missingZone, .cloudDataPurged, .cloudEncryptionReset: show(.recoveryRequired(issue))
-            default: show(.failed(code: nil))
+            default: showFailure(error)
             }
         } else if let issue = error as? CKError {
             switch issue.code {
             case .notAuthenticated: lockAccount()
             case .quotaExceeded: show(.storageFull)
-            default: show(.failed(code: issue.errorCode))
+            default: showFailure(error, code: issue.errorCode)
             }
-        } else if !(error is DevelopmentPracticeSyncSessionError) { show(.failed(code: nil)) }
+        } else if !(error is DevelopmentPracticeSyncSessionError) { showFailure(error) }
+    }
+
+    private func showFailure(_ error: any Error, code: Int? = nil) {
+        onEvent(.failureDiagnostic("prepare-session \(DevelopmentPracticeSyncConnectivity.diagnosticCodes(error))"))
+        show(.failed(code: code))
     }
 }
 

@@ -91,6 +91,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         guard !manualSync, !closed else { return }
         manualSync = true
         defer { manualSync = false }
+        var step = "start"
         do {
             if let cloudLoss { throw cloudLoss }
             if replay.needsReplay {
@@ -100,31 +101,34 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             }
             try await start()
             guard let engine else { return }
+            step = "check-head"
             try await requireActiveHead(on: engine)
             show(.syncing)
             let previousFetch = lastFetch
             let fetchZones = PracticeSyncEngineScope.fetchZones(in: .all, allowed: [controlZone, dataZone])
+            step = "fetch-changes"
             try await engine.fetchChanges(.init(scope: .zoneIDs(fetchZones)))
             try requireCurrent(engine)
             guard replay.canPersistCheckpoint else { return }
+            step = "fetch-tail"
             if lastFetch == previousFetch { try await applyVerifiedTail(on: engine) }
             guard replay.canSend, !requiresCompatibleFetch else { return }
+            step = "read-outbox"
             try await enqueuePending(on: engine)
             guard replay.canSend, !requiresCompatibleFetch else { return }
             let sendZone = PracticeSyncEngineScope.sendZone(for: dataZone, tracking: engine.state.pendingRecordZoneChanges)
+            step = "send-changes"
             try await engine.sendChanges(.init(scope: .zoneIDs([sendZone])))
             try requireCurrent(engine)
             guard replay.canSend else { return }
+            step = "verify-receipts"
             try await reconcilePendingReceipts(on: engine)
             switch status {
             case .syncing, .pending: try await showPendingOrCaughtUp(on: engine)
             default: break
             }
         } catch {
-            report(error)
-            if case .failed = status {
-                Self.logger.error("Ordinary sync error codes: \(DevelopmentPracticeSyncConnectivity.diagnosticCodes(error), privacy: .public)")
-            }
+            report(error, step: step)
             throw error
         }
     }
@@ -184,7 +188,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 try requireCurrent(syncEngine)
                 allowed = replay.needsReplay || paused ? [controlZone] : [controlZone, dataZone]
             } catch {
-                report(error)
+                report(error, step: "fetch-scope")
             }
         }
         let requested = PracticeSyncEngineScope.fetchZones(in: options.scope, allowed: allowed)
@@ -226,7 +230,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             // records directly so no queue-ID lookup can replace their owners.
             return CKSyncEngine.RecordZoneChangeBatch(recordsToSave: records, recordIDsToDelete: [], atomicByZone: false)
         } catch {
-            report(error)
+            report(error, step: "make-send-batch")
             return nil
         }
     }
@@ -294,7 +298,16 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 replay.failFetch(needsReplay: true)
             default: break
             }
-            report(error)
+            let step: String
+            switch event {
+            case .stateUpdate: step = "save-checkpoint"
+            case .fetchedRecordZoneChanges: step = "decode-records"
+            case .didFetchChanges: step = "finish-fetch"
+            case .sentRecordZoneChanges: step = "accept-send-results"
+            case .didSendChanges: step = "finish-send"
+            default: step = "sync-event"
+            }
+            report(error, step: step)
         }
     }
 
@@ -376,7 +389,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             let id = canonicalReceiptID(failure.record.recordID)
             guard let pending = submitted[id] else { continue }
             guard failure.error.code == .serverRecordChanged else {
-                report(failure.error)
+                report(failure.error, step: "save-record")
                 continue
             }
             let remote: PracticeSyncStoredOperation
@@ -567,7 +580,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         }
     }
 
-    private func report(_ error: any Error) {
+    private func report(_ error: any Error, step: String) {
         if error is CancellationError { return }
         if let error = error as? SessionError {
             if case .restoring = error { show(.restoring) }
@@ -606,7 +619,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 hasOperationCollision = true
                 show(.operationCollision)
             default:
-                show(.failed(code: nil))
+                showFailure(error, step: step)
             }
         } else if let cloud = error as? CKError {
             switch cloud.code {
@@ -615,11 +628,18 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             case .zoneNotFound:
                 mustVerifyZone = true
                 show(.recoveryRequired(.missingZone))
-            default: show(.failed(code: cloud.errorCode))
+            default: showFailure(error, step: step, code: cloud.errorCode)
             }
         } else {
-            show(.failed(code: nil))
+            showFailure(error, step: step)
         }
+    }
+
+    private func showFailure(_ error: any Error, step: String, code: Int? = nil) {
+        let diagnostic = "\(step) \(DevelopmentPracticeSyncConnectivity.diagnosticCodes(error))"
+        Self.logger.error("Ordinary sync error: \(diagnostic, privacy: .public)")
+        onEvent(.failureDiagnostic(diagnostic))
+        show(.failed(code: code))
     }
 
     private static func dataLoss(_ error: any Error) -> PracticeSyncError? {

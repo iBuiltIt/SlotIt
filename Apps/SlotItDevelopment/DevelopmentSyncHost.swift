@@ -20,6 +20,11 @@ final class DevelopmentSyncHost {
     private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Trial")
     private static let updateRequiredMessage = "Update SlotIt to sync this practice. Your edits are saved here."
     private static let unreadableChangeMessage = "Couldn’t read an iCloud change. Your edits are saved here."
+    private static var diagnosticURL: URL? {
+        guard includesFirstSoloPrepaidAttendance,
+              ProcessInfo.processInfo.arguments.contains("--capture-development-sync-failure") else { return nil }
+        return URL.cachesDirectory.appending(path: "SlotItDevelopmentSyncFailure.txt", directoryHint: .notDirectory)
+    }
     nonisolated static var runsDevelopmentTrial: Bool {
         #if os(macOS)
         guard Bundle.main.bundleIdentifier == "dev.slotit.KeyboardVerification" else { return false }
@@ -77,6 +82,10 @@ final class DevelopmentSyncHost {
         guard let self else { return }
         switch event {
         case .received: self.revision += 1
+        case .failureDiagnostic(let diagnostic):
+            if let url = Self.diagnosticURL {
+                try? Data(diagnostic.utf8).write(to: url, options: .atomic)
+            }
         case .status(.offline):
             if self.access != nil && self.cachedBinding != nil { self.failure = nil }
         case .status(.accountChanged):
@@ -87,7 +96,13 @@ final class DevelopmentSyncHost {
         }
     }
 
-    init(settingsDirectory: URL? = nil) { self.settingsDirectory = settingsDirectory ?? Self.directory }
+    init(settingsDirectory: URL? = nil) {
+        self.settingsDirectory = settingsDirectory ?? Self.directory
+        if let url = Self.diagnosticURL {
+            // Leave the cache empty until this opted-in launch observes a failure.
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 
     var session: DevelopmentPracticeSyncSession { connectedSession }
 

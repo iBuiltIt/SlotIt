@@ -766,7 +766,10 @@ booking on the captured copy. Both previously verified builds had the
 same signing entitlements as the trial builds. The iPhone returned to the
 previous signed build and reopened the twelve-booking sample. The Mac
 completed a manual sync and the five-session purchase remains unsaved.
-Resolve the live iPhone sync failure before publishing the paid receipt.
+The iPhone diagnostic build signed successfully with the same entitlements.
+On its next signed retry, use the existing booking to check catch-up before
+saving the purchase. The opt-in diagnostic captures the failing sync step
+and redacted numeric error codes, including failures inside the SDK delegate.
 
 ### Signed recovery and release checks
 

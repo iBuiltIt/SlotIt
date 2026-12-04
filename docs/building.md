@@ -166,6 +166,13 @@ on Mac. Wait for its acknowledgment and verify the available sessions on
 iPhone before recording **Attended**. Check the same booking and session
 count on both devices after sync. [Current trial status](status.md#paid-attendance-trial)
 
+If the iPhone reports a sync failure before the purchase, add
+`--capture-development-sync-failure` for the retry. The signed development
+build can leave the latest failing step and numeric error codes in
+`Library/Caches/SlotItDevelopmentSyncFailure.txt` in the phone app container.
+The file holds no practice or account details and is cleared on each launch
+with that flag. Copy it before relaunching.
+
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking
