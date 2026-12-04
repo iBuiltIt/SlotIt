@@ -880,7 +880,10 @@ The regular Mac and iPhone Release builds compiled locally again on
 December 3 after the Day accessibility and sync footer changes.
 The Mac verification build includes arm64 and x86_64 and targets macOS 14.
 The iPhone build includes arm64 and targets iOS 17. Both bundle the same
-13 Help topics, 15 illustrations, and license notices. A signed iPhone 13
+13 Help topics, 15 illustrations, and license notices. On the iOS 27.2
+Simulator, Settings → About displayed version 0.1 and build 1, copied both
+values and the iOS version, and opened both dependency notices. SlotIt
+showed its custom icon on the Home Screen. A signed iPhone 13
 walkthrough opened a local fake practice with 30 clients, 36 standing
 rules and 576 historical visits. It searched for a client, jumped from
 History to the selected booking, opened Week and Month, and cleared the
