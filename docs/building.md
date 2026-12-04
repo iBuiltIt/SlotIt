@@ -197,6 +197,9 @@ Pricing Conflict** in iPhone Settings or the Mac sync bar. Keep one complete
 version and verify that both devices show it, preserve the original receipt
 and attendance, and can make a verified backup. This simulates an app
 connection failure without changing the iPhone's radio or iCloud settings.
+Repeat with the same pricing change on both devices. The review should say
+the settings match. Keep either version, make an ordinary pricing change,
+and verify that the Mac's backup restores the exact choice and latest rate.
 
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom

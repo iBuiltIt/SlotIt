@@ -7,6 +7,18 @@ enum PracticeSessionPricingChoiceWireEvidence {
     static let table = "ledger_session_pricing_choice_wire_evidence"
     static let migration = "session-pricing-choice-wire-evidence"
     static let baselineRecordType = "ledger-with-session-pricing-choice-wire-v1"
+    static let frontierTable = "ledger_session_pricing_choice_v2_wire_evidence"
+    static let frontierMigration = "session-pricing-frontier-choice-wire-evidence"
+    static let frontierBaselineRecordType = "ledger-with-session-pricing-choice-wire-v2"
+
+    static func migrateFrontier(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE \(frontierTable) (
+                ledger_op_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_op(id) ON DELETE CASCADE,
+                payload_json TEXT NOT NULL
+            )
+            """)
+    }
 
     static func migrate(_ db: Database) throws {
         try db.execute(sql: """
@@ -19,8 +31,7 @@ enum PracticeSessionPricingChoiceWireEvidence {
 
     static func portableOperations(in db: Database) throws -> [PracticeSyncOperation] {
         do {
-            let stored = try installed(in: db)
-            var choices = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0) })
+            var choices = try installed(in: db)
             if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
                binding.account.environment == .development {
                 for current in try PracticeSessionPricingChoiceSync.acknowledgedChoices(for: binding, in: db) {
@@ -32,7 +43,7 @@ enum PracticeSessionPricingChoiceWireEvidence {
             } else if try PracticeSessionPricingChoiceSync.hasJournalEvidence(in: db) {
                 throw PracticeBackupError.pricingChangesHeld
             }
-            try validate(Array(choices.values), in: db)
+            try validate(choices, in: db)
             return choices.values.map(\.operation).sorted { $0.id.uuidString < $1.id.uuidString }
         } catch PracticeBackupError.damaged {
             throw PracticeBackupError.pricingChangesHeld
@@ -49,15 +60,20 @@ enum PracticeSessionPricingChoiceWireEvidence {
         }
     }
 
-    private static func installed(in db: Database) throws -> [PracticeSessionPricingChoiceSync.Record] {
-        try Row.fetchAll(db, sql: "SELECT ledger_op_id, payload_json FROM \(table)").map { row in
-            let operation = PracticeSyncOperation(id: row["ledger_op_id"], recordType: PracticeSessionPricingChoiceSync.recordType,
-                                                  payloadJSON: row["payload_json"])
-            return try PracticeSessionPricingChoiceSync.decode(operation)
+    private static func installed(in db: Database) throws -> [UUID: PracticeSessionPricingChoiceSync.Record] {
+        var choices: [UUID: PracticeSessionPricingChoiceSync.Record] = [:]
+        for (table, type) in [(table, PracticeSessionPricingChoiceSync.recordType),
+                              (frontierTable, PracticeSessionPricingChoiceSync.frontierRecordType)] {
+            for row in try Row.fetchAll(db, sql: "SELECT ledger_op_id, payload_json FROM \(table)") {
+                let operation = PracticeSyncOperation(id: row["ledger_op_id"], recordType: type, payloadJSON: row["payload_json"])
+                let choice = try PracticeSessionPricingChoiceSync.decode(operation)
+                guard choices.updateValue(choice, forKey: choice.id) == nil else { throw PracticeBackupError.damaged }
+            }
         }
+        return choices
     }
 
-    private static func validate(_ choices: [PracticeSessionPricingChoiceSync.Record], in db: Database) throws {
+    private static func validate(_ choices: [UUID: PracticeSessionPricingChoiceSync.Record], in db: Database) throws {
         guard !choices.isEmpty else { return }
         let pricing = try LedgerRecords.entries(in: db).filter { entry in
             guard entry.clientID == nil, case .billing(let revision) = entry.fact,
@@ -71,15 +87,20 @@ enum PracticeSessionPricingChoiceWireEvidence {
         })
         let ids = Set(byID.keys)
         guard parents.values.allSatisfy({ $0.isSubset(of: ids) }),
-              (try? PracticeLedgerSyncReplay.order(parents))?.count == ids.count,
+              let ordered = try? PracticeLedgerSyncReplay.order(parents), ordered.count == ids.count,
               LedgerProjection.billingHeads(pricing).count == 1
         else { throw PracticeBackupError.damaged }
 
-        for choice in choices {
-            guard try PracticeLedgerSyncWire.stored(choice.id, in: db)?.payload == choice.payload,
-                  try PracticeSessionPricingChoiceSync.matchesHistoricalOriginals(choice, in: db),
+        // A typed choice parent has exact bytes only after its own evidence is verified.
+        var verified: [UUID: PracticeSessionPricingChoiceSync.Record] = [:]
+        for id in ordered {
+            guard let choice = choices[id] else { continue }
+            guard try PracticeLedgerSyncWire.stored(id, in: db)?.payload == choice.payload,
+                  try PracticeSessionPricingChoiceSync.matchesHistoricalOriginals(choice, choicesByID: verified, in: db),
                   PracticeSessionPricingChoiceSync.independentPair(choice.heads, in: byID, predecessors: { parents[$0.id, default: []] })
             else { throw PracticeBackupError.damaged }
+            verified[id] = choice
         }
+        guard verified.count == choices.count else { throw PracticeBackupError.damaged }
     }
 }

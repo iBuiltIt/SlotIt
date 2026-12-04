@@ -221,7 +221,7 @@ struct MacDevelopmentTrial: View {
     private var pendingPricingReview: PricingReview? {
         guard DevelopmentSyncHost.includesSessionPricing, let practice,
               let binding = try? practice.pricingSyncBinding?(),
-              let review = try? practice.store.reviewSessionPricingConflict(), review.versions.count == 2
+              let review = try? practice.store.reviewSessionPricingConflict()
         else { return nil }
         return PricingReview(review: review, binding: binding)
     }

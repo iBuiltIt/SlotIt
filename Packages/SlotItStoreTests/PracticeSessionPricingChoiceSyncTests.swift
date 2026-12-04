@@ -218,6 +218,117 @@ import Testing
         }
     }
 
+    @Test func portableFrontierKeepsBothChoiceFormatsAndRequiresTheExactTypedParent() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let author = try fixture.newCopy()
+        try author.applyReceivedSessionPricingSyncOperations([fixture.right, fixture.left], for: binding)
+        let first = try author.resolveSessionPricingConflict(keeping: fixture.left.operation.id,
+                                                             expectedHeads: fixture.heads, for: binding)
+        let v1 = try #require(try author.pendingSessionPricingChoiceSyncOperations(for: binding).first)
+        #expect(v1.operation.recordType == PracticeSessionPricingChoiceSync.recordType)
+        try author.acknowledgeSessionPricingChoiceSyncOperations([v1], for: binding)
+        let v9 = try author.prepareBackupExport().data
+        #expect(try Self.json(v9)["appSchemaVersion"] as? Int == 9)
+
+        let branches = try [250, 750].map { tax in
+            let peer = try fixture.newCopy()
+            let base = try peer.sessionPricing().revisionID
+            let price = SessionPricing(durations: [60], plans: fixture.leftSettings.plans,
+                                       defaultPlanID: fixture.leftSettings.defaultPlanID, taxBasisPoints: tax)
+            _ = try peer.editSessionPricing(price, expectedRevisionID: base, sessionPricingSyncBinding: binding)
+            return try #require(try peer.pendingSessionPricingSyncOperations(for: binding).first)
+        }
+        try author.applyReceivedSessionPricingSyncOperations(branches, for: binding)
+        let heads = Set(branches.map(\.operation.id)).union([v1.operation.id])
+        #expect(try author.reviewSessionPricingConflict()?.versions.count == 3)
+        let finalChoice = try author.resolveSessionPricingConflict(keeping: v1.operation.id, expectedHeads: heads, for: binding)
+        let v2 = try #require(try author.pendingSessionPricingChoiceSyncOperations(for: binding).first)
+        #expect(v2.operation.recordType == PracticeSessionPricingChoiceSync.frontierRecordType)
+        #expect(finalChoice.settings == first.settings)
+        #expect(throws: PracticeBackupError.pricingChangesHeld) { try author.prepareBackupExport() }
+        try author.acknowledgeSessionPricingChoiceSyncOperations([v2], for: binding)
+
+        let copy = try fixture.newCopy()
+        let exactFrontier = Self.withUnknownField(v2)
+        try copy.applyReceivedPracticeSyncOperations([exactFrontier] + branches + [v1, fixture.right, fixture.left],
+                                                     for: binding, includesSessionPricing: true)
+        #expect(try copy.sessionPricing().revisionID == v2.operation.id)
+        #expect(try copy.sessionPricing().settings == first.settings)
+        let (_, latest) = try copy.editSessionPricing(fixture.rightSettings, expectedRevisionID: finalChoice.revisionID,
+                                                        sessionPricingSyncBinding: binding)
+        let successor = try #require(try copy.pendingSessionPricingSyncOperations(for: binding).first)
+        try copy.acknowledgeSessionPricingSyncOperations([successor], for: binding)
+        let baseline = try copy.captureInitialSyncSource().baseline
+        let priorChoice = try #require(baseline.operations.first { $0.id == v1.operation.id })
+        #expect(priorChoice.recordType == PracticeSessionPricingChoiceWireEvidence.baselineRecordType)
+        let newerChoice = try #require(baseline.operations.first { $0.id == v2.operation.id })
+        #expect(newerChoice.recordType == PracticeSessionPricingChoiceWireEvidence.frontierBaselineRecordType)
+        let v10 = try copy.prepareBackupExport().data
+        #expect(try Self.json(v10)["appSchemaVersion"] as? Int == 10)
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for (data, pricingID) in [(v9, first.revisionID), (v10, latest.revisionID)] {
+            let url = directory.appending(path: "\(UUID()).json")
+            try data.write(to: url)
+            let restored = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+            try restored.restoreBackup(restored.previewRestore(from: url))
+            #expect(try restored.sessionPricing().revisionID == pricingID)
+            if pricingID == latest.revisionID {
+                #expect(try restored.sessionPricing().settings == latest.settings)
+                #expect(try restored.captureInitialSyncSource().baseline == baseline)
+                try restored.db.read { db in
+                    let payload = try #require(try String.fetchOne(db, sql: """
+                        SELECT payload_json FROM \(PracticeSessionPricingChoiceWireEvidence.frontierTable) WHERE ledger_op_id = ?
+                        """, arguments: [v2.operation.id]))
+                    #expect(payload.utf8.elementsEqual(exactFrontier.operation.payloadJSON.utf8))
+                    #expect(try PracticeBookingSync.variants(for: v2.operation.id, in: db).isEmpty)
+                }
+            }
+        }
+
+        let connected = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        try connected.importInitialSyncDownload(.init(binding: fixture.replacementBinding(for: baseline),
+                                                     baseline: baseline, laterOperations: []))
+        #expect(try connected.sessionPricing().revisionID == latest.revisionID)
+        #expect(try connected.sessionPricing().settings == latest.settings)
+        #expect(try connected.captureInitialSyncSource().baseline == baseline)
+
+        let changedParent = try Self.change(baseline, at: v1.operation.id) { payload in
+            let table = PracticeSessionPricingChoiceWireEvidence.table
+            var relations = try #require(payload["relations"] as? [String: Any])
+            var rows = try #require(relations[table] as? [[String: Any]])
+            let exact = try #require(rows[0]["payload_json"] as? String)
+            rows[0]["payload_json"] = exact + " "
+            relations[table] = rows
+            payload["relations"] = relations
+        }
+        let missingParent = try PracticeSyncBaseline(operations: baseline.operations.map { operation in
+            guard operation.id == v1.operation.id else { return operation }
+            var payload = try Self.json(Data(operation.payloadJSON.utf8))
+            var relations = try #require(payload["relations"] as? [String: Any])
+            relations.removeValue(forKey: PracticeSessionPricingChoiceWireEvidence.table)
+            payload["relations"] = relations
+            return .init(id: operation.id, recordType: "ledger-v1", payloadJSON: try Self.jsonText(payload))
+        })
+        let missingFrontier = try Self.change(baseline, at: v2.operation.id) { payload in
+            var relations = try #require(payload["relations"] as? [String: Any])
+            relations.removeValue(forKey: PracticeSessionPricingChoiceWireEvidence.frontierTable)
+            payload["relations"] = relations
+        }
+        for damaged in [changedParent, missingParent, missingFrontier] {
+            let destination = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+            #expect(throws: (any Error).self) {
+                try destination.importInitialSyncDownload(.init(binding: fixture.replacementBinding(for: damaged),
+                                                                  baseline: damaged, laterOperations: []))
+            }
+            #expect(try destination.ledgerHistory().isEmpty)
+            #expect(try destination.syncInitializationStore.initializationState(for: binding.account).acceptedBinding == nil)
+        }
+    }
+
     private static func withUnknownField(_ receipt: PracticeSyncStoredOperation) -> PracticeSyncStoredOperation {
         let operation = receipt.operation
         let extended = String(operation.payloadJSON.dropLast()) + ",\"future\":1.125}"

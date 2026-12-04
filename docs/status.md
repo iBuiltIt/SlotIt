@@ -831,10 +831,26 @@ local store preserved six clients, thirteen bookings, the exact pricing
 choice and its two originals, the later price, and Taylor’s four sessions.
 Fifteen focused pricing tests passed, including missing and changed evidence
 rejected before installing a baseline. Backups without pricing choices
-continue to use their existing versions. Reviewing additional competing
-choices remains open.
+continue to use their existing versions.
+
+The trial review also handles matching edits, competing saved choices, and
+an additional revision received while a review is open. Nineteen focused
+tests passed, including a stale review, an altered parent receipt, reordered
+delivery, the next ordinary pricing edit, and v10 backup validation. Both
+signed builds reconciled matching offline pricing edits. The iPhone sent the
+choice automatically, the Mac opened the settled rate after **Sync Now**, and
+the original $80 rate and included-tax display were restored. A new Mac
+backup used v10. Restoring both signed backup files kept the exact choices,
+the latest pricing, six clients, thirteen bookings, and Taylor’s four
+sessions. Competing saved choices have local replay evidence.
 
 ### Signed recovery and release checks
+
+The signed Mac development build did not reopen the cached sample after an
+app-only iCloud lookup failure on cold launch. The error occurred before
+SlotIt began opening the local practice. Verify the cached identity path
+before relying on connected Mac cold launch offline. The signed iPhone
+opened its last accepted practice under the same simulated failure.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

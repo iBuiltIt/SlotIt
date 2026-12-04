@@ -93,7 +93,7 @@ extension PracticeStore {
             var pricingProjected = 0
             if includesSessionPricing, binding.account.environment == .development {
                 let pricing = confirmed.filter { $0.operation.recordType == PracticeSessionPricingSync.recordType }
-                let choices = confirmed.filter { $0.operation.recordType == PracticeSessionPricingChoiceSync.recordType }
+                let choices = confirmed.filter { PracticeSessionPricingChoiceSync.recordTypes.contains($0.operation.recordType) }
                 if !pricing.isEmpty || !choices.isEmpty {
                     if !pricing.isEmpty { try PracticeSessionPricingSync.acknowledge(pricing, for: binding, in: db) }
                     if !choices.isEmpty { try PracticeSessionPricingChoiceSync.acknowledge(choices, for: binding, in: db) }
@@ -256,7 +256,8 @@ extension PracticeStore {
             switch entry.operation.recordType {
             case PracticeProfileSyncWire.recordType: profiles.append(entry)
             case PracticeSessionPricingSync.recordType where usesSessionPricing: pricing.append(entry)
-            case PracticeSessionPricingChoiceSync.recordType where usesSessionPricing: pricingChoices.append(entry)
+            case let type where usesSessionPricing && PracticeSessionPricingChoiceSync.recordTypes.contains(type):
+                pricingChoices.append(entry)
             case PracticeBookingSyncWire.recordType: bookings.append(entry)
             case PracticeClientAbsenceSyncWire.recordType: absences.append(entry)
             case PracticeBlackoutSyncWire.recordType: blackouts.append(entry)
@@ -378,7 +379,7 @@ extension PracticeStore {
                     payload = try? PracticeSoloMixedAttendanceChoiceDelivery.decode(receipt).ledger.payload
                 case PracticeSessionPricingSync.recordType:
                     payload = try? PracticeSessionPricingSync.decode(receipt).payload
-                case PracticeSessionPricingChoiceSync.recordType:
+                case let type where PracticeSessionPricingChoiceSync.recordTypes.contains(type):
                     payload = try? PracticeSessionPricingChoiceSync.decode(receipt).payload
                 case PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType,
                      PracticeLedgerSyncWire.personalPurchaseRevisionType:

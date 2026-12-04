@@ -219,7 +219,7 @@ enum PracticeSessionPricingSync {
             typed.recordType = recordType
             if !variants.isEmpty && variants != [PracticeLedgerSyncWire.envelope(typed, for: binding)] {
                 guard variants.count == 1, let choice = variants.first,
-                      choice.operation.recordType == PracticeSessionPricingChoiceSync.recordType,
+                      PracticeSessionPricingChoiceSync.recordTypes.contains(choice.operation.recordType),
                       try PracticeSessionPricingChoiceSync.decode(choice).payload == ledger.payload else { return false }
                 try PracticeBookingSync.requireAddress(choice, for: binding)
             }

@@ -8,10 +8,10 @@ extension PracticeStore {
         try db.read { db in
             try PracticeSessionPricingSync.requireEditable(binding, in: db)
             let heads = try ledgerSnapshot(db).billingHeads(for: .sessionPricing)
-            guard expectedHeads.count == 2, Set(heads.map(\.id)) == expectedHeads,
-                  let originals = try PracticeSessionPricingChoiceSync.originals(expectedHeads, for: binding, in: db),
-                  let first = originals.values.first else { return false }
-            return originals.values.contains { $0.settings != first.settings }
+            guard expectedHeads.count > 1, Set(heads.map(\.id)) == expectedHeads,
+                  let originals = try PracticeSessionPricingChoiceSync.originals(expectedHeads, for: binding, in: db)
+            else { return false }
+            return PracticeSessionPricingChoiceSync.choiceType(for: originals) != nil
         }
     }
 
@@ -23,7 +23,7 @@ extension PracticeStore {
             let known = try PracticeBookingSync.variants(for: id, in: db)
             if !known.isEmpty {
                 guard known.count == 1, let receipt = known.first,
-                      receipt.operation.recordType == PracticeSessionPricingChoiceSync.recordType,
+                      PracticeSessionPricingChoiceSync.recordTypes.contains(receipt.operation.recordType),
                       try !PracticeBookingSync.isQuarantined(id, in: db)
                 else { throw PracticeSyncError.operationIdentityCollision }
                 try PracticeBookingSync.requireAddress(receipt, for: binding)
@@ -38,11 +38,10 @@ extension PracticeStore {
             else { throw PracticeSyncError.operationIdentityCollision }
             let snapshot = try ledgerSnapshot(db)
             let heads = snapshot.billingHeads(for: .sessionPricing)
-            guard expectedHeads.count == 2, expectedHeads.contains(keeping), Set(heads.map(\.id)) == expectedHeads
+            guard expectedHeads.count > 1, expectedHeads.contains(keeping), Set(heads.map(\.id)) == expectedHeads
             else { throw SessionPricingError.settingsChanged }
             guard let originals = try PracticeSessionPricingChoiceSync.originals(expectedHeads, for: binding, in: db),
-                  let selected = originals[keeping],
-                  originals.values.contains(where: { $0.settings != selected.settings })
+                  let selected = originals[keeping], let type = PracticeSessionPricingChoiceSync.choiceType(for: originals)
             else { throw AttendanceError.billingTermsNeedReview }
 
             let entry = LedgerEntry(id: id, clientID: nil, recordedAt: now(),
@@ -50,7 +49,8 @@ extension PracticeStore {
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: snapshot.byID)
             try LedgerRecords.append(entry, in: db)
-            try PracticeSessionPricingChoiceSync.enroll(id, keeping: keeping, originals: originals, for: binding, in: db)
+            try PracticeSessionPricingChoiceSync.enroll(id, keeping: keeping, originals: originals,
+                                                        recordType: type, for: binding, in: db)
             return SessionPricingSnapshot(settings: selected.settings, revisionID: id)
         }
     }
@@ -76,14 +76,29 @@ extension PracticeStore {
 
 enum PracticeSessionPricingChoiceSync {
     static let recordType = "ledger-session-pricing-choice-v1"
+    static let frontierRecordType = "ledger-session-pricing-choice-v2"
+    static let recordTypes: Set<String> = [recordType, frontierRecordType]
 
-    fileprivate struct Witness: Codable, Equatable {
+    private struct PairWitness: Codable {
         let id: UUID
         let digest: Data
     }
 
-    fileprivate struct Payload: Codable {
-        let originals: [Witness]
+    private struct PairPayload: Codable {
+        let originals: [PairWitness]
+        let keeping: UUID
+        let ledgerPayload: Data
+    }
+
+    fileprivate struct HeadWitness: Codable, Equatable {
+        let id: UUID
+        let recordType: String
+        let digest: Data
+    }
+
+    private struct FrontierPayload: Codable {
+        let version: Int
+        let originals: [HeadWitness]
         let keeping: UUID
         let ledgerPayload: Data
     }
@@ -92,16 +107,16 @@ enum PracticeSessionPricingChoiceSync {
         let operation: PracticeSyncOperation
         let ledger: PracticeLedgerSyncWire.Record
         let settings: SessionPricing
-        fileprivate let proof: Payload
+        let keeping: UUID
+        fileprivate let originals: [HeadWitness]
 
         var id: UUID { ledger.id }
         var payload: Data { ledger.payload }
-        var keeping: UUID { proof.keeping }
-        var heads: Set<UUID> { Set(proof.originals.map(\.id)) }
+        var heads: Set<UUID> { Set(originals.map(\.id)) }
     }
 
     fileprivate struct Original {
-        let witness: Witness
+        let witness: HeadWitness
         let settings: SessionPricing
     }
 
@@ -111,19 +126,47 @@ enum PracticeSessionPricingChoiceSync {
     }
 
     static func decode(_ operation: PracticeSyncOperation) throws -> Record {
-        guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
-        guard let proof = try? JSONDecoder().decode(Payload.self, from: Data(operation.payloadJSON.utf8)),
-              proof.originals.count == 2, proof.originals[0].id.uuidString < proof.originals[1].id.uuidString,
-              proof.originals.allSatisfy({ $0.digest.count == SHA256.Digest.byteCount && $0.id != operation.id }),
-              proof.originals.contains(where: { $0.id == proof.keeping })
+        let bytes = Data(operation.payloadJSON.utf8)
+        let originals: [HeadWitness]
+        let keeping: UUID
+        let ledgerPayload: Data
+        switch operation.recordType {
+        case recordType:
+            guard let proof = try? JSONDecoder().decode(PairPayload.self, from: bytes), proof.originals.count == 2
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            originals = proof.originals.map { HeadWitness(id: $0.id, recordType: PracticeSessionPricingSync.recordType, digest: $0.digest) }
+            keeping = proof.keeping
+            ledgerPayload = proof.ledgerPayload
+        case frontierRecordType:
+            guard let proof = try? JSONDecoder().decode(FrontierPayload.self, from: bytes), proof.version == 2,
+                  proof.originals.count > 1,
+                  proof.originals.allSatisfy({ $0.recordType == PracticeSessionPricingSync.recordType || recordTypes.contains($0.recordType) })
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            originals = proof.originals
+            keeping = proof.keeping
+            ledgerPayload = proof.ledgerPayload
+        default:
+            throw PracticeSyncImportError.unsupportedStream(operation.recordType)
+        }
+        guard zip(originals, originals.dropFirst()).allSatisfy({ $0.0.id.uuidString < $0.1.id.uuidString }),
+              originals.allSatisfy({ $0.digest.count == SHA256.Digest.byteCount && $0.id != operation.id }),
+              originals.contains(where: { $0.id == keeping })
         else { throw PracticeSyncImportError.unsupportedPayload }
 
-        let ledger = try PracticeLedgerSyncWire.record(id: operation.id, payload: proof.ledgerPayload)
+        let ledger = try PracticeLedgerSyncWire.record(id: operation.id, payload: ledgerPayload)
         guard ledger.entry.clientID == nil, case .billing(let revision) = ledger.entry.fact,
               case .sessionPricing(let settings) = revision.change, (try? settings.validate()) != nil,
-              revision.predecessors == Set(proof.originals.map(\.id))
+              revision.predecessors == Set(originals.map(\.id))
         else { throw PracticeSyncImportError.unsupportedPayload }
-        return Record(operation: operation, ledger: ledger, settings: settings, proof: proof)
+        return Record(operation: operation, ledger: ledger, settings: settings, keeping: keeping, originals: originals)
+    }
+
+    fileprivate static func choiceType(for originals: [UUID: Original]) -> String? {
+        guard originals.count > 1, let first = originals.values.first else { return nil }
+        if originals.count > 2 || originals.values.contains(where: { recordTypes.contains($0.witness.recordType) }) {
+            return frontierRecordType
+        }
+        return originals.values.contains(where: { $0.settings != first.settings }) ? recordType : frontierRecordType
     }
 
     fileprivate static func originals(_ heads: Set<UUID>, for binding: PracticeSyncBinding, in db: Database)
@@ -132,16 +175,24 @@ enum PracticeSessionPricingChoiceSync {
         for id in heads {
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             guard variants.count == 1, let receipt = variants.first,
-                  receipt.operation.recordType == PracticeSessionPricingSync.recordType,
+                  let ledger = try PracticeLedgerSyncWire.stored(id, in: db),
                   try !isPending(id, in: db), try !PracticeBookingSync.isQuarantined(id, in: db)
             else { return nil }
             try PracticeBookingSync.requireAddress(receipt, for: binding)
-            let original = try PracticeSessionPricingSync.decode(receipt)
-            guard original.predecessors.count <= 1, try PracticeLedgerSyncWire.stored(id, in: db)?.payload == original.payload,
-                  case .billing(let revision) = original.ledger.entry.fact, case .sessionPricing(let settings) = revision.change
-            else { return nil }
-            let digest = Data(SHA256.hash(data: original.payload))
-            result[id] = Original(witness: Witness(id: id, digest: digest), settings: settings)
+            let type = receipt.operation.recordType
+            if type == PracticeSessionPricingSync.recordType {
+                let original = try PracticeSessionPricingSync.decode(receipt)
+                guard original.predecessors.count <= 1, original.payload == ledger.payload,
+                      case .billing(let revision) = ledger.entry.fact, case .sessionPricing(let settings) = revision.change
+                else { return nil }
+                result[id] = Original(witness: witness(receipt.operation), settings: settings)
+            } else if recordTypes.contains(type) {
+                let original = try decode(receipt)
+                guard original.payload == ledger.payload else { return nil }
+                result[id] = Original(witness: witness(receipt.operation), settings: original.settings)
+            } else {
+                return nil
+            }
         }
         return result
     }
@@ -151,34 +202,51 @@ enum PracticeSessionPricingChoiceSync {
         return matches(choice, originals: parents)
     }
 
-    static func matchesHistoricalOriginals(_ choice: Record, in db: Database) throws -> Bool {
+    static func matchesHistoricalOriginals(_ choice: Record, choicesByID: [UUID: Record] = [:], in db: Database) throws -> Bool {
         var parents: [UUID: Original] = [:]
-        for id in choice.heads {
-            guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db), ledger.entry.clientID == nil,
-                  case .billing(let revision) = ledger.entry.fact, revision.predecessors.count <= 1,
-                  case .sessionPricing(let settings) = revision.change, (try? settings.validate()) != nil
-            else { return false }
-            parents[id] = Original(witness: Witness(id: id, digest: Data(SHA256.hash(data: ledger.payload))), settings: settings)
+        for original in choice.originals {
+            let id = original.id
+            guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db) else { return false }
+            if original.recordType == PracticeSessionPricingSync.recordType {
+                guard ledger.entry.clientID == nil, case .billing(let revision) = ledger.entry.fact,
+                      revision.predecessors.count <= 1, case .sessionPricing(let settings) = revision.change,
+                      (try? settings.validate()) != nil else { return false }
+                let proof = HeadWitness(id: id, recordType: original.recordType, digest: Data(SHA256.hash(data: ledger.payload)))
+                parents[id] = Original(witness: proof, settings: settings)
+            } else {
+                guard let archived = choicesByID[id], archived.id == id, archived.payload == ledger.payload else { return false }
+                parents[id] = Original(witness: witness(archived.operation), settings: archived.settings)
+            }
         }
         return matches(choice, originals: parents)
     }
 
+    private static func witness(_ operation: PracticeSyncOperation) -> HeadWitness {
+        HeadWitness(id: operation.id, recordType: operation.recordType,
+                    digest: Data(SHA256.hash(data: Data(operation.payloadJSON.utf8))))
+    }
+
     private static func matches(_ choice: Record, originals parents: [UUID: Original]) -> Bool {
         guard let selected = parents[choice.keeping], selected.settings == choice.settings,
-              parents.values.contains(where: { $0.settings != selected.settings })
+              choiceType(for: parents) == choice.operation.recordType
         else { return false }
-        return choice.proof.originals.allSatisfy { parents[$0.id]?.witness == $0 }
+        return choice.originals.allSatisfy { parents[$0.id]?.witness == $0 }
     }
 
     fileprivate static func enroll(_ id: UUID, keeping: UUID, originals: [UUID: Original],
-                                   for binding: PracticeSyncBinding, in db: Database) throws {
+                                   recordType type: String, for binding: PracticeSyncBinding, in db: Database) throws {
         guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db) else { throw PracticeSyncError.sourceChanged }
         let parents = originals.values.map(\.witness).sorted { $0.id.uuidString < $1.id.uuidString }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let proof = Payload(originals: parents, keeping: keeping, ledgerPayload: ledger.payload)
-        let operation = PracticeSyncOperation(id: id, recordType: recordType,
-            payloadJSON: String(decoding: try encoder.encode(proof), as: UTF8.self))
+        let payload: Data
+        if type == recordType {
+            let pair = parents.map { PairWitness(id: $0.id, digest: $0.digest) }
+            payload = try encoder.encode(PairPayload(originals: pair, keeping: keeping, ledgerPayload: ledger.payload))
+        } else {
+            payload = try encoder.encode(FrontierPayload(version: 2, originals: parents, keeping: keeping, ledgerPayload: ledger.payload))
+        }
+        let operation = PracticeSyncOperation(id: id, recordType: type, payloadJSON: String(decoding: payload, as: UTF8.self))
         let receipt = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
         guard try matchesOriginals(decode(receipt), for: binding, in: db) else { throw PracticeSyncError.sourceChanged }
         try PracticeBookingSync.remember(receipt, asQuarantined: false, in: db)
@@ -205,17 +273,26 @@ enum PracticeSessionPricingChoiceSync {
         try PracticeSessionPricingSync.requireDevelopmentBinding(binding, in: db)
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return 0 }
         var applied = 0
-        for item in try journal(for: binding, in: db) where !item.installed && !item.quarantined {
-            let choice = item.record
-            guard try matchesOriginals(choice, for: binding, in: db) else { continue }
-            let snapshot = try store.ledgerSnapshot(db)
-            guard independentPair(choice.heads, in: snapshot.byID, predecessors: store.previousEntries(for:)) else { continue }
-            try store.validateLedgerEntry(choice.ledger.entry, in: db)
-            try store.validateDependencies(choice.ledger.entry, with: snapshot.byID)
-            // This revision subsumes only its two original heads. An independently
-            // authored choice or a later branch stays a head of its own.
-            try PracticeLedgerSyncWire.insert(choice.ledger, in: db)
-            applied += 1
+        var waiting = try journal(for: binding, in: db).filter { !$0.installed && !$0.quarantined }
+        while !waiting.isEmpty {
+            var deferred: [JournalRow] = []
+            for item in waiting {
+                let choice = item.record
+                let snapshot = try store.ledgerSnapshot(db)
+                guard try matchesOriginals(choice, for: binding, in: db),
+                      independentPair(choice.heads, in: snapshot.byID, predecessors: store.previousEntries(for:))
+                else {
+                    deferred.append(item)
+                    continue
+                }
+                try store.validateLedgerEntry(choice.ledger.entry, in: db)
+                try store.validateDependencies(choice.ledger.entry, with: snapshot.byID)
+                // A choice subsumes its reviewed heads. Other branches remain.
+                try PracticeLedgerSyncWire.insert(choice.ledger, in: db)
+                applied += 1
+            }
+            if deferred.count == waiting.count { break }
+            waiting = deferred
         }
         return applied
     }
@@ -277,8 +354,8 @@ enum PracticeSessionPricingChoiceSync {
     static func hasJournalEvidence(in db: Database) throws -> Bool {
         try Bool.fetchOne(db, sql: """
             SELECT EXISTS(SELECT 1 FROM practice_sync_received
-            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?)
-            """, arguments: [recordType]) == true
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?))
+            """, arguments: [recordType, frontierRecordType]) == true
     }
 
     private static func isPending(_ id: UUID, in db: Database) throws -> Bool {
@@ -296,9 +373,9 @@ enum PracticeSessionPricingChoiceSync {
         try Row.fetchAll(db, sql: """
             SELECT received.envelope, received.quarantined, ledger.payload AS installed
             FROM practice_sync_received received LEFT JOIN ledger_op ledger ON ledger.id = received.op_id
-            WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
+            WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') IN (?, ?)
             ORDER BY received.op_id
-            """, arguments: [recordType]).map { row in
+            """, arguments: [recordType, frontierRecordType]).map { row in
                 let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
                 try PracticeBookingSync.requireAddress(receipt, for: binding)
                 let choice = try decode(receipt)

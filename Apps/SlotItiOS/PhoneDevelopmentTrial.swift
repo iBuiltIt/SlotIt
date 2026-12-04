@@ -573,7 +573,7 @@ private struct PhoneDevelopmentPricingSettings: View {
             .task(id: syncRevision) {
                 let review = try? await practice.reader.read { try $0.reviewSessionPricingConflict() }
                 guard !Task.isCancelled else { return }
-                pricingConflict = review?.versions.count == 2 ? review : nil
+                pricingConflict = review
             }
         }
         .alert("Couldn’t change pricing", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {

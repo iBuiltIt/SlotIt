@@ -266,6 +266,8 @@ public final class PracticeStore {
                                    migrate: PracticeSoloMixedAttendanceChoiceWireEvidence.migrate)
         migrator.registerMigration(PracticeSessionPricingChoiceWireEvidence.migration,
                                    migrate: PracticeSessionPricingChoiceWireEvidence.migrate)
+        migrator.registerMigration(PracticeSessionPricingChoiceWireEvidence.frontierMigration,
+                                   migrate: PracticeSessionPricingChoiceWireEvidence.migrateFrontier)
         return migrator
     }()
 

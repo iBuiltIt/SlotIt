@@ -32,8 +32,12 @@ struct SessionPricingConflictComparison: View {
                         .accessibilityAddTraits(.isHeader)
                         .listRowBackground(Color.clear)
                 }
-                Text("Both devices saved different pricing. Choose the settings to use for future quotes.")
-                if !eligible { Text("Both versions need to be available for this review.").foregroundStyle(.secondary) }
+                if review.hasDifferentSettings {
+                    Text("Choose which saved pricing to use for future quotes.")
+                } else {
+                    Text("These versions use the same pricing. Keep one to finish the review.")
+                }
+                if !eligible { Text("Every version needs to finish syncing before you can choose.").foregroundStyle(.secondary) }
                 ForEach(Array(review.versions.enumerated()), id: \.element.id) { index, version in
                     Section {
                         pricing(version.settings)
@@ -121,14 +125,14 @@ struct SessionPricingConflictComparison: View {
     }
 
     private func saveSelection() {
-        guard isAvailable(), canChoose(), let selected else { return }
+        guard isAvailable(), let selected else { return }
         do {
             try save(selected)
             dismiss()
         } catch SessionPricingError.settingsChanged {
             error = "Pricing changed again. Close this review and open it again."
         } catch AttendanceError.billingTermsNeedReview {
-            error = "Both versions need to finish syncing before you can choose."
+            error = "Every version needs to finish syncing before you can choose."
         } catch {
             self.error = "Try opening the pricing review again."
         }

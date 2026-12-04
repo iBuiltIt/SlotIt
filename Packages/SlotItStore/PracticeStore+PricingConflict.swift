@@ -9,6 +9,11 @@ public struct SessionPricingConflictReview: Equatable, Sendable {
     }
 
     public let versions: [Version]
+
+    public var hasDifferentSettings: Bool {
+        guard let first = versions.first else { return false }
+        return versions.dropFirst().contains { $0.settings != first.settings }
+    }
 }
 
 extension PracticeStore {
@@ -24,8 +29,6 @@ extension PracticeStore {
                 if left.recordedAt != right.recordedAt { return left.recordedAt < right.recordedAt }
                 return left.id.uuidString < right.id.uuidString
             }
-            guard let original = versions.first,
-                  versions.dropFirst().contains(where: { $0.settings != original.settings }) else { return nil }
             return SessionPricingConflictReview(versions: versions)
         }
     }
