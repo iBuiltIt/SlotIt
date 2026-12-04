@@ -814,10 +814,10 @@ prepaid, and **Sync Now** on the Mac showed **Needs Payment** for 11 a.m.
 The Mac's verified version 11 backup restored both visit IDs and times,
 both attendances, one debit, zero available sessions, and one open payment.
 It matched the phone's exact two original receipts and saved choice.
-In the signed trial, a newly synced booking needed a date change and
-return before the Mac attendance action appeared. The exact booking
-acknowledgment now requests an attendance action refresh. Focused tests
-verified one refresh for the new acknowledgment and none for its retry.
+On the updated signed Mac, a new 1 p.m. booking offered **No-show** as
+soon as iCloud acknowledged it on the same Day screen. Focused tests
+verified one attendance action refresh for the new acknowledgment and
+none for its retry.
 
 The opt-in pricing stream passed a signed Mac-to-iPhone check. **Share Pricing
 Settings** enrolled the Mac's exact saved rate under the verified active
