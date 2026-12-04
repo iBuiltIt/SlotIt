@@ -82,54 +82,78 @@ enum PracticeSoloAttendanceClearSyncInbox {
         }
     }
 
+    private struct Candidate {
+        let record: PracticeSoloAttendanceClearSyncWire.Record
+        let installed: Bool
+        let quarantined: Bool
+
+        var id: UUID { record.ledger.id }
+    }
+
     static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws
         -> [UUID: PracticeSoloAttendanceClearReplayStatus] {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT envelope, quarantined FROM practice_sync_received received
+            SELECT received.envelope, received.quarantined, ledger.id IS NOT NULL AS installed
+            FROM practice_sync_received received LEFT JOIN ledger_op ledger ON ledger.id = received.op_id
             WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
-              AND NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
-            ORDER BY op_id, envelope
+            ORDER BY received.op_id, received.envelope
             """, arguments: [PracticeSoloAttendanceClearSyncWire.recordType])
         var result: [UUID: PracticeSoloAttendanceClearReplayStatus] = [:]
-        var byVisit: [UUID: [PracticeSoloAttendanceClearSyncWire.Record]] = [:]
+        var byVisit: [UUID: [Candidate]] = [:]
         for row in rows {
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
-            try PracticeBookingSync.requireAddress(receipt, for: binding)
             let quarantined: Bool = row["quarantined"]
-            if quarantined { result[receipt.operation.id] = .quarantined }
+            let installed: Bool = row["installed"]
+            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: quarantined)
+            if quarantined, !installed { result[receipt.operation.id] = .quarantined }
             do {
                 let record = try PracticeSoloAttendanceClearSyncWire.decode(receipt)
-                byVisit[record.appointmentID, default: []].append(record)
+                byVisit[record.appointmentID, default: []].append(.init(record: record, installed: installed, quarantined: quarantined))
             } catch PracticeSyncImportError.unsupportedPayload {
-                try quarantine(receipt, in: db)
-                result[receipt.operation.id] = .quarantined
+                if !quarantined { try quarantine(receipt, in: db) }
+                if !installed { result[receipt.operation.id] = .quarantined }
             }
         }
 
         for visit in byVisit.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
             let candidates = byVisit[visit, default: []]
-            for candidate in candidates {
-                let id = candidate.receipt.operation.id
-                guard result[id] == nil else { continue }
-                guard candidates.count == 1 else {
-                    result[id] = .needsReview
-                    continue
+            let pending = candidates.filter { !$0.installed && result[$0.id] == nil }
+            guard let first = pending.first else { continue }
+            let isPair = candidates.count == 2 && candidates[0].id != candidates[1].id &&
+                candidates[0].record.proof.firstOutcomeID == candidates[1].record.proof.firstOutcomeID &&
+                candidates[0].record.proof.firstOutcomeDigest == candidates[1].record.proof.firstOutcomeDigest &&
+                candidates.allSatisfy { !$0.quarantined }
+            guard candidates.count == 1 || isPair else {
+                for candidate in pending { result[candidate.id] = .needsReview }
+                continue
+            }
+
+            var current = first
+            do {
+                // If both are new, no member of the pair can project alone
+                // after either evidence or identity check fails.
+                try db.inSavepoint {
+                    for candidate in pending {
+                        current = candidate
+                        let sibling = isPair ? candidates.first(where: { $0.id != candidate.id })?.record : nil
+                        try store.applyVerifiedSequentialAttendanceClear(candidate.record, sibling: sibling, binding: binding, in: db)
+                    }
+                    return .commit
                 }
-                do {
-                    try store.applyVerifiedSequentialAttendanceClear(candidate, binding: binding, in: db)
-                    result[id] = .applied
-                } catch AttendanceError.outcomeNeedsReview {
-                    result[id] = .waitingForEvidence
-                } catch AttendanceError.outcomeChanged {
-                    result[id] = .needsReview
-                } catch PracticeSyncImportError.unsupportedPayload, PracticeSyncError.operationIdentityCollision {
-                    try quarantine(candidate.receipt, in: db)
-                    result[id] = .quarantined
+                for candidate in pending { result[candidate.id] = .applied }
+            } catch AttendanceError.outcomeNeedsReview {
+                for candidate in pending { result[candidate.id] = .waitingForEvidence }
+            } catch AttendanceError.outcomeChanged {
+                for candidate in pending { result[candidate.id] = .needsReview }
+            } catch PracticeSyncImportError.unsupportedPayload, PracticeSyncError.operationIdentityCollision {
+                try quarantine(current.record.receipt, in: db)
+                for candidate in pending {
+                    result[candidate.id] = candidate.id == current.id ? .quarantined : .needsReview
                 }
-                if result[id] == .applied {
-                    // Booking replay errors roll back the Clear and its evidence together.
-                    try store.applyStagedBookingSyncOperations(for: binding, in: db)
-                }
+            }
+            if result[first.id] == .applied {
+                // Booking replay errors roll back the Clear evidence too.
+                try store.applyStagedBookingSyncOperations(for: binding, in: db)
             }
         }
         return result

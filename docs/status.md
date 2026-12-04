@@ -523,9 +523,12 @@ outcome rivals stay held. Closed tests for one exact Clear and one proven
 standalone move now converge in either arrival order. Both copies preserve
 the moved booking and exact ledger bytes, show the same terminal review, and
 hold new attendance after reopening. The local Clear installer still
-requires the unchanged booking. Different Clear records for the same
-outcome still depend on arrival order. Ordinary Clear delivery and the
-native terminal review remain open.
+requires the unchanged booking. Two exact Clears of the same acknowledged
+outcome on an unchanged solo booking now keep both records and have one
+cleared result in either order. A Clear that arrives after a new outcome
+is already recorded stays staged and holds backup. It still needs an active
+attendance hold and review before ordinary delivery. The native terminal
+review remains open.
 The apps and ordinary sync dispatcher still leave this stream closed. Offline
 probes found that an old no-show can block attendance after a concurrent move,
 and that a later clear can remain on one peer. A separate local dispatch check
@@ -699,8 +702,11 @@ The isolated Mac development app opens a verified portable backup through
 confirmed its three clients and two bookings, and closed the preview. The
 sheet can also save a verified copy of the current practice. Both signed
 builds compile the replacement protocol. The Mac review offers Replace and
-the paused workspace offers attempt-specific Continue and Cancel. Approval
-is pending for the signed trial that retires the old fake data zone.
+the paused workspace offers attempt-specific Continue and Cancel. The signed
+Mac verified a backup of the current sample with six clients, 12 bookings
+and empty queues. An isolated restore recovered both of Jordan's settled
+outcomes and generated the replacement baseline. Approval is pending for
+the signed trial that retires the old fake data zone.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,

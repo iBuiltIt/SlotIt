@@ -18,16 +18,20 @@ extension PracticeStore {
     }
 
     func applyVerifiedSequentialAttendanceClear(_ staged: PracticeSoloAttendanceClearSyncWire.Record,
+                                                sibling: PracticeSoloAttendanceClearSyncWire.Record? = nil,
                                                 binding: PracticeSyncBinding, in db: Database) throws {
         try PracticeBookingSync.requireAddress(staged.receipt, for: binding)
         try applyVerifiedSequentialAttendanceClear(staged.ledger, firstOutcomeID: staged.proof.firstOutcomeID,
-            binding: binding, stagedReceipt: staged.receipt, firstOutcomeDigest: staged.proof.firstOutcomeDigest, in: db)
+            binding: binding, stagedReceipt: staged.receipt, firstOutcomeDigest: staged.proof.firstOutcomeDigest,
+            sibling: sibling, in: db)
     }
 
     private func applyVerifiedSequentialAttendanceClear(_ clear: PracticeLedgerSyncWire.Record, firstOutcomeID: UUID,
                                                         binding: PracticeSyncBinding,
                                                         stagedReceipt: PracticeSyncStoredOperation? = nil,
-                                                        firstOutcomeDigest: String? = nil, in db: Database) throws {
+                                                        firstOutcomeDigest: String? = nil,
+                                                        sibling: PracticeSoloAttendanceClearSyncWire.Record? = nil,
+                                                        in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         let firstVariants = try PracticeBookingSync.variants(for: firstOutcomeID, in: db)
         guard firstVariants.count <= 1, try !PracticeBookingSync.isQuarantined(firstOutcomeID, in: db)
@@ -69,7 +73,6 @@ extension PracticeStore {
         let snapshot = try ledgerSnapshot(db)
         let outcome = snapshot.outcomes[booking.id]
         guard booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty,
-              outcome?.headIDs == [firstOutcomeID], outcome?.decision == recorded.decision,
               outcome?.needsResolution == false, !snapshot.hasPendingOutcome(booking.id),
               snapshot.groupAttendance.reviews[booking.id] == nil,
               try !PracticeBookingSync.heldOperations(in: db).contains(where: { $0.appointmentID == booking.id })
@@ -83,6 +86,27 @@ extension PracticeStore {
         }
 
         let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db).filter { $0.appointmentID == booking.id }
+        let expectedHeads: Set<UUID>
+        let expectedDecision: AttendanceDecision?
+        if let sibling {
+            guard stagedReceipt != nil, sibling.ledger.id != clear.id,
+                  history == [root], booking.headIDs == [root.id], staged.isEmpty,
+                  try hasNoPlannedRoster(for: booking.id, in: db)
+            else { throw AttendanceError.outcomeChanged }
+            guard try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
+                                    arguments: [firstOutcomeID]) == true
+            else { throw AttendanceError.outcomeNeedsReview }
+            let installed = try hasInstalledClearSibling(sibling, first: first, creation: creation,
+                                                        original: original, root: root, binding: binding, in: db)
+            expectedHeads = [installed ? sibling.ledger.id : firstOutcomeID]
+            expectedDecision = installed ? nil : recorded.decision
+        } else {
+            expectedHeads = [firstOutcomeID]
+            expectedDecision = recorded.decision
+        }
+        guard outcome?.headIDs == expectedHeads, outcome?.decision == expectedDecision
+        else { throw AttendanceError.outcomeChanged }
+
         if history == [root], booking.headIDs == [root.id] {
             guard staged.allSatisfy({ $0.kind == .move && $0.predecessors == [root.id] && $0.observedOutcomeHeads == [clear.id] })
             else { throw AttendanceError.outcomeChanged }
@@ -102,6 +126,30 @@ extension PracticeStore {
         if stagedReceipt == nil { try applyStagedBookingSyncOperations(for: binding, in: db) }
     }
 
+    private func hasInstalledClearSibling(_ sibling: PracticeSoloAttendanceClearSyncWire.Record,
+                                          first: PracticeSyncStoredOperation, creation: PracticeSyncStoredOperation,
+                                          original: PracticeLedgerSyncWire.Record, root: BookingOperation,
+                                          binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        try PracticeBookingSync.requireAddress(sibling.receipt, for: binding)
+        guard sibling.proof.firstOutcomeID == first.operation.id,
+              sibling.proof.firstOutcomeDigest == PracticeSoloAttendanceClearSyncWire.firstOutcomeDigest(first.operation),
+              try PracticeBookingSync.variants(for: sibling.ledger.id, in: db) == [sibling.receipt],
+              try !PracticeBookingSync.isQuarantined(sibling.ledger.id, in: db)
+        else { throw AttendanceError.outcomeChanged }
+        let evidence = AttendanceSequentialClearRecords.Evidence(first: first.operation, creation: creation.operation,
+                                                                clear: sibling.ledger)
+        do { try evidence.validate(clear: sibling.ledger, original: original, root: root) }
+        catch is PracticeSyncImportError { throw AttendanceError.outcomeChanged }
+        guard let installed = try PracticeLedgerSyncWire.stored(sibling.ledger.id, in: db) else {
+            guard try !Self.containsBaselineOperationID(sibling.ledger.id, in: db) else { throw AttendanceError.outcomeChanged }
+            return false
+        }
+        guard installed.payload == sibling.ledger.payload,
+              try AttendanceSequentialClearRecords.evidence(for: sibling.ledger.id, in: db) == evidence
+        else { throw AttendanceError.outcomeChanged }
+        return true
+    }
+
     private func hasExactMoveCompetingWithSequentialClear(_ booking: BookingState, history: [BookingOperation],
                                                            root: BookingOperation, firstOutcomeID: UUID,
                                                            binding: PracticeSyncBinding, in db: Database) throws -> Bool {
@@ -113,10 +161,13 @@ extension PracticeStore {
               let receipt = try PracticeSoloAttendanceSyncInbox.exactBookingReceipt(move.id, for: binding, in: db),
               try PracticeBookingSyncWire.booking(receipt) == move
         else { return false }
-        // A dated roster edit belongs to a wider attendance context.
+        return try hasNoPlannedRoster(for: booking.id, in: db)
+    }
+
+    private func hasNoPlannedRoster(for appointmentID: UUID, in db: Database) throws -> Bool {
         return try Bool.fetchOne(db, sql: """
             SELECT NOT EXISTS(SELECT 1 FROM planned_attendees_revision WHERE visit_id = ?)
-            """, arguments: [booking.id]) == true
+            """, arguments: [appointmentID]) == true
     }
 }
 
