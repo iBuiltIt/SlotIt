@@ -46,25 +46,25 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
     }
 
     static func validateForExport(currentReceiptIDs: Set<UUID>, binding: PracticeSyncBinding?,
-                                  verifiedMixedPaidIDs: Set<UUID>, in db: Database) throws {
+                                  verifiedSettledPaidIDs: Set<UUID>, in db: Database) throws {
         do {
-            try validate(currentReceiptIDs: currentReceiptIDs, binding: binding, verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
+            try validate(currentReceiptIDs: currentReceiptIDs, binding: binding, verifiedSettledPaidIDs: verifiedSettledPaidIDs, in: db)
         } catch PracticeBackupError.damaged {
             throw PracticeBackupError.attendanceChangesHeld
         }
     }
 
-    static func validateRestored(verifiedMixedPaidIDs: Set<UUID>, in db: Database) throws {
-        try validate(currentReceiptIDs: [], binding: nil, verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
+    static func validateRestored(verifiedSettledPaidIDs: Set<UUID>, in db: Database) throws {
+        try validate(currentReceiptIDs: [], binding: nil, verifiedSettledPaidIDs: verifiedSettledPaidIDs, in: db)
     }
 
     private static func validate(currentReceiptIDs: Set<UUID>, binding: PracticeSyncBinding?,
-                                 verifiedMixedPaidIDs: Set<UUID>, in db: Database) throws {
+                                 verifiedSettledPaidIDs: Set<UUID>, in db: Database) throws {
         let originals = try records(in: db)
         guard Set(originals.map(\.appointmentID)).count == originals.count else { throw PracticeBackupError.damaged }
-        // The separately verified mixed histories already account for both original outcomes,
-        // all purchase effects, and the exact two-parent choice.
-        let receipts = originals.filter { !verifiedMixedPaidIDs.contains($0.id) }
+        // The separate settlement validators account for the original outcomes,
+        // exact choice evidence, and every effect on their purchases.
+        let receipts = originals.filter { !verifiedSettledPaidIDs.contains($0.id) }
         guard !receipts.isEmpty else { return }
         let receiptsByPurchase = Dictionary(grouping: receipts, by: \.proof.purchaseID)
 

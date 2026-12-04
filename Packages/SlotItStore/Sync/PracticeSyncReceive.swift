@@ -45,8 +45,10 @@ extension PracticeStore {
                     includesMixedConflict: usesMixedConflict, in: self, db: db) : []
             let mixedChoices = usesMixedConflict
                 ? try PracticeSoloMixedAttendanceChoiceDelivery.pending(for: binding, in: self, db: db) : []
+            let directChoices = usesPaidAttendance
+                ? try PracticeDirectPrepaidChoiceSync.pending(for: binding, in: self, db: db) : []
             return pricing + pricingChoices + profiles + bookings + absences + blackouts + notes + attention + recurringStops + recurringChoices
-                + soloAttendance + soloChoices + purchases + prepaid + mixedChoices
+                + soloAttendance + soloChoices + purchases + prepaid + mixedChoices + directChoices
         }
     }
 
@@ -61,6 +63,8 @@ extension PracticeStore {
         }
     }
 
+    /// Returns the number of changes that require a reader refresh. A paid claim
+    /// acknowledged after its peer arrives can make a conflict review available.
     @discardableResult
     public func acknowledgeVerifiedPracticeSyncOperations(_ confirmed: [PracticeSyncStoredOperation],
                                                            for binding: PracticeSyncBinding, includesDatedAbsences: Bool = false,
@@ -143,11 +147,16 @@ extension PracticeStore {
             let prepaid = confirmed.filter { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType }
             let purchases = usesPaidAttendance
                 ? confirmed.filter { $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType } : []
+            var acknowledgedPaid = 0
             if usesPaidAttendance {
                 try PracticeLedgerSyncOutbox.acknowledge(purchases, for: binding, personalPurchasesOnly: true, in: self, db: db)
                 if !prepaid.isEmpty {
-                    try PracticeSoloPrepaidAttendanceSyncOutbox.acknowledge(prepaid, for: binding,
+                    acknowledgedPaid = try PracticeSoloPrepaidAttendanceSyncOutbox.acknowledge(prepaid, for: binding,
                         includesMixedConflict: usesMixedConflict, in: self, db: db)
+                }
+                let choices = confirmed.filter { $0.operation.recordType == PracticeDirectPrepaidChoiceSync.recordType }
+                if !choices.isEmpty {
+                    try PracticeDirectPrepaidChoiceSync.acknowledge(choices, for: binding, in: self, db: db)
                 }
             }
             if usesMixedConflict {
@@ -158,8 +167,14 @@ extension PracticeStore {
             }
             let acknowledgedPurchase = try !purchases.isEmpty && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
             if !acknowledgedBooking && !acknowledgedPurchase {
-                guard usesMixedConflict, !zeroAttendance.isEmpty || !prepaid.isEmpty else { return pricingProjected }
-                return try pricingProjected + PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
+                var projected = pricingProjected
+                if usesMixedConflict, !zeroAttendance.isEmpty || !prepaid.isEmpty {
+                    projected += try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
+                }
+                if usesPaidAttendance, !prepaid.isEmpty {
+                    projected += try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
+                }
+                return projected + acknowledgedPaid
             }
             var projected = pricingProjected
             if usesMixedConflict {
@@ -174,7 +189,10 @@ extension PracticeStore {
             if usesMixedConflict {
                 projected += try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
             }
-            return projected
+            if usesPaidAttendance {
+                projected += try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
+            }
+            return projected + acknowledgedPaid
         }
     }
 
@@ -213,6 +231,7 @@ extension PracticeStore {
                         if includesSoloAttendanceChoices {
                             _ = try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
                         }
+                        _ = try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
                     }
                     return .commit
                 }
@@ -250,6 +269,7 @@ extension PracticeStore {
         var prepaidAttendance: [PracticeSyncStoredOperation] = []
         var purchases: [PracticeSyncStoredOperation] = []
         var mixedChoices: [PracticeSyncStoredOperation] = []
+        var directChoices: [PracticeSyncStoredOperation] = []
         let usesMixedConflict = usesSoloAttendance && usesPaidAttendance
         for entry in operations {
             try PracticeBookingSync.requireAddress(entry, for: binding)
@@ -274,6 +294,8 @@ extension PracticeStore {
                 purchases.append(entry)
             case PracticeSoloMixedAttendanceChoiceDelivery.recordType where usesMixedConflict:
                 mixedChoices.append(entry)
+            case PracticeDirectPrepaidChoiceSync.recordType where usesPaidAttendance:
+                directChoices.append(entry)
             case PracticeLedgerSyncWire.recordType where usesSoloAttendance:
                 guard try PracticeSoloAttendanceConflictSync.isSettlementReceipt(entry)
                 else { throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType) }
@@ -300,6 +322,7 @@ extension PracticeStore {
             try PracticeSoloPrepaidAttendanceSyncInbox.remember(prepaidAttendance, for: binding, in: db)
         }
         if usesMixedConflict { try PracticeSoloMixedAttendanceChoiceDelivery.remember(mixedChoices, for: binding, in: db) }
+        if usesPaidAttendance { try PracticeDirectPrepaidChoiceSync.remember(directChoices, for: binding, in: db) }
         if usesSessionPricing {
             try PracticeSessionPricingSync.remember(pricing, for: binding, in: db)
             try PracticeSessionPricingChoiceSync.remember(pricingChoices, for: binding, in: db)
@@ -321,6 +344,7 @@ extension PracticeStore {
         if usesSoloAttendance { try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: self, db: db) }
         if usesPaidAttendance { _ = try PracticeSoloPrepaidAttendanceSyncInbox.applyReady(for: binding, in: self, db: db) }
         if usesMixedConflict { _ = try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db) }
+        if usesPaidAttendance { _ = try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db) }
         try PracticeSessionAttentionSyncInbox.applyReady(for: binding, in: self, db: db)
         if !usesSoloAttendance && !usesPaidAttendance { try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db) }
     }
@@ -377,6 +401,8 @@ extension PracticeStore {
                     payload = try? PracticeSoloPrepaidAttendanceSyncWire.decode(receipt).ledger.payload
                 case PracticeSoloMixedAttendanceChoiceDelivery.recordType:
                     payload = try? PracticeSoloMixedAttendanceChoiceDelivery.decode(receipt).ledger.payload
+                case PracticeDirectPrepaidChoiceSync.recordType:
+                    payload = try? PracticeDirectPrepaidChoiceSync.decode(receipt).payload
                 case PracticeSessionPricingSync.recordType:
                     payload = try? PracticeSessionPricingSync.decode(receipt).payload
                 case let type where PracticeSessionPricingChoiceSync.recordTypes.contains(type):

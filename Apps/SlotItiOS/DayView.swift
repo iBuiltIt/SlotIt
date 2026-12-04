@@ -34,6 +34,11 @@ struct DayView: View {
     #if DEBUG
     @Environment(\.phonePrepaidReviewScope) private var prepaidReviewScope
     @State private var prepaidReviews: Set<UUID> = []
+
+    private var activePrepaidReviewScope: PhonePrepaidReviewScope? {
+        if let prepaidReviewScope { return prepaidReviewScope }
+        return soloAttendanceAccess.flatMap(PrepaidSessionReviewAccess.connected).map(PhonePrepaidReviewScope.init(access:))
+    }
     #endif
 
     init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
@@ -417,7 +422,7 @@ struct DayView: View {
                         cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
                     }
                     #if DEBUG
-                    if prepaidNeedsReview, let scope = prepaidReviewScope {
+                    if prepaidNeedsReview, let scope = activePrepaidReviewScope {
                         Button("Review Prepaid Session…") {
                             guard canWrite() else { return }
                             visitSheet = VisitSheet(kind: .prepaidSession(prepaidCandidate(booking, state: state), scope))
@@ -728,7 +733,7 @@ struct DayView: View {
 
     private func hasPrepaidReview(for id: UUID) -> Bool {
         #if DEBUG
-        prepaidReviewScope != nil && prepaidReviews.contains(id)
+        activePrepaidReviewScope != nil && prepaidReviews.contains(id)
         #else
         false
         #endif
@@ -740,10 +745,11 @@ struct DayView: View {
     }
 
     private func loadPrepaidReviews(in day: PhoneDay) async -> Set<UUID> {
-        guard let scope = prepaidReviewScope else { return [] }
+        guard let scope = activePrepaidReviewScope else { return [] }
         let candidates = day.entries.compactMap { entry -> PhonePrepaidReviewScope.Candidate? in
             guard case .booked(let booking, let state?) = entry.kind, booking.group == nil, state.canEdit,
-                  state.overlappingBookingIDs.isEmpty else { return nil }
+                  state.overlappingBookingIDs.isEmpty,
+                  !developmentSync || day.attendance?.solo[booking.id]?.hasLedgerConflict == true else { return nil }
             return prepaidCandidate(booking, state: state)
         }
         return (try? await practice.reader.read { try scope.affectedVisits(candidates, in: $0) }) ?? []

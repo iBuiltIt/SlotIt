@@ -29,7 +29,7 @@ struct PhonePrepaidReviewLaunch {
     }
 }
 
-struct PhonePrepaidReviewScope: Equatable, Sendable {
+struct PhonePrepaidReviewScope: Sendable {
     struct Candidate: Sendable {
         let booking: Appointment
         let bookingHeads: Set<UUID>
@@ -59,9 +59,15 @@ struct PhonePrepaidReviewScope: Equatable, Sendable {
         let visits: [Visit]
     }
 
-    let binding: PracticeSyncBinding
-    let workspaceID: UUID
-    let scenario: PracticePrepaidReviewVerification.Scenario
+    let access: PrepaidSessionReviewAccess
+
+    init(binding: PracticeSyncBinding, workspaceID: UUID, scenario: PracticePrepaidReviewVerification.Scenario) {
+        access = .local(workspaceID: workspaceID, scenario: scenario, expectedBinding: binding)
+    }
+
+    init(access: PrepaidSessionReviewAccess) {
+        self.access = access
+    }
 
     func affectedVisits(_ candidates: [Candidate], in store: PracticeStore) throws -> Set<UUID> {
         try Set(candidates.compactMap { candidate in
@@ -92,13 +98,12 @@ struct PhonePrepaidReviewScope: Equatable, Sendable {
     }
 
     private func review(for candidate: Candidate, in store: PracticeStore) throws -> PracticePrepaidReviewVerification.Review? {
-        try PracticePrepaidReviewVerification.review(for: candidate.booking.id, expectedBookingHeads: candidate.bookingHeads,
-                                                     workspaceID: workspaceID, scenario: scenario, binding: binding, in: store)
+        try access.review(candidate.booking.id, candidate.bookingHeads, store)
     }
 
+    @MainActor
     func save(_ comparison: Comparison, keeping visitID: UUID, id: UUID, in store: PracticeStore) throws {
-        try PracticePrepaidReviewVerification.save(comparison.review, keeping: visitID, id: id,
-                                                   workspaceID: workspaceID, scenario: scenario, in: store)
+        try access.save(comparison.review, visitID, id, store)
     }
 }
 
@@ -225,7 +230,7 @@ struct PhonePrepaidSessionReview: View {
         }
     }
 
-    private var canSave: Bool { scenePhase == .active && writesEnabled() }
+    private var canSave: Bool { scenePhase == .active && writesEnabled() && scope.access.isAvailable() }
 
     private func option(_ visit: PhonePrepaidReviewScope.Comparison.Visit) -> some View {
         Button {

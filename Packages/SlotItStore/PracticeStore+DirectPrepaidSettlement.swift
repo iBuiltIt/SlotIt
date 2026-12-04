@@ -33,6 +33,17 @@ extension PracticeStore {
     /// Save the exact reviewed local choice. Ordinary delivery has no route for the pair.
     func settleDirectPrepaidConflict(_ review: BoundDirectPrepaidConflictReview, keeping visitID: UUID,
                                     id: UUID) throws -> DirectPrepaidSettlement {
+        try settleDirectPrepaidConflict(review, keeping: visitID, id: id, enrollForDelivery: false)
+    }
+
+    @discardableResult
+    public func settleTypedDirectPrepaidConflict(_ review: BoundDirectPrepaidConflictReview, keeping visitID: UUID,
+                                                id: UUID) throws -> DirectPrepaidSettlement {
+        try settleDirectPrepaidConflict(review, keeping: visitID, id: id, enrollForDelivery: true)
+    }
+
+    private func settleDirectPrepaidConflict(_ review: BoundDirectPrepaidConflictReview, keeping visitID: UUID,
+                                            id: UUID, enrollForDelivery: Bool) throws -> DirectPrepaidSettlement {
         try db.write { db in
             let binding = review.binding
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -40,6 +51,9 @@ extension PracticeStore {
                   try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
             else { throw PracticeSyncError.headChanged }
             guard review.claims.count == 2, Set(review.claims.map(\.attendanceReceipt.operation.recordType)).count == 1,
+                  !enrollForDelivery || review.claims.allSatisfy({
+                      $0.attendanceReceipt.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType
+                  }),
                   let winner = review.claims.first(where: { $0.visitID == visitID }),
                   let loser = review.claims.first(where: { $0.visitID != visitID })
             else { throw AttendanceError.invalidEntry }
@@ -64,13 +78,18 @@ extension PracticeStore {
                           try PracticeBookingSync.variants(for: claim.bookingCreateID, in: db) == [claim.bookingReceipt]
                     else { throw PracticeSyncError.operationIdentityCollision }
                 }
+                if enrollForDelivery {
+                    guard try PracticeDirectPrepaidChoiceSync.matchesSavedChoice(id, choice: choice, review: review, in: db)
+                    else { throw PracticeSyncError.operationIdentityCollision }
+                }
                 return choice
             }
             guard try directPrepaidConflict(for: visitID, binding: binding, snapshot: before, in: db) == review
             else { throw AttendanceError.outcomeChanged }
 
             for operationID in [id, choice.releaseID] {
-                guard try !Self.containsBaselineOperationID(operationID, in: db),
+                guard operationID != binding.practiceID,
+                      try !Self.containsBaselineOperationID(operationID, in: db),
                       try PracticeBookingSync.variants(for: operationID, in: db).isEmpty
                 else { throw PracticeSyncError.operationIdentityCollision }
             }
@@ -79,36 +98,52 @@ extension PracticeStore {
             let audit = LedgerEntry(id: id, clientID: review.clientID, recordedAt: time, fact: .settleDirectPrepaid(choice))
             let outcome = choice.releasedPayment(from: loser.decision, settlementID: id)
             let release = LedgerEntry(id: choice.releaseID, clientID: review.clientID, recordedAt: time, fact: .outcome(outcome))
-            var proposed = before.byID
-            proposed[id] = audit
-            proposed[release.id] = release
-            for entry in [audit, release] {
-                try validateLedgerEntry(entry, in: db)
-                try validateDependencies(entry, with: proposed)
-                try LedgerRecords.append(entry, in: db)
+            try applyDirectPrepaidSettlement(choice, audit: audit, release: release, keeping: winner,
+                                              releasing: loser, before: before, in: db) {
+                try LedgerRecords.append($0, in: db)
             }
-
-            let after = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
-            let visits = Set([winner.visitID, loser.visitID])
-            guard after.outcomes[winner.visitID]?.headIDs == [winner.attendanceID],
-                  after.outcomes[winner.visitID]?.decision == winner.decision,
-                  after.outcomes[loser.visitID]?.headIDs == [release.id],
-                  after.outcomes[loser.visitID]?.decision == outcome.decision,
-                  !after.hasPendingOutcome(winner.visitID), !after.hasPendingOutcome(loser.visitID),
-                  after.soloPackageConflicts.isDisjoint(with: visits),
-                  after.soloPackageClaims[review.purchaseID] == 1,
-                  let purchase = after.credits.records[review.purchaseID],
-                  after.remainingSoloSessions(in: purchase) == 0,
-                  after.credits.applied == before.credits.applied, after.credits.reserved == before.credits.reserved,
-                  after.outcomes.filter({ !visits.contains($0.key) }) == before.outcomes.filter({ !visits.contains($0.key) }),
-                  after.groupAttendance.reviews == before.groupAttendance.reviews
-            else { throw AttendanceError.outcomeChanged }
+            if enrollForDelivery {
+                try PracticeDirectPrepaidChoiceSync.enroll(id, choice: choice, review: review, in: db)
+            }
             return choice
         }
     }
+
+    /// Local authoring and exact receive use the same conservation checks.
+    func applyDirectPrepaidSettlement(_ choice: DirectPrepaidSettlement, audit: LedgerEntry, release: LedgerEntry,
+                                     keeping winner: BoundDirectPrepaidConflictReview.Claim,
+                                     releasing loser: BoundDirectPrepaidConflictReview.Claim,
+                                     before: LedgerSnapshot, in db: Database,
+                                     append: (LedgerEntry) throws -> Void) throws {
+        let outcome = choice.releasedPayment(from: loser.decision, settlementID: audit.id)
+        var proposed = before.byID
+        proposed[audit.id] = audit
+        proposed[release.id] = release
+        for entry in [audit, release] {
+            try validateLedgerEntry(entry, in: db)
+            try validateDependencies(entry, with: proposed)
+            try append(entry)
+        }
+
+        let after = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
+        let visits = Set([winner.visitID, loser.visitID])
+        guard after.outcomes[winner.visitID]?.headIDs == [winner.attendanceID],
+              after.outcomes[winner.visitID]?.decision == winner.decision,
+              after.outcomes[loser.visitID]?.headIDs == [release.id],
+              after.outcomes[loser.visitID]?.decision == outcome.decision,
+              !after.hasPendingOutcome(winner.visitID), !after.hasPendingOutcome(loser.visitID),
+              after.soloPackageConflicts.isDisjoint(with: visits),
+              after.soloPackageClaims[choice.purchaseID] == 1,
+              let purchase = after.credits.records[choice.purchaseID],
+              after.remainingSoloSessions(in: purchase) == 0,
+              after.credits.applied == before.credits.applied, after.credits.reserved == before.credits.reserved,
+              after.outcomes.filter({ !visits.contains($0.key) }) == before.outcomes.filter({ !visits.contains($0.key) }),
+              after.groupAttendance.reviews == before.groupAttendance.reviews
+        else { throw AttendanceError.outcomeChanged }
+    }
 }
 
-private extension BoundDirectPrepaidConflictReview.Claim {
+extension BoundDirectPrepaidConflictReview.Claim {
     var evidence: DirectPrepaidSettlement.Claim {
         .init(visitID: visitID, bookingCreateID: bookingCreateID, attendanceID: attendanceID)
     }

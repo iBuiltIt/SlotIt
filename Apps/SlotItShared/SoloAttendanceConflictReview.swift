@@ -69,6 +69,44 @@ extension EnvironmentValues {
     }
 }
 
+#if DEBUG
+struct PrepaidSessionReviewAccess: Sendable {
+    typealias Review = PracticePrepaidReviewVerification.Review
+
+    let review: @Sendable (UUID, Set<UUID>, PracticeStore) throws -> Review?
+    let isAvailable: @MainActor @Sendable () -> Bool
+    let save: @MainActor @Sendable (Review, UUID, UUID, PracticeStore) throws -> Void
+    let didCommit: @MainActor @Sendable () -> Void
+
+    static func local(workspaceID: UUID, scenario: PracticePrepaidReviewVerification.Scenario,
+                      expectedBinding: PracticeSyncBinding? = nil) -> Self {
+        Self(review: { visit, heads, store in
+            let account = PracticePrepaidReviewVerification.account(for: workspaceID, scenario: scenario)
+            guard let binding = try store.syncInitializationStore.initializationState(for: account).acceptedBinding,
+                  expectedBinding == nil || expectedBinding == binding else { return nil }
+            return try PracticePrepaidReviewVerification.review(for: visit, expectedBookingHeads: heads,
+                workspaceID: workspaceID, scenario: scenario, binding: binding, in: store)
+        }, isAvailable: { true }, save: { review, visit, id, store in
+            try PracticePrepaidReviewVerification.save(review, keeping: visit, id: id,
+                workspaceID: workspaceID, scenario: scenario, in: store)
+        }, didCommit: {})
+    }
+
+    static func connected(_ attendance: SoloAttendanceTrialAccess) -> Self? {
+        guard attendance.includesFirstSoloPrepaidAttendance else { return nil }
+        return Self(review: { visit, heads, store in
+            try store.reviewTypedDirectPrepaidConflict(for: visit, expectedBookingHeads: heads,
+                                                       binding: attendance.binding).map(Review.direct)
+        }, isAvailable: attendance.isAvailable, save: { review, visit, id, store in
+            try attendance.verify()
+            guard case .direct(let bound) = review, bound.binding == attendance.binding
+            else { throw PracticeSyncError.wrongAccount }
+            _ = try store.settleTypedDirectPrepaidConflict(bound, keeping: visit, id: id)
+        }, didCommit: attendance.didCommit)
+    }
+}
+#endif
+
 #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
 extension DevelopmentSyncHost {
     func soloAttendanceTrial(in store: PracticeStore, foreground: @escaping @MainActor @Sendable () -> Bool) -> SoloAttendanceTrial {

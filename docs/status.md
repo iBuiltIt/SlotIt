@@ -796,6 +796,17 @@ The iPhone attendance comparison now puts the full title inside the form.
 The Simulator showed the heading and both actions at standard and largest
 text sizes using the two original fake outcomes.
 
+The opt-in paid trial now opens **Review Prepaid Session…** on either device
+when two finished solo visits claim the same last session from an unused
+one-session purchase in the verified baseline. Both visits stay attended.
+The selected visit uses the session and the other needs payment. The app
+waits for both exact original receipts before accepting a choice. Backup
+version 11 preserves those receipts, the choice, and its payment release.
+Both signed targets built, and 30 focused tests passed, including either
+choice, arrival before the originals, exact acknowledgment, rollback,
+competing choices held for review, and portable restore. The signed
+two-device walkthrough for this case is pending in a separate fake practice.
+
 The opt-in pricing stream passed a signed Mac-to-iPhone check. **Share Pricing
 Settings** enrolled the Mac's exact saved rate under the verified active
 generation. The iPhone received it automatically and applied all six original

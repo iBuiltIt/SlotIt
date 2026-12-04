@@ -123,7 +123,7 @@ enum MacVisitConflictReview: Identifiable {
     case trialAttendance(UUID, SoloAttendanceTrialAccess)
     case attendanceMove(Appointment, AttendanceMoveTrialAccess)
     #if DEBUG
-    case prepaidSession(Appointment)
+    case prepaidSession(Appointment, PrepaidSessionReviewAccess)
     #endif
 
     var id: String {
@@ -134,7 +134,7 @@ enum MacVisitConflictReview: Identifiable {
         case .trialAttendance(let id, _): "trial-attendance-\(id)"
         case .attendanceMove(let visit, _): "attendance-move-\(visit.id)"
         #if DEBUG
-        case .prepaidSession(let visit): "prepaid-session-\(visit.id)"
+        case .prepaidSession(let visit, _): "prepaid-session-\(visit.id)"
         #endif
         }
     }
@@ -165,12 +165,11 @@ enum MacVisitConflictReview: Identifiable {
                 practice.refreshPackageBalances()
             }
         #if DEBUG
-        case .prepaidSession(let visit):
-            if let trial = MacPrepaidReviewTrial.current {
-                MacPrepaidSessionReview(appointment: visit, trial: trial, store: practice.store, reader: practice.reader,
-                                        dataRevision: practice.ledgerRevision) {
-                    practice.refreshPackageBalances()
-                }
+        case .prepaidSession(let visit, let access):
+            MacPrepaidSessionReview(appointment: visit, access: access, store: practice.store, reader: practice.reader,
+                                    dataRevision: practice.ledgerRevision) {
+                practice.refreshPackageBalances()
+                access.didCommit()
             }
         #endif
         }
@@ -331,6 +330,10 @@ struct CalendarView: View {
                                   planning: practice.visitPlanningRevision, soloAttendanceBinding: soloAttendanceBinding)) {
             let ids = Set(dayAppointments.filter { $0.group == nil }.map(\.id))
             let includesPaid = soloAttendanceTrial.access?.includesFirstSoloPrepaidAttendance == true
+            #if DEBUG
+            let prepaidAccess = MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceAccess)
+            let canReviewPrepaid = prepaidAccess?.isAvailable() == true
+            #endif
             let review = try? await practice.reader.read { store in
                 let reviews = ids.isEmpty ? [:] : (try? store.attendanceReviews()) ?? [:]
                 let disputed = ids.filter { id in
@@ -339,8 +342,11 @@ struct CalendarView: View {
                 }
                 var prepaid: Set<UUID> = []
                 #if DEBUG
-                if let trial = MacPrepaidReviewTrial.current {
-                    prepaid = Set(dayAppointments.filter { (try? trial.comparison(for: $0, in: store)) != nil }.map(\.id))
+                if let prepaidAccess, canReviewPrepaid {
+                    prepaid = Set(dayAppointments.filter {
+                        disputed.contains($0.id) &&
+                        (try? MacPrepaidReviewTrial.comparison(for: $0, access: prepaidAccess, in: store)) != nil
+                    }.map(\.id))
                 }
                 #endif
                 let trial = soloAttendanceBinding.map { SoloAttendanceTrialAccess.actions(for: ids, in: store, binding: $0,
@@ -1557,8 +1563,11 @@ private struct DayTimeline: View {
                 .accessibilityIdentifier("review-attendance-move")
             }
             #if DEBUG
-            if prepaidReview {
-                Button("Review Prepaid Session…") { reviewConflict(.prepaidSession(appointment)) }
+            if prepaidReview, let access = MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceTrial.access) {
+                Button("Review Prepaid Session…") {
+                    guard access.isAvailable() else { return }
+                    reviewConflict(.prepaidSession(appointment, access))
+                }
                     .accessibilityIdentifier("review-prepaid-session")
             }
             #endif

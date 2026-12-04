@@ -46,22 +46,23 @@ struct MacPrepaidReviewTrial: Sendable {
         try PracticePrepaidReviewVerification.storeURL(for: workspaceID, in: support)
     }
 
-    private var account: PracticeSyncAccount { PracticePrepaidReviewVerification.account(for: workspaceID, scenario: scenario) }
-
     func open(in support: URL = .applicationSupportDirectory, now: @escaping @Sendable () -> Date = Date.init) throws
         -> (store: PracticeStore, url: URL) {
         let url = try storeURL(in: support)
         return (try PracticePrepaidReviewVerification.open(at: url, workspaceID: workspaceID, scenario: scenario, now: now), url)
     }
 
-    func comparison(for appointment: Appointment, in store: PracticeStore) throws -> Comparison? {
+    static func reviewAccess(for attendance: SoloAttendanceTrialAccess?) -> PrepaidSessionReviewAccess? {
+        attendance.flatMap(PrepaidSessionReviewAccess.connected) ??
+            current.map { .local(workspaceID: $0.workspaceID, scenario: $0.scenario) }
+    }
+
+    static func comparison(for appointment: Appointment, access: PrepaidSessionReviewAccess,
+                           in store: PracticeStore) throws -> Comparison? {
         guard appointment.group == nil,
-              let binding = try store.syncInitializationStore.initializationState(for: account).acceptedBinding,
               let booking = try store.bookingStates().first(where: { $0.id == appointment.id }),
               booking.time == appointment.time, booking.clientID == appointment.client.id,
-              let review = try PracticePrepaidReviewVerification.review(for: appointment.id,
-                    expectedBookingHeads: booking.headIDs.union(booking.confirmationIDs),
-                    workspaceID: workspaceID, scenario: scenario, binding: binding, in: store)
+              let review = try access.review(appointment.id, booking.headIDs.union(booking.confirmationIDs), store)
         else { return nil }
         let names = Dictionary(uniqueKeysWithValues: try store.clients().map { ($0.id, $0.name) })
         let visits = review.claims.compactMap { claim in
@@ -72,16 +73,11 @@ struct MacPrepaidReviewTrial: Sendable {
         guard visits.count == 2 else { return nil }
         return Comparison(boundReview: review, visits: visits)
     }
-
-    func save(_ comparison: Comparison, keeping visitID: UUID, id: UUID, in store: PracticeStore) throws {
-        try PracticePrepaidReviewVerification.save(comparison.boundReview, keeping: visitID, id: id,
-                                                   workspaceID: workspaceID, scenario: scenario, in: store)
-    }
 }
 
 struct MacPrepaidSessionReview: View {
     let appointment: Appointment
-    let trial: MacPrepaidReviewTrial
+    let access: PrepaidSessionReviewAccess
     let store: PracticeStore
     let reader: PracticeReader
     let dataRevision: Int
@@ -122,7 +118,7 @@ struct MacPrepaidSessionReview: View {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save Choice", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selected == nil || comparison == nil || checking)
+                    .disabled(selected == nil || comparison == nil || checking || !access.isAvailable())
                     .accessibilityIdentifier("save-prepaid-session-choice")
             }
             .padding()
@@ -177,7 +173,9 @@ struct MacPrepaidSessionReview: View {
     private func load() async {
         let requested = loadID
         do {
-            let value = try await reader.read { [appointment, trial] store in try trial.comparison(for: appointment, in: store) }
+            let value = try await reader.read { [appointment, access] store in
+                try MacPrepaidReviewTrial.comparison(for: appointment, access: access, in: store)
+            }
             guard !Task.isCancelled, loadID == requested else { return }
             if comparison != value {
                 selected = nil
@@ -196,9 +194,9 @@ struct MacPrepaidSessionReview: View {
     }
 
     private func save() {
-        guard !checking, let comparison, let selected else { return }
+        guard access.isAvailable(), !checking, let comparison, let selected else { return }
         do {
-            try trial.save(comparison, keeping: selected, id: saveID, in: store)
+            try access.save(comparison.boundReview, selected, saveID, store)
             onSaved()
             dismiss()
         } catch PersonalTransferSettlementError.reviewChanged, AttendanceError.outcomeChanged {

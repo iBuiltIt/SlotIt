@@ -166,6 +166,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         guard let binding = try acceptedBinding(in: db) else { return [] }
         let groups = Dictionary(grouping: try records(for: binding, in: db), by: \.purchase)
         return try PracticeSoloMixedAttendanceChoiceDelivery.heldVisits(for: binding, in: db)
+            .union(PracticeDirectPrepaidChoiceSync.heldVisits(for: binding, in: db))
             .union(groups.values.filter { $0.contains { !$0.installed || $0.quarantined } }.flatMap { $0.map(\.visit) })
     }
 
@@ -175,15 +176,39 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         let current = try records(for: binding, in: db).filter { $0.visit == visit && $0.installed }
         if !current.isEmpty {
             let paid = Set(current.map(\.id))
-            return try !heads.isDisjoint(with: paid) || PracticeSoloMixedAttendanceConflictSync.holdsLocalChoice(
-                for: visit, heads: heads, paidRoots: paid, binding: binding, in: db)
+            return try !heads.isDisjoint(with: paid) || holdsDirectPrepaidRelease(for: visit, heads: heads, paidRoots: paid, in: db) ||
+                PracticeSoloMixedAttendanceConflictSync.holdsLocalChoice(for: visit, heads: heads, paidRoots: paid, binding: binding, in: db)
         }
         return try PracticeSoloPrepaidAttendanceWireEvidence.containsVisit(visit, in: db)
     }
 
-    static func requirePortableProjection(in db: Database) throws -> [PracticeSoloMixedAttendanceChoiceWireEvidence.RowValue] {
-        let mixedRows = try PracticeSoloMixedAttendanceChoiceWireEvidence.portableRows(in: db)
-        let verifiedMixedPaidIDs = Set(mixedRows.map(\.paidID))
+    private static func holdsDirectPrepaidRelease(for visit: UUID, heads: Set<UUID>, paidRoots: Set<UUID>,
+                                                  in db: Database) throws -> Bool {
+        for id in heads {
+            guard let release = try PracticeLedgerSyncWire.stored(id, in: db),
+                  case .outcome(let outcome) = release.entry.fact, outcome.appointmentID == visit,
+                  let auditID = outcome.directPrepaidSettlementID,
+                  let audit = try PracticeLedgerSyncWire.stored(auditID, in: db),
+                  case .settleDirectPrepaid(let choice) = audit.entry.fact,
+                  choice.releaseID == id, choice.released.visitID == visit,
+                  outcome.predecessors == [choice.released.attendanceID], paidRoots.contains(choice.released.attendanceID)
+            else { continue }
+            return true
+        }
+        return false
+    }
+
+    struct PortableEvidence {
+        let mixed: [PracticeSoloMixedAttendanceChoiceWireEvidence.RowValue]
+        let direct: [PracticeDirectPrepaidChoiceSync.Record]
+    }
+
+    static func requirePortableProjection(in db: Database) throws -> PortableEvidence {
+        let mixed = try PracticeSoloMixedAttendanceChoiceWireEvidence.portableRows(in: db)
+        let direct = try PracticeDirectPrepaidChoiceWireEvidence.portableRecords(in: db)
+        let verifiedSettledPaidIDs = Set(mixed.map(\.paidID) +
+            direct.flatMap { [$0.choice.kept.attendanceID, $0.choice.released.attendanceID] })
+        let evidence = PortableEvidence(mixed: mixed, direct: direct)
         guard let binding = try acceptedBinding(in: db) else {
             let unboundReceipt = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(SELECT 1 FROM practice_sync_received
@@ -191,8 +216,8 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
                 """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType]) == true
             guard !unboundReceipt else { throw PracticeBackupError.attendanceChangesHeld }
             try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: [], binding: nil,
-                                                                            verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
-            return mixedRows
+                                                                            verifiedSettledPaidIDs: verifiedSettledPaidIDs, in: db)
+            return evidence
         }
         let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
         guard !blocked.contains(where: {
@@ -207,8 +232,8 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
             else { throw PracticeBackupError.attendanceChangesHeld }
         }
         try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: Set(claims.map(\.id)),
-                                                                         binding: binding, verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
-        return mixedRows
+                                                                         binding: binding, verifiedSettledPaidIDs: verifiedSettledPaidIDs, in: db)
+        return evidence
     }
 
     static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Candidate] {

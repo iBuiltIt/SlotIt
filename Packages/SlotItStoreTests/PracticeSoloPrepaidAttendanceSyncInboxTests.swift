@@ -348,6 +348,136 @@ import Testing
         #expect(throws: PracticeBackupError.attendanceChangesHeld) { try again.prepareBackupExport() }
     }
 
+    @Test(arguments: [true, false])
+    func acknowledgedDirectChoicePreservesBothExactClaimsInPortableCopies(keepingFirst: Bool) throws {
+        let fixture = try Fixture()
+        let inputs = try competingClaims(2, fixture: fixture)
+        let receipts = inputs.receipts.map { receipt in
+            changed(receipt, payload: String(receipt.operation.payloadJSON.dropLast()) + ",\"futureWitness\":true}")
+        }
+        let binding = fixture.binding
+        let owner = try fixture.openPeer()
+        try owner.applyReceivedPracticeSyncOperations(inputs.bookings, for: binding)
+        try owner.applyReceivedFirstSoloPrepaidAttendanceSyncOperations(receipts, for: binding)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try owner.prepareBackupExport() }
+        let winner = inputs.visits[keepingFirst ? 0 : 1]
+        let loser = inputs.visits[keepingFirst ? 1 : 0]
+        let review = try #require(try owner.reviewTypedDirectPrepaidConflict(for: winner.id, binding: binding))
+        let id = UUID()
+        let decision = try owner.settleTypedDirectPrepaidConflict(review, keeping: winner.id, id: id)
+        let choice = try #require(try owner.pendingDirectPrepaidChoiceSyncOperations(for: binding).first)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try owner.prepareBackupExport() }
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try owner.captureInitialSyncSource() }
+        try owner.acknowledgeDirectPrepaidChoiceSyncOperations([choice], for: binding)
+        _ = try owner.prepareBackupExport()
+
+        let peer = try fixture.openPeer()
+        let extended = changed(choice, payload: String(choice.operation.payloadJSON.dropLast()) + ",\"futureChoice\":true}")
+        #expect(try peer.applyReceivedDirectPrepaidChoiceSyncOperations([extended], for: binding) == 0)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try peer.captureInitialSyncSource() }
+        try peer.applyReceivedPracticeSyncOperations(inputs.bookings, for: binding)
+        try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations(receipts, for: binding)
+        _ = try peer.applyReceivedDirectPrepaidChoiceSyncOperations([], for: binding)
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try peer.previewAttendanceCorrection(appointmentID: loser.id, expectedHeads: [decision.releaseID], replacement: nil)
+        }
+
+        let baseline = try peer.captureInitialSyncSource().baseline
+        #expect(baseline.operations.first { $0.id == id }?.recordType == PracticeDirectPrepaidChoiceWireEvidence.baselineRecordType)
+        #expect(try PracticeStore.directPrepaidPurchases(in: baseline).allSatisfy { $0.id != fixture.purchaseID })
+        let backup = try peer.prepareBackupExport().data
+        let header = try Self.jsonObject(backup)
+        #expect(header["appSchemaVersion"] as? Int == 11)
+        let fileContents = String(decoding: backup, as: UTF8.self)
+        #expect(!fileContents.contains(binding.account.userRecordName))
+        #expect(!fileContents.contains(binding.generation.zone.zoneName))
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try backup.write(to: file)
+        let local = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+        try local.restoreBackup(local.previewRestore(from: file))
+
+        func newBinding(for baseline: PracticeSyncBaseline) -> PracticeSyncBinding {
+            .init(account: binding.account, practiceID: binding.practiceID,
+                  generation: .init(number: binding.generation.number + 1,
+                                    zone: .init(ownerName: binding.account.userRecordName), baseline: baseline))
+        }
+        let replacement = newBinding(for: baseline)
+        let head = PracticeSyncHeadRevision(head: .init(account: replacement.account, practiceID: replacement.practiceID,
+            phase: .active(replacement.generation), highestAllocatedGeneration: replacement.generation.number,
+            latestDisposition: .published(UUID())), changeTag: "fake direct prepaid replacement")
+        try peer.adoptVerifiedReplacement(.init(binding: replacement, baseline: baseline, laterOperations: []),
+                                          from: binding, authenticatedHead: head)
+        let expected = try PracticeDirectPrepaidChoiceSync.decode(extended)
+        for restored in [local, peer] {
+            #expect(try restored.captureInitialSyncSource().baseline == baseline)
+            #expect(try restored.attendanceReview(appointmentID: winner.id).decision?.packagePayment == .prepaid(fixture.purchaseID))
+            #expect(try restored.attendanceReview(appointmentID: loser.id).decision?.packagePayment == .needsPayment)
+            #expect(try restored.attendanceReview(appointmentID: loser.id).headIDs == [decision.releaseID])
+            #expect(try restored.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
+            #expect(try !restored.reviewVisitPayment(for: loser).isEmpty)
+            #expect(try variants(of: choice, in: restored).isEmpty)
+            try restored.db.read { db in
+                let payload = try #require(try String.fetchOne(db, sql: """
+                    SELECT payload_json FROM \(PracticeDirectPrepaidChoiceWireEvidence.table) WHERE ledger_op_id = ?
+                    """, arguments: [id]))
+                #expect(payload.utf8.elementsEqual(extended.operation.payloadJSON.utf8))
+                #expect(try PracticeLedgerSyncWire.stored(decision.releaseID, in: db)?.payload == expected.release.payload)
+                for receipt in receipts {
+                    #expect(try PracticeSoloPrepaidAttendanceWireEvidence.operation(for: receipt.operation.id, in: db) == receipt.operation)
+                }
+            }
+        }
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try peer.previewAttendanceCorrection(appointmentID: loser.id, expectedHeads: [decision.releaseID], replacement: nil)
+        }
+
+        let missingRelation = try Self.changeBaseline(baseline, id: id) { body in
+            var relations = try #require(body["relations"] as? [String: Any])
+            relations.removeValue(forKey: PracticeDirectPrepaidChoiceWireEvidence.table)
+            body["relations"] = relations
+        }
+        let changedClaim = try Self.changeBaseline(baseline, id: receipts[0].operation.id) { body in
+            let table = PracticeSoloPrepaidAttendanceWireEvidence.table
+            var relations = try #require(body["relations"] as? [String: Any])
+            var rows = try #require(relations[table] as? [[String: Any]])
+            let payload = try #require(rows[0]["payload_json"] as? String)
+            rows[0]["payload_json"] = payload + " "
+            relations[table] = rows
+            body["relations"] = relations
+        }
+        let changedRelease = try Self.changeBaseline(baseline, id: decision.releaseID) { body in
+            var release = try #require(body["record"] as? [String: Any])
+            let payload = try #require(release["payload"] as? String)
+            release["payload"] = payload + " "
+            body["record"] = release
+        }
+        for damaged in [missingRelation, changedClaim, changedRelease] {
+            let destination = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+            #expect(throws: (any Error).self) {
+                try destination.importInitialSyncDownload(.init(binding: newBinding(for: damaged),
+                                                                 baseline: damaged, laterOperations: []))
+            }
+            #expect(try destination.ledgerHistory().isEmpty)
+            #expect(try destination.syncInitializationStore.initializationState(for: binding.account).acceptedBinding == nil)
+        }
+    }
+
+    private static func jsonObject(_ bytes: Data) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    }
+
+    private static func changeBaseline(_ baseline: PracticeSyncBaseline, id: UUID,
+                                       change: (inout [String: Any]) throws -> Void) throws -> PracticeSyncBaseline {
+        try PracticeSyncBaseline(operations: baseline.operations.map { operation in
+            guard operation.id == id else { return operation }
+            var body = try jsonObject(Data(operation.payloadJSON.utf8))
+            try change(&body)
+            let encoded = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+            return .init(id: id, recordType: operation.recordType, payloadJSON: String(decoding: encoded, as: UTF8.self))
+        })
+    }
+
     @Test func mixedOrChangedPaidReceiptsCannotAuthorizeAChoice() throws {
         let fixture = try Fixture()
         let inputs = try competingClaims(2, fixture: fixture)

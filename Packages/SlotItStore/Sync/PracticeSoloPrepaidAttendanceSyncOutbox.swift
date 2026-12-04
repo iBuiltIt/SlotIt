@@ -18,17 +18,21 @@ extension PracticeStore {
 }
 
 enum PracticeSoloPrepaidAttendanceSyncOutbox {
+    @discardableResult
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                            includesMixedConflict: Bool = false, in store: PracticeStore, db: Database) throws {
+                            includesMixedConflict: Bool = false, in store: PracticeStore, db: Database) throws -> Int {
         let sendable = try pending(for: binding, includesMixedConflict: includesMixedConflict, in: store, db: db)
+        var cleared = 0
         for receipt in receipts {
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             guard try exactInstalled(receipt.operation.id, for: binding, in: db) == receipt
             else { throw PracticeSyncError.operationIdentityCollision }
             if sendable.contains(receipt) {
                 try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [receipt.operation.id])
+                cleared += db.changesCount
             }
         }
+        return cleared
     }
 
     static func enroll(_ id: UUID, booking: BookingState, for binding: PracticeSyncBinding,
