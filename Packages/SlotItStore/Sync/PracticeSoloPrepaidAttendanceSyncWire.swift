@@ -1,0 +1,122 @@
+import CryptoKit
+import Foundation
+import GRDB
+import SlotItDomain
+
+/// A first use of an exact single-session baseline purchase on one unchanged dated booking.
+/// The wrapper keeps the authored ledger row bytes, including any optional fields.
+enum PracticeSoloPrepaidAttendanceSyncWire {
+    static let recordType = "dated-solo-first-prepaid-attendance-v1"
+
+    struct Payload: Codable {
+        let bookingCreateID: UUID
+        let bookingCreateDigest: String
+        let purchaseID: UUID
+        let purchaseDigest: String
+        let ledgerPayload: String
+    }
+
+    struct Record {
+        let proof: Payload
+        let ledger: PracticeLedgerSyncWire.Record
+        let clientID: UUID
+        let appointmentID: UUID
+        let decision: AttendanceDecision
+
+        var id: UUID { ledger.id }
+    }
+
+    static func envelope(id: UUID, ledgerPayload: Data, bookingCreate: PracticeSyncStoredOperation,
+                         purchase: PracticeLedgerSyncWire.Record,
+                         for binding: PracticeSyncBinding) throws -> PracticeSyncStoredOperation {
+        try PracticeBookingSync.requireAddress(bookingCreate, for: binding)
+        guard let original = String(data: ledgerPayload, encoding: .utf8),
+              let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry)
+        else { throw PracticeSyncImportError.unsupportedPayload }
+        let proof = Payload(bookingCreateID: bookingCreate.operation.id,
+                            bookingCreateDigest: PracticeSoloAttendanceSyncWire.bookingCreateDigest(bookingCreate),
+                            purchaseID: purchase.id, purchaseDigest: digest(purchase.payload), ledgerPayload: original)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let operation = PracticeSyncOperation(id: id, recordType: recordType,
+                                              payloadJSON: String(decoding: try encoder.encode(proof), as: UTF8.self))
+        let result = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
+        let record = try decode(result)
+        let booking = try PracticeBookingSyncWire.booking(bookingCreate)
+        guard booking.kind == .create, booking.predecessors.isEmpty, booking.group == nil,
+              booking.standingSlotID == nil, booking.occurrenceDate == nil,
+              booking.appointmentID == record.appointmentID, booking.clientID == record.clientID,
+              booking.time == record.decision.scheduled, purchase.entry.clientID == record.clientID,
+              terms.package.duration == booking.time.duration
+        else { throw PracticeSyncImportError.unsupportedPayload }
+        return result
+    }
+
+    static func decode(_ receipt: PracticeSyncStoredOperation) throws -> Record {
+        let operation = receipt.operation
+        guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
+        guard !receipt.isBaseline, let proof = try? JSONDecoder().decode(Payload.self, from: Data(operation.payloadJSON.utf8)),
+              Set([operation.id, proof.bookingCreateID, proof.purchaseID]).count == 3,
+              isDigest(proof.bookingCreateDigest), isDigest(proof.purchaseDigest)
+        else { throw PracticeSyncImportError.unsupportedPayload }
+
+        let ledger = try PracticeLedgerSyncWire.record(id: operation.id, payload: Data(proof.ledgerPayload.utf8))
+        guard let clientID = ledger.entry.clientID, case .outcome(let outcome) = ledger.entry.fact,
+              outcome.predecessors.isEmpty, outcome.note == nil, outcome.chosenOperationID == nil,
+              outcome.refundContext == nil, outcome.personalTransferSettlementID == nil, outcome.reviewedMoveClear == nil,
+              outcome.observedBookingHeads == [proof.bookingCreateID], let decision = outcome.decision,
+              decision.kind == .attended, decision.noCharge != true, !decision.chargedMissedVisit,
+              decision.actual == nil, decision.reportedCancellation == nil, decision.policyRevision == nil,
+              decision.requiredPeople == 1, decision.guestUsage == .none, decision.guestValue == 0,
+              decision.regularValue >= 0, decision.scheduled.end <= ledger.entry.recordedAt,
+              decision.packagePayment == .prepaid(proof.purchaseID)
+        else { throw PracticeSyncImportError.unsupportedPayload }
+        return Record(proof: proof, ledger: ledger, clientID: clientID, appointmentID: outcome.appointmentID,
+                      decision: decision)
+    }
+
+    /// Exact static witnesses, shared by later closed enrollment and replay.
+    /// A match does not choose or settle a claim on the purchase.
+    static func hasExactDependencies(_ receipt: PracticeSyncStoredOperation, for binding: PracticeSyncBinding,
+                                     in store: PracticeStore, db: Database) throws -> Bool {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        try PracticeBookingSync.requireAddress(receipt, for: binding)
+        let record = try decode(receipt)
+        let proof = record.proof
+        guard binding.account.environment == .development, record.id != binding.practiceID,
+              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
+              try !PracticeBookingSync.isQuarantined(record.id, in: db),
+              try !PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db).contains(record.appointmentID),
+              let booking = try store.bookingStates(in: db).first(where: { $0.id == record.appointmentID }),
+              booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty, booking.headIDs == [proof.bookingCreateID],
+              let create = try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: record.appointmentID,
+                  clientID: record.clientID, time: record.decision.scheduled, rootID: proof.bookingCreateID, binding: binding, in: db),
+              PracticeSoloAttendanceSyncWire.bookingCreateDigest(create) == proof.bookingCreateDigest,
+              let purchase = try PracticeLedgerSyncWire.stored(proof.purchaseID, in: db),
+              purchase.entry.clientID == record.clientID,
+              let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
+              terms.package.duration == record.decision.scheduled.duration, digest(purchase.payload) == proof.purchaseDigest,
+              try !PracticeBookingSync.isQuarantined(purchase.id, in: db),
+              try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
+              try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
+                                arguments: [purchase.id]) == true
+        else { return false }
+        let snapshot = try store.ledgerSnapshot(db)
+        guard try snapshot.packagePurchaseVersion(id: purchase.id).headIDs == [purchase.id],
+              snapshot.credits.records[purchase.id]?.purchase == terms,
+              snapshot.credits.reserved[purchase.id, default: 0] == 0,
+              snapshot.groupAttendance.reviews[record.appointmentID] == nil
+        else { return false }
+        let client = try PracticeStore.client(withID: record.clientID, in: db)
+        let planned = try store.plannedAttendance(for: booking, roster: .solo(client), in: db)
+        return planned.dropIns.isEmpty && planned.away.isEmpty
+    }
+
+    private static func digest(_ bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+}
