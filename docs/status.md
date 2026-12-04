@@ -775,7 +775,10 @@ previous signed build and reopened the twelve-booking sample. The Mac
 completed a manual sync and the five-session purchase remains unsaved.
 The iPhone diagnostic build signed successfully with the same entitlements.
 On the signed retry it captured a failure in the SDK's finish-fetch callback.
-The copied phone still had twelve original bookings and empty outboxes.
+The copied phone still had twelve original bookings and empty outboxes. The
+control head reader now accepts the verified private database's current-owner
+alias. Ten focused tests passed. The next signed build localized the live
+failure to applying fetched operations. The alias change did not resolve it.
 The Mac purchase is still unsaved, pending the booking catch-up check.
 
 ### Signed recovery and release checks

@@ -84,6 +84,35 @@ import Testing
         }
     }
 
+    @Test func readOnlyHeadAcceptsCurrentOwnerAliasWithTheExactEncryptedAccount() throws {
+        let generation = try binding(number: 2, operations: []).generation
+        let head = PracticeSyncHead(account: account, practiceID: practiceID, phase: .active(generation),
+                                    highestAllocatedGeneration: generation.number, latestDisposition: .published(UUID()))
+        let outgoing = try CloudKitPracticeRecordCodec.headRecord(head, updating: nil)
+        let expected = outgoing.recordID
+        func received(owner: String, zone: String, recordName: String = expected.recordName) -> CKRecord {
+            let id = CKRecord.ID(recordName: recordName, zoneID: .init(zoneName: zone, ownerName: owner))
+            let record = CKRecord(recordType: outgoing.recordType, recordID: id)
+            record.encryptedValues["encryptedHead"] = outgoing.encryptedValues["encryptedHead"]
+            return record
+        }
+        let alias = received(owner: CKCurrentUserDefaultName, zone: expected.zoneID.zoneName)
+        #expect(try CloudKitPracticeRecordCodec.decodeHead(alias, for: account, allowsCurrentOwnerAlias: true) == head)
+        #expect(throws: PracticeSyncError.invalidHead) { try CloudKitPracticeRecordCodec.decodeHead(alias, for: account) }
+        let other = PracticeSyncAccount(containerIdentifier: account.containerIdentifier, environment: account.environment,
+                                        userRecordName: "DifferentFakeOwner")
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try CloudKitPracticeRecordCodec.decodeHead(alias, for: other, allowsCurrentOwnerAlias: true)
+        }
+        for wrong in [received(owner: other.userRecordName, zone: expected.zoneID.zoneName),
+                      received(owner: CKCurrentUserDefaultName, zone: "DifferentFakeZone"),
+                      received(owner: CKCurrentUserDefaultName, zone: expected.zoneID.zoneName, recordName: "DifferentFakeRecord")] {
+            #expect(throws: PracticeSyncError.invalidHead) {
+                try CloudKitPracticeRecordCodec.decodeHead(wrong, for: account, allowsCurrentOwnerAlias: true)
+            }
+        }
+    }
+
     private func binding(number: Int, operations: [PracticeSyncOperation]) throws -> PracticeSyncBinding {
         let baseline = try PracticeSyncBaseline(operations: operations)
         let generation = PracticeSyncGeneration(number: number, zone: PracticeSyncZoneID(ownerName: account.userRecordName),

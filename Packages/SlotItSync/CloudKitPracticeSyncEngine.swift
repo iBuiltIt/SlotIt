@@ -237,6 +237,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
 
     public func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
         guard engine === syncEngine else { return }
+        var step = "sync-event"
         do {
             switch event {
             case .stateUpdate(let update):
@@ -274,7 +275,7 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 }
             case .didFetchChanges:
                 let hasUnappliedRecords = fetch?.operations.isEmpty == false
-                do { try await finishFetch(on: syncEngine) }
+                do { try await finishFetch(on: syncEngine, atStep: { step = $0 }) }
                 catch {
                     if engine === syncEngine { replay.failFetch(needsReplay: hasUnappliedRecords) }
                     throw error
@@ -298,14 +299,12 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 replay.failFetch(needsReplay: true)
             default: break
             }
-            let step: String
             switch event {
             case .stateUpdate: step = "save-checkpoint"
             case .fetchedRecordZoneChanges: step = "decode-records"
-            case .didFetchChanges: step = "finish-fetch"
             case .sentRecordZoneChanges: step = "accept-send-results"
             case .didSendChanges: step = "finish-send"
-            default: step = "sync-event"
+            default: break
             }
             report(error, step: step)
         }
@@ -332,20 +331,22 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         }
     }
 
-    private func finishFetch(on engine: CKSyncEngine) async throws {
+    private func finishFetch(on engine: CKSyncEngine, atStep: (String) -> Void) async throws {
         guard let completed = fetch else { return }
         defer { if self.engine === engine { fetch = nil } }
-        if completed.changedControlZone { try await requireActiveHead(on: engine) }
+        if completed.changedControlZone { try await requireActiveHead(on: engine, atStep: atStep) }
         if let issue = completed.issue {
             if let loss = Self.dataLoss(issue) { throw loss }
             if (issue as? CKError)?.code == .zoneNotFound { mustVerifyZone = true }
-            if mustVerifyZone, !completed.changedControlZone { try await requireActiveHead(on: engine) }
+            if mustVerifyZone, !completed.changedControlZone { try await requireActiveHead(on: engine, atStep: atStep) }
+            atStep("fetch-zone-result")
             throw issue
         }
         guard !replay.needsReplay else { return }
         if !completed.changedControlZone, completed.completedDataZone != nil || !completed.operations.isEmpty {
-            try await requireActiveHead(on: engine)
+            try await requireActiveHead(on: engine, atStep: atStep)
         }
+        atStep("apply-fetched-operations")
         try await applyOrdinaryOperations(completed.operations, on: engine)
         let wasBlocked = requiresCompatibleFetch
         let blocked = try await store.replayBlockReason(for: binding)
@@ -356,11 +357,13 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         }
         guard replay.canPersistCheckpoint else { return }
         requiresCompatibleFetch = false
+        atStep("save-fetch-checkpoint")
         if let checkpoint = completed.checkpoint { try await persist(checkpoint, on: engine) }
         guard replay.canPersistCheckpoint else { return }
         if let date = PracticeSyncEngineScope.completedFetchDate(for: dataZone, completed: completed.completedDataZone, at: Date()) {
             lastFetch = date
         }
+        atStep("read-outbox-after-fetch")
         if wasBlocked {
             try await enqueuePending(on: engine)
             try await showPendingOrCaughtUp(on: engine)
@@ -504,14 +507,17 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         else { show(.idle) }
     }
 
-    private func requireActiveHead(on engine: CKSyncEngine) async throws {
+    private func requireActiveHead(on engine: CKSyncEngine, atStep: (String) -> Void = { _ in }) async throws {
         try requireCurrent(engine)
         if let cloudLoss { throw cloudLoss }
+        atStep("read-cloud-head")
         let head = try await transport.head(for: binding.account)
         try requireCurrent(engine)
+        atStep("verify-local-head-fence")
         let observation = try await store.observeHead(head, for: binding, verifiedAccount: binding.account)
         try requireCurrent(engine)
         guard observation == .active else { throw SessionError.restoring }
+        atStep("verify-cloud-zone-and-account")
         if mustVerifyZone {
             let zone = try await database.recordZone(for: dataZone)
             guard CloudKitPracticeRecordCodec.receivedZone(zone.zoneID, matches: dataZone)

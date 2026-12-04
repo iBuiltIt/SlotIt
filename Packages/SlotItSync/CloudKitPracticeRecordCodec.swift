@@ -51,14 +51,23 @@ enum CloudKitPracticeRecordCodec {
         return record
     }
 
-    static func readHead(_ record: CKRecord, for account: PracticeSyncAccount) throws -> PracticeSyncHeadRevision {
-        guard record.recordType == Wire.head, record.recordID == headID(for: account),
-              let tag = record.recordChangeTag, let data = sealedValue(Wire.headJSON, from: record),
+    static func readHead(_ record: CKRecord, for account: PracticeSyncAccount,
+                         allowsCurrentOwnerAlias: Bool = false) throws -> PracticeSyncHeadRevision {
+        guard let tag = record.recordChangeTag, !tag.isEmpty else { throw PracticeSyncError.invalidHead }
+        let head = try decodeHead(record, for: account, allowsCurrentOwnerAlias: allowsCurrentOwnerAlias)
+        return PracticeSyncHeadRevision(head: head, changeTag: tag)
+    }
+
+    static func decodeHead(_ record: CKRecord, for account: PracticeSyncAccount,
+                           allowsCurrentOwnerAlias: Bool = false) throws -> PracticeSyncHead {
+        let expected = headID(for: account)
+        guard record.recordType == Wire.head,
+              record.recordID == expected || allowsCurrentOwnerAlias && receivedRecord(record.recordID, matches: expected),
+              let data = sealedValue(Wire.headJSON, from: record),
               let head = try? JSONDecoder().decode(PracticeSyncHead.self, from: data)
         else { throw PracticeSyncError.invalidHead }
-        let revision = PracticeSyncHeadRevision(head: head, changeTag: tag)
-        try revision.verify(for: account)
-        return revision
+        try head.verify(for: account)
+        return head
     }
 
     static func manifestRecord(_ manifest: PracticeSyncManifest) throws -> CKRecord {

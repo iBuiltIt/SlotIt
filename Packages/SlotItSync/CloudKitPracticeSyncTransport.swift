@@ -34,7 +34,9 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncRestoreTransport {
     }
 
     public func head(for account: PracticeSyncAccount) async throws -> PracticeSyncHeadRevision? {
-        try await readHead(for: account).map { try CloudKitPracticeRecordCodec.readHead($0, for: account) }
+        try await readHead(for: account).map {
+            try CloudKitPracticeRecordCodec.readHead($0, for: account, allowsCurrentOwnerAlias: true)
+        }
     }
 
     public func saveHead(_ head: PracticeSyncHead, replacing previous: PracticeSyncHeadRevision?) async throws {

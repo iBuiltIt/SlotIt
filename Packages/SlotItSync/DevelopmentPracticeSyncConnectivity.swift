@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import SlotItStore
 
 /// Classifies transport failures after an accepted practice is open.
 enum DevelopmentPracticeSyncConnectivity {
@@ -51,6 +52,9 @@ enum DevelopmentPracticeSyncConnectivity {
             case CKErrorDomain: domain = "CloudKit"
             case NSURLErrorDomain: domain = "URL"
             case NSPOSIXErrorDomain: domain = "POSIX"
+            case NSCocoaErrorDomain: domain = "Cocoa"
+            case (PracticeSyncError.invalidHead as NSError).domain: domain = "PracticeSync"
+            case (CloudKitPracticeSyncError.missingResult as NSError).domain: domain = "CloudTransport"
             default: domain = "Other"
             }
             return "\(domain):\(error.code)"
