@@ -96,6 +96,10 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         try currentStore(for: binding).localHeldAttendanceMoveCount(for: binding)
     }
 
+    func hasProfilesAwaitingPricing(for binding: PracticeSyncBinding) throws -> Bool {
+        try currentStore(for: binding).pendingProfilePricingDependencyCount(for: binding) > 0
+    }
+
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {
         try currentStore(for: binding).pendingPracticeSyncOperations(for: binding, includesClientProfiles: includesClientProfiles,
                                                                      includesDatedAbsences: includesDatedAbsences,

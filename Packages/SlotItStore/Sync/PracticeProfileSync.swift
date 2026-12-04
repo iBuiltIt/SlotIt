@@ -39,12 +39,24 @@ extension PracticeStore {
     }
 
     func applyReceivedProfileSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                                            in db: Database) throws {
+                                            defersMissingPricingPlans: Bool = false, in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         try PracticeProfileSync.remember(operations, for: binding, zone: timeZone, in: db)
         let groupOwners = Set(try GroupRecords.groups(in: db).compactMap(\.ownerID))
-        let applied = try PracticeProfileSync.applyReady(for: binding, zone: timeZone, in: db)
+        let applied = try PracticeProfileSync.applyReady(for: binding, zone: timeZone,
+                                                         defersMissingPricingPlans: defersMissingPricingPlans, in: db)
         try validateReplayedProfiles(applied, groupOwners: groupOwners, in: db)
+    }
+
+    public func pendingProfilePricingDependencyCount(for binding: PracticeSyncBinding) throws -> Int {
+        try db.read { db in
+            try PracticeBookingSync.requireBinding(binding, in: db)
+            return try PracticeProfileSync.pendingPricingDependencyCount(for: binding, zone: timeZone, in: db)
+        }
+    }
+
+    static func hasStagedProfileReceipts(in db: Database) throws -> Bool {
+        try PracticeProfileSync.hasStagedReceipts(in: db)
     }
 
     /// Identity collisions need their own review. Ordinary concurrent profile
@@ -104,37 +116,99 @@ private enum PracticeProfileSync {
         }
     }
 
-    static func applyReady(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws -> Applied {
-        let waiting = try envelopes(where: """
-            quarantined = 0 AND NOT EXISTS(SELECT 1 FROM client_profile_op profile WHERE profile.id = received.op_id)
-            """, in: db)
-        guard !waiting.isEmpty else { return Applied() }
-        let materialized = try Row.fetchAll(db, sql: "SELECT id, client_id FROM client_profile_op")
-        var subjects: [UUID: UUID] = Dictionary(uniqueKeysWithValues: materialized.map { ($0["id"], $0["client_id"]) })
-        let quarantined = try Set(UUID.fetchAll(db, sql: "SELECT DISTINCT op_id FROM practice_sync_received WHERE quarantined = 1"))
+    private static let stagedCondition = """
+        quarantined = 0 AND NOT EXISTS(SELECT 1 FROM client_profile_op profile WHERE profile.id = received.op_id)
+        """
+
+    static func hasStagedReceipts(in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(
+                SELECT 1 FROM practice_sync_received received
+                WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
+                  AND (\(stagedCondition))
+            )
+            """, arguments: [PracticeProfileSyncWire.recordType]) == true
+    }
+
+    private static func stagedRevisions(for binding: PracticeSyncBinding, zone: TimeZone,
+                                        in db: Database) throws -> [UUID: PracticeProfileSyncWire.Revision] {
+        let waiting = try envelopes(where: stagedCondition, in: db)
         var staged: [UUID: PracticeProfileSyncWire.Revision] = [:]
         for entry in waiting {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             let revision = try PracticeProfileSyncWire.projectedRevision(entry, zone: zone)
             guard staged.updateValue(revision, forKey: revision.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
         }
+        return staged
+    }
+
+    private static func missingPricingPlans(for revisions: [UUID: PracticeProfileSyncWire.Revision],
+                                            in db: Database) throws -> Set<UUID> {
+        let referenced = Set(revisions.values.compactMap(\.details.soloPricingPlanID))
+        guard !referenced.isEmpty else { return [] }
+        let pricingRevisions = try LedgerRecords.entries(in: db).filter { entry in
+            if case .billing(let billing) = entry.fact, case .sessionPricing = billing.change { return true }
+            return false
+        }
+        let ledger = LedgerSnapshot(pricingRevisions, bookingClients: [:], groupBookingRevisions: [:])
+        do {
+            if let pricing = try ledger.settledBilling(for: .sessionPricing),
+               case .billing(let billing) = pricing.fact, case .sessionPricing(let current) = billing.change {
+                return referenced.subtracting(current.plans.map(\.id))
+            }
+        } catch AttendanceError.billingTermsNeedReview {
+            // A contested pricing revision cannot prove an active plan.
+        }
+        return referenced
+    }
+
+    static func pendingPricingDependencyCount(for binding: PracticeSyncBinding, zone: TimeZone,
+                                              in db: Database) throws -> Int {
+        let staged = try stagedRevisions(for: binding, zone: zone, in: db)
+        let missing = try missingPricingPlans(for: staged, in: db)
+        return staged.values.count { $0.details.soloPricingPlanID.map(missing.contains) == true }
+    }
+
+    static func applyReady(for binding: PracticeSyncBinding, zone: TimeZone, defersMissingPricingPlans: Bool,
+                           in db: Database) throws -> Applied {
+        var staged = try stagedRevisions(for: binding, zone: zone, in: db)
+        guard !staged.isEmpty else { return Applied() }
+        let materialized = try Row.fetchAll(db, sql: "SELECT id, client_id FROM client_profile_op")
+        var subjects: [UUID: UUID] = Dictionary(uniqueKeysWithValues: materialized.map { ($0["id"], $0["client_id"]) })
+        let quarantined = try Set(UUID.fetchAll(db, sql: "SELECT DISTINCT op_id FROM practice_sync_received WHERE quarantined = 1"))
         try validatePendingAncestry(staged, subjects: subjects)
+        if defersMissingPricingPlans { try validatePendingRoots(staged, in: db) }
+        let missing = defersMissingPricingPlans ? try missingPricingPlans(for: staged, in: db) : []
 
         var applied = Applied()
         while !staged.isEmpty {
             let ready = staged.values.filter { revision in
-                revision.wire.parents.allSatisfy { subjects[$0] != nil && !quarantined.contains($0) }
+                revision.details.soloPricingPlanID.map(missing.contains) != true &&
+                    revision.wire.parents.allSatisfy { subjects[$0] != nil && !quarantined.contains($0) }
             }.sorted { $0.id.uuidString < $1.id.uuidString }
             guard !ready.isEmpty else { break }
             for revision in ready {
                 try insert(revision, in: db)
                 subjects[revision.id] = revision.wire.clientID
                 applied.clients.insert(revision.wire.clientID)
-                if let plan = revision.details.soloPricingPlanID { applied.pricingPlans.insert(plan) }
+                if !defersMissingPricingPlans, let plan = revision.details.soloPricingPlanID {
+                    applied.pricingPlans.insert(plan)
+                }
                 staged.removeValue(forKey: revision.id)
             }
         }
         return applied
+    }
+
+    private static func validatePendingRoots(_ staged: [UUID: PracticeProfileSyncWire.Revision], in db: Database) throws {
+        let roots = staged.values.filter { $0.wire.predecessor == nil }
+        guard !roots.isEmpty else { return }
+        var clients = try Set(UUID.fetchAll(db, sql: "SELECT DISTINCT client_id FROM client_revision"))
+        for root in roots.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+            guard clients.insert(root.wire.clientID).inserted else {
+                throw PracticeProfileSyncError.duplicateClientRoot(root.wire.clientID)
+            }
+        }
     }
 
     private static func validatePendingAncestry(_ staged: [UUID: PracticeProfileSyncWire.Revision],

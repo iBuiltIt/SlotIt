@@ -112,20 +112,21 @@ final class DevelopmentSyncHost {
         }
         if editsPaused { return "Restoring the practice. Edits are paused." }
         if let failure { return failure }
+        let held = heldChangesMessage
         switch session.status {
         case .idle:
-            return heldAttendanceMoveMessage ?? (access == nil ? "Verify your iCloud account." : "Development practice")
+            return held ?? (access == nil ? "Verify your iCloud account." : "Development practice")
         case .pending(let count):
-            if let held = heldAttendanceMoveMessage { return "\(pendingChanges(count)) \(held)" }
+            if let held { return "\(pendingChanges(count)) \(held)" }
             return "Saved here. \(pendingChanges(count))"
         case .syncing:
-            if let held = heldAttendanceMoveMessage { return "Syncing… \(held)" }
+            if let held { return "Syncing… \(held)" }
             return "Syncing…"
         case .caughtUp(let date):
-            return heldAttendanceMoveMessage ?? "Last synced at \(date.formatted(date: .omitted, time: .shortened))."
+            return held ?? "Last synced at \(date.formatted(date: .omitted, time: .shortened))."
         case .offline:
             let count = session.pendingCount
-            if let held = heldAttendanceMoveMessage {
+            if let held {
                 return count == 0 ? "Offline. \(held)" : "Offline. \(pendingChanges(count)) \(held)"
             }
             return count == 0 ? "Offline. Changes stay on this device." : "Offline. \(pendingChanges(count))"
@@ -139,19 +140,23 @@ final class DevelopmentSyncHost {
         case .failed:
             let count = session.pendingCount
             let retry = "Couldn’t sync. Try again."
-            if let held = heldAttendanceMoveMessage {
+            if let held {
                 return count == 0 ? "\(held) \(retry)" : "\(pendingChanges(count)) \(held) \(retry)"
             }
             return count == 0 ? retry : "Saved here. \(pendingChanges(count)) \(retry)"
         }
     }
 
-    private var heldAttendanceMoveMessage: String? {
+    private var heldChangesMessage: String? {
         guard let access, let binding = cachedBinding else { return nil }
         let count = session.localHeldAttendanceMoveCount(for: binding, access: access)
-        guard count > 0 else { return nil }
-        if count == 1 { return "1 move saved here. SlotIt needs to sync its recorded attendance first." }
-        return "\(count) moves saved here. SlotIt needs to sync their recorded attendance first."
+        var messages: [String] = []
+        if count == 1 { messages.append("1 move saved here. SlotIt needs to sync its recorded attendance first.") }
+        if count > 1 { messages.append("\(count) moves saved here. SlotIt needs to sync their recorded attendance first.") }
+        if session.hasProfilesAwaitingPricing(for: binding, access: access) {
+            messages.append("Client profile updates are waiting for pricing settings.")
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: " ")
     }
 
     private func pendingChanges(_ count: Int) -> String {

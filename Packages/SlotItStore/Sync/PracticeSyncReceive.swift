@@ -265,7 +265,7 @@ extension PracticeStore {
             try PracticeSoloPrepaidAttendanceSyncInbox.remember(prepaidAttendance, for: binding, in: db)
         }
         if usesMixedConflict { try PracticeSoloMixedAttendanceChoiceDelivery.remember(mixedChoices, for: binding, in: db) }
-        try applyReceivedProfileSyncOperations(profiles, for: binding, in: db)
+        try applyReceivedProfileSyncOperations(profiles, for: binding, defersMissingPricingPlans: true, in: db)
         if usesPaidAttendance { try applyReadyStandalonePersonalPurchases(for: binding, in: db) }
         try applyStagedBookingSyncOperations(for: binding, in: db)
         // The unchanged-booking proof needs the exact ordinary creation and

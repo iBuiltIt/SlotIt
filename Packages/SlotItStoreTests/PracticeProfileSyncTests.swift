@@ -139,6 +139,60 @@ import Testing
         #expect(try pair.variants(for: invalidOwner.operation.id, in: pair.second).isEmpty)
     }
 
+    @Test func ordinaryBookingSurvivesAProfileWaitingForAnExactPricingPlan() throws {
+        let originalPlan = SessionPricing.Plan(name: "Original fake pricing", prices: [.init(duration: 60, people: 1, cents: 5_000)])
+        let newPlan = SessionPricing.Plan(name: "New fake pricing", prices: [.init(duration: 60, people: 1, cents: 7_000)])
+        let pair = try Fixture(initialPricing: SessionPricing(durations: [60], plans: [originalPlan]))
+        let binding = pair.binding
+        let client = pair.original.client.id
+        var assigned = pair.original.details
+        assigned.soloPricingPlanID = newPlan.id
+        let blocked = try pair.child(for: client, parent: pair.original.revisionID, details: assigned)
+        var descendantDetails = pair.original.details
+        descendantDetails.phone = "555-0123"
+        let descendant = try pair.child(for: client, parent: blocked.operation.id, details: descendantDetails)
+        let invalidParent = try pair.child(for: UUID(), parent: blocked.operation.id, details: assigned)
+        let time = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let visit = try pair.first.book(clientID: client, at: time)
+        let booking = try #require(pair.first.pendingBookingSyncOperations(for: binding).first)
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "Fake profile dependencies.sqlite")
+        let receiver = try PracticeStore(url: file, initialTimeZone: .gmt, now: Fixture.today)
+        try receiver.importInitialSyncBaseline(pair.baseline, for: binding)
+        #expect(throws: PracticeProfileSyncError.invalidAncestry(invalidParent.operation.id)) {
+            try receiver.applyReceivedPracticeSyncOperations([descendant, booking, invalidParent, blocked], for: binding)
+        }
+        #expect(try receiver.appointments().isEmpty)
+        #expect(try pair.variants(for: blocked.operation.id, in: receiver).isEmpty)
+        try receiver.applyReceivedPracticeSyncOperations([descendant, booking, blocked, blocked], for: binding)
+        #expect(try receiver.appointments().map(\.id) == [visit.id])
+        #expect(try receiver.clientProfile(id: client) == pair.original)
+        #expect(try receiver.pendingProfilePricingDependencyCount(for: binding) == 1)
+        #expect(throws: PracticeBackupError.self) { try receiver.prepareBackupExport() }
+
+        let cold = try PracticeStore(url: file, initialTimeZone: .gmt, now: Fixture.today)
+        try cold.applyReceivedPracticeSyncOperations([booking, blocked, descendant], for: binding)
+        #expect(try cold.appointments().map(\.id) == [visit.id])
+        #expect(try cold.clientProfile(id: client) == pair.original)
+        for receipt in [blocked, descendant] {
+            #expect(try pair.variants(for: receipt.operation.id, in: cold) == [receipt])
+        }
+        let current = try cold.sessionPricing()
+        try cold.saveSessionPricing(SessionPricing(durations: [60], plans: [originalPlan, newPlan],
+                                                   defaultPlanID: originalPlan.id), expectedRevisionID: current.revisionID)
+        #expect(try cold.pendingProfilePricingDependencyCount(for: binding) == 0)
+        #expect(throws: PracticeBackupError.self) { try cold.prepareBackupExport() }
+        try cold.applyReceivedPracticeSyncOperations([], for: binding)
+        #expect(try cold.clientProfile(id: client).revisionID == descendant.operation.id)
+        #expect(try cold.clientProfile(id: client).details.phone == "555-0123")
+        #expect(try cold.db.read { try PracticeStore.hasStagedProfileReceipts(in: $0) } == false)
+        #expect(try cold.appointments().map(\.id) == [visit.id])
+        _ = try cold.prepareBackupExport()
+    }
+
     @Test func aLateParentThatCreatesACycleCannotReplaceThePreviouslyStagedRecord() throws {
         let pair = try Fixture()
         let firstID = UUID(), secondID = UUID()
@@ -162,8 +216,9 @@ import Testing
         let first: PracticeStore
         let second: PracticeStore
 
-        init() throws {
+        init(initialPricing: SessionPricing? = nil) throws {
             let source = try PracticeStore(inMemoryWith: .gmt, now: Self.today)
+            if let initialPricing { try source.saveSessionPricing(initialPricing, expectedRevisionID: nil) }
             original = try source.addClientProfile(name: "Taylor Example")
             let records = try source.captureInitialSyncSource()
             let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test", environment: .development,
@@ -180,7 +235,7 @@ import Testing
             second = try Self.peer(for: binding, contents: baseline)
         }
 
-        private static func today() -> Date { Date(timeIntervalSince1970: 1_796_300_000) }
+        static func today() -> Date { Date(timeIntervalSince1970: 1_796_300_000) }
 
         private static func peer(for binding: PracticeSyncBinding, contents: PracticeSyncZoneContents) throws -> PracticeStore {
             let store = try PracticeStore(inMemoryWith: .gmt, now: today)

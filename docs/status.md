@@ -8,21 +8,22 @@ The owner confirmed that the Mac meets their daily-use needs and gave a
 standing Go for all [iPhone development stages](ios-development-plan.md),
 including signed development checks with fake data. Use the
 [scope and open issues](ios-scope-and-risks.md) as the parity baseline.
-Ask the owner about material product decisions, iPhone or Apple ID access,
-and irreversible actions. Production CloudKit schema promotion and public
-release require separate approval. There are no Mac client records to
-carry forward. Email templates are future work.
+The owner made the plugged-in iPhone available for routine signed fake-data
+checks without asking again. Ask about material product decisions, new
+Apple ID or device access, and irreversible actions. Production CloudKit
+schema promotion and public release require separate approval. There are no
+Mac client records to carry forward. Email templates are future work.
 
 The owner confirmed that SlotIt is for one person switching between one Mac
 and one iPhone on the same Apple ID. Keep supported conflicts resolvable on
 either device. Use a sequential handoff with one offline device for signed
 conflict checks.
 
-The signed fake recovery drill passed. The live prepaid handoff is waiting
-on an iPhone sync failure that occurred before the purchase was saved.
-The Mac synced on retry and the iPhone returned to the previous signed
-build with the restored sample intact. See the [paid trial details](#paid-attendance-trial)
-for the remaining live check.
+The signed fake recovery drill and first paid handoff passed. In the sample
+practice, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
+**Attended**. The fake five-session purchase has four sessions left on both
+devices. The iPhone is holding the client profile updates until it can
+receive their new pricing settings. See the [paid trial details](#paid-attendance-trial).
 
 The signed development build has launched on the owner’s iPhone 13. In the
 independent **Sample practice** trial, choose **Available** or **Add**, select a fake
@@ -763,23 +764,26 @@ purchase acknowledgment. The targeted adapter test recorded a five-session
 receipt, delivered it twice, and left four on each copy after attendance.
 This path can use the existing fake practice for a signed trial without
 replacing it again.
-The signed Mac saved Taylor Example’s standalone 3:30 p.m. visit in the
-existing fake practice. The signed iPhone opened its restored copy but
-reported a sync error before the purchase. One retry gave the same result.
-The copied iPhone store had its original twelve bookings, zero pending
-booking or ledger writes, and no replay block. Its paid queue read and
-empty fetch replay passed locally, as did replaying an equivalent new Taylor
-booking on the captured copy. Both previously verified builds had the
-same signing entitlements as the trial builds. The iPhone returned to the
-previous signed build and reopened the twelve-booking sample. The Mac
-completed a manual sync and the five-session purchase remains unsaved.
-The iPhone diagnostic build signed successfully with the same entitlements.
-On the signed retry it captured a failure in the SDK's finish-fetch callback.
-The copied phone still had twelve original bookings and empty outboxes. The
-control head reader now accepts the verified private database's current-owner
-alias. Ten focused tests passed. The next signed build localized the live
-failure to applying fetched operations. The alias change did not resolve it.
-The Mac purchase is still unsaved, pending the booking catch-up check.
+On the signed iPhone, a new Mac pricing plan had not reached the phone.
+Six profile revisions referenced it and rejected the whole fetch, which
+included Taylor's new booking. The exact fake batch reproduced that failure
+on the copied phone store. The ordinary receiver now stages those profiles
+with their exact bytes and applies unrelated bookings. The focused run
+passed eight tests, covering duplicate delivery, reopening while held,
+protection against incomplete backups, and replay when the plan arrives.
+The signed phone received Taylor's booking, kept all six profile revisions
+staged, and showed the pricing wait in the footer. Pricing settings still
+need their own connected delivery.
+
+In the existing fake practice, the signed Mac recorded five 60-minute
+sessions for Taylor Example and sent the purchase with **Sync Now**. The
+signed iPhone received it and previewed **Uses 1 session** for Taylor's
+December 3 visit at 3:30 p.m. Pacific. The iPhone saved attendance and
+acknowledged the exact receipt without a manual push. The copied phone
+store had one paid attendance, four remaining sessions, and an empty
+ledger outbox. The Mac used **Sync Now**, showed four sessions, and recorded
+one session deducted in History. The paid conflict review still needs its
+own signed trial.
 
 ### Signed recovery and release checks
 

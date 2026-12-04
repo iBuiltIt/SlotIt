@@ -4,7 +4,7 @@ import GRDB
 import SlotItDomain
 
 public enum PracticeBackupError: LocalizedError {
-    case unsupported, damaged, occupied, attendanceChangesHeld
+    case unsupported, damaged, occupied, attendanceChangesHeld, profileChangesHeld
 
     public var errorDescription: String? {
         switch self {
@@ -12,6 +12,7 @@ public enum PracticeBackupError: LocalizedError {
         case .damaged: "SlotIt couldn’t verify the backup. Choose another backup file."
         case .occupied: "This practice already has saved work. Open an empty practice to restore a backup."
         case .attendanceChangesHeld: "Some attendance changes are still held for sync. They can’t be included in a copy of this practice yet."
+        case .profileChangesHeld: "Some client profile changes are still waiting to sync. Try backing up again after they sync."
         }
     }
 }
@@ -624,6 +625,7 @@ extension PracticeStore {
 
     static func captureInitialSyncSource(in db: Database) throws -> PracticeSyncSource {
         try BackupSchema.check(db)
+        guard try !Self.hasStagedProfileReceipts(in: db) else { throw PracticeBackupError.profileChangesHeld }
         let mixedChoices = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
         try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
         guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
@@ -869,6 +871,7 @@ extension PracticeStore {
         let date = now()
         let content = try db.read { db in
             try BackupSchema.check(db)
+            guard try !Self.hasStagedProfileReceipts(in: db) else { throw PracticeBackupError.profileChangesHeld }
             let mixedChoices = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
             try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
             guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
