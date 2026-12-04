@@ -12,20 +12,25 @@ extension PracticeStore {
                                                for binding: PracticeSyncBinding) throws {
         try db.write { db in
             try requireSoloAttendanceTrialBinding(binding, in: db)
-            let sendable = try PracticeSoloPrepaidAttendanceSyncOutbox.pending(for: binding, in: self, db: db)
-            for receipt in receipts {
-                try PracticeBookingSync.requireAddress(receipt, for: binding)
-                guard try PracticeSoloPrepaidAttendanceSyncOutbox.exactInstalled(receipt.operation.id, for: binding, in: db) == receipt
-                else { throw PracticeSyncError.operationIdentityCollision }
-                if sendable.contains(receipt) {
-                    try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [receipt.operation.id])
-                }
-            }
+            try PracticeSoloPrepaidAttendanceSyncOutbox.acknowledge(receipts, for: binding, in: self, db: db)
         }
     }
 }
 
 enum PracticeSoloPrepaidAttendanceSyncOutbox {
+    static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                            in store: PracticeStore, db: Database) throws {
+        let sendable = try pending(for: binding, in: store, db: db)
+        for receipt in receipts {
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            guard try exactInstalled(receipt.operation.id, for: binding, in: db) == receipt
+            else { throw PracticeSyncError.operationIdentityCollision }
+            if sendable.contains(receipt) {
+                try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [receipt.operation.id])
+            }
+        }
+    }
+
     static func enroll(_ id: UUID, booking: BookingState, for binding: PracticeSyncBinding,
                        in store: PracticeStore, db: Database) throws {
         guard id != binding.practiceID, try PracticeBookingSync.variants(for: id, in: db).isEmpty,

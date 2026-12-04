@@ -682,7 +682,8 @@ extension PracticeStore {
             laterOperations: contents.operations.filter { !$0.isBaseline }))
     }
 
-    public func importInitialSyncDownload(_ download: PracticeSyncDownload, includesSoloAttendanceChoices: Bool = false) throws {
+    public func importInitialSyncDownload(_ download: PracticeSyncDownload, includesSoloAttendanceChoices: Bool = false,
+                                          includesFirstSoloPrepaidAttendance: Bool = false) throws {
         let binding = download.binding
         let content = try db.read { db in
             try requireEmptyForRestore(db)
@@ -697,7 +698,8 @@ extension PracticeStore {
             try PracticeDirectPrepaidBaselineMembership.record(download.baseline, for: binding, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding,
-                                                                includesSoloAttendanceChoices: includesSoloAttendanceChoices, in: db)
+                    includesSoloAttendanceChoices: includesSoloAttendanceChoices,
+                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance, in: db)
             }
         }
         timeZone = staging.timeZone
@@ -707,7 +709,8 @@ extension PracticeStore {
     /// before installing. A validated restore pause survives a failed install.
     public func adoptVerifiedReplacement(_ download: PracticeSyncDownload, from source: PracticeSyncBinding,
                                          authenticatedHead head: PracticeSyncHeadRevision,
-                                         includesSoloAttendanceChoices: Bool = false) throws {
+                                         includesSoloAttendanceChoices: Bool = false,
+                                         includesFirstSoloPrepaidAttendance: Bool = false) throws {
         let unlock = try databaseURL.map { try MigrationBackups.lockDirectory(for: $0) }
         defer { unlock?() }
         let replacement = download.binding
@@ -742,7 +745,8 @@ extension PracticeStore {
             try PracticeBookingSyncEngineState.rebind(sourceFence, to: replacement, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement,
-                                                                includesSoloAttendanceChoices: includesSoloAttendanceChoices, in: db)
+                    includesSoloAttendanceChoices: includesSoloAttendanceChoices,
+                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance, in: db)
             }
             try Self.restoreSurvivingFileLocations(localFiles, from: source, in: db)
             var omittedHistory: [String: BackupTable] = [:]

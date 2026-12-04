@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import SlotItDomain
 @testable import SlotItStore
 @testable import SlotItSync
 import Testing
@@ -205,6 +206,54 @@ import Testing
         #expect(try await enabled.pendingOperations(for: accepted).isEmpty)
         #expect(try store.clientAbsences(for: client.id) == [absence])
         #expect(try store.trainerBlocks() == [blackout])
+    }
+
+    @Test @MainActor func developmentAdapterKeepsPrepaidDeliveryScopedToTheOptInBinding() async throws {
+        let clock: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_796_320_000) }
+        let source = try PracticeStore(inMemoryWith: .gmt, now: clock)
+        let client = try source.addClient(name: "Robin Example")
+        let plan = SessionPricing.Plan(name: "Example Rates", prices: [.init(duration: 60, people: 1, cents: 8_800)])
+        try source.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
+        let package = GroupPackage(duration: 60, people: 1)
+        let quote = try #require(try source.packagePurchaseOffer(for: .personal(client.id))
+            .quote(package, sessions: 1, date: "2026-11-29", planID: plan.id))
+        try source.recordPackagePurchase(quote, for: .personal(client.id))
+        let captured = try source.captureInitialSyncSource()
+        let generation = PracticeSyncGeneration(number: 1, zone: .init(ownerName: account.userRecordName), baseline: captured.baseline)
+        let binding = PracticeSyncBinding(account: account, practiceID: captured.practiceID, generation: generation)
+        let author = try PracticeStore(inMemoryWith: .gmt, now: clock)
+        let peer = try PracticeStore(inMemoryWith: .gmt, now: clock)
+        let download = PracticeSyncDownload(binding: binding, baseline: captured.baseline, laterOperations: [])
+        try author.importInitialSyncDownload(download)
+        try peer.importInitialSyncDownload(download)
+        let time = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let visit = try author.book(clientID: client.id, at: time)
+        let disabled = DevelopmentPracticeSyncStore(store: author, binding: binding, observedWriteAccess: { _ in }, hasAccess: { true })
+        let sender = DevelopmentPracticeSyncStore(store: author, binding: binding, includesFirstSoloPrepaidAttendance: true,
+                                               observedWriteAccess: { _ in }, hasAccess: { true })
+        let receiver = DevelopmentPracticeSyncStore(store: peer, binding: binding, includesFirstSoloPrepaidAttendance: true,
+                                                 observedWriteAccess: { _ in }, hasAccess: { true })
+        let create = try #require(try await sender.pendingOperations(for: binding).first)
+        try await receiver.applyReceivedOperations([create], for: binding)
+        try await sender.acknowledgeOperations([create], for: binding)
+        let decision = try #require(try author.previewAttendance(.init(.attended), appointmentID: visit.id).proposed)
+        #expect(try author.recordFirstSoloPrepaidAttendance(appointmentID: visit.id, expectedBookingCreateID: create.operation.id,
+            expectedDecision: decision, binding: binding, id: UUID()) == decision)
+
+        #expect(try await disabled.pendingOperations(for: binding).isEmpty)
+        let receipt = try #require(try await sender.pendingOperations(for: binding).first)
+        try await disabled.acknowledgeOperations([receipt], for: binding)
+        #expect(try await sender.pendingOperations(for: binding) == [receipt])
+        let other = PracticeSyncBinding(account: account, practiceID: binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: account.userRecordName), baseline: captured.baseline))
+        await #expect(throws: PracticeSyncError.headChanged) {
+            try await receiver.applyReceivedOperations([receipt], for: other)
+        }
+        try await receiver.applyReceivedOperations([receipt, receipt], for: binding)
+        try await sender.acknowledgeOperations([receipt], for: binding)
+        #expect(try await sender.pendingOperations(for: binding).isEmpty)
+        #expect(try peer.attendanceReview(appointmentID: visit.id).decision == decision)
+        #expect(try peer.soloPackageBalances()[client.id]?[package] == 0)
     }
 
     @Test func outboundAliasesSelectOneCanonicalSaveAndNeverRetargetForeignWork() throws {

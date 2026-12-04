@@ -693,6 +693,12 @@ that outcome in the closed replay. The original paid receipt stays eligible
 while the local move waits. Both delivery orders preserved the moved time
 and one debit. The focused run passed 41 tests, including a replay failure
 and an unobserved move that remained held for review.
+The development adapter can now exchange the exact paid receipt when
+explicitly enabled in tests. A normal app launch still keeps this route
+closed. Focused checks passed for the default-off behavior, a retry after
+reopening, booking acknowledgment, initial download, replacement, and
+an obsolete generation. Authoring and signed delivery through the app
+remain open, along with a same-visit paid versus no-show comparison.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

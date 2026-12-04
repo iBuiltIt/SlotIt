@@ -12,6 +12,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let includesSessionAttention: Bool
     private let includesRecurringStopChoices: Bool
     private let includesSoloAttendanceChoices: Bool
+    private let includesFirstSoloPrepaidAttendance: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
     private let projectedAfterAcknowledgment: @MainActor (Int) -> Void
@@ -19,7 +20,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
          includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
          includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
-         includesSoloAttendanceChoices: Bool = false,
+         includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
          projectedAfterAcknowledgment: @escaping @MainActor (Int) -> Void = { _ in },
          hasAccess: @escaping @MainActor () -> Bool) {
@@ -32,6 +33,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         self.includesSessionAttention = includesSessionAttention
         self.includesRecurringStopChoices = includesRecurringStopChoices
         self.includesSoloAttendanceChoices = includesSoloAttendanceChoices
+        self.includesFirstSoloPrepaidAttendance = includesFirstSoloPrepaidAttendance
         self.observedWriteAccess = observedWriteAccess
         self.projectedAfterAcknowledgment = projectedAfterAcknowledgment
         self.hasAccess = hasAccess
@@ -101,12 +103,14 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
                                                                      includesSessionNotes: includesSessionNotes,
                                                                      includesSessionAttention: includesSessionAttention,
                                                                      includesRecurringStopChoices: includesRecurringStopChoices,
-                                                                     includesSoloAttendanceChoices: includesSoloAttendanceChoices)
+                                                                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
+                                                                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
     }
 
     func applyReceivedOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
         // A normal reopen can receive records already published by the opt-in trial.
-        try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding, includesSoloAttendanceChoices: true)
+        try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding,
+            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
     }
 
     func acknowledgeOperations(_ confirmed: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
@@ -114,7 +118,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
             includesDatedAbsences: includesDatedAbsences, includesDatedBlackouts: includesDatedBlackouts,
             includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
             includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
-            replaysStagedSoloAttendance: true)
+            replaysStagedSoloAttendance: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
         if projected > 0 { projectedAfterAcknowledgment(projected) }
     }
 

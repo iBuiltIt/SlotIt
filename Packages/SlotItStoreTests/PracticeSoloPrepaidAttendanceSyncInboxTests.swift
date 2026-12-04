@@ -8,6 +8,76 @@ import Testing
     private typealias WireTests = PracticeSoloPrepaidAttendanceSyncWireTests
     private typealias Fixture = WireTests.Fixture
 
+    @Test func optedInOrdinaryReplayRecoversTheExactBlockedReceiptAndWaitsForBookingConfirmation() throws {
+        let fixture = try Fixture()
+        let dir = Self.directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "Ordinary receiver.sqlite")
+        let receiver = try fixture.openPeer(at: file)
+        let visit = try receiver.book(clientID: fixture.clientID, at: WireTests.time(540))
+        let booking = try #require(try receiver.pendingBookingSyncOperations(for: fixture.binding).first)
+        try fixture.author.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+        let expected = try #require(try fixture.author.previewAttendance(.init(.attended), appointmentID: visit.id).proposed)
+        let id = UUID()
+        #expect(try fixture.author.recordFirstSoloPrepaidAttendance(appointmentID: visit.id, expectedBookingCreateID: booking.operation.id,
+            expectedDecision: expected, binding: fixture.binding, id: id) == expected)
+        let receipt = try #require(try fixture.author.pendingFirstSoloPrepaidAttendance(for: fixture.binding).first)
+
+        #expect(try fixture.author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+        #expect(try fixture.author.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+            includesFirstSoloPrepaidAttendance: true) == [receipt])
+        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeSoloPrepaidAttendanceSyncWire.recordType)) {
+            try receiver.applyReceivedPracticeSyncOperations([receipt], for: fixture.binding)
+        }
+        #expect(try receiver.practiceSyncReplayBlockReason(for: fixture.binding) != nil)
+        let cold = try PracticeStore(url: file, initialTimeZone: .gmt, now: WireTests.clock)
+        try cold.applyReceivedPracticeSyncOperations([receipt, receipt], for: fixture.binding, includesFirstSoloPrepaidAttendance: true)
+        #expect(try cold.practiceSyncReplayBlockReason(for: fixture.binding) == nil)
+        #expect(try cold.attendanceReview(appointmentID: visit.id).decision == nil)
+        #expect(try cold.acknowledgeVerifiedPracticeSyncOperations([booking], for: fixture.binding,
+            includesSessionNotes: false, includesFirstSoloPrepaidAttendance: true) == 1)
+        #expect(try cold.attendanceReview(appointmentID: visit.id).decision == expected)
+        #expect(try cold.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
+        try cold.applyReceivedPracticeSyncOperations([receipt], for: fixture.binding, includesFirstSoloPrepaidAttendance: true)
+        #expect(try variants(of: receipt, in: cold) == [receipt])
+
+        try fixture.author.acknowledgeVerifiedPracticeSyncOperations([receipt], for: fixture.binding, includesSessionNotes: false)
+        #expect(try fixture.author.pendingFirstSoloPrepaidAttendance(for: fixture.binding) == [receipt])
+        try fixture.author.acknowledgeVerifiedPracticeSyncOperations([receipt, receipt], for: fixture.binding,
+            includesSessionNotes: false, includesFirstSoloPrepaidAttendance: true)
+        #expect(try fixture.author.pendingFirstSoloPrepaidAttendance(for: fixture.binding).isEmpty)
+    }
+
+    @Test func optedInInitialDownloadAndReplacementProjectTheLaterPaidReceiptOnce() throws {
+        let fixture = try Fixture()
+        let input = try competingClaims(1, fixture: fixture)
+        let downloaded = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+        let receipt = try #require(input.receipts.first)
+        let visit = try #require(input.visits.first)
+        let download = PracticeSyncDownload(binding: fixture.binding, baseline: fixture.baseline,
+                                            laterOperations: [receipt, receipt] + input.bookings)
+        try downloaded.importInitialSyncDownload(download, includesFirstSoloPrepaidAttendance: true)
+        #expect(try downloaded.attendanceReview(appointmentID: visit.id).headIDs == [receipt.operation.id])
+        #expect(try downloaded.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
+        #expect(try downloaded.pendingFirstSoloPrepaidAttendance(for: fixture.binding).isEmpty)
+
+        let peer = try fixture.openPeer()
+        let newer = PracticeSyncGeneration(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName),
+                                          baseline: fixture.baseline)
+        let replacement = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID, generation: newer)
+        let head = PracticeSyncHeadRevision(head: .init(account: replacement.account, practiceID: replacement.practiceID,
+            phase: .active(newer), highestAllocatedGeneration: newer.number, latestDisposition: .published(UUID())), changeTag: "replacement")
+        let replacementDownload = PracticeSyncDownload(binding: replacement, baseline: fixture.baseline,
+            laterOperations: download.laterOperations.map {
+                .init(operation: $0.operation, address: replacement.address(for: $0.operation.id), isBaseline: false)
+            })
+        try peer.adoptVerifiedReplacement(replacementDownload, from: fixture.binding, authenticatedHead: head,
+                                         includesFirstSoloPrepaidAttendance: true)
+        #expect(try peer.attendanceReview(appointmentID: visit.id).headIDs == [receipt.operation.id])
+        #expect(try peer.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
+        #expect(try peer.pendingFirstSoloPrepaidAttendance(for: replacement).isEmpty)
+    }
+
     @Test func aReadyClaimUsesOneSessionOnlyAfterAnExactBookingAcknowledgment() throws {
         let fixture = try Fixture()
         let dir = Self.directory()
