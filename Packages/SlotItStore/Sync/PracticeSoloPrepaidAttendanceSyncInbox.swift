@@ -22,7 +22,7 @@ extension PracticeStore {
 }
 
 enum PracticeSoloPrepaidAttendanceSyncInbox {
-    private struct Candidate {
+    struct Candidate {
         let receipt: PracticeSyncStoredOperation
         let record: PracticeSoloPrepaidAttendanceSyncWire.Record
         let quarantined: Bool
@@ -170,7 +170,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
                                                                          binding: binding, in: db)
     }
 
-    private static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Candidate] {
+    static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Candidate] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT received.envelope, received.quarantined, ledger.payload AS installed
             FROM practice_sync_received received LEFT JOIN ledger_op ledger ON ledger.id = received.op_id
@@ -185,7 +185,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         }
     }
 
-    private static func acceptedBinding(in db: Database) throws -> PracticeSyncBinding? {
+    static func acceptedBinding(in db: Database) throws -> PracticeSyncBinding? {
         try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1").flatMap {
             try JSONDecoder().decode(PracticeSyncInitializationState.self, from: $0).acceptedBinding
         }

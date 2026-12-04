@@ -708,6 +708,12 @@ the save and delivery eligible. The focused tests reproduced the older gap
 and verified the correction. The full shared run passed 694 Store and 27
 Sync tests. Authoring and signed delivery through the app
 remain open, along with a same-visit paid versus no-show comparison.
+Closed replay now keeps an exact paid Attended and uncharged No-show on
+the same visit in either arrival order. Neither choice debits the account
+while review is open, and the single prepaid session stays reserved.
+Reopen, changed receipts, rollback, and the solo-with-guests editor guard
+passed in the focused run. Saving a choice and delivering the pair through
+the app remain open.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

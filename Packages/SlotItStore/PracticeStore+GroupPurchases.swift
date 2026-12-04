@@ -58,6 +58,8 @@ extension PracticeStore {
             let current = try snapshot.packagePurchaseVersion(id: id)
             guard current == expected else { throw GroupPurchaseEditError.changed }
             if current.purchase == purchase && !current.needsReview { return current }
+            guard !snapshot.heldAttendanceReviewPurchasesByVisit.values.contains(id)
+            else { throw GroupPurchaseEditError.sessionsInUse }
             let entry = LedgerEntry(id: operationID, clientID: original.clientID, recordedAt: now(), fact: fact)
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: snapshot.byID)

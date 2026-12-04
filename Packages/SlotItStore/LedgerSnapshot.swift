@@ -11,6 +11,7 @@ struct LedgerSnapshot {
     let soloPackageClaims: [UUID: Int]
     let soloPackageConflicts: Set<UUID>
     var heldSoloPrepaidVisits: Set<UUID> = []
+    var heldAttendanceReviewPurchasesByVisit: [UUID: UUID] = [:]
     let conflictedProfileIDs: Set<UUID>
     let noChargeClientIDs: Set<UUID>
     let groupPurchases: [GroupPurchaseRecord]
@@ -376,6 +377,7 @@ struct LedgerSnapshot {
     }
 
     func remainingSoloSessions(in record: GroupPurchaseRecord, excluding appointmentID: UUID? = nil) -> Int {
+        if heldAttendanceReviewPurchasesByVisit.values.contains(record.id) { return 0 }
         let groupDecision = appointmentID.flatMap { groupAttendance.reviews[$0]?.decision }
         let previousClaims = [
             appointmentID.flatMap { outcomes[$0]?.decision?.packagePayment?.purchaseID },

@@ -194,7 +194,8 @@ extension PracticeStore {
         guard time == appointment.time, booking.group == appointment.group, booking.clientID == appointment.client.id else {
             throw AttendanceError.outcomeChanged
         }
-        if booking.group == nil, try terminalAttendanceClearReview(for: booking, snapshot: snapshot, in: db) != nil {
+        if booking.group == nil, try snapshot.heldAttendanceReviewPurchasesByVisit[booking.id] != nil
+            || terminalAttendanceClearReview(for: booking, snapshot: snapshot, in: db) != nil {
             throw AttendanceError.outcomeNeedsReview
         }
         if booking.group == nil, snapshot.outcomes[booking.id]?.decision != nil || snapshot.hasPendingOutcome(booking.id) {

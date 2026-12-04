@@ -740,6 +740,8 @@ extension PracticeStore {
                 trialBooking = booking
             } else { trialBooking = nil }
             let snapshot = try ledgerSnapshot(db)
+            guard snapshot.heldAttendanceReviewPurchasesByVisit[appointmentID] == nil
+            else { throw AttendanceError.outcomeNeedsReview }
             let current = snapshot.outcomes[appointmentID]
             if let current, current.headIDs.count == 1, let id = current.headIDs.first,
                case .outcome(let resolution) = snapshot.byID[id]?.fact,
@@ -937,6 +939,8 @@ extension PracticeStore {
         if let cached = projectionCache?.ledger { return cached }
         var snapshot = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
         snapshot.heldSoloPrepaidVisits = try PracticeSoloPrepaidAttendanceSyncInbox.heldVisits(in: db)
+        snapshot.heldAttendanceReviewPurchasesByVisit = try PracticeSoloMixedAttendanceConflictSync.heldPurchasesByVisit(
+            snapshot: snapshot, in: db)
         projectionCache?.ledger = snapshot
         return snapshot
     }

@@ -1,0 +1,212 @@
+import Foundation
+import GRDB
+import SlotItDomain
+@testable import SlotItStore
+import Testing
+
+@Suite struct PracticeSoloMixedAttendanceConflictSyncTests {
+    private typealias WireTests = PracticeSoloPrepaidAttendanceSyncWireTests
+
+    @Test func bothFirstOutcomesConvergeWithoutADebitAndHoldTheExactSession() throws {
+        let folder = Self.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Fake mixed pair.sqlite")
+        let fixture = try Fixture(paidAuthorAt: file)
+        #expect(try fixture.remainingSessions(in: fixture.paidAuthor) == 0)
+        #expect(try fixture.remainingSessions(in: fixture.noShowAuthor) == 1)
+        #expect(try fixture.paidAuthor.applyReceivedSoloMixedAttendanceConflictOperations([fixture.noShow], for: fixture.binding) == 1)
+        #expect(try fixture.noShowAuthor.applyReceivedSoloMixedAttendanceConflictOperations([fixture.paid], for: fixture.binding) == 1)
+
+        let receivedTogether = try fixture.peer()
+        #expect(try receivedTogether.applyReceivedSoloMixedAttendanceConflictOperations([fixture.noShow, fixture.paid, fixture.paid],
+                                                                                         for: fixture.binding) == 2)
+        let cold = try PracticeStore(url: file, initialTimeZone: .gmt, now: WireTests.clock)
+        let expected = try cold.attendanceReview(appointmentID: fixture.visit.id)
+        #expect(expected.headIDs == fixture.heads)
+        #expect(expected.hasLedgerConflict && !expected.hasPendingOutcome && expected.decision == nil)
+        for store in [cold, fixture.noShowAuthor, receivedTogether] {
+            #expect(try store.attendanceReview(appointmentID: fixture.visit.id) == expected)
+            #expect(try store.db.read { db in
+                let snapshot = try store.ledgerSnapshot(db)
+                return snapshot.soloPackageClaims[fixture.purchaseID, default: 0] == 0 &&
+                    snapshot.heldAttendanceReviewPurchasesByVisit == [fixture.visit.id: fixture.purchaseID]
+            })
+            #expect(try fixture.remainingSessions(in: store) == 0)
+            for receipt in [fixture.paid, fixture.noShow] { try fixture.assertExact(receipt, in: store) }
+            #expect(try store.applyReceivedSoloMixedAttendanceConflictOperations([fixture.paid, fixture.noShow], for: fixture.binding) == 0)
+            #expect(throws: PracticeBackupError.attendanceChangesHeld) { try store.prepareBackupExport() }
+        }
+
+        let another = try cold.previewAttendance(.init(.attended), appointmentID: fixture.otherVisit.id)
+        #expect(another.proposed?.packagePayment == .needsPayment)
+        let transferID = UUID()
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try cold.movePackageCredit(from: .personal(fixture.clientID), to: fixture.recipientID,
+                                       package: fixture.package, sessions: 1, expectedBalance: 1, id: transferID)
+        }
+        #expect(try cold.db.read { try PracticeLedgerSyncWire.stored(transferID, in: $0) } == nil)
+        let purchase = try cold.packagePurchaseVersion(id: fixture.purchaseID)
+        #expect(throws: GroupPurchaseEditError.sessionsInUse) {
+            try cold.revisePackagePurchase(id: fixture.purchaseID, to: nil, ifCurrent: purchase)
+        }
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try cold.resolveAttendance(appointmentID: fixture.visit.id, expectedHeads: fixture.heads, choosing: fixture.paid.operation.id)
+        }
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try cold.groupAttendanceSession(for: fixture.visit)
+        }
+        #expect(try cold.attendanceReview(appointmentID: fixture.visit.id) == expected)
+        #expect(try cold.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true).isEmpty)
+    }
+
+    @Test func wrongBindingAndChangedBytesCannotInstallAPairOrReplenishAHeldSession() throws {
+        let fixture = try Fixture()
+        let destination = try fixture.peer()
+        let generation = PracticeSyncGeneration(number: fixture.binding.generation.number + 1,
+            zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: fixture.baseline)
+        let other = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID, generation: generation)
+        let foreign = PracticeSyncStoredOperation(operation: fixture.noShow.operation,
+                                                    address: other.address(for: fixture.noShow.operation.id), isBaseline: false)
+        #expect(throws: PracticeSyncError.headChanged) {
+            try destination.applyReceivedSoloMixedAttendanceConflictOperations([fixture.paid, foreign], for: fixture.binding)
+        }
+        #expect(try fixture.variants(fixture.paid, in: destination).isEmpty)
+        #expect(try fixture.remainingSessions(in: destination) == 1)
+
+        let changedPaid = changed(fixture.paid)
+        #expect(try destination.applyReceivedSoloMixedAttendanceConflictOperations(
+            [fixture.paid, changedPaid, fixture.noShow], for: fixture.binding) == 0)
+        #expect(try fixture.variants(fixture.paid, in: destination).count == 2)
+        #expect(try destination.db.read { try PracticeBookingSync.isQuarantined(fixture.paid.operation.id, in: $0) })
+        #expect(try destination.attendanceReview(appointmentID: fixture.visit.id).decision == nil)
+        #expect(try fixture.remainingSessions(in: destination) == 1)
+
+        let installed = try fixture.peer()
+        #expect(try installed.applyReceivedSoloMixedAttendanceConflictOperations([fixture.paid, fixture.noShow],
+                                                                                   for: fixture.binding) == 2)
+        #expect(try installed.applyReceivedSoloMixedAttendanceConflictOperations([changed(fixture.noShow)],
+                                                                                   for: fixture.binding) == 0)
+        let waiting = try installed.attendanceReview(appointmentID: fixture.visit.id)
+        #expect(waiting.headIDs == fixture.heads && waiting.hasLedgerConflict && waiting.decision == nil)
+        #expect(try fixture.variants(fixture.noShow, in: installed).count == 2)
+        #expect(try fixture.remainingSessions(in: installed) == 0)
+    }
+
+    @Test func interruptedProjectionRollsBackBothRowsAndKeepsPreviouslyStagedEvidence() throws {
+        let fixture = try Fixture()
+        let destination = try fixture.peer()
+        #expect(try destination.applyReceivedSoloMixedAttendanceConflictOperations([fixture.paid], for: fixture.binding) == 0)
+        try destination.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_mixed_outcomes BEFORE INSERT ON ledger_op
+                WHEN EXISTS(SELECT 1 FROM ledger_op WHERE json_type(CAST(payload AS TEXT), '$.fact.outcome') IS NOT NULL)
+                BEGIN SELECT RAISE(ABORT, 'fake interruption'); END;
+                """)
+        }
+        #expect(throws: DatabaseError.self) {
+            try destination.applyReceivedSoloMixedAttendanceConflictOperations([fixture.noShow], for: fixture.binding)
+        }
+        #expect(try fixture.variants(fixture.paid, in: destination) == [fixture.paid])
+        #expect(try fixture.variants(fixture.noShow, in: destination).isEmpty)
+        #expect(try destination.attendanceReview(appointmentID: fixture.visit.id).headIDs.isEmpty)
+        #expect(try fixture.remainingSessions(in: destination) == 1)
+        try destination.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_mixed_outcomes") }
+        #expect(try destination.applyReceivedSoloMixedAttendanceConflictOperations([fixture.noShow], for: fixture.binding) == 2)
+        #expect(try destination.attendanceReview(appointmentID: fixture.visit.id).headIDs == fixture.heads)
+        #expect(try fixture.remainingSessions(in: destination) == 0)
+    }
+
+    private func changed(_ receipt: PracticeSyncStoredOperation) -> PracticeSyncStoredOperation {
+        .init(operation: .init(id: receipt.operation.id, recordType: receipt.operation.recordType,
+                              payloadJSON: receipt.operation.payloadJSON + "\n"),
+              address: receipt.address, isBaseline: receipt.isBaseline)
+    }
+
+    private static func directory() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    }
+
+    private struct Fixture {
+        let binding: PracticeSyncBinding
+        let baseline: PracticeSyncBaseline
+        let clientID: UUID
+        let recipientID: UUID
+        let purchaseID: UUID
+        let package: GroupPackage
+        let visit: Appointment
+        let otherVisit: Appointment
+        let bookings: [PracticeSyncStoredOperation]
+        let paidAuthor: PracticeStore
+        let noShowAuthor: PracticeStore
+        let paid: PracticeSyncStoredOperation
+        let noShow: PracticeSyncStoredOperation
+
+        var heads: Set<UUID> { [paid.operation.id, noShow.operation.id] }
+
+        init(paidAuthorAt file: URL? = nil) throws {
+            let source = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+            let client = try source.addClient(name: "Robin Example")
+            clientID = client.id
+            recipientID = try source.addClient(name: "Morgan Example").id
+            let package = GroupPackage(duration: 60, people: 1)
+            self.package = package
+            let plan = SessionPricing.Plan(name: "Example session", prices: [.init(duration: 60, people: 1, cents: 8_800)])
+            try source.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
+            let quote = try #require(try source.packagePurchaseOffer(for: .personal(client.id))
+                .quote(package, sessions: 1, date: "2026-11-29", planID: plan.id))
+            purchaseID = UUID()
+            try source.recordPackagePurchase(quote, for: .personal(client.id), id: purchaseID)
+            let captured = try source.captureInitialSyncSource()
+            baseline = captured.baseline
+            let account = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test", environment: .development,
+                                              userRecordName: "FakeMixedReceiptOwner")
+            let binding = PracticeSyncBinding(account: account, practiceID: captured.practiceID,
+                generation: .init(number: 1, zone: .init(ownerName: account.userRecordName), baseline: captured.baseline))
+            self.binding = binding
+            let download = PracticeSyncDownload(binding: binding, baseline: captured.baseline, laterOperations: [])
+            let paidAuthor = try file.map { try PracticeStore(url: $0, initialTimeZone: .gmt, now: WireTests.clock) }
+                ?? PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+            self.paidAuthor = paidAuthor
+            let noShowAuthor = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+            self.noShowAuthor = noShowAuthor
+            try paidAuthor.importInitialSyncDownload(download)
+            try noShowAuthor.importInitialSyncDownload(download)
+            let visit = try paidAuthor.book(clientID: client.id, at: WireTests.time(540))
+            self.visit = visit
+            otherVisit = try paidAuthor.book(clientID: client.id, at: WireTests.time(660))
+            let bookings = try paidAuthor.pendingBookingSyncOperations(for: binding)
+            self.bookings = bookings
+            let create = try #require(try bookings.first { try PracticeBookingSyncWire.booking($0).appointmentID == visit.id })
+            try paidAuthor.acknowledgeVerifiedPracticeSyncOperations(bookings, for: binding, includesSessionNotes: false)
+            try noShowAuthor.applyReceivedPracticeSyncOperations(bookings, for: binding)
+            let decision = try #require(try paidAuthor.previewAttendance(.init(.attended), appointmentID: visit.id).proposed)
+            _ = try paidAuthor.recordFirstSoloPrepaidAttendance(appointmentID: visit.id,
+                expectedBookingCreateID: create.operation.id, expectedDecision: decision, binding: binding, id: UUID())
+            paid = try #require(try paidAuthor.pendingFirstSoloPrepaidAttendance(for: binding).first)
+            try noShowAuthor.recordAttendance(.init(.noShow), appointmentID: visit.id)
+            noShow = try #require(try noShowAuthor.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
+        }
+
+        func peer() throws -> PracticeStore {
+            let store = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+            try store.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
+            try store.applyReceivedPracticeSyncOperations(bookings, for: binding)
+            return store
+        }
+
+        func variants(_ receipt: PracticeSyncStoredOperation, in store: PracticeStore) throws -> [PracticeSyncStoredOperation] {
+            try store.db.read { try PracticeBookingSync.variants(for: receipt.operation.id, in: $0) }
+        }
+
+        func assertExact(_ receipt: PracticeSyncStoredOperation, in store: PracticeStore) throws {
+            #expect(try variants(receipt, in: store) == [receipt])
+            let raw = try receipt == paid ? PracticeSoloPrepaidAttendanceSyncWire.decode(receipt).ledger.payload
+                : PracticeSoloAttendanceSyncWire.decode(receipt).ledger.payload
+            #expect(try store.db.read { try PracticeLedgerSyncWire.stored(receipt.operation.id, in: $0)?.payload } == raw)
+        }
+
+        func remainingSessions(in store: PracticeStore) throws -> Int? {
+            try store.soloPackageBalances()[clientID]?[package]
+        }
+    }
+}
