@@ -136,8 +136,11 @@ enum PracticeSoloMixedAttendanceConflictSync {
 
     private static func hasExactEvidence(_ pair: Pair, booking: BookingState?, binding: PracticeSyncBinding,
                                          in store: PracticeStore, db: Database) throws -> Bool {
-        try usesSingleSessionPurchase(pair.paid.purchase, in: db) &&
-            !pair.paid.quarantined && PracticeBookingSync.variants(for: pair.paid.id, in: db) == [pair.paid.receipt] &&
+        guard let purchase = try PracticeLedgerSyncWire.stored(pair.paid.purchase, in: db),
+              PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry)?.sessions == 1,
+              try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db)
+        else { return false }
+        return try !pair.paid.quarantined && PracticeBookingSync.variants(for: pair.paid.id, in: db) == [pair.paid.receipt] &&
             PracticeSoloAttendanceConflictSync.hasExactEvidence([pair.noShow], for: binding, state: booking, in: db) &&
             PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(pair.paid.receipt, for: binding, in: store, db: db)
     }

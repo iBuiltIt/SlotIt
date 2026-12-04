@@ -466,7 +466,7 @@ extension PracticeStore {
                 guard includesFirstSoloPrepaidAttendance, proposed.kind == .attended,
                       case .prepaid(let purchaseID) = proposed.packagePayment,
                       let purchase = try PracticeLedgerSyncWire.stored(purchaseID, in: db),
-                      try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
+                      try PracticeSoloPrepaidAttendanceSyncWire.hasFundingEvidence(purchase, for: binding, in: db),
                       try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([], purchaseID: purchaseID,
                           visits: [booking.id], for: binding, in: db)
                 else { throw AttendanceError.outcomeChanged }

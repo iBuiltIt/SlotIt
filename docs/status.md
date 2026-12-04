@@ -736,6 +736,12 @@ purchase from the verified baseline. With a five-session receipt, the two
 test copies each retained four sessions after a duplicate delivery. Backup
 and verified replacement retained the same balance. Further spends on the
 same package and mixed outcomes for multi-session packages remain held.
+The same scoped trial also accepts a standalone personal purchase made in
+an existing connected copy. The first paid visit waits for the exact
+purchase acknowledgment. The targeted adapter test recorded a five-session
+receipt, delivered it twice, and left four on each copy after attendance.
+This path can use the existing fake practice for a signed trial without
+replacing it again.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

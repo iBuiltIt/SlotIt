@@ -28,17 +28,20 @@ extension PracticeStore {
             let recurringChoices = includesRecurringStopChoices
                 ? try PracticeRecurringStopChoiceDelivery.pending(for: binding, zone: timeZone, in: db) : []
             let usesSoloAttendance = includesSoloAttendanceChoices && binding.account.environment == .development
-            let usesMixedConflict = usesSoloAttendance && includesFirstSoloPrepaidAttendance
+            let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
+            let usesMixedConflict = usesSoloAttendance && usesPaidAttendance
             let soloAttendance = usesSoloAttendance ? try PracticeSoloAttendanceTypedOutbox.pending(for: binding,
                 includesMixedConflict: usesMixedConflict, in: self, db: db) : []
             let soloChoices = usesSoloAttendance ? try PracticeSoloAttendanceConflictSync.pendingSettlements(for: binding, in: self, db: db) : []
-            let prepaid = includesFirstSoloPrepaidAttendance
+            let purchases = usesPaidAttendance
+                ? try PracticeLedgerSyncOutbox.pending(for: binding, personalPurchasesOnly: true, in: self, db: db) : []
+            let prepaid = usesPaidAttendance
                 ? try PracticeSoloPrepaidAttendanceSyncOutbox.pending(for: binding,
                     includesMixedConflict: usesMixedConflict, in: self, db: db) : []
             let mixedChoices = usesMixedConflict
                 ? try PracticeSoloMixedAttendanceChoiceDelivery.pending(for: binding, in: self, db: db) : []
             return profiles + bookings + absences + blackouts + notes + attention + recurringStops + recurringChoices
-                + soloAttendance + soloChoices + prepaid + mixedChoices
+                + soloAttendance + soloChoices + purchases + prepaid + mixedChoices
         }
     }
 
@@ -119,7 +122,10 @@ extension PracticeStore {
                 try PracticeSoloAttendanceConflictSync.acknowledgeSettlements(choices, for: binding, in: self, db: db)
             }
             let prepaid = confirmed.filter { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType }
+            let purchases = usesPaidAttendance
+                ? confirmed.filter { $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType } : []
             if usesPaidAttendance {
+                try PracticeLedgerSyncOutbox.acknowledge(purchases, for: binding, personalPurchasesOnly: true, in: self, db: db)
                 if !prepaid.isEmpty {
                     try PracticeSoloPrepaidAttendanceSyncOutbox.acknowledge(prepaid, for: binding,
                         includesMixedConflict: usesMixedConflict, in: self, db: db)
@@ -131,7 +137,8 @@ extension PracticeStore {
                     try PracticeSoloMixedAttendanceChoiceDelivery.acknowledge(choices, for: binding, in: self, db: db)
                 }
             }
-            if !acknowledgedBooking {
+            let acknowledgedPurchase = try !purchases.isEmpty && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+            if !acknowledgedBooking && !acknowledgedPurchase {
                 guard usesMixedConflict, !zeroAttendance.isEmpty || !prepaid.isEmpty else { return 0 }
                 return try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
             }
@@ -210,6 +217,7 @@ extension PracticeStore {
         var recurringAttendees: [PracticeSyncStoredOperation] = []
         var soloAttendance: [PracticeSyncStoredOperation] = []
         var prepaidAttendance: [PracticeSyncStoredOperation] = []
+        var purchases: [PracticeSyncStoredOperation] = []
         var mixedChoices: [PracticeSyncStoredOperation] = []
         let usesMixedConflict = usesSoloAttendance && usesPaidAttendance
         for entry in operations {
@@ -228,6 +236,8 @@ extension PracticeStore {
                 soloAttendance.append(entry)
             case PracticeSoloPrepaidAttendanceSyncWire.recordType where usesPaidAttendance:
                 prepaidAttendance.append(entry)
+            case PracticeLedgerSyncWire.personalPurchaseRecordType where usesPaidAttendance:
+                purchases.append(entry)
             case PracticeSoloMixedAttendanceChoiceDelivery.recordType where usesMixedConflict:
                 mixedChoices.append(entry)
             case PracticeLedgerSyncWire.recordType where usesSoloAttendance:
@@ -250,9 +260,13 @@ extension PracticeStore {
         try PracticeSessionAttentionSyncInbox.remember(attention, for: binding, zone: timeZone, in: db)
         try PracticeRecurringAttendeeReplay.remember(recurringAttendees, for: binding, zone: timeZone, in: db)
         if usesSoloAttendance { try PracticeSoloAttendanceConflictSync.remember(soloAttendance, for: binding, in: db) }
-        if usesPaidAttendance { try PracticeSoloPrepaidAttendanceSyncInbox.remember(prepaidAttendance, for: binding, in: db) }
+        if usesPaidAttendance {
+            try PracticeLedgerSyncReplay.remember(purchases, for: binding, in: db)
+            try PracticeSoloPrepaidAttendanceSyncInbox.remember(prepaidAttendance, for: binding, in: db)
+        }
         if usesMixedConflict { try PracticeSoloMixedAttendanceChoiceDelivery.remember(mixedChoices, for: binding, in: db) }
         try applyReceivedProfileSyncOperations(profiles, for: binding, in: db)
+        if usesPaidAttendance { try applyReadyStandalonePersonalPurchases(for: binding, in: db) }
         try applyStagedBookingSyncOperations(for: binding, in: db)
         // The unchanged-booking proof needs the exact ordinary creation and
         // confirmation that its local pending write reached this generation.

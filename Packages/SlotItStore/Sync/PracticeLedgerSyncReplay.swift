@@ -24,6 +24,25 @@ extension PracticeStore {
         }
     }
 
+    /// Admit only exact standalone personal purchases under the paid trial.
+    func applyReadyStandalonePersonalPurchases(for binding: PracticeSyncBinding, in db: Database) throws {
+        for row in try PracticeLedgerSyncReplay.personalPurchaseJournal(in: db) {
+            guard (row["quarantined"] as Bool) == false, (row["installed"] as Data?) == nil else { continue }
+            let record = try PracticeLedgerSyncReplay.personalPurchase(row, for: binding)
+            guard case .groupPurchase(let purchase) = record.entry.fact, (try? validateLedgerDate(purchase.date)) != nil
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            let hasClient = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS(SELECT 1 FROM client_profile_op root
+                    WHERE root.client_id = ? AND root.predecessor_id IS NULL
+                      AND NOT EXISTS(SELECT 1 FROM practice_sync_received receipt
+                                     WHERE receipt.op_id = root.id AND receipt.quarantined = 1))
+                """, arguments: [record.entry.clientID]) == true
+            guard hasClient else { continue }
+            try validateLedgerEntry(record.entry, in: db)
+            try PracticeLedgerSyncWire.insert(record, in: db)
+        }
+    }
+
     private func applyReadyLegacyLedger(for binding: PracticeSyncBinding, in db: Database) throws {
         let staged = try PracticeLedgerSyncReplay.staged(for: binding, in: db)
         guard !staged.isEmpty else { return }
@@ -104,6 +123,26 @@ enum PracticeLedgerSyncReplay {
                 guard !otherStream else { throw PracticeSyncError.operationIdentityCollision }
                 try PracticeBookingSync.remember(envelope, asQuarantined: false, in: db)
             }
+        }
+    }
+
+    fileprivate static func personalPurchaseJournal(in db: Database) throws -> [Row] {
+        try Row.fetchAll(db, sql: """
+            SELECT received.envelope, received.quarantined, ledger.payload AS installed
+            FROM practice_sync_received received LEFT JOIN ledger_op ledger ON ledger.id = received.op_id
+            WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
+            """, arguments: [PracticeLedgerSyncWire.personalPurchaseRecordType])
+    }
+
+    fileprivate static func personalPurchase(_ row: Row, for binding: PracticeSyncBinding) throws -> PracticeLedgerSyncWire.Record {
+        let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
+        try PracticeBookingSync.requireAddress(receipt, for: binding)
+        return try PracticeLedgerSyncWire.decode(receipt)
+    }
+
+    static func hasUnrepresentedPersonalPurchases(for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        try personalPurchaseJournal(in: db).contains { row in
+            try (row["quarantined"] as Bool) || personalPurchase(row, for: binding).payload != (row["installed"] as Data?)
         }
     }
 

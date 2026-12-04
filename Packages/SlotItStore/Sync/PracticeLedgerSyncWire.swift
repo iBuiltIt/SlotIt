@@ -98,6 +98,17 @@ enum PracticeLedgerSyncWire {
         return try PracticeBookingSync.variants(for: id, in: db).contains(envelope(stored, for: binding))
     }
 
+    static func hasAcknowledgedPersonalPurchase(_ purchase: Record, for binding: PracticeSyncBinding,
+                                                in db: Database) throws -> Bool {
+        guard isPersonalPurchase(purchase.entry), try !PracticeBookingSync.isQuarantined(purchase.id, in: db),
+              try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
+                                arguments: [purchase.id]) == true
+        else { return false }
+        var typed = purchase
+        typed.recordType = personalPurchaseRecordType
+        return try PracticeBookingSync.variants(for: purchase.id, in: db) == [envelope(typed, for: binding)]
+    }
+
     static func stored(_ id: UUID, in db: Database) throws -> Record? {
         guard let row = try Row.fetchOne(db, sql: "SELECT id, client_id, created_at, payload FROM ledger_op WHERE id = ?",
                                          arguments: [id]) else { return nil }

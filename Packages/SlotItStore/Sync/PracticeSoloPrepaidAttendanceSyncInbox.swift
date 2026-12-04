@@ -88,6 +88,12 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         let uses = relatedLedgerIDs(in: entries, purchase: purchase, visits: visits, store: store)
         guard uses == installed, before.soloPackageClaims[purchase, default: 0] == installed.count else { return 0 }
 
+        if group.count > 1 {
+            // A later ordinary purchase can fund only an unopposed first use.
+            guard let root = try PracticeLedgerSyncWire.stored(purchase, in: db),
+                  try PracticeDirectPrepaidBaselineMembership.confirms(root, for: binding, in: db)
+            else { return 0 }
+        }
         let after = try store.ledgerSnapshot(db, entries: entries + pending.map { $0.record.ledger.entry })
         guard let original = after.credits.records[purchase], group.count == 1 || original.purchase.sessions == 1,
               after.soloPackageClaims[purchase, default: 0] == group.count,
@@ -159,14 +165,17 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         guard let binding = try acceptedBinding(in: db) else {
             let unboundReceipt = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(SELECT 1 FROM practice_sync_received
-                WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?)
-                """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType]) == true
+                WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?))
+                """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType]) == true
             guard !unboundReceipt else { throw PracticeBackupError.attendanceChangesHeld }
             try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: [], binding: nil, in: db)
             return
         }
         let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
-        guard !blocked.contains(where: { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType })
+        guard !blocked.contains(where: {
+            $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType ||
+                $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType
+        }), try !PracticeLedgerSyncReplay.hasUnrepresentedPersonalPurchases(for: binding, in: db)
         else { throw PracticeBackupError.attendanceChangesHeld }
         let claims = try records(for: binding, in: db)
         for claim in claims {

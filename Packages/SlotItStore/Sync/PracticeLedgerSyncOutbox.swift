@@ -38,19 +38,20 @@ enum PracticeLedgerSyncOutbox {
         try PracticeBookingSync.remember(envelope, asQuarantined: false, in: db)
     }
 
-    static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
+    static func pending(for binding: PracticeSyncBinding, personalPurchasesOnly: Bool = false,
+                        in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        let envelopes = try enrolled(for: binding, in: db)
+        let envelopes = try enrolled(for: binding, personalPurchasesOnly: personalPurchasesOnly, in: db)
         guard !envelopes.isEmpty else { return [] }
         let eligible = try eligibleLedgerIDs(envelopes, in: store, db: db)
         return envelopes.filter { eligible.contains($0.operation.id) }
     }
 
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                            in store: PracticeStore, db: Database) throws {
+                            personalPurchasesOnly: Bool = false, in store: PracticeStore, db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard !receipts.isEmpty else { return }
-        let envelopes = try enrolled(for: binding, in: db)
+        let envelopes = try enrolled(for: binding, personalPurchasesOnly: personalPurchasesOnly, in: db)
         let byID = Dictionary(uniqueKeysWithValues: envelopes.map { ($0.operation.id, $0) })
         var confirmed: Set<UUID> = []
         for receipt in receipts {
@@ -87,12 +88,14 @@ enum PracticeLedgerSyncOutbox {
         }
     }
 
-    static func enrolled(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
+    static func enrolled(for binding: PracticeSyncBinding, personalPurchasesOnly: Bool = false,
+                         in db: Database) throws -> [PracticeSyncStoredOperation] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT pending.op_id, pending.envelope
             FROM \(table) pending JOIN ledger_op ledger ON pending.op_id = ledger.id
+            WHERE NOT ? OR json_extract(CAST(pending.envelope AS TEXT), '$.operation.recordType') = ?
             ORDER BY ledger.created_at, ledger.id
-            """)
+            """, arguments: [personalPurchasesOnly, PracticeLedgerSyncWire.personalPurchaseRecordType])
         return try rows.map { row in
             let id: UUID = try row.decode(forColumn: "op_id")
             let envelope = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
@@ -118,12 +121,10 @@ enum PracticeLedgerSyncOutbox {
         }
         let dependencies = entries.mapValues { PracticeLedgerSyncReplay.dependencies($0, predecessors: store.previousEntries(for: $0)) }
         let order = try PracticeLedgerSyncReplay.order(dependencies)
-        let blocked = try Set(UUID.fetchAll(db, sql: """
-            SELECT op_id FROM ledger_outbox legacy
-            WHERE NOT EXISTS(SELECT 1 FROM \(table) enrolled WHERE enrolled.op_id = legacy.op_id)
-            UNION
-            SELECT op_id FROM practice_sync_received WHERE quarantined = 1
-            """))
+        let scoped = Set(envelopes.map(\.operation.id))
+        let pending = try Set(UUID.fetchAll(db, sql: "SELECT op_id FROM ledger_outbox"))
+        let quarantined = try Set(UUID.fetchAll(db, sql: "SELECT op_id FROM practice_sync_received WHERE quarantined = 1"))
+        let blocked = pending.subtracting(scoped).union(quarantined)
         // A receipt can overstate available credit when a dependent adjustment
         // or allocation is local-only or quarantined. Allocations name the
         // receipt root even if they draw on credit added by a revision.
@@ -167,7 +168,7 @@ enum PracticeLedgerSyncOutbox {
 }
 
 extension PracticeStore {
-    /// Binding-scoped ordinary ledger records eligible for delivery. Live sync has no dispatcher for this stream yet.
+    /// Inspect delivery eligibility for the full local ledger outbox.
     public func pendingLedgerSyncOperations(for binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
         try db.read { try PracticeLedgerSyncOutbox.pending(for: binding, in: self, db: $0) }
     }

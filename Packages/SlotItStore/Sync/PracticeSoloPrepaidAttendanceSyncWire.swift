@@ -98,6 +98,12 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
         case locallyPending
     }
 
+    static func hasFundingEvidence(_ purchase: PracticeLedgerSyncWire.Record, for binding: PracticeSyncBinding,
+                                   in db: Database) throws -> Bool {
+        try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db) ||
+            PracticeLedgerSyncWire.hasAcknowledgedPersonalPurchase(purchase, for: binding, in: db)
+    }
+
     /// Exact static witnesses, shared by later closed enrollment and replay.
     /// A match does not choose or settle a claim on the purchase.
     static func hasExactDependencies(_ receipt: PracticeSyncStoredOperation, for binding: PracticeSyncBinding,
@@ -119,7 +125,7 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
               terms.package.duration == record.decision.scheduled.duration,
               matchesWitnesses(record, bookingCreate: create, purchase: purchase),
               try !PracticeBookingSync.isQuarantined(purchase.id, in: db),
-              try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
+              try hasFundingEvidence(purchase, for: binding, in: db),
               try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
                                 arguments: [purchase.id]) == true
         else { return false }

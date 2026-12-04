@@ -218,7 +218,8 @@ import Testing
         let package = GroupPackage(duration: 60, people: 1)
         let quote = try #require(try source.packagePurchaseOffer(for: .personal(client.id))
             .quote(package, sessions: sessions, date: "2026-11-29", planID: plan.id))
-        try source.recordPackagePurchase(quote, for: .personal(client.id))
+        let purchaseID = UUID()
+        if sessions == 1 { try source.recordPackagePurchase(quote, for: .personal(client.id), id: purchaseID) }
         let captured = try source.captureInitialSyncSource()
         let generation = PracticeSyncGeneration(number: 1, zone: .init(ownerName: account.userRecordName), baseline: captured.baseline)
         let binding = PracticeSyncBinding(account: account, practiceID: captured.practiceID, generation: generation)
@@ -237,9 +238,30 @@ import Testing
         let create = try #require(try await sender.pendingOperations(for: binding).first)
         try await receiver.applyReceivedOperations([create], for: binding)
         try await sender.acknowledgeOperations([create], for: binding)
+        if sessions == 5 {
+            try author.recordPackagePurchase(quote, for: .personal(client.id), id: purchaseID)
+            let purchases = try await sender.pendingOperations(for: binding)
+            #expect(purchases.count == 1)
+            let purchase = try #require(purchases.first)
+            #expect(purchase.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType)
+            #expect(purchase.address == binding.address(for: purchaseID))
+            #expect(try await disabled.pendingOperations(for: binding).isEmpty)
+            try await disabled.acknowledgeOperations([purchase], for: binding)
+            #expect(try await sender.pendingOperations(for: binding) == [purchase])
+            #expect(throws: AttendanceError.outcomeChanged) {
+                try author.previewAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding,
+                                             includesFirstSoloPrepaidAttendance: true)
+            }
+            try await receiver.applyReceivedOperations([purchase, purchase], for: binding)
+            #expect(try peer.soloPackageBalances()[client.id]?[package] == 5)
+            #expect(try await peer.db.read { try PracticeBookingSync.variants(for: purchaseID, in: $0) } == [purchase])
+            try await sender.acknowledgeOperations([purchase], for: binding)
+            #expect(try await sender.pendingOperations(for: binding).isEmpty)
+        }
         let preview = try author.previewAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding,
                                                    includesFirstSoloPrepaidAttendance: true)
         let decision = try #require(preview.proposed)
+        #expect(decision.packagePayment == .prepaid(purchaseID))
         try author.recordAttendance(.init(.attended), appointmentID: visit.id, expectedBookingHeads: [create.operation.id],
             expectedDecision: decision, soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: true)
 
