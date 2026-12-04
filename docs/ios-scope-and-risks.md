@@ -40,10 +40,10 @@ the current platform floors.
   startup, view refreshes, command coordination, and Undo. Share portable
   coordination where it preserves the same behavior, especially save reviews,
   stale-edit checks, parsing, and refresh after a committed change.
-- Use the archived iPhone project and sync adapter as references. The active
-  Mac product is local-only and the active package contains the domain and
-  store. The archived adapter exercised a prototype data model and container.
-  Shared product sync is work for **both** targets.
+- The Mac’s default workspace is local. Both app targets share a sync
+  adapter for signed fake-practice trials in the dedicated development
+  container. The archived iPhone project and adapter record the earlier
+  prototype data model and container.
   [Prototype archive and findings](PoC-findings.md)
 
 The native app runs with the shared `SlotItStore`, `SlotItDomain`, and
@@ -104,10 +104,11 @@ exceptions, blackouts, attendee plans, notes, and attention deferrals. Use the
 current store’s [backup stream inventory](../Packages/SlotItStore/PracticeStore+Backup.swift)
 and outboxes as a cross-check. Define import dependencies, stable IDs,
 duplicate handling, and what an older peer can preserve or must pause on.
-Some local streams rely on local insertion order or have constraints that
-need a cross-device policy. In particular, competing initial stop dates for
-the same attendee plan need a rule before remote import. Exercise interrupted
-writes, retries, shuffled and repeated deliveries, and reception while a
+Ordinary delivery of scoped recurring attendee plans still needs an
+order-independent result when a plan and a linked booking arrive in either
+order. Competing initial stop dates have a shared replay and choice rule.
+Their signed trial remains open. Exercise interrupted writes, retries,
+shuffled and repeated deliveries, and reception while a
 review is open. A saved move keeps the booking ID. Browsing and time passing
 leave the booking and ledger logs alone. [Operation and conflict contract](Phase-B-design.md#5-offline-conflicts-and-sync-visibility)
 
@@ -127,15 +128,15 @@ consumes at most one eligible charge. [Local findings](code-review-20261201.md#c
 
 ### Decide what freshness the owner needs
 
-The archived signed builds exchanged changes after the Mac came to the
-foreground and after Wi-Fi returned to the phone. Passive delivery to an
-open background Mac and cellular-only delivery to an open phone remain open.
-Provide visible local save, pending, last successful exchange, and conflict
-states, plus an explicit catch-up action. Agree on how much delay is usable.
-On signed devices, measure passive delivery separately from activation or
-manual catch-up. Verify an offline save with Wi-Fi and cellular actually
-disabled, then catch up with the Mac off and when it returns. Simulate quota
-and transport failures that are hard to reproduce on demand. [Prototype evidence](PoC-findings.md#two-device-live-sync-test-2026-11-24)
+The signed product builds delivered a note to the open background Mac and
+uploaded an iPhone booking over cellular with Wi-Fi off. A separate
+radio-off booking survived relaunch, synced after reconnection, and reached
+the Mac when it reopened. Booking delivery in the background remains variable.
+The Mac checks for changes on activation, and both apps offer **Sync Now**.
+Agree on how much delay is usable before accepting sync for real practices.
+Measure passive delivery separately from activation or manual catch-up.
+Simulate quota and transport failures that are hard to reproduce on demand.
+[Current trial results](status.md#current-focus) · [Prototype evidence](PoC-findings.md#two-device-live-sync-test-2026-11-24)
 · [Signed checks D1–D4](Phase-B-design.md#signed-mac-and-iphone-cases)
 
 ### Protect the practice through account changes and recovery

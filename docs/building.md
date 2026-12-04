@@ -158,6 +158,14 @@ check that both devices keep the booked time and the prepaid balance. Repeat
 with the other device saving the final choice. Keep **Lock Time** unused for
 this trial.
 
+For the paid attendance trial, add `--sync-development-paid-attendance` to
+both signed builds’ solo attendance flags. Verify that both devices opened
+the same fake practice and received the same finished standalone booking.
+Once both devices have caught up, record a standalone personal purchase
+on Mac. Wait for its acknowledgment and verify the available sessions on
+iPhone before recording **Attended**. Check the same booking and session
+count on both devices after sync. [Current trial status](status.md#paid-attendance-trial)
+
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking

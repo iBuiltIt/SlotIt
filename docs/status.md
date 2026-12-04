@@ -18,6 +18,12 @@ and one iPhone on the same Apple ID. Keep supported conflicts resolvable on
 either device. Use a sequential handoff with one offline device for signed
 conflict checks.
 
+The signed fake recovery drill passed. The live prepaid handoff is waiting
+on an iPhone sync failure that occurred before the purchase was saved.
+The Mac synced on retry and the iPhone returned to the previous signed
+build with the restored sample intact. See the [paid trial details](#paid-attendance-trial)
+for the remaining live check.
+
 The signed development build has launched on the owner’s iPhone 13. In the
 independent **Sample practice** trial, choose **Available** or **Add**, select a fake
 client, and save a dated solo visit. The Simulator walkthrough verified
@@ -676,6 +682,8 @@ direct-claim review in the isolated fake workspace. At standard text the
 iPhone Simulator kept the 9 a.m. visit prepaid. At the largest text it
 kept the 11 a.m. visit. After each relaunch, both were attended and the
 other opened payment review. Signed delivery remains open.
+### Paid attendance trial
+
 The first paid receipt preserves the original attendance bytes and checks
 the exact acknowledged booking and baseline purchase. Focused checks
 kept both contender receipts eligible on the same proof and refused
@@ -709,14 +717,12 @@ reopening, booking acknowledgment, initial download, replacement, and
 an obsolete generation. An exact pending transfer funded by the same
 purchase blocks a new paid attendance save and holds an existing paid
 receipt in its queue. An acknowledgment leaves a held receipt queued.
-A transfer from a different purchase leaves
-the save and delivery eligible. The focused tests reproduced the older gap
-and verified the correction. The full shared run passed 694 Store and 27
-Sync tests. The development Day editors now pass their reviewed booking
-head and attendance decision to the verified paid save when the explicit
-paid trial is enabled. Both native apps compiled, and the targeted test ran
-the same preview, Save, and acknowledgment on two copies. Live signed
-delivery and the same-visit choice in the app remain open.
+A transfer from a different purchase leaves the save and delivery eligible.
+The focused tests reproduced the older gap and verified the correction.
+The development Day editors pass their reviewed booking head and attendance
+decision to the paid save when the explicit trial is enabled. Both native
+apps compiled, and the targeted test ran
+the same preview, Save, and acknowledgment on two copies.
 Closed replay now keeps an exact paid Attended and uncharged No-show on
 the same visit in either arrival order. Neither choice debits the account
 while review is open, and the single prepaid session stays reserved.
@@ -761,6 +767,8 @@ same signing entitlements as the trial builds. The iPhone returned to the
 previous signed build and reopened the twelve-booking sample. The Mac
 completed a manual sync and the five-session purchase remains unsaved.
 Resolve the live iPhone sync failure before publishing the paid receipt.
+
+### Signed recovery and release checks
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it
@@ -1425,16 +1433,16 @@ visit kept its guest and its one-session charge to a three-person package.
 Only the plan stop and its pending edit were added.
 [Planned attendees](Phase-B-design.md#planned-attendees)
 
-Plan creation and its initial stop now have separate immutable operation
-IDs. Before adding a remote importer, handle competing initial stop dates
-for one plan. The local schema accepts a single initial stop per plan.
+Plan creation and initial stops have separate immutable operation IDs.
+The development receiver can keep competing stop dates and an explicit
+choice. The signed competing-dates trial remains open.
 
 If a restored practice contains competing attendee plans, Day marks the
 affected visit **Attendee plan needs review**. Store checks cover opposite
 delivery orders, conflicting client profiles, unchanged neighboring visits,
 and explicit resolution against all current revisions. Resolving these
-conflicts requires the store API. The Mac still needs owner-facing resolution
-controls before either stream has a live remote importer.
+conflicts is available from **Review Attendee Plan Conflict…** in Mac Day
+and Session Log. General attendee-plan authoring still needs ordinary delivery.
 
 **Save Repeating Appointment** saves the series and first dated booking
 together. An elapsed first visit appears in **Needs Attention** for
@@ -1461,9 +1469,10 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The December 3 shared package regression after the profile review fix
-  passed 653 tests. The signed solo attendance changes passed 126 focused
-  Store tests covering replay, backup, replacement, and existing ledger paths.
+- The latest full shared package regression passed 721 tests on December 3
+  after the prepaid adapter and funding guard. The later two-visit change
+  passed eight focused Store and Sync tests, including the five-session
+  handoff and portable restore checks.
 - The [December 1 code review](code-review-20261201.md) recommends continued
   fake-client trials.
   Local replay checks cover competing attendance payments, unequal
@@ -1509,8 +1518,9 @@ drop-in ready to try in the isolated Mac build.
   fake clients. Use both to verify future upgrades and restore compatibility.
   No Release 1 fixture is due yet.
 - The sync prototype is archived at `archive/slotit-sync-poc`.
-  Use its findings to plan product checks for live rotating-zone recovery,
-  background Mac delivery, and cellular-only iPhone delivery.
+  The product trial has since verified one signed replacement, passive
+  delivery of a note to Mac, and a cellular-only iPhone booking upload.
+  Full recovery and delivery timing checks are tracked above.
   [Sync findings and archive](PoC-findings.md)
 - Release 1 needs a Developer ID-signed, notarized package and a clean
   install and replacement check. Use the tested local backup and restore.

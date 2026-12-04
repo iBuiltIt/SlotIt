@@ -286,7 +286,7 @@ Settle these choices when their slices come up.
 
 | When | Decision |
 | --- | --- |
-| Mac daily-use acceptance | Decide which remaining scheduling, renewal, reporting, or communication work the trainer needs. |
+| Mac daily-use acceptance | The owner confirmed the Mac meets their daily-use needs and approved the iPhone development plan. |
 | Sign-out and replacement recovery | Confirm which backup versions to support and how the owner recovers unsent work. |
 | Sync acceptance | Decide what background and cellular freshness the practice needs. Compare against signed measurements and the foreground catch-up path. |
 | Distribution | Choose the iPhone distribution channel before submission. See [ADR-001](ADR-001-shared-engine-persistence-and-sync.md#distribution-decisions). |
@@ -297,11 +297,10 @@ Check each approved slice through its normal entry point and the relevant
 failure cases. Use the [representative practice harness](building.md#representative-practice-verification)
 when a change affects practice-scale performance or store recovery.
 
-Mac acceptance requires the owner to try the agreed daily workflows and
-confirm the app meets the practice's needs. It gates iPhone work and
-signed product sync. Use physical devices, fake clients, and the
-dedicated development environment for signed checks. Complete signed account isolation and recovery before
-advancing the signed sync milestone.
+The owner’s daily-use acceptance cleared the iPhone development gate.
+Use physical devices, fake clients, and the dedicated development
+environment for signed checks. Complete signed account isolation and
+recovery before advancing the signed sync milestone.
 
 Release 1 is the local Mac app for real practice records. Verify the
 distributed package on a clean Mac and check that replacing the app

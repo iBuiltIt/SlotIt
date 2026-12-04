@@ -1,8 +1,9 @@
 # ADR-001: SlotIt shared engine, persistence, and CloudKit synchronization
 
 The owner approved the architecture on 2026-11-08 and the production restore
-protocol on 2026-11-24. Use this contract for product work. Signed product
-sync and restore validation is pending. [Acceptance cases](Phase-B-design.md#8-milestones-and-acceptance)
+protocol on 2026-11-24. Use this contract for product work. Signed development
+checks are recorded in [project status](status.md). Signed product sync and
+restore acceptance remains pending. [Acceptance cases](Phase-B-design.md#8-milestones-and-acceptance)
 
 ## Key decisions
 
@@ -335,13 +336,15 @@ No analytics SDK. Logging rules are in Observability. Linked files are paths onl
 
 ### iOS companion boundary
 
-The phone is the same professional, not a client portal.
+The phone uses the same professional’s iCloud account. The owner approved
+[Mac workflow parity for iPhone](ios-scope-and-risks.md) on 2026-12-02. The
+November 7 editing limits below describe the original companion proposal.
 
 **Syncs to the phone:** client revisions (identity, display name, contact, active flag), pattern revisions (read), exceptions, appointment ops, and ledger ops. Derive the balance locally. Not synced as usable files: desktop file bytes, report templates, logos, or the live SQLite database.
 
-**First phone release may edit:** add a dated appointment, move it, cancel it, and mark attendance. Owner decision, 2026-11-07: attendance can append a ledger debit. The phone may show remaining units. It uses the same reducer as the Mac, so it cannot debit by editing a balance label.
+**Original editing scope:** add a dated appointment, move it, cancel it, and mark attendance. The November 7 decision allowed an attendance save to append a ledger debit. The phone derives remaining units with the same reducer as the Mac.
 
-**First phone release does not edit:** purchases, refunds, rates, report templates, practice branding, or working-hours configuration beyond viewing them. It does not generate invoices or reports. Purchases, refunds, and reports stay on the Mac. Attendance uses the same validation and idempotency rules as on Mac.
+**Original Mac-only workflows:** purchases, refunds, rates, report templates, practice branding, working-hours configuration, invoices, and reports. The current scope guide defines the workflows to carry to iPhone. Attendance uses the same validation and idempotency rules as on Mac.
 
 **Desktop paths:** a reference has `kind` of `desktopFile` or `url`, a label, and a target string. On iOS, `desktopFile` is rendered as a non-button row: label plus "On your Mac" plus the last path component. It is not a `UIDocument`, bookmark, or file URL the phone tries to open. `url` values with scheme `https` can open in the system browser. Anything else is shown as text. Missing Mac files are a Mac problem; the phone does not report them as missing local documents.
 
