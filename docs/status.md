@@ -798,7 +798,15 @@ returned it to $80. Both changes reached the signed iPhone without **Sync Now**.
 The phone retained all three exact pricing receipts and Taylor's four
 sessions. Five focused tests covered atomic save and undo, a rollback during
 default profile assignment, and replay after opening the opt-in version.
-iPhone pricing authoring and a pricing conflict review remain open.
+
+The iPhone trial now offers **Settings > Pricing**. An iPhone pricing save
+and **Undo Edit Pricing** reached the signed Mac after **Sync Now**. While an
+iPhone draft was open, a Mac rate change arrived automatically. The iPhone
+kept the draft, disabled Save, and offered to reload the saved pricing. The
+check restored the original $80 rate. The signed phone retained seven exact
+pricing receipts and four prepaid sessions, with an empty ledger outbox.
+Ten focused tests passed, including a save blocked by held pricing evidence.
+Settling two already-saved competing pricing changes remains open.
 
 ### Signed recovery and release checks
 

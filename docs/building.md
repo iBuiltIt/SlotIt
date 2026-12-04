@@ -182,6 +182,10 @@ that the pricing wait clears after the setting arrives.
 After sharing the previously saved rate, use **Save Pricing** in Mac Settings
 for a later rate change. **Undo Edit Pricing** sends a new revision that
 restores the earlier rate. Check both arrivals on the iPhone.
+On the iPhone, use **Settings > Pricing** to save a fake change, then return
+to Settings to undo it. Verify each change on the Mac. Open an unsaved iPhone
+draft and send a later Mac price. Verify that the phone keeps its draft and
+disables Save until the owner chooses to reload.
 
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom

@@ -1,4 +1,5 @@
 #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+import SlotItDomain
 import SlotItStore
 import SlotItSync
 import SwiftUI
@@ -13,7 +14,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var cloudChoice: PracticeSyncBinding?
     @State private var showingPublish = false
     @State private var sampleNeedsRetry = false
-    @State private var localProfileRevision = 0
+    @State private var localWorkspaceRevision = 0
     @State private var checked = false
     @State private var loading = false
     @State private var foregroundRequest: UUID?
@@ -235,25 +236,46 @@ struct PhoneDevelopmentTrial: View {
 
     @ViewBuilder
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
-        if DevelopmentSyncHost.includesClientProfiles, sync.cachedBinding != nil {
+        if sync.cachedBinding != nil,
+           DevelopmentSyncHost.includesClientProfiles || DevelopmentSyncHost.includesSessionPricing {
             TabView {
                 calendar(practice).tabItem { Label("Calendar", systemImage: "calendar") }
-                PhoneClientsView(practice: practice, dataRevision: sync.revision, profilesOnly: true,
-                    didChangeWorkspace: {
-                        localProfileRevision += 1
-                        sync.localEditCommitted()
-                    }, onOpenVisit: { _, _ in })
-                    .environment(sync)
-                    .disabled(!canEditWorkspace)
-                    .tabItem { Label("Clients", systemImage: "person.2") }
+                if DevelopmentSyncHost.includesClientProfiles {
+                    PhoneClientsView(practice: practice, dataRevision: sync.revision, profilesOnly: true,
+                        didChangeWorkspace: localEdit, onOpenVisit: { _, _ in })
+                        .environment(sync)
+                        .disabled(!canEditWorkspace)
+                        .tabItem { Label("Clients", systemImage: "person.2") }
+                }
+                if DevelopmentSyncHost.includesSessionPricing {
+                    PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
+                        syncRevision: sync.revision, didSave: localEdit)
+                        .id(sync.cachedBinding?.generation.zone.zoneName)
+                        .tabItem { Label("Settings", systemImage: "gearshape") }
+                }
             }
         } else {
             calendar(practice)
         }
     }
 
+    private func localEdit() {
+        localWorkspaceRevision += 1
+        sync.localEditCommitted()
+    }
+
+    private func pricingAccess(for practice: PhonePractice) -> PhonePricingSyncAccess {
+        let selected = sync.cachedBinding
+        return PhonePricingSyncAccess {
+            guard canEditWorkspace, let access = sync.access, let binding = selected, binding == sync.cachedBinding,
+                  sync.session.canPresentLocalReview(in: practice.store, binding: binding, access: access)
+            else { return nil }
+            return binding
+        }
+    }
+
     private func calendar(_ practice: PhonePractice) -> some View {
-        let revision = sync.revision + localProfileRevision
+        let revision = sync.revision + localWorkspaceRevision
         return PhoneCalendarView(practice: practice, dataRevision: revision) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
                     dataRevision: revision, developmentSync: true,
@@ -503,6 +525,52 @@ struct PhoneDevelopmentTrial: View {
 }
 
 /// Use the footer's natural height until its contents need to scroll.
+private struct PhoneDevelopmentPricingSettings: View {
+    let practice: PhonePractice
+    let syncAccess: PhonePricingSyncAccess
+    let syncRevision: Int
+    let didSave: () -> Void
+    @State private var history = PhoneScheduleHistory()
+    @State private var editing = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Button("Pricing", systemImage: "tag") { editing = true }
+                if let undo = history.undoTitle {
+                    Button("Undo \(undo)", systemImage: "arrow.uturn.backward") { reverse(.undo) }
+                }
+                if let redo = history.redoTitle {
+                    Button("Redo \(redo)", systemImage: "arrow.uturn.forward") { reverse(.redo) }
+                }
+            }
+            .disabled(syncAccess.binding() == nil)
+            .navigationTitle("Settings")
+            .sheet(isPresented: $editing) {
+                PhonePricingSettingsView(practice: practice, onEdit: history.record, didSave: didSave,
+                                         syncAccess: syncAccess, syncRevision: syncRevision)
+            }
+        }
+        .alert("Couldn’t change pricing", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    private func reverse(_ direction: PhoneScheduleHistory.Direction) {
+        guard let binding = syncAccess.binding() else { return }
+        do {
+            if try history.perform(direction, in: practice.store, sessionPricingSyncBinding: binding) { didSave() }
+        } catch SessionPricingError.settingsChanged {
+            error = "Pricing changed on another device. Open Pricing to see the saved settings."
+        } catch {
+            self.error = "Open Pricing to review the current settings."
+        }
+    }
+}
+
 private struct PhoneSyncFooterHeight: Layout {
     let maximum: CGFloat
 

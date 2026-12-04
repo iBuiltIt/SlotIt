@@ -95,6 +95,12 @@ enum PracticeSessionPricingSync {
         guard binding.account.environment == .development else { throw PracticeSyncError.wrongAccount }
     }
 
+    static func requireEditable(_ binding: PracticeSyncBinding, in db: Database) throws {
+        try requireDevelopmentBinding(binding, in: db)
+        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
+              try !hasHeldReceipts(for: binding, in: db) else { throw AttendanceError.billingTermsNeedReview }
+    }
+
     /// Call from the feature-enabled authoring transaction, after its raw append.
     static func enrollNewRevision(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws {
         try requireDevelopmentBinding(binding, in: db)

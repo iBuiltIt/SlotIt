@@ -105,6 +105,10 @@ import Testing
         #expect(try peer.applyReceivedSessionPricingSyncOperations([receivedChild], for: binding) == 0)
         #expect(try peer.sessionPricing().revisionID == nil)
         #expect(try peer.db.read { try PracticeSessionPricingSync.hasHeldReceipts(for: binding, in: $0) })
+        #expect(throws: AttendanceError.billingTermsNeedReview) {
+            try peer.editSessionPricing(fixture.pricing(cents: 9_000), expectedRevisionID: nil, sessionPricingSyncBinding: binding)
+        }
+        #expect(try peer.pendingSessionPricingSyncOperations(for: binding).isEmpty)
         #expect(try peer.applyReceivedSessionPricingSyncOperations([root, receivedChild], for: binding) == 2)
         #expect(try peer.applyReceivedSessionPricingSyncOperations([receivedChild, root], for: binding) == 0)
         #expect(try peer.sessionPricing().settings == latest)

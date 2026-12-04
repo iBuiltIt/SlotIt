@@ -293,6 +293,7 @@ extension PracticeStore {
                                    sessionPricingSyncBinding: PracticeSyncBinding? = nil) throws
         -> (before: SessionPricingSnapshot, after: SessionPricingSnapshot) {
         try db.write { db in
+            if let binding = sessionPricingSyncBinding { try PracticeSessionPricingSync.requireEditable(binding, in: db) }
             let snapshot = try ledgerSnapshot(db)
             let current = try sessionPricing(from: snapshot)
             let before = SessionPricingSnapshot(settings: current.settings, revisionID: current.revisionID)
@@ -307,6 +308,7 @@ extension PracticeStore {
                                       sessionPricingSyncBinding: PracticeSyncBinding? = nil)
         throws -> SessionPricingSnapshot {
         try db.write { db in
+            if let binding = sessionPricingSyncBinding { try PracticeSessionPricingSync.requireEditable(binding, in: db) }
             let snapshot = try ledgerSnapshot(db)
             let current = try sessionPricing(from: snapshot)
             guard current.revisionID == expected.revisionID, current.settings == expected.settings

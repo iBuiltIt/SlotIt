@@ -7,10 +7,16 @@ struct PhonePricingEditReceipt: Sendable {
     let after: SessionPricingSnapshot
 }
 
+struct PhonePricingSyncAccess {
+    let binding: () -> PracticeSyncBinding?
+}
+
 struct PhonePricingSettingsView: View {
     let practice: PhonePractice
     let onEdit: (PhonePricingEditReceipt) -> Void
     let didSave: () -> Void
+    var syncAccess: PhonePricingSyncAccess?
+    var syncRevision = 0
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -37,12 +43,17 @@ struct PhonePricingSettingsView: View {
     }
 
     private var hasChanges: Bool { baseline != nil && (draft != baseline || !newDuration.isEmpty) }
-    private var canSave: Bool { baseline != nil && draft != baseline && !needsReload && !loadFailed && !opening && !saving }
+    private var accessAvailable: Bool { syncAccess == nil || syncAccess?.binding() != nil }
+    private var canSave: Bool {
+        accessAvailable && baseline != nil && draft != baseline && !needsReload && !loadFailed && !opening && !saving
+    }
 
     var body: some View {
         NavigationStack(path: $planPath) {
             Form {
-                if baseline != nil {
+                if !accessAvailable {
+                    ContentUnavailableView("Pricing settings are unavailable", systemImage: "tag.slash")
+                } else if baseline != nil {
                     statusRows
                     currency
                     sessions
@@ -79,7 +90,9 @@ struct PhonePricingSettingsView: View {
                 }
             }
             .navigationDestination(for: UUID.self) { id in
-                if let plan = draft.plans.first(where: { $0.id == id }) {
+                if !accessAvailable {
+                    ContentUnavailableView("Pricing settings are unavailable", systemImage: "tag.slash")
+                } else if let plan = draft.plans.first(where: { $0.id == id }) {
                     PhonePricingPlanEditor(plan: planBinding(plan), durations: draft.durations,
                                            capacity: draft.capacity, currency: draft.currency, canEdit: !needsReload) {
                         if planPath.last == id { planPath.removeLast() }
@@ -94,6 +107,12 @@ struct PhonePricingSettingsView: View {
         .task(id: request) { await load(request) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload(discard: false) }
+        }
+        .onChange(of: syncRevision) { _, _ in
+            if accessAvailable { reload(discard: false) }
+        }
+        .onChange(of: accessAvailable) { _, available in
+            if available { reload(discard: false) }
         }
         .onChange(of: draft) { _, _ in
             if draft != baseline { savedNotice = false }
@@ -285,9 +304,10 @@ struct PhonePricingSettingsView: View {
     }
 
     private func load(_ query: Load) async {
+        guard accessAvailable else { return }
         do {
             let (settings, revision) = try await practice.reader.read { try $0.sessionPricing() }
-            guard !Task.isCancelled, query == request else { return }
+            guard !Task.isCancelled, query == request, accessAvailable else { return }
             opening = false
             loadFailed = false
             if !query.discard && baseline != nil && revision == revisionID { return }
@@ -321,7 +341,10 @@ struct PhonePricingSettingsView: View {
         defer { saving = false }
         do {
             let next = try draft.settings(locale: draftLocale)
-            let (before, after) = try practice.store.editSessionPricing(next, expectedRevisionID: revisionID)
+            let binding = syncAccess?.binding()
+            guard syncAccess == nil || binding != nil else { return }
+            let (before, after) = try practice.store.editSessionPricing(next, expectedRevisionID: revisionID,
+                                                                        sessionPricingSyncBinding: binding)
             let saved = PhonePricingDraft(after.settings, locale: draftLocale)
             draft = saved
             baseline = saved
@@ -331,6 +354,8 @@ struct PhonePricingSettingsView: View {
             didSave()
         } catch SessionPricingError.settingsChanged {
             needsReload = true
+        } catch AttendanceError.billingTermsNeedReview {
+            error = "Pricing changes need review before you can save."
         } catch let problem as SessionPricingError {
             error = message(problem)
         } catch {

@@ -75,6 +75,9 @@ and pictures have been checked in bundled Help. Follow the
   purchase recorded from **Review Payment** in iPhone History or Needs
   Attention. Capture `ios-undo-payment-purchase.png` with **Undo Purchase**
   in the Day schedule actions and a fake receipt.
+- When connected pricing enters the product build, add the iPhone
+  **Settings > Pricing** save and undo steps to [Purchases](../manual/purchases.md).
+  Capture `ios-pricing-reload.png` with the stale-draft message and Save disabled.
 - When recurring end-date review enters the product build, add its route to
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from

@@ -108,13 +108,15 @@ final class PhoneScheduleHistory {
     }
 
     @discardableResult
-    func perform(_ direction: Direction, in store: PracticeStore) throws -> Bool {
+    func perform(_ direction: Direction, in store: PracticeStore,
+                 sessionPricingSyncBinding: PracticeSyncBinding? = nil) throws -> Bool {
         guard var entry = (direction == .redo ? redoEntries : undoEntries).last else { return false }
         let destination = direction == .redo ? entry.after : entry.before
         let expected = direction == .redo ? entry.before : entry.after
         let restored: Versions
         do {
-            restored = try reverse(entry.reversal, to: destination, from: expected, in: store)
+            restored = try reverse(entry.reversal, to: destination, from: expected, in: store,
+                                   sessionPricingSyncBinding: sessionPricingSyncBinding)
         } catch {
             if case .recordedAttendance(let id) = error as? SavedBookingEditError {
                 invalidate([.booking(id)])
@@ -188,7 +190,7 @@ final class PhoneScheduleHistory {
     }
 
     private func reverse(_ reversal: Reversal, to destination: Versions, from expected: Versions,
-                         in store: PracticeStore) throws -> Versions {
+                         in store: PracticeStore, sessionPricingSyncBinding: PracticeSyncBinding?) throws -> Versions {
         switch reversal {
         case .booking:
             return try Self.versions(store.restoreBookingEdit(Self.bookings(destination), ifCurrent: Self.bookings(expected)))
@@ -219,7 +221,8 @@ final class PhoneScheduleHistory {
             guard case .pricing(let target)? = destination[.pricing], case .pricing(let current)? = expected[.pricing] else {
                 throw SavedBookingEditError.changed
             }
-            return [.pricing: .pricing(try store.restoreSessionPricing(target, ifCurrent: current))]
+            return [.pricing: .pricing(try store.restoreSessionPricing(target, ifCurrent: current,
+                                                                       sessionPricingSyncBinding: sessionPricingSyncBinding))]
         case .purchase(let id):
             let resource = Resource.purchase(id)
             guard case .purchase(let target)? = destination[resource], case .purchase(let current)? = expected[resource] else {
