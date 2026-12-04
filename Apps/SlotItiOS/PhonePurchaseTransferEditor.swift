@@ -8,6 +8,7 @@ struct PhonePurchaseTransferEditor: View {
     let didSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @State private var loaded: Snapshot?
@@ -53,6 +54,14 @@ struct PhonePurchaseTransferEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                if textSize.isAccessibilitySize {
+                    Text("Transfer Sessions")
+                        .font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .listRowBackground(Color.clear)
+                }
                 if let status {
                     Section {
                         Text(status).foregroundStyle(.secondary)
@@ -71,7 +80,7 @@ struct PhonePurchaseTransferEditor: View {
                     ProgressView("Loading unused sessions")
                 }
             }
-            .navigationTitle("Transfer Sessions")
+            .navigationTitle(textSize.isAccessibilitySize ? "" : "Transfer Sessions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -94,12 +103,7 @@ struct PhonePurchaseTransferEditor: View {
     private func transferFields(_ loaded: Snapshot) -> some View {
         let identities = phoneGroupIdentities(loaded.profiles)
         return Section {
-            Picker("Package", selection: $package) {
-                if package == nil { Text("Choose a package").tag(nil as GroupPackage?) }
-                ForEach(phonePurchaseAvailablePackages(loaded.balances), id: \.self) { option in
-                    Text(phonePurchasePackageLabel(option)).tag(Optional(option))
-                }
-            }
+            packagePicker(phonePurchaseAvailablePackages(loaded.balances))
             LabeledContent("Unused sessions", value: available.formatted(.number.locale(locale)))
             Picker("Transfer to", selection: $recipientID) {
                 Text("Choose a client").tag(nil as UUID?)
@@ -108,8 +112,8 @@ struct PhonePurchaseTransferEditor: View {
                 }
             }
             .pickerStyle(.navigationLink)
-            TextField("Sessions", text: $countText).keyboardType(.numberPad)
-                .accessibilityIdentifier("transfer-session-count")
+            PhonePurchaseNumberField("Sessions", text: $countText, keyboard: .numberPad,
+                                     identifier: "transfer-session-count")
         } header: {
             Text("From \(client.name)")
         } footer: {
@@ -122,6 +126,43 @@ struct PhonePurchaseTransferEditor: View {
             } else if !countText.isEmpty {
                 Text("Enter a whole number up to the unused sessions shown.")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func packagePicker(_ options: [GroupPackage]) -> some View {
+        let picker = Picker("Package", selection: $package) {
+            if package == nil { Text("Choose a package").tag(nil as GroupPackage?) }
+            ForEach(options, id: \.self) { option in
+                Text(phonePurchasePackageLabel(option)).tag(Optional(option))
+            }
+        }
+        if textSize.isAccessibilitySize {
+            let selected = package.map { phonePurchasePackageLabel($0) } ?? "Choose a package"
+            Menu {
+                picker.pickerStyle(.inline)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Package").foregroundStyle(.primary)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(selected)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("Package")
+            .accessibilityValue(selected)
+        } else {
+            picker
         }
     }
 

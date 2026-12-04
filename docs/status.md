@@ -139,7 +139,14 @@ saved a purchase at standard size and a payment-review
 purchase at the largest size. In Purchase History
 the Simulator corrected the
 same receipt to three sessions, transferred two, and found the transfer in
-both clients’ histories. All 19 tests in the iPhone Simulator workflow suite
+both clients’ histories. On the signed iPhone, Avery kept one session and
+the original three-session receipt. Robin had two after relaunch. Each
+purchase history showed one matching transfer. **Transfer Sessions** keeps
+the quantity label when filled. The signed check verified a right-aligned
+quantity at standard text. At the largest size the title and selected
+package wrapped, the package could still be selected, both actions stayed
+visible, and the Sessions label sat above the field.
+All 19 tests in the iPhone Simulator workflow suite
 passed. The Simulator kept an
 unused receipt after Cancel, removed it and its available session after
 confirmation, and preserved a second receipt after its sessions were
