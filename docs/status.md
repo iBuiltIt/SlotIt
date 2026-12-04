@@ -704,8 +704,7 @@ The local Store adopts a verified replacement in one transaction. The
 tests restored an earlier booking while preserving an unsent move, attendance,
 an unfinished draft, and earlier history for recovery. Old writers and
 receipts could no longer change the replacement. Failed installation kept
-the original copy, pending work, and restore pause. Live retirement still
-needs a signed trial.
+the original copy, pending work, and restore pause.
 The initiating Mac can hold edits and ordinary delivery before submitting
 the approved claim. The local hold survives offline reopening. Tests covered
 interrupted authorization, release after the exact abort, and clearing the
@@ -739,19 +738,17 @@ iPhone keeps the selected practice for each verified account. Fake-account
 checks covered switching selections and keeping the previous account's copy.
 Both signed apps reopened the existing iCloud sample after the upgrade and
 the iPhone retained Casey Example with an empty booking outbox. The owner
-deferred the signed account-switch check. Live replacement still needs
-its signed trial.
+deferred the signed account-switch check.
 After a replacement, the iPhone can show **Preserved Work** for the verified
 practice. Local checks covered move, attendance, draft and other edit counts,
-duplicate records and account isolation. The signed iPhone build includes
-the view and reopened the same three-client fake practice after installation.
-An isolated Simulator fixture with transport disabled resumed a local fake
+duplicate records and account isolation. An isolated Simulator fixture with
+transport disabled resumed a local fake
 replacement while its saved selection still named the prior generation.
 **Preserved Work** showed one move, one attendance change and one unfinished
 draft before and after relaunch. Checks kept both original booking IDs and
 times, the exact archived changes and the draft text. The app saved the new
-selection and its active queues were empty. The signed live walkthrough
-and the post-replacement export format remain open.
+selection and its active queues were empty. The post-replacement export
+format remains open.
 
 The isolated Mac development app opens a verified portable backup through
 **Review Restore Backup**. The native walkthrough picked the fake backup,
@@ -760,16 +757,23 @@ sheet can also save a verified copy of the current practice. Both signed
 builds compile the replacement protocol. The Mac review offers Replace and
 the paused workspace offers attempt-specific Continue and Cancel. The signed
 Mac verified a backup of the current sample with six clients, 12 bookings
-and empty queues. An isolated restore recovered both of Jordan’s settled
-outcomes and generated the replacement baseline. Rehearsing adoption on
-a copy of the signed iPhone’s store restored the same six clients and 12
-booking IDs. An unsent move, no-show and draft survived reopening in
-Preserved Work. The new queue stayed empty, and the old writer and receipt
-could no longer change the replacement. The owner approved one signed
-replacement of this fake practice with the verified 12-booking backup and
-retirement of its old zone. A temporary fake booking added after the backup
-reached the signed iPhone automatically. The Mac has verified the selected
-backup for the drill.
+and empty queues. With the owner's approval, the signed Mac restored that
+backup and verified retirement of the previous development zone before
+publishing the replacement. The running signed iPhone used an app-only
+transport pause to queue a move and a zero-charge no-show. After the Mac
+finished, **Sync Now** on the iPhone opened the restored practice without
+relaunch. It kept the original six client IDs and twelve booking IDs,
+including Casey's original time. The exact queued edits remained in the
+iPhone's old-generation inventory. The restored queue was empty and an
+old-bound receipt was rejected. The regular signed build reopened the
+restored practice and showed **Preserved Work** after reinstallation.
+The signed drill exposed a duplicate count for the no-show under Other
+edits. The Store now counts the typed envelope and its ledger row as one
+attendance change. A focused run passed 30 tests, and the corrected Store
+reported one move and one attendance change from the captured iPhone copy.
+The installed build predates the count correction. The remaining signed
+recovery checks include returning during staging, first adoption on relaunch,
+a delayed obsolete write, and recovery after losing the initiating Mac.
 The local replacement inventory preserves enrolled operations, received
 variants, and raw pending rows and relations from the original generation.
 The tests cover unenrolled booking and profile edits, group rosters, a note,

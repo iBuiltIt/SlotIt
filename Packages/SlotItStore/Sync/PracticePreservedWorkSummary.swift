@@ -75,6 +75,17 @@ private struct PreservedEdit {
             if table == PracticeLedgerSyncOutbox.table {
                 stream = "ledger_op"
                 category = Self.ledgerCategory(try? PracticeLedgerSyncWire.decode(entry).entry.fact)
+            } else if table == PracticeSoloAttendanceTypedOutbox.table {
+                switch entry.operation.recordType {
+                case PracticeSoloAttendanceSyncWire.recordType:
+                    _ = try PracticeSoloAttendanceSyncWire.decode(entry)
+                case PracticeSoloPrepaidAttendanceSyncWire.recordType:
+                    _ = try PracticeSoloPrepaidAttendanceSyncWire.decode(entry)
+                default:
+                    throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType)
+                }
+                stream = "ledger_op"
+                category = .attendance
             } else {
                 stream = Self.operationStream(for: table)
                 category = .other

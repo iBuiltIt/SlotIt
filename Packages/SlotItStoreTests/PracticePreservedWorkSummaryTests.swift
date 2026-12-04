@@ -50,6 +50,27 @@ import Testing
         #expect(try store.pendingPracticeSyncOperations(for: replacement, includesClientProfiles: true).isEmpty)
     }
 
+    @Test func countsATypedNoShowAndItsLedgerRowAsOneAttendanceChange() throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let visit = try store.book(clientID: fixture.clientID, at: Fixture.time(720))
+        let creates = try store.pendingBookingSyncOperations(for: fixture.source)
+        try store.acknowledgeVerifiedPracticeSyncOperations(creates, for: fixture.source, includesSessionNotes: false)
+        let id = UUID()
+        try store.recordAttendance(.init(.noShow), appointmentID: visit.id, id: id)
+        #expect(try store.pendingTypedSoloAttendanceSyncOperations(for: fixture.source).map(\.operation.id) == [id])
+
+        let replacement = try fixture.adopt(after: fixture.source)
+        let items = try store.db.read {
+            try PracticeObsoletePendingInventory.items(from: fixture.source, accessedFrom: replacement, in: $0)
+        }.filter { $0.id == id }
+        #expect(items.contains { if case .ledgerRow = $0.record { true } else { false } })
+        #expect(items.contains {
+            if case .enrolledEnvelope(table: PracticeSoloAttendanceTypedOutbox.table, _) = $0.record { true } else { false }
+        })
+        #expect(try store.preservedWorkSummary(for: replacement) == .init(moves: 0, attendanceChanges: 1, drafts: 0, otherChanges: 0))
+    }
+
     @Test func combinesOlderSourcesAndRequiresTheCurrentExactBinding() throws {
         let fixture = try Fixture()
         let store = fixture.store
