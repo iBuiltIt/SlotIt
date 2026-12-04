@@ -27,7 +27,7 @@ extension PracticeStore {
             // can project its v2 facts here, but leaves the hold untouched.
             let reason = try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db)
             if reason != .malformedPayload && blocked.allSatisfy({ roots.contains($0) }) {
-                try PracticeScopedRecurringPlanRootReplay.applyReady(for: binding, zone: timeZone, in: db)
+                try PracticeScopedRecurringPlanRootReplay.applyReady(for: binding, in: self, db: db)
                 try PracticeRecurringAttendeeReplay.applyReady(for: binding, zone: timeZone, in: db)
             }
         }
@@ -68,7 +68,8 @@ enum PracticeScopedRecurringPlanRootReplay {
         }
     }
 
-    static func applyReady(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws {
+    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws {
+        let zone = store.timeZone
         for receipt in try receipts(in: db) {
             let entry = receipt.entry
             try PracticeBookingSync.requireAddress(entry, for: binding)
@@ -78,7 +79,7 @@ enum PracticeScopedRecurringPlanRootReplay {
             guard try !PracticeStore.containsBaselineOperationID(entry.operation.id, in: db)
             else { throw PracticeSyncError.operationIdentityCollision }
             let wire = try PracticeRecurringScopedPlanRootWire.decode(entry.operation, in: zone)
-            guard case .ready = try PracticeRecurringPlanRootReceiveChecks.readiness(of: wire, entry: entry, for: binding, in: db)
+            guard case .ready = try PracticeRecurringPlanRootReceiveChecks.readiness(of: wire, entry: entry, for: binding, in: store, db: db)
             else { continue }
             try wire.plan.insert(id: entry.operation.id, in: db)
             try PracticeScopedRecurringPlanRootEvidence.retain(entry.operation, zone: zone, in: db)

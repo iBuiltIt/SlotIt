@@ -252,11 +252,13 @@ from each of the three earlier backup versions.
 A closed receiver now retains the exact scoped plan across restart until
 its standing and owner evidence is ready. Once accepted, the plan and
 its evidence save together. Verified copies refuse to discard a staged or
-quarantined root. A Store probe delivered the same scoped plan and linked
-booking in opposite orders. Both copies kept the booking, but they showed
-different planned attendees in attendance preview. Ordinary delivery stays
-closed while this order dependency is resolved. The signed competing dates
-trial remains open.
+quarantined root. Closed replay now gives one unchanged, acknowledged solo
+booking the same roster and attendance preview in either arrival order.
+The focused checks reopened both copies and compared the original booking,
+ledger, and export evidence. A changed booking, roster override, or existing
+or staged attendance still holds the plan. Ordinary delivery stays closed
+pending checks of other linked edits. The signed competing dates trial
+remains open.
 
 Local note sync checks cover explicit clears, receipt retries, and delivery
 before a booking or preceding note arrives. Competing edits keep their

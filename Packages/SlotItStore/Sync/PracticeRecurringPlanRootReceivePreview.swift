@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SlotItDomain
 
 enum PracticeRecurringPlanRootReceivePreview: Equatable, Sendable {
     case ready(PracticeSyncStoredOperation)
@@ -52,14 +53,15 @@ extension PracticeStore {
             else { throw PracticeSyncError.operationIdentityCollision }
             guard blocked.allSatisfy({ $0 == entry }) else { return .waitingForReplay }
 
-            return try PracticeRecurringPlanRootReceiveChecks.readiness(of: wire, entry: entry, for: binding, in: db)
+            return try PracticeRecurringPlanRootReceiveChecks.readiness(of: wire, entry: entry, for: binding, in: self, db: db)
         }
     }
 }
 
 enum PracticeRecurringPlanRootReceiveChecks {
     static func readiness(of wire: PracticeRecurringScopedPlanRootWire, entry: PracticeSyncStoredOperation,
-                          for binding: PracticeSyncBinding, in db: Database) throws -> PracticeRecurringPlanRootReceivePreview {
+                          for binding: PracticeSyncBinding, in store: PracticeStore, db: Database)
+        throws -> PracticeRecurringPlanRootReceivePreview {
         let series = wire.plan.seriesID
         guard let scope = try PracticeRecurringBaselineMembership.read(for: binding, in: db)?.soloStandingProof(for: series)
         else { return .waitingForVerifiedScope }
@@ -67,7 +69,7 @@ enum PracticeRecurringPlanRootReceiveChecks {
               wire.scopeDigest == scope.digest else { throw PracticeSyncImportError.unsupportedPayload }
         guard try scopeIsUnchanged(series: series, scope: scope, in: db)
         else { return .standingOrOwnerChanged }
-        guard try !hasLinkedBooking(series: series, binding: binding, in: db)
+        guard try permitsLinkedBooking(series: series, owner: scope.ownerClientID, for: binding, in: store, db: db)
         else { return .linkedBookingNeedsReview }
         return .ready(entry)
     }
@@ -102,11 +104,75 @@ enum PracticeRecurringPlanRootReceiveChecks {
             """, arguments: [PracticeProfileSyncWire.recordType, scope.ownerClientID.uuidString.lowercased()]) == true
     }
 
-    private static func hasLinkedBooking(series: UUID, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
-        if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM appointment_op WHERE standing_id = ?)",
-                            arguments: [series]) == true { return true }
-        let held = try PracticeBookingSync.heldOperations(in: db)
-        let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db)
-        return (held + staged).contains { $0.standingSlotID == series }
+    private static func permitsLinkedBooking(series: UUID, owner: UUID, for binding: PracticeSyncBinding,
+                                             in store: PracticeStore, db: Database) throws -> Bool {
+        let linked = try UUID.fetchAll(db, sql: "SELECT DISTINCT appointment_id FROM appointment_op WHERE standing_id = ?",
+                                      arguments: [series])
+        let staged = try PracticeBookingSync.heldOperations(in: db) + PracticeBookingSync.stagedOperations(for: binding, in: db)
+        guard !staged.contains(where: { $0.standingSlotID == series || linked.contains($0.appointmentID) })
+        else { return false }
+        guard !linked.isEmpty else { return true }
+
+        // Booking an unchanged occurrence keeps the original visit and host.
+        // A plan may attach to that visit without touching its booking history.
+        guard linked.count == 1, let visitID = linked.first,
+              let booking = try store.bookingStates(in: db).first(where: { $0.id == visitID }),
+              booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty,
+              let create = booking.heads.first,
+              try BookingRecords.operations(in: db, appointmentID: visitID) == [create],
+              create.kind == .create, create.group == nil, create.clientID == owner,
+              create.standingSlotID == series, create.predecessors.isEmpty,
+              let slot = try store.standingSlots(in: db).first(where: { $0.id == series }),
+              let original = slot.visit(on: create.time.start), original.id == visitID,
+              original.civilDate == create.occurrenceDate, original.time == create.time,
+              let receipt = try PracticeSoloAttendanceSyncInbox.exactBookingReceipt(create.id, for: binding, in: db),
+              try PracticeBookingSyncWire.booking(receipt) == create,
+              try PracticeSoloAttendanceSyncInbox.isReady(create, in: db),
+              try Row.fetchOne(db, sql: "SELECT 1 FROM planned_attendees_revision WHERE visit_id = ? LIMIT 1",
+                               arguments: [visitID]) == nil
+        else { return false }
+        return try !hasAttendanceEvidence(visitID, for: binding, in: db)
+    }
+
+    private static func hasAttendanceEvidence(_ visitID: UUID, for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        if try LedgerRecords.entries(in: db).contains(where: { affectsAttendance($0, visitID: visitID) }) { return true }
+        let receipts = try Data.fetchAll(db, sql: """
+            SELECT envelope FROM practice_sync_received
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?, ?, ?, ?, ?)
+            """, arguments: [PracticeSoloAttendanceSyncWire.recordType, PracticeSoloAttendanceClearSyncWire.recordType,
+                              PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeSoloMixedAttendanceChoiceDelivery.recordType,
+                              PracticeDirectPrepaidChoiceSync.recordType, PracticeLedgerSyncWire.recordType])
+        for bytes in receipts {
+            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
+            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: true)
+            switch receipt.operation.recordType {
+            case PracticeSoloAttendanceSyncWire.recordType:
+                if try PracticeSoloAttendanceSyncWire.decode(receipt).appointmentID == visitID { return true }
+            case PracticeSoloAttendanceClearSyncWire.recordType:
+                if try PracticeSoloAttendanceClearSyncWire.decode(receipt).appointmentID == visitID { return true }
+            case PracticeSoloPrepaidAttendanceSyncWire.recordType:
+                if try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt).appointmentID == visitID { return true }
+            case PracticeSoloMixedAttendanceChoiceDelivery.recordType:
+                if try PracticeSoloMixedAttendanceChoiceDelivery.decode(receipt).outcome.appointmentID == visitID { return true }
+            case PracticeDirectPrepaidChoiceSync.recordType:
+                if try PracticeDirectPrepaidChoiceSync.decode(receipt).visits.contains(visitID) { return true }
+            default:
+                let operation = receipt.operation
+                let record = try PracticeLedgerSyncWire.record(id: operation.id, payload: Data(operation.payloadJSON.utf8))
+                if affectsAttendance(record.entry, visitID: visitID) { return true }
+            }
+        }
+        return false
+    }
+
+    private static func affectsAttendance(_ entry: LedgerEntry, visitID: UUID) -> Bool {
+        switch entry.fact {
+        case .outcome(let outcome): return outcome.appointmentID == visitID
+        case .groupAttendance(let outcome): return outcome.appointmentID == visitID
+        case .billing(let revision):
+            if case .visit(let visit, _) = revision.change { return visit == visitID }
+            return false
+        default: return false
+        }
     }
 }

@@ -104,9 +104,11 @@ exceptions, blackouts, attendee plans, notes, and attention deferrals. Use the
 current store’s [backup stream inventory](../Packages/SlotItStore/PracticeStore+Backup.swift)
 and outboxes as a cross-check. Define import dependencies, stable IDs,
 duplicate handling, and what an older peer can preserve or must pause on.
-Ordinary delivery of scoped recurring attendee plans still needs an
-order-independent result when a plan and a linked booking arrive in either
-order. Competing initial stop dates have a shared replay and choice rule.
+Closed replay now produces the same roster and attendance preview when a
+scoped plan and one unchanged linked solo booking arrive in either order.
+Before opening ordinary delivery, check linked moves, roster overrides and
+attendance in both orders. Competing initial stop dates have a shared
+replay and choice rule.
 Their signed trial remains open. Exercise interrupted writes, retries,
 shuffled and repeated deliveries, and reception while a
 review is open. A saved move keeps the booking ID. Browsing and time passing

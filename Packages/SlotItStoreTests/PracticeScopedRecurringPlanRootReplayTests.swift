@@ -203,6 +203,136 @@ import Testing
         _ = try peer.captureInitialSyncSource()
     }
 
+    @Test func theReceivedOriginalBookingAndPlanHaveTheSameRosterAfterReopenInEitherOrder() throws {
+        let fixture = try Fixture()
+        let writer = try fixture.peer()
+        let time = try Fixture.time("2026-12-03")
+        let visit = try writer.bookStandingVisit(slotID: fixture.slot.id, on: time.start)
+        let booking = try #require(try writer.pendingBookingSyncOperations(for: fixture.binding).first)
+        let root = try fixture.scopedRoot(extra: #", "futureOptional":1.0000000000000000001"#)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let afterVisit = time.end.addingTimeInterval(300)
+
+        func receive(bookingFirst: Bool, file: URL) throws -> PracticeStore {
+            let peer = try fixture.peer(at: file)
+            if bookingFirst {
+                try peer.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+                try peer.applyReceivedScopedRecurringPlanRoots([root], for: fixture.binding)
+            } else {
+                try peer.applyReceivedScopedRecurringPlanRoots([root], for: fixture.binding)
+                try peer.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+            }
+            return try PracticeStore(url: file, initialTimeZone: .gmt, now: { afterVisit })
+        }
+
+        let first = try receive(bookingFirst: false, file: folder.appending(path: "Plan first.sqlite"))
+        let second = try receive(bookingFirst: true, file: folder.appending(path: "Booking first.sqlite"))
+        let expectedBooking = try PracticeBookingSyncWire.booking(booking)
+        for store in [first, second] {
+            #expect(try store.appointments().map(\.id) == [visit.id])
+            #expect(try store.bookingHistory(appointmentID: visit.id) == [expectedBooking])
+            #expect(try represented(root, in: store) == root.operation)
+        }
+
+        let firstRoster = try first.reviewPlannedAttendees(for: .booking(visit))
+        let secondRoster = try second.reviewPlannedAttendees(for: .booking(visit))
+        #expect(firstRoster.dropIns.map(\.id) == [root.operation.id])
+        #expect(secondRoster.dropIns == firstRoster.dropIns)
+        #expect(secondRoster.group.members == firstRoster.group.members)
+        #expect(firstRoster.group.members.map(\.id) == [fixture.owner.client.id])
+
+        func attendance(_ store: PracticeStore) throws -> GroupAttendancePreview {
+            let session = try store.groupAttendanceSession(for: visit)
+            return try store.previewGroupAttendance([fixture.owner.client.id], guestCount: session.scheduledDropIns.count, in: session)
+        }
+        let firstPreview = try attendance(first)
+        let secondPreview = try attendance(second)
+        #expect(firstPreview.operation.decision?.guestCount == 1)
+        #expect(secondPreview.operation.decision == firstPreview.operation.decision)
+        #expect(secondPreview.operation.bookingHeads == firstPreview.operation.bookingHeads)
+        #expect(try first.ledgerHistory().isEmpty)
+        #expect(try second.ledgerHistory().isEmpty)
+        #expect(try second.captureInitialSyncSource().baseline == first.captureInitialSyncSource().baseline)
+    }
+
+    @Test(arguments: [true, false])
+    func aReceivedBookingWithSavedOrStagedAttendanceStillHoldsThePlan(saved: Bool) throws {
+        let fixture = try Fixture()
+        let writer = try fixture.peer()
+        let time = try Fixture.time("2026-12-03")
+        let visit = try writer.bookStandingVisit(slotID: fixture.slot.id, on: time.start)
+        let booking = try #require(try writer.pendingBookingSyncOperations(for: fixture.binding).first)
+        let root = try fixture.scopedRoot()
+        let afterVisit = time.end.addingTimeInterval(300)
+        func nextPeer() throws -> PracticeStore {
+            let peer = try PracticeStore(inMemoryWith: .gmt, now: { afterVisit })
+            try peer.importInitialSyncDownload(.init(binding: fixture.binding, baseline: fixture.baseline, laterOperations: []))
+            try peer.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+            return peer
+        }
+        let peer = try nextPeer()
+        let author = saved ? peer : try nextPeer()
+        let id = UUID()
+        try author.recordAttendance(.init(.noShow), appointmentID: visit.id, id: id)
+        if !saved {
+            let raw = try #require(try author.db.read { try PracticeLedgerSyncWire.stored(id, in: $0) })
+            let outcome = PracticeLedgerSyncWire.envelope(raw, for: fixture.binding)
+            try peer.db.write { try PracticeLedgerSyncReplay.remember([outcome], for: fixture.binding, in: $0) }
+        }
+
+        let originalHistory = try peer.ledgerHistory()
+        try peer.applyReceivedScopedRecurringPlanRoots([root], for: fixture.binding)
+        #expect(try represented(root, in: peer) == nil)
+        #expect(try variants(root, in: peer) == [root])
+        #expect(try peer.ledgerHistory() == originalHistory)
+        #expect(try peer.appointments().map(\.id) == [visit.id])
+        expectUnexportable(peer, fixture: fixture)
+    }
+
+    @Test(arguments: [true, false])
+    func anEarlyPrepaidChoiceHoldsEitherLinkedVisitBeforeAttendanceArrives(kept: Bool) throws {
+        let fixture = try Fixture()
+        let writer = try fixture.peer()
+        let peer = try fixture.peer()
+        let time = try Fixture.time("2026-12-03")
+        let visit = try writer.bookStandingVisit(slotID: fixture.slot.id, on: time.start)
+        let booking = try #require(try writer.pendingBookingSyncOperations(for: fixture.binding).first)
+        try peer.applyReceivedPracticeSyncOperations([booking], for: fixture.binding)
+
+        let root = try fixture.scopedRoot()
+        let linked = DirectPrepaidSettlement.Claim(visitID: visit.id, bookingCreateID: booking.operation.id, attendanceID: UUID())
+        let other = DirectPrepaidSettlement.Claim(visitID: UUID(), bookingCreateID: UUID(), attendanceID: UUID())
+        let choiceID = UUID()
+        let choice = DirectPrepaidSettlement(purchaseID: UUID(), kept: kept ? linked : other, released: kept ? other : linked, id: choiceID)
+        let paid = AttendanceDecision(input: .init(.attended), scheduled: time, regularValue: 0, guestValue: 0,
+                                      guestUsage: .none, policyRevision: nil, packagePayment: .prepaid(choice.purchaseID))
+        let audit = LedgerEntry(id: choiceID, clientID: fixture.owner.client.id, recordedAt: time.end, fact: .settleDirectPrepaid(choice))
+        let release = LedgerEntry(id: choice.releaseID, clientID: fixture.owner.client.id, recordedAt: time.end,
+                                  fact: .outcome(choice.releasedPayment(from: paid, settlementID: choiceID)))
+        // The typed receipt is well-formed. Its funding and attendance rows have not arrived.
+        struct Payload: Encodable {
+            let auditPayload: Data
+            let releasePayload: Data
+            let purchaseDigest = Data(repeating: 1, count: 32)
+            let keptDigest = Data(repeating: 2, count: 32)
+            let releasedDigest = Data(repeating: 3, count: 32)
+        }
+        let encoder = JSONEncoder()
+        let payload = try Payload(auditPayload: encoder.encode(audit), releasePayload: encoder.encode(release))
+        let operation = PracticeSyncOperation(id: choiceID, recordType: PracticeDirectPrepaidChoiceSync.recordType,
+                                              payloadJSON: String(decoding: try encoder.encode(payload), as: UTF8.self))
+        let receipt = PracticeSyncStoredOperation(operation: operation, address: fixture.binding.address(for: choiceID), isBaseline: false)
+        #expect(try peer.applyReceivedDirectPrepaidChoiceSyncOperations([receipt], for: fixture.binding) == 0)
+        try peer.applyReceivedScopedRecurringPlanRoots([root], for: fixture.binding)
+        #expect(try represented(root, in: peer) == nil)
+        #expect(try variants(root, in: peer) == [root])
+        #expect(try variants(receipt, in: peer) == [receipt])
+        #expect(try peer.ledgerHistory().isEmpty)
+        #expect(try peer.appointments().map(\.id) == [visit.id])
+    }
+
     @Test func linkedBookingHoldsTheRootWithoutChangingTheBooking() throws {
         let fixture = try Fixture()
         let peer = try fixture.peer()
