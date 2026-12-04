@@ -804,8 +804,16 @@ waits for both exact original receipts before accepting a choice. Backup
 version 11 preserves those receipts, the choice, and its payment release.
 Both signed targets built, and 30 focused tests passed, including either
 choice, arrival before the originals, exact acknowledgment, rollback,
-competing choices held for review, and portable restore. The signed
-two-device walkthrough for this case is pending in a separate fake practice.
+competing choices held for review, and portable restore. In a separate
+signed fake practice, the iPhone app saved the 9 a.m. visit while its
+connection was simulated offline and the Mac saved the 11 a.m. visit. Both
+showed the comparison after reconnection. The iPhone kept the 9 a.m. visit
+prepaid, and **Sync Now** on the Mac showed **Needs Payment** for 11 a.m.
+The Mac's verified version 11 backup restored both visit IDs and times,
+both attendances, one debit, zero available sessions, and one open payment.
+It matched the phone's exact two original receipts and saved choice.
+The Mac's second booking needed one date change and return before the
+attendance menu reflected its acknowledged booking.
 
 The opt-in pricing stream passed a signed Mac-to-iPhone check. **Share Pricing
 Settings** enrolled the Mac's exact saved rate under the verified active
