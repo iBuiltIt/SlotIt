@@ -444,6 +444,7 @@ enum PracticeSoloAttendanceConflictSync {
         guard !candidates.isEmpty else { return 0 }
         let entries = try LedgerRecords.entries(in: db)
         let held = try PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db)
+            .union(PracticeSoloMixedAttendanceChoiceDelivery.heldVisits(for: binding, in: db))
         let observed = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
         let states = Dictionary(uniqueKeysWithValues: try store.bookingStates(in: db).map { ($0.id, $0) })
         var inserted = 0

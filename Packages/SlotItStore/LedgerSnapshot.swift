@@ -301,8 +301,8 @@ struct LedgerSnapshot {
         soloHeadcounts.people(for: outcome)
     }
 
-    func hasPendingOutcome(_ appointmentID: UUID) -> Bool {
-        heldSoloPrepaidVisits.contains(appointmentID) || outcomesWaitingForDependency.contains(appointmentID) ||
+    func hasPendingOutcome(_ appointmentID: UUID, ignoringSoloPrepaidHold: Bool = false) -> Bool {
+        (!ignoringSoloPrepaidHold && heldSoloPrepaidVisits.contains(appointmentID)) || outcomesWaitingForDependency.contains(appointmentID) ||
             outcomes[appointmentID]?.hasPendingOperations == true
     }
 

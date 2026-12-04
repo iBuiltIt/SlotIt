@@ -100,10 +100,10 @@ enum PracticeSoloMixedAttendanceConflictSync {
     /// The exact open pair can also prove delivery of its original receipts
     /// while either of those originals is still waiting for acknowledgment.
     static func exactOpenPair(for visit: UUID, binding: PracticeSyncBinding, snapshot: LedgerSnapshot,
-                              in store: PracticeStore, db: Database) throws -> Pair? {
+                              allowingHeldChoice: Bool = false, in store: PracticeStore, db: Database) throws -> Pair? {
         guard let pair = try installedPair(for: visit, binding: binding, in: store, db: db),
               let outcome = snapshot.outcomes[visit], outcome.headIDs == pair.heads, outcome.decision == nil,
-              outcome.needsResolution, !snapshot.hasPendingOutcome(visit),
+              outcome.needsResolution, !snapshot.hasPendingOutcome(visit, ignoringSoloPrepaidHold: allowingHeldChoice),
               snapshot.heldAttendanceReviewPurchasesByVisit[visit] == pair.paid.purchase,
               try hasOnlyLedgerIDs(pair.heads, for: pair, binding: binding, snapshot: snapshot, in: store, db: db)
         else { return nil }

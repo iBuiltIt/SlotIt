@@ -726,8 +726,11 @@ to be acknowledged. Keeping Attended spends the held session once, and
 keeping No-show releases it. The same choice ID survives reopen and an
 interrupted save rolls back. Opted-in shared delivery sends the two exact
 originals in either order and retires each after acknowledgment. Both
-copies held the session for review. The app review, signed handoff, choice
-delivery and portable export remain open.
+copies held the session for review. The opt-in transport also delivered
+either exact choice when it arrived before its originals. The focused
+checks covered cold reopen, interruption, and exact acknowledgment.
+Two different choices on the same pair remain held. The app review,
+signed handoff and portable export remain open.
 The first paid handoff also accepts an unused multi-session personal
 purchase from the verified baseline. With a five-session receipt, the two
 test copies each retained four sessions after a duplicate delivery. Backup

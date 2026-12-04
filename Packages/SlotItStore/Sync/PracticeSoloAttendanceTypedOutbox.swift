@@ -119,7 +119,7 @@ enum PracticeSoloAttendanceTypedOutbox {
             let visit = record.appointmentID
             guard let booking = bookings[visit], booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty,
                   let outcome = snapshot.outcomes[visit],
-                  !snapshot.hasPendingOutcome(visit), snapshot.groupAttendance.reviews[visit] == nil,
+                  snapshot.groupAttendance.reviews[visit] == nil,
                   !pendingChanges.contains(visit),
                   try !PracticeBookingSync.isQuarantined(record.id, in: db),
                   try PracticeBookingSync.variants(for: record.id, in: db) == [receipt],
@@ -128,13 +128,14 @@ enum PracticeSoloAttendanceTypedOutbox {
             else { return false }
             guard PracticeSoloAttendanceSyncWire.bookingCreateDigest(create) == record.proof.bookingCreateDigest
             else { return false }
+            if includesMixedConflict, snapshot.heldAttendanceReviewPurchasesByVisit[visit] != nil {
+                return try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: visit, binding: binding,
+                    snapshot: snapshot, allowingHeldChoice: true, in: store, db: db)?.noShow.receipt == receipt
+            }
+            guard !snapshot.hasPendingOutcome(visit) else { return false }
             let observed = attendance[visit, default: []]
             if observed == [record.id], outcome.headIDs == [record.id], !outcome.needsResolution {
                 return outcome.decision == record.decision
-            }
-            if includesMixedConflict, snapshot.heldAttendanceReviewPurchasesByVisit[visit] != nil {
-                return try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: visit, binding: binding,
-                    snapshot: snapshot, in: store, db: db)?.noShow.receipt == receipt
             }
             return try PracticeSoloAttendanceConflictSync.permitsDelivery(of: receipt, with: witnesses[visit, default: []],
                 observed: observed, history: PracticeSoloAttendanceConflictSync.outcomeHistory(for: visit, in: snapshot.entries),

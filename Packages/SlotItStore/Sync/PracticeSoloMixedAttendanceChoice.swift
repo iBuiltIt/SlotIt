@@ -3,9 +3,9 @@ import GRDB
 import SlotItDomain
 
 extension PracticeStore {
-    /// A closed local choice. The ordinary outbox cannot publish this raw intent.
+    /// Enroll an exact choice only for the opted-in development transport.
     func settleSoloMixedAttendanceConflict(_ reviewed: PracticeSoloMixedAttendanceConflictSync.Pair, choosing selectedID: UUID,
-                                            for binding: PracticeSyncBinding, id: UUID) throws -> AttendanceDecision {
+                                            for binding: PracticeSyncBinding, id: UUID, enrollForSync: Bool = false) throws -> AttendanceDecision {
         try db.write { db in
             try requireSoloAttendanceTrialBinding(binding, in: db)
             let visit = reviewed.paid.visit
@@ -16,8 +16,7 @@ extension PracticeStore {
                 : PracticeSoloMixedAttendanceConflictSync.installedPair(for: visit, binding: binding, in: self, db: db)
             guard let pair = checked, pair.matches(reviewed) else { throw AttendanceError.outcomeChanged }
             guard pair.heads.contains(selectedID) else { throw AttendanceError.invalidEntry }
-            guard try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id IN (?, ?))",
-                                    arguments: [pair.paid.id, pair.noShow.id]) == true
+            guard try PracticeSoloMixedAttendanceChoiceDelivery.hasAcknowledgedRoots(pair, in: db)
             else { throw AttendanceError.outcomeNeedsReview }
 
             let decision = selectedID == pair.paid.id ? pair.paid.record.decision : pair.noShow.record.decision
@@ -25,11 +24,12 @@ extension PracticeStore {
                 chosenOperationID: selectedID, observedBookingHeads: [pair.paid.record.proof.bookingCreateID])
             let fact = LedgerEntry.Fact.outcome(operation)
 
-            guard id != binding.practiceID, try PracticeBookingSync.variants(for: id, in: db).isEmpty
-            else { throw PracticeSyncError.operationIdentityCollision }
+            let variants = try PracticeBookingSync.variants(for: id, in: db)
+            guard id != binding.practiceID else { throw PracticeSyncError.operationIdentityCollision }
             if let prior {
+                let exact = try PracticeSoloMixedAttendanceChoiceDelivery.isSavedChoice(variants, id: id, pair: pair, in: db)
                 guard prior.fact == fact, prior.clientID == pair.paid.record.clientID,
-                      try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)", arguments: [id]) == true
+                      try exact || (variants.isEmpty && Self.hasMixedAttendanceChoiceIntent(id, in: db))
                 else { throw PracticeSyncError.operationIdentityCollision }
                 guard try PracticeSoloMixedAttendanceConflictSync.hasOnlyLedgerIDs(pair.heads.union([id]), for: pair,
                     binding: binding, snapshot: before, in: self, db: db),
@@ -38,12 +38,14 @@ extension PracticeStore {
                 return decision
             }
 
-            guard try !Self.containsBaselineOperationID(id, in: db) else { throw PracticeSyncError.operationIdentityCollision }
+            guard variants.isEmpty, try !Self.containsBaselineOperationID(id, in: db)
+            else { throw PracticeSyncError.operationIdentityCollision }
             let entry = LedgerEntry(id: id, clientID: pair.paid.record.clientID, recordedAt: now(), fact: fact)
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: before.byID)
             try LedgerRecords.append(entry, pendingUpload: false, in: db)
             try db.execute(sql: "INSERT INTO ledger_outbox VALUES (?)", arguments: [id])
+            if enrollForSync { try PracticeSoloMixedAttendanceChoiceDelivery.enroll(id, pair: pair, for: binding, in: db) }
             let after = try ledgerSnapshot(db)
             guard isAppliedMixedAttendanceChoice(id: id, decision: decision, pair: pair, snapshot: after),
                   after.credits.applied == before.credits.applied, after.credits.reserved == before.credits.reserved
@@ -52,7 +54,18 @@ extension PracticeStore {
         }
     }
 
-    private func isAppliedMixedAttendanceChoice(id: UUID, decision: AttendanceDecision, pair: PracticeSoloMixedAttendanceConflictSync.Pair,
+    static func hasMixedAttendanceChoiceIntent(_ id: UUID, in db: Database) throws -> Bool {
+        if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)", arguments: [id]) == true {
+            return true
+        }
+        guard let payload = try PracticeLedgerSyncWire.stored(id, in: db)?.payload else { return false }
+        return try PracticeBookingSync.variants(for: id, in: db).contains {
+            $0.operation.recordType == PracticeSoloMixedAttendanceChoiceDelivery.recordType &&
+                (try? PracticeSoloMixedAttendanceChoiceDelivery.decode($0).ledger.payload) == payload
+        }
+    }
+
+    func isAppliedMixedAttendanceChoice(id: UUID, decision: AttendanceDecision, pair: PracticeSoloMixedAttendanceConflictSync.Pair,
                                                  snapshot: LedgerSnapshot) -> Bool {
         let visit = pair.paid.visit
         let purchaseID = pair.paid.purchase
@@ -72,7 +85,7 @@ extension PracticeSoloMixedAttendanceConflictSync {
               let saved = try PracticeLedgerSyncWire.stored(id, in: db), case .outcome(let choice) = saved.entry.fact,
               choice.appointmentID == visit, choice.predecessors.count == 2, let selected = choice.chosenOperationID,
               choice.predecessors.contains(selected), !choice.predecessors.isDisjoint(with: paidRoots),
-              try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)", arguments: [id]) == true
+              try PracticeStore.hasMixedAttendanceChoiceIntent(id, in: db)
         else { return false }
         return try PracticeSoloAttendanceConflictSync.witnesses(for: binding, in: db)[visit, default: []].contains {
             $0.installed && $0.record.decision.kind == .noShow && choice.predecessors.contains($0.id)

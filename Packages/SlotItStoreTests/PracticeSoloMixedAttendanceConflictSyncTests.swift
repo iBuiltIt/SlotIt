@@ -40,6 +40,100 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func ordinaryExactMixedChoiceRoundTrip(choosingPaid: Bool) throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let author = fixture.paidAuthor
+        func receive(_ receipts: [PracticeSyncStoredOperation], on store: PracticeStore) throws {
+            try store.applyReceivedPracticeSyncOperations(receipts, for: binding,
+                includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true)
+        }
+        func ack(_ receipts: [PracticeSyncStoredOperation], on store: PracticeStore) throws -> Int {
+            try store.acknowledgeVerifiedPracticeSyncOperations(receipts, for: binding, includesSessionNotes: false,
+                includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true)
+        }
+        func pending(on store: PracticeStore) throws -> [PracticeSyncStoredOperation] {
+            try store.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+                includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: true)
+        }
+        try receive([fixture.noShow], on: author)
+        let pair = try readPair(on: author, fixture: fixture)
+        let selected = choosingPaid ? fixture.paid : fixture.noShow
+        let id = UUID()
+        #expect(throws: AttendanceError.outcomeNeedsReview) {
+            try author.settleSoloMixedAttendanceConflict(pair, choosing: selected.operation.id, for: binding, id: id, enrollForSync: true)
+        }
+        #expect(try pending(on: author) == [fixture.paid])
+        _ = try ack([fixture.paid], on: author)
+        let decision = try author.settleSoloMixedAttendanceConflict(pair, choosing: selected.operation.id,
+            for: binding, id: id, enrollForSync: true)
+        let outbound = try #require(try pending(on: author).first)
+        #expect(outbound.operation.id == id)
+        #expect(try author.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+            includesSoloAttendanceChoices: true).isEmpty)
+        #expect(try author.settleSoloMixedAttendanceConflict(pair, choosing: selected.operation.id,
+            for: binding, id: id, enrollForSync: true) == decision)
+        #expect(try pending(on: author) == [outbound])
+        #expect(throws: PracticeSyncError.operationIdentityCollision) { try ack([outbound, changed(outbound)], on: author) }
+        #expect(try pending(on: author) == [outbound])
+        _ = try ack([outbound, outbound], on: author)
+        #expect(try pending(on: author).isEmpty)
+        #expect(try author.settleSoloMixedAttendanceConflict(pair, choosing: selected.operation.id,
+            for: binding, id: id, enrollForSync: true) == decision)
+
+        let folder = Self.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Fake mixed choice receiver.sqlite")
+        let peer = try fixture.peer(at: file)
+        try receive([outbound], on: peer)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try peer.prepareBackupExport() }
+        let firstRoot = choosingPaid ? fixture.paid : fixture.noShow
+        let lastRoot = choosingPaid ? fixture.noShow : fixture.paid
+        try receive([firstRoot], on: peer)
+        #expect(try peer.attendanceReview(appointmentID: fixture.visit.id).headIDs.isEmpty)
+        let cold = try PracticeStore(url: file, initialTimeZone: .gmt, now: WireTests.clock)
+        try cold.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_mixed_choice_delivery BEFORE INSERT ON ledger_op
+                WHEN (SELECT COUNT(*) FROM ledger_op
+                    WHERE json_type(CAST(payload AS TEXT), '$.fact.outcome') IS NOT NULL) = 2
+                BEGIN SELECT RAISE(ABORT, 'fake interrupted choice delivery'); END;
+                """)
+        }
+        #expect(throws: DatabaseError.self) { try receive([lastRoot], on: cold) }
+        #expect(try fixture.variants(lastRoot, in: cold).isEmpty)
+        #expect(try fixture.variants(outbound, in: cold) == [outbound])
+        #expect(try cold.attendanceReview(appointmentID: fixture.visit.id).headIDs.isEmpty)
+        try cold.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_mixed_choice_delivery") }
+        try receive([lastRoot, outbound, outbound], on: cold)
+
+        // The other author needs an exact acknowledgment of its own No-show
+        // before the incoming choice can become the recorded outcome.
+        let other = fixture.noShowAuthor
+        try receive([outbound, fixture.paid], on: other)
+        #expect(try other.attendanceReview(appointmentID: fixture.visit.id).headIDs == fixture.heads)
+        #expect(try pending(on: other) == [fixture.noShow])
+        #expect(try ack([fixture.noShow], on: other) == 1)
+        for store in [author, cold, other] {
+            try fixture.assertExact(fixture.paid, in: store)
+            try fixture.assertExact(fixture.noShow, in: store)
+            #expect(try fixture.variants(outbound, in: store) == [outbound])
+            let review = try store.attendanceReview(appointmentID: fixture.visit.id)
+            #expect(review.headIDs == [id] && review.decision == decision && !review.hasLedgerConflict)
+            #expect(try fixture.remainingSessions(in: store) == (choosingPaid ? 0 : 1))
+            #expect(throws: AttendanceError.outcomeNeedsReview) {
+                try store.previewAttendanceCorrection(appointmentID: fixture.visit.id, expectedHeads: [id], replacement: nil)
+            }
+        }
+
+        let collided = try fixture.peer()
+        try receive([changed(outbound), outbound, lastRoot, firstRoot], on: collided)
+        #expect(try fixture.variants(outbound, in: collided).count == 2)
+        #expect(try collided.attendanceReview(appointmentID: fixture.visit.id).headIDs == fixture.heads)
+        #expect(try fixture.remainingSessions(in: collided) == 0)
+    }
+
     @Test func aMultiSessionPurchaseCannotOpenTheSingleSessionMixedReview() throws {
         let fixture = try Fixture(sessions: 5)
         let peer = try fixture.peer()

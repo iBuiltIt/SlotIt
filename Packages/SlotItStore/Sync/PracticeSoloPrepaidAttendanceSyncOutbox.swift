@@ -92,7 +92,7 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
             let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
             if includesMixedConflict, snapshot.heldAttendanceReviewPurchasesByVisit[record.appointmentID] != nil {
                 let pair = try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: record.appointmentID,
-                    binding: binding, snapshot: snapshot, in: store, db: db)
+                    binding: binding, snapshot: snapshot, allowingHeldChoice: true, in: store, db: db)
                 return pair?.paid.receipt == receipt ? receipt : nil
             }
             let isSingleton = snapshot.soloPackageClaims[record.proof.purchaseID] == 1

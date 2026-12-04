@@ -54,6 +54,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
     static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
         let candidates = try records(for: binding, in: db)
         guard candidates.contains(where: { !$0.installed }) else { return 0 }
+        let heldChoices = try PracticeSoloMixedAttendanceChoiceDelivery.heldVisits(for: binding, in: db)
         let byVisit = Dictionary(grouping: candidates, by: \.visit)
         let otherVisits = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
         let otherLedger = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
@@ -61,7 +62,7 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         for (purchase, group) in Dictionary(grouping: candidates, by: \.purchase) {
             let visits = Set(group.map(\.visit))
             let move: PracticeSoloPrepaidAttendanceSyncWire.SequentialMove = group.count == 1 ? .waitingToReceive : .none
-            guard group.count <= 2, group.count == visits.count,
+            guard group.count <= 2, group.count == visits.count, visits.isDisjoint(with: heldChoices),
                   group.contains(where: { !$0.installed }), !group.contains(where: \.quarantined),
                   group.allSatisfy({ byVisit[$0.visit]?.count == 1 && otherVisits[$0.visit, default: []].isEmpty }),
                   !otherLedger.contains(where: { touches($0.entry, purchase: purchase, visits: visits, in: store) }),
@@ -136,7 +137,8 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
     static func heldVisits(in db: Database) throws -> Set<UUID> {
         guard let binding = try acceptedBinding(in: db) else { return [] }
         let groups = Dictionary(grouping: try records(for: binding, in: db), by: \.purchase)
-        return Set(groups.values.filter { $0.contains { !$0.installed || $0.quarantined } }.flatMap { $0.map(\.visit) })
+        return try PracticeSoloMixedAttendanceChoiceDelivery.heldVisits(for: binding, in: db)
+            .union(groups.values.filter { $0.contains { !$0.installed || $0.quarantined } }.flatMap { $0.map(\.visit) })
     }
 
     /// Clear and correction successors of typed paid history have no closed receiver.
@@ -152,6 +154,8 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
     }
 
     static func requirePortableProjection(in db: Database) throws {
+        guard try !PracticeSoloMixedAttendanceChoiceDelivery.holdsPortableEvidence(in: db)
+        else { throw PracticeBackupError.attendanceChangesHeld }
         guard let binding = try acceptedBinding(in: db) else {
             let unboundReceipt = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(SELECT 1 FROM practice_sync_received

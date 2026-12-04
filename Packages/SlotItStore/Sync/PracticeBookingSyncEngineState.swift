@@ -168,6 +168,7 @@ enum PracticeBookingSyncEngineState {
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
                 WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
+                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
                 ELSE 0 END
             ORDER BY received.op_id, received.envelope
             """, arguments: [PracticeProfileSyncWire.recordType, PracticeBookingSyncWire.recordType,
@@ -176,7 +177,7 @@ enum PracticeBookingSyncEngineState {
                               PracticeBlackoutSyncWire.recordType, PracticeRecurringAttendeeWire.planType,
                               PracticeRecurringAttendeeWire.stopType, PracticeRecurringStopChoices.recordType,
                               PracticeSoloAttendanceSyncWire.recordType, PracticeLedgerSyncWire.recordType,
-                              PracticeSoloPrepaidAttendanceSyncWire.recordType])
+                              PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeSoloMixedAttendanceChoiceDelivery.recordType])
         return try rows.compactMap { row in
             let bytes: Data = try row.decode(forColumn: "envelope")
             let id: UUID = try row.decode(forColumn: "op_id")
