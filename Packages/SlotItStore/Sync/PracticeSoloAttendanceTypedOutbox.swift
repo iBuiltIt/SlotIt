@@ -60,14 +60,17 @@ enum PracticeSoloAttendanceTypedOutbox {
     }
 
     static func pending(for binding: PracticeSyncBinding, includesMixedConflict: Bool = false,
+                        allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                         in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
         guard (state?["replay_block"] as Data?) == nil, try !PracticeBookingSync.areWritesPaused(in: db) else { return [] }
-        return try eligible(enrolled(for: binding, in: db), for: binding, includesMixedConflict: includesMixedConflict, in: store, db: db)
+        return try eligible(enrolled(for: binding, in: db), for: binding, includesMixedConflict: includesMixedConflict,
+                            allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: store, db: db)
     }
 
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                            includesMixedConflict: Bool = false, in store: PracticeStore, db: Database) throws {
+                            includesMixedConflict: Bool = false, allowsNoShowOnConcurrentStandaloneMove: Bool = false,
+                            in store: PracticeStore, db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         let queued = Dictionary(uniqueKeysWithValues: try enrolled(for: binding, in: db).map { ($0.operation.id, $0) })
         var confirmed: [UUID: PracticeSyncStoredOperation] = [:]
@@ -83,7 +86,8 @@ enum PracticeSoloAttendanceTypedOutbox {
             confirmed[record.id] = original
         }
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return }
-        for receipt in try eligible(Array(confirmed.values), for: binding, includesMixedConflict: includesMixedConflict, in: store, db: db) {
+        for receipt in try eligible(Array(confirmed.values), for: binding, includesMixedConflict: includesMixedConflict,
+                                    allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: store, db: db) {
             try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [receipt.operation.id])
         }
     }
@@ -106,7 +110,8 @@ enum PracticeSoloAttendanceTypedOutbox {
     }
 
     private static func eligible(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
-                                 includesMixedConflict: Bool, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
+                                 includesMixedConflict: Bool, allowsNoShowOnConcurrentStandaloneMove: Bool,
+                                 in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         guard !receipts.isEmpty else { return [] }
         let snapshot = try store.ledgerSnapshot(db)
         let bookings = Dictionary(uniqueKeysWithValues: try store.bookingStates(in: db).map { ($0.id, $0) })
@@ -122,10 +127,18 @@ enum PracticeSoloAttendanceTypedOutbox {
                   snapshot.groupAttendance.reviews[visit] == nil,
                   !pendingChanges.contains(visit),
                   try !PracticeBookingSync.isQuarantined(record.id, in: db),
-                  try PracticeBookingSync.variants(for: record.id, in: db) == [receipt],
-                  let create = try unchangedBookingReceipt(appointmentID: visit, clientID: record.clientID,
-                      time: record.decision.scheduled, rootID: record.proof.bookingCreateID, binding: binding, in: db)
+                  try PracticeBookingSync.variants(for: record.id, in: db) == [receipt]
             else { return false }
+            let observed = attendance[visit, default: []]
+            guard let create = try unchangedBookingReceipt(appointmentID: visit, clientID: record.clientID,
+                time: record.decision.scheduled, rootID: record.proof.bookingCreateID, binding: binding, in: db) else {
+                guard allowsNoShowOnConcurrentStandaloneMove, observed == [record.id], !snapshot.hasPendingOutcome(visit),
+                      !outcome.needsResolution, outcome.headIDs == [record.id], outcome.decision == record.decision,
+                      PracticeSoloAttendanceConflictSync.outcomeHistory(for: visit, in: snapshot.entries).map(\.id) == [record.id]
+                else { return false }
+                return try PracticeSoloAttendanceConflictSync.permitsConcurrentStandaloneMove(record,
+                    booking: booking, entries: snapshot.entries, for: binding, in: db)
+            }
             guard PracticeSoloAttendanceSyncWire.bookingCreateDigest(create) == record.proof.bookingCreateDigest
             else { return false }
             if includesMixedConflict, snapshot.heldAttendanceReviewPurchasesByVisit[visit] != nil {
@@ -133,7 +146,6 @@ enum PracticeSoloAttendanceTypedOutbox {
                     snapshot: snapshot, allowingHeldChoice: true, in: store, db: db)?.noShow.receipt == receipt
             }
             guard !snapshot.hasPendingOutcome(visit) else { return false }
-            let observed = attendance[visit, default: []]
             if observed == [record.id], outcome.headIDs == [record.id], !outcome.needsResolution {
                 return outcome.decision == record.decision
             }

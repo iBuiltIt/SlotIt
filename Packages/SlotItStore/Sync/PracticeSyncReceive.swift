@@ -9,6 +9,7 @@ extension PracticeStore {
                                               includesRecurringStopChoices: Bool = false,
                                               includesSoloAttendanceChoices: Bool = false,
                                               includesFirstSoloPrepaidAttendance: Bool = false,
+                                              allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                               includesSessionPricing: Bool = false)
         throws -> [PracticeSyncStoredOperation] {
         try db.read { db in
@@ -36,7 +37,8 @@ extension PracticeStore {
             let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
             let usesMixedConflict = usesSoloAttendance && usesPaidAttendance
             let soloAttendance = usesSoloAttendance ? try PracticeSoloAttendanceTypedOutbox.pending(for: binding,
-                includesMixedConflict: usesMixedConflict, in: self, db: db) : []
+                includesMixedConflict: usesMixedConflict,
+                allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: self, db: db) : []
             let soloChoices = usesSoloAttendance ? try PracticeSoloAttendanceConflictSync.pendingSettlements(for: binding, in: self, db: db) : []
             let purchases = usesPaidAttendance
                 ? try PracticeLedgerSyncOutbox.pending(for: binding, personalPurchasesOnly: true, in: self, db: db) : []
@@ -74,6 +76,7 @@ extension PracticeStore {
                                                            includesSoloAttendanceChoices: Bool = false,
                                                            replaysStagedSoloAttendance: Bool = false,
                                                            includesFirstSoloPrepaidAttendance: Bool = false,
+                                                           allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                                            includesSessionPricing: Bool = false) throws -> Int {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -139,7 +142,8 @@ extension PracticeStore {
             if includesSoloAttendanceChoices, binding.account.environment == .development {
                 if !zeroAttendance.isEmpty {
                     try PracticeSoloAttendanceTypedOutbox.acknowledge(zeroAttendance, for: binding,
-                        includesMixedConflict: usesMixedConflict, in: self, db: db)
+                        includesMixedConflict: usesMixedConflict,
+                        allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: self, db: db)
                 }
                 let choices = confirmed.filter { $0.operation.recordType == PracticeLedgerSyncWire.recordType }
                 try PracticeSoloAttendanceConflictSync.acknowledgeSettlements(choices, for: binding, in: self, db: db)
@@ -181,7 +185,8 @@ extension PracticeStore {
                 projected += try PracticeSoloMixedAttendanceConflictSync.applyReady(for: binding, in: self, db: db)
             }
             if replaysStagedSoloAttendance {
-                projected += try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: self, db: db)
+                projected += try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: self, db: db,
+                    allowsNoShowOnConcurrentStandaloneMove: includesSoloAttendanceChoices && allowsNoShowOnConcurrentStandaloneMove)
             }
             if usesPaidAttendance {
                 projected += try PracticeSoloPrepaidAttendanceSyncInbox.applyReady(for: binding, in: self, db: db)
@@ -205,6 +210,7 @@ extension PracticeStore {
                                                     for binding: PracticeSyncBinding,
                                                     includesSoloAttendanceChoices: Bool = false,
                                                     includesFirstSoloPrepaidAttendance: Bool = false,
+                                                    allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                                     includesSessionPricing: Bool = false) throws {
         let rejected: PracticeSyncImportError? = try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -215,9 +221,13 @@ extension PracticeStore {
                         && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
                     let retriesBlockedPricing = try includesSessionPricing && binding.account.environment == .development
                         && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
+                    let retriesBlockedMovedAttendance = try includesSoloAttendanceChoices && allowsNoShowOnConcurrentStandaloneMove
+                        && binding.account.environment == .development
+                        && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
                     try applyReceivedPracticeSyncOperations(operations, for: binding,
                         includesSoloAttendanceChoices: includesSoloAttendanceChoices,
                         includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                        allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
                         includesSessionPricing: includesSessionPricing, in: db)
                     try PracticeBookingSyncEngineState.recordProcessedReplay(operations, for: binding, in: db)
                     if retriesBlockedPricing, try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
@@ -233,6 +243,10 @@ extension PracticeStore {
                             _ = try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
                         }
                         _ = try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
+                    }
+                    if retriesBlockedMovedAttendance, try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
+                        _ = try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: self, db: db,
+                            allowsNoShowOnConcurrentStandaloneMove: true)
                     }
                     return .commit
                 }
@@ -251,6 +265,7 @@ extension PracticeStore {
     func applyReceivedPracticeSyncOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                                              includesSoloAttendanceChoices: Bool = false,
                                              includesFirstSoloPrepaidAttendance: Bool = false,
+                                             allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                              includesSessionPricing: Bool = false,
                                              in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -342,7 +357,10 @@ extension PracticeStore {
         if usesMixedConflict {
             _ = try PracticeSoloMixedAttendanceConflictSync.applyReady(for: binding, in: self, db: db)
         }
-        if usesSoloAttendance { try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: self, db: db) }
+        if usesSoloAttendance {
+            try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: self, db: db,
+                allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove)
+        }
         if usesPaidAttendance { _ = try PracticeSoloPrepaidAttendanceSyncInbox.applyReady(for: binding, in: self, db: db) }
         if usesMixedConflict { _ = try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db) }
         if usesPaidAttendance { _ = try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db) }

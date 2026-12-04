@@ -617,6 +617,14 @@ iPhone Simulator text size, the details scrolled while both actions stayed
 visible. The fake visit kept its exact outcome after a full app restart.
 This comparison is limited to the development opt-in while the full
 resolution and delivery are being built.
+The connected comparison opt-in now admits one exact, uncharged No-show
+alongside a direct standalone move that recorded seeing no outcome. Both
+receiving orders and reopen preserve the original No-show and moved time.
+A paid claim or Clear for the visit keeps the replay held. Canonical
+history survives backup and a fresh generation. Optional outer fields stay
+in the local receipt and hold export when a backup cannot carry them.
+Both signed targets built and 37 focused tests passed. The signed
+two-device comparison and connected **Keep Outcome** are still open.
 An internal Clear for one exact zero-effect outcome preserves the reviewed
 move and attendance together. A later move that cannot prove it saw the
 Clear reopens review and holds new attendance. Local checks cover both

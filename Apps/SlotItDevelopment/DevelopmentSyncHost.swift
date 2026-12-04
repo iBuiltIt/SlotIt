@@ -60,6 +60,10 @@ final class DevelopmentSyncHost {
         includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-paid-attendance")
     }
 
+    nonisolated static var includesMovedVisitComparisons: Bool {
+        includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-compare-moved-visits")
+    }
+
     nonisolated static var includesSessionPricing: Bool {
         runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-pricing")
     }
@@ -171,9 +175,10 @@ final class DevelopmentSyncHost {
 
     func attendanceMoveTrialAccess(in store: PracticeStore,
                                    foreground: @escaping @MainActor @Sendable () -> Bool) -> AttendanceMoveTrialAccess? {
-        guard ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits"),
+        let comparesSyncedMoves = Self.includesMovedVisitComparisons
+        guard comparesSyncedMoves || ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits"),
               let access, let binding = cachedBinding else { return nil }
-        return AttendanceMoveTrialAccess { [weak self, weak store] in
+        return AttendanceMoveTrialAccess(allowsKeepingOutcome: !comparesSyncedMoves) { [weak self, weak store] in
             guard let self, let store, foreground(), self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
@@ -339,6 +344,7 @@ final class DevelopmentSyncHost {
                                 includesRecurringStopChoices: Self.includesRecurringEndDateReview,
                                 includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
                                 includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+                                includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
                                 includesSessionPricing: Self.includesSessionPricing)
     }
 
@@ -379,6 +385,7 @@ final class DevelopmentSyncHost {
         do {
             return try await session.adoptRequiredReplacement(in: store, access: access,
                 includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+                includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
                 includesSessionPricing: Self.includesSessionPricing)
         } catch {
             if session.binding == nil, self.access?.account == access.account,
@@ -391,6 +398,7 @@ final class DevelopmentSyncHost {
                                          includesRecurringStopChoices: Self.includesRecurringEndDateReview,
                                          includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
                                          includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+                                         includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
                                          includesSessionPricing: Self.includesSessionPricing)
             }
             throw error

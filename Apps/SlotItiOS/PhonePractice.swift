@@ -140,6 +140,7 @@ final class PhonePractice {
                              download: PracticeSyncDownload? = nil,
                              includesSoloAttendanceChoices: Bool = false,
                              includesFirstSoloPrepaidAttendance: Bool = false,
+                             allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                              includesSessionPricing: Bool = false) throws -> PhonePractice {
         let files = FileManager.default
         let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
@@ -155,6 +156,7 @@ final class PhonePractice {
             if state.acceptedBinding == nil, let download {
                 try store.importInitialSyncDownload(download, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                    allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
                     includesSessionPricing: includesSessionPricing)
             } else if state.acceptedBinding != binding {
                 throw PracticeSyncError.headChanged
@@ -224,6 +226,7 @@ final class PhonePractice {
                         developmentLocation: downloadLocation(original: binding, setupWorkspace: setupWorkspace),
                         downloadedBinding: binding, download: download, includesSoloAttendanceChoices: true,
                         includesFirstSoloPrepaidAttendance: DevelopmentSyncHost.includesFirstSoloPrepaidAttendance,
+                        allowsNoShowOnConcurrentStandaloneMove: DevelopmentSyncHost.includesMovedVisitComparisons,
                         includesSessionPricing: DevelopmentSyncHost.includesSessionPricing)
     }
 

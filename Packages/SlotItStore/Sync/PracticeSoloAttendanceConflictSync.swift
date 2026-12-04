@@ -145,7 +145,9 @@ enum PracticeSoloAttendanceConflictSync {
                     try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: true)
                     return true
                 }
-                payload = try PracticeSoloAttendanceSyncWire.decode(receipt).ledger.payload
+                let record = try PracticeSoloAttendanceSyncWire.decode(receipt)
+                if try retainsNonportableMoveEvidence(receipt, record: record, in: db) { return true }
+                payload = record.ledger.payload
             } else {
                 let settlement = quarantined ? try? Settlement(receipt) : try Settlement(receipt)
                 guard let settlement else { continue }
@@ -155,6 +157,20 @@ enum PracticeSoloAttendanceConflictSync {
             if quarantined || payload != (row["installed"] as Data?) { return true }
         }
         return false
+    }
+
+    private static func retainsNonportableMoveEvidence(_ receipt: PracticeSyncStoredOperation,
+                                                        record: PracticeSoloAttendanceSyncWire.Record,
+                                                        in db: Database) throws -> Bool {
+        guard record.decision.kind == .noShow,
+              let fields = try JSONSerialization.jsonObject(with: Data(receipt.operation.payloadJSON.utf8)) as? [String: Any],
+              !Set(fields.keys).isSubset(of: ["bookingCreateID", "bookingCreateDigest", "ledgerPayload"])
+        else { return false }
+        // The ordinary receipt retains optional fields. A portable copy has no
+        // relation for this outer wrapper, so do not omit them when it carries a move comparison.
+        return try BookingRecords.operations(in: db, appointmentID: record.appointmentID).contains {
+            $0.kind == .move && $0.predecessors == [record.proof.bookingCreateID] && $0.observedOutcomeHeads == []
+        }
     }
 
     private static func acceptedBinding(in db: Database) throws -> PracticeSyncBinding? {
@@ -266,7 +282,8 @@ enum PracticeSoloAttendanceConflictSync {
     /// A root's journal entry is only proof for a matching immutable ledger row.
     /// An unapplied receipt can join the pair, but a ledger-only row cannot.
     static func hasExactEvidence(_ roots: [Witness], for binding: PracticeSyncBinding,
-                                 state: BookingState?, in db: Database) throws -> Bool {
+                                 state: BookingState?, concurrentMoveEntries: [LedgerEntry]? = nil,
+                                 in db: Database) throws -> Bool {
         guard let first = roots.first, roots.count == 1 || isPair(roots) else { return false }
         for root in roots {
             guard !root.quarantined, try PracticeBookingSync.variants(for: root.id, in: db) == [root.receipt]
@@ -276,8 +293,55 @@ enum PracticeSoloAttendanceConflictSync {
                 else { return false }
             }
         }
+        if roots.count == 1, let concurrentMoveEntries,
+           try permitsConcurrentStandaloneMove(first.record, booking: state,
+                                               entries: concurrentMoveEntries, for: binding, in: db) { return true }
         return try PracticeSoloAttendanceSyncInbox.hasReadyBooking(for: first.record, state: state, binding: binding,
                                                                    in: db, allowsMovedBooking: false)
+    }
+
+    /// The comparison trial admits one exact original No-show after a direct
+    /// move that explicitly saw no outcome. It does not admit a correction or choice.
+    static func permitsConcurrentStandaloneMove(_ record: PracticeSoloAttendanceSyncWire.Record, booking: BookingState?,
+                                                entries: [LedgerEntry], for binding: PracticeSyncBinding,
+                                                in db: Database) throws -> Bool {
+        let visit = record.appointmentID
+        guard binding.account.environment == .development, record.decision.kind == .noShow,
+              let booking, booking.heads.count == 1, let move = booking.heads.first,
+              move.kind == .move, move.observedOutcomeHeads == [],
+              try PracticeSoloAttendanceSyncInbox.hasReadyBooking(for: record, state: booking, binding: binding,
+                                                                   in: db, allowsMovedBooking: true),
+              try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM planned_attendees_revision WHERE visit_id = ?)",
+                                arguments: [visit]) != true,
+              !entries.contains(where: { entry in
+                  guard case .billing(let revision) = entry.fact, case .visit(let id, _) = revision.change else { return false }
+                  return id == visit
+              }),
+              try !hasSequentialClear(for: visit, binding: binding, in: db),
+              try !hasPrepaidEvidence(for: visit, binding: binding, in: db)
+        else { return false }
+        return true
+    }
+
+    private static func hasPrepaidEvidence(for visit: UUID, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        let types = [PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeSoloMixedAttendanceChoiceDelivery.recordType,
+                     PracticeDirectPrepaidChoiceSync.recordType]
+        let envelopes = try Row.fetchAll(db, sql: """
+            SELECT envelope, quarantined FROM practice_sync_received
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?, ?)
+            """, arguments: StatementArguments(types))
+        return try envelopes.contains { row in
+            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
+            try PracticeBookingSync.requireAddress(receipt, for: binding, allowBaseline: row["quarantined"])
+            switch receipt.operation.recordType {
+            case PracticeSoloPrepaidAttendanceSyncWire.recordType:
+                return try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt).appointmentID == visit
+            case PracticeSoloMixedAttendanceChoiceDelivery.recordType:
+                return try PracticeSoloMixedAttendanceChoiceDelivery.decode(receipt).visit == visit
+            default:
+                return try PracticeDirectPrepaidChoiceSync.decode(receipt).visits.contains(visit)
+            }
+        }
     }
 
     static func isPair(_ roots: [Witness]) -> Bool {
@@ -436,7 +500,8 @@ enum PracticeSoloAttendanceConflictSync {
     }
 
     @discardableResult
-    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
+    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database,
+                           allowsNoShowOnConcurrentStandaloneMove: Bool = false) throws -> Int {
         let settlements = try stagedSettlements(for: binding, in: db)
         let candidates = try witnesses(for: binding, in: db).filter { visit, roots in
             settlements[visit] != nil || roots.contains { !$0.installed }
@@ -455,7 +520,9 @@ enum PracticeSoloAttendanceConflictSync {
             guard !held.contains(visit), observed[visit] == Set(roots.map(\.id) + choices.map(\.id)),
                   Set(history.map(\.id)) == Set(roots.filter(\.installed).map(\.id)),
                   try !hasSequentialClear(for: visit, binding: binding, in: db),
-                  try hasExactEvidence(roots, for: binding, state: states[visit], in: db)
+                  try hasExactEvidence(roots, for: binding, state: states[visit],
+                                       concurrentMoveEntries: allowsNoShowOnConcurrentStandaloneMove && choices.isEmpty ? entries : nil,
+                                       in: db)
             else { continue }
             if let choice {
                 guard choices.count == 1, isPair(roots), choice.matches(roots), try hasCanonicalReceipt(choice, in: db)

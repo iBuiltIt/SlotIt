@@ -787,6 +787,7 @@ extension PracticeStore {
 
     public func importInitialSyncDownload(_ download: PracticeSyncDownload, includesSoloAttendanceChoices: Bool = false,
                                           includesFirstSoloPrepaidAttendance: Bool = false,
+                                          allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                           includesSessionPricing: Bool = false) throws {
         let binding = download.binding
         let content = try db.read { db in
@@ -804,6 +805,7 @@ extension PracticeStore {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding,
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                    allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
                     includesSessionPricing: includesSessionPricing, in: db)
             }
         }
@@ -816,6 +818,7 @@ extension PracticeStore {
                                          authenticatedHead head: PracticeSyncHeadRevision,
                                          includesSoloAttendanceChoices: Bool = false,
                                          includesFirstSoloPrepaidAttendance: Bool = false,
+                                         allowsNoShowOnConcurrentStandaloneMove: Bool = false,
                                          includesSessionPricing: Bool = false) throws {
         let unlock = try databaseURL.map { try MigrationBackups.lockDirectory(for: $0) }
         defer { unlock?() }
@@ -853,6 +856,7 @@ extension PracticeStore {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement,
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                    allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
                     includesSessionPricing: includesSessionPricing, in: db)
             }
             try Self.restoreSurvivingFileLocations(localFiles, from: source, in: db)

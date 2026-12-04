@@ -3,6 +3,7 @@ import SlotItStore
 import SwiftUI
 
 struct AttendanceMoveTrialAccess: Sendable {
+    let allowsKeepingOutcome: Bool
     let isAvailable: @MainActor @Sendable () -> Bool
 }
 
@@ -138,13 +139,15 @@ struct AttendanceMoveConflictReview: View {
             .buttonStyle(.bordered)
             .keyboardShortcut(.cancelAction)
             .accessibilityIdentifier("close-attendance-move")
-            Button { keep() } label: {
-                Text(dynamicType.isAccessibilitySize ? "Keep" : "Keep Outcome")
+            if access.allowsKeepingOutcome {
+                Button { keep() } label: {
+                    Text(dynamicType.isAccessibilitySize ? "Keep" : "Keep Outcome")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!available || !compared)
+                .accessibilityLabel("Keep Outcome")
+                .accessibilityIdentifier("keep-attendance-move")
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!available || !compared)
-            .accessibilityLabel("Keep Outcome")
-            .accessibilityIdentifier("keep-attendance-move")
         }
         .frame(maxWidth: .infinity)
     }
@@ -174,7 +177,7 @@ struct AttendanceMoveConflictReview: View {
     }
 
     private func keep() {
-        guard access.isAvailable(), case .compared(let review) = state else { return }
+        guard access.allowsKeepingOutcome, access.isAvailable(), case .compared(let review) = state else { return }
         do {
             try store.keepRecordedAttendanceAfterMove(review, id: saveID)
             onKept()

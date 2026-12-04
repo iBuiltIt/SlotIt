@@ -137,6 +137,7 @@ public final class DevelopmentPracticeSyncSession {
                       includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
                       includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
                       includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
+                      includesMovedVisitComparisons: Bool = false,
                       includesSessionPricing: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
@@ -152,6 +153,7 @@ public final class DevelopmentPracticeSyncSession {
             includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
             includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
             includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+            includesMovedVisitComparisons: includesMovedVisitComparisons,
             includesSessionPricing: includesSessionPricing,
             observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) },
             projectedAfterAcknowledgment: { [weak self] count in
@@ -191,6 +193,7 @@ public final class DevelopmentPracticeSyncSession {
     /// reopens the committed SQLite workspace before reconnecting a writer.
     public func adoptRequiredReplacement(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess,
                                          includesFirstSoloPrepaidAttendance: Bool = false,
+                                         includesMovedVisitComparisons: Bool = false,
                                          includesSessionPricing: Bool = false)
         async throws -> PracticeSyncBinding {
         try beginCommand()
@@ -215,6 +218,7 @@ public final class DevelopmentPracticeSyncSession {
         }
         try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head, includesSoloAttendanceChoices: true,
                                            includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                                           allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
                                            includesSessionPricing: includesSessionPricing)
         return download.binding
     }

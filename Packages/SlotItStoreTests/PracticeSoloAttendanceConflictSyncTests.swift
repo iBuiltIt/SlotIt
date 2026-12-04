@@ -5,6 +5,182 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeSoloAttendanceConflictSyncTests {
+    @Test(arguments: [false, true])
+    func oneExactNoShowAndAnUnawareMoveConvergeAcrossReopen(acknowledgeBeforeMove: Bool) throws {
+        let fixture = try Fixture()
+        let visit = fixture.visit.id, binding = fixture.binding
+        let mac = try fixture.reopenMac(), phone = try fixture.reopenPhone()
+        let balance = try mac.sessionBalance(for: fixture.client.id)
+        try mac.recordAttendance(.init(.noShow), appointmentID: visit,
+                                 expectedBookingHeads: [fixture.booking.operation.id], soloAttendanceTrialBinding: binding)
+        let noShow = try #require(try mac.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
+        let raw = try PracticeSoloAttendanceSyncWire.decode(noShow).ledger.payload
+        let moved = try phone.move(appointmentID: visit, to: .init(civilDate: "2026-12-03", minuteOfDay: 720,
+                                                                   zone: .gmt, duration: 60))
+        let move = try #require(try phone.pendingBookingSyncOperations(for: binding).first)
+        #expect(try PracticeBookingSyncWire.booking(move).observedOutcomeHeads == [])
+
+        if acknowledgeBeforeMove {
+            try mac.acknowledgeExactTypedSoloAttendanceSyncOperations([noShow], for: binding)
+        }
+        try mac.applyReceivedBookingSyncOperations([move], for: binding)
+        let coldMac = try fixture.reopenMac()
+        #expect(try coldMac.pendingTypedSoloAttendanceSyncOperations(for: binding).isEmpty)
+        if !acknowledgeBeforeMove {
+            try coldMac.acknowledgeExactTypedSoloAttendanceSyncOperations([noShow], for: binding)
+            #expect(try coldMac.previewPendingLedgerSyncOperations(for: binding).map(\.operation.id) == [noShow.operation.id])
+            #expect(try coldMac.db.read {
+                try PracticeSoloAttendanceTypedOutbox.pending(for: binding,
+                    allowsNoShowOnConcurrentStandaloneMove: true, in: coldMac, db: $0)
+            } == [noShow])
+
+            let variant = PracticeSyncStoredOperation(operation: .init(id: noShow.operation.id,
+                recordType: noShow.operation.recordType, payloadJSON: noShow.operation.payloadJSON + "\n"),
+                address: noShow.address, isBaseline: false)
+            #expect(throws: PracticeSyncError.operationIdentityCollision) {
+                try coldMac.db.write {
+                    try PracticeSoloAttendanceTypedOutbox.acknowledge([noShow, variant], for: binding,
+                        allowsNoShowOnConcurrentStandaloneMove: true, in: coldMac, db: $0)
+                }
+            }
+            #expect(try coldMac.previewPendingLedgerSyncOperations(for: binding).map(\.operation.id) == [noShow.operation.id])
+            try coldMac.db.write {
+                try PracticeSoloAttendanceTypedOutbox.acknowledge([noShow, noShow], for: binding,
+                    allowsNoShowOnConcurrentStandaloneMove: true, in: coldMac, db: $0)
+            }
+        }
+        #expect(try coldMac.previewPendingLedgerSyncOperations(for: binding).isEmpty)
+
+        try phone.applyReceivedUnchangedSoloAttendanceConflictOperations([noShow, noShow], for: binding)
+        #expect(try phone.attendanceMoveReview(appointmentID: visit) == nil)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try phone.prepareBackupExport() }
+        let coldPhone = try fixture.reopenPhone()
+        try coldPhone.applyReceivedBookingSyncOperations([move], for: binding)
+        try coldPhone.db.write { db throws -> Void in
+            let applied = try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: coldPhone, db: db,
+                allowsNoShowOnConcurrentStandaloneMove: true)
+            let replayed = try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: coldPhone, db: db,
+                allowsNoShowOnConcurrentStandaloneMove: true)
+            #expect(applied == 1)
+            #expect(replayed == 0)
+        }
+
+        let review = try #require(try coldMac.attendanceMoveReview(appointmentID: visit))
+        #expect(review.bookingTime == moved.time && review.recordedAttendance.scheduled == fixture.visit.time)
+        #expect(review.recordedAttendance.kind == .noShow)
+        for store in [coldMac, coldPhone] {
+            #expect(try store.attendanceMoveReview(appointmentID: visit) == review)
+            #expect(try store.appointments() == [moved])
+            #expect(try store.sessionBalance(for: fixture.client.id) == balance)
+            try fixture.expectOriginalEvidence([noShow], on: store)
+        }
+
+        let backup = fixture.directory.appending(path: "Fake moved visit.slotitbackup")
+        _ = try coldPhone.exportBackup(to: backup)
+        let restored = try PracticeStore(inMemoryWith: .gmt, now: Fixture.clock)
+        try restored.restoreBackup(restored.previewRestore(from: backup))
+        #expect(try restored.attendanceMoveReview(appointmentID: visit) == review)
+        #expect(try restored.sessionBalance(for: fixture.client.id) == balance)
+        #expect(try restored.db.read { try PracticeLedgerSyncWire.stored(noShow.operation.id, in: $0)?.payload } == raw)
+        #expect(try restored.db.read { try PracticeBookingSync.variants(for: noShow.operation.id, in: $0).isEmpty })
+        let baseline = try coldPhone.captureInitialSyncSource()
+        let fresh = try PracticeStore(inMemoryWith: .gmt, now: Fixture.clock)
+        let freshBinding = PracticeSyncBinding(account: binding.account, practiceID: binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: binding.account.userRecordName), baseline: baseline.baseline))
+        try fresh.importInitialSyncDownload(.init(binding: freshBinding, baseline: baseline.baseline, laterOperations: []))
+        #expect(try fresh.attendanceMoveReview(appointmentID: visit) == review)
+        #expect(try fresh.sessionBalance(for: fixture.client.id) == balance)
+    }
+
+    enum MoveComparisonRival: CaseIterable { case uninstalledPaidRoot, uninstalledClear }
+
+    @Test(arguments: MoveComparisonRival.allCases)
+    func stagedAttendanceRivalsHoldTheMovedNoShowInBothDirections(rival: MoveComparisonRival) throws {
+        let fixture = try Fixture()
+        let visit = fixture.visit, binding = fixture.binding
+        let mac = try fixture.reopenMac(), phone = try fixture.reopenPhone()
+        try mac.recordAttendance(.init(.noShow), appointmentID: visit.id)
+        let original = try #require(try mac.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
+        _ = try phone.move(appointmentID: visit.id, to: .init(civilDate: "2026-12-03", minuteOfDay: 720,
+                                                              zone: .gmt, duration: 60))
+        let move = try #require(try phone.pendingBookingSyncOperations(for: binding).first)
+        try mac.applyReceivedBookingSyncOperations([move], for: binding)
+
+        let rivalID = UUID()
+        let type: String
+        let payload: Data
+        switch rival {
+        case .uninstalledPaidRoot:
+            let purchase = UUID()
+            let decision = AttendanceDecision(input: .init(.attended), scheduled: visit.time, regularValue: 1_000,
+                guestValue: 0, guestUsage: .none, policyRevision: nil, packagePayment: .prepaid(purchase), requiredPeople: 1)
+            let raw = LedgerEntry(id: rivalID, clientID: fixture.client.id, recordedAt: Fixture.clock(),
+                fact: .outcome(.init(appointmentID: visit.id, decision: decision, observedBookingHeads: [fixture.booking.operation.id])))
+            type = PracticeSoloPrepaidAttendanceSyncWire.recordType
+            payload = try JSONEncoder().encode(PracticeSoloPrepaidAttendanceSyncWire.Payload(
+                bookingCreateID: fixture.booking.operation.id,
+                bookingCreateDigest: PracticeSoloAttendanceSyncWire.bookingCreateDigest(fixture.booking),
+                purchaseID: purchase, purchaseDigest: String(repeating: "0", count: 64),
+                ledgerPayload: String(decoding: try JSONEncoder().encode(raw), as: UTF8.self)))
+        case .uninstalledClear:
+            let raw = LedgerEntry(id: rivalID, clientID: fixture.client.id, recordedAt: Fixture.clock(),
+                fact: .outcome(.init(appointmentID: visit.id, decision: nil, predecessors: [original.operation.id],
+                                     note: "Fake Clear")))
+            type = PracticeSoloAttendanceClearSyncWire.recordType
+            payload = try JSONEncoder().encode(PracticeSoloAttendanceClearSyncWire.Payload(firstOutcomeID: original.operation.id,
+                firstOutcomeDigest: PracticeSoloAttendanceClearSyncWire.firstOutcomeDigest(original.operation),
+                ledgerPayload: String(decoding: try JSONEncoder().encode(raw), as: UTF8.self)))
+        }
+        let receipt = PracticeSyncStoredOperation(operation: .init(id: rivalID, recordType: type,
+            payloadJSON: String(decoding: payload, as: UTF8.self)), address: binding.address(for: rivalID), isBaseline: false)
+        for store in [mac, phone] {
+            try store.db.write { db in
+                switch rival {
+                case .uninstalledPaidRoot: try PracticeSoloPrepaidAttendanceSyncInbox.remember([receipt], for: binding, in: db)
+                case .uninstalledClear: try PracticeSoloAttendanceClearSyncInbox.remember([receipt], for: binding, in: db)
+                }
+            }
+        }
+        try phone.db.write { db in
+            try PracticeSoloAttendanceConflictSync.remember([original], for: binding, in: db)
+            #expect(try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: phone, db: db,
+                allowsNoShowOnConcurrentStandaloneMove: true) == 0)
+            #expect(try PracticeBookingSync.variants(for: original.operation.id, in: db) == [original])
+            #expect(try PracticeLedgerSyncWire.stored(original.operation.id, in: db) == nil)
+        }
+        try mac.db.write { db in
+            #expect(try PracticeSoloAttendanceTypedOutbox.pending(for: binding,
+                allowsNoShowOnConcurrentStandaloneMove: true, in: mac, db: db).isEmpty)
+            try PracticeSoloAttendanceTypedOutbox.acknowledge([original], for: binding,
+                allowsNoShowOnConcurrentStandaloneMove: true, in: mac, db: db)
+        }
+        #expect(try mac.previewPendingLedgerSyncOperations(for: binding).map(\.operation.id) == [original.operation.id])
+    }
+
+    @Test func aMovedNoShowKeepsUnknownOuterFieldsAndHoldsPortableCopies() throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let mac = try fixture.reopenMac(), phone = try fixture.reopenPhone()
+        try mac.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id)
+        let canonical = try #require(try mac.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
+        let optional = PracticeSyncStoredOperation(operation: .init(id: canonical.operation.id,
+            recordType: canonical.operation.recordType,
+            payloadJSON: canonical.operation.payloadJSON.dropLast() + ",\"optionalField\":[1.7483919834, true]}"),
+            address: canonical.address, isBaseline: false)
+        _ = try phone.move(appointmentID: fixture.visit.id, to: .init(civilDate: "2026-12-03", minuteOfDay: 720,
+                                                                     zone: .gmt, duration: 60))
+        try phone.db.write { db in
+            try PracticeSoloAttendanceConflictSync.remember([optional], for: binding, in: db)
+            #expect(try PracticeSoloAttendanceConflictSync.applyReady(for: binding, in: phone, db: db,
+                allowsNoShowOnConcurrentStandaloneMove: true) == 1)
+        }
+        let coldPhone = try fixture.reopenPhone()
+        #expect(try coldPhone.attendanceMoveReview(appointmentID: fixture.visit.id)?.recordedAttendance.kind == .noShow)
+        try fixture.expectOriginalEvidence([optional], on: coldPhone)
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try coldPhone.prepareBackupExport() }
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try coldPhone.captureInitialSyncSource() }
+    }
+
     @Test(arguments: [AttendanceKind.attended, .noShow], [true, false])
     func eitherPeerCanSettleTheExactTwoRootsAndItsFirstPendingReceiptSurvives(
         choosing kind: AttendanceKind, resolvingOnMac: Bool

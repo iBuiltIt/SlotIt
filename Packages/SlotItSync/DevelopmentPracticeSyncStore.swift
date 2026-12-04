@@ -13,6 +13,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let includesRecurringStopChoices: Bool
     private let includesSoloAttendanceChoices: Bool
     private let includesFirstSoloPrepaidAttendance: Bool
+    private let includesMovedVisitComparisons: Bool
     private let includesSessionPricing: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
@@ -22,6 +23,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
          includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
          includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
          includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
+         includesMovedVisitComparisons: Bool = false,
          includesSessionPricing: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
          projectedAfterAcknowledgment: @escaping @MainActor (Int) -> Void = { _ in },
@@ -36,6 +38,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         self.includesRecurringStopChoices = includesRecurringStopChoices
         self.includesSoloAttendanceChoices = includesSoloAttendanceChoices
         self.includesFirstSoloPrepaidAttendance = includesFirstSoloPrepaidAttendance
+        self.includesMovedVisitComparisons = includesMovedVisitComparisons
         self.includesSessionPricing = includesSessionPricing
         self.observedWriteAccess = observedWriteAccess
         self.projectedAfterAcknowledgment = projectedAfterAcknowledgment
@@ -112,6 +115,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
                                                                      includesRecurringStopChoices: includesRecurringStopChoices,
                                                                      includesSoloAttendanceChoices: includesSoloAttendanceChoices,
                                                                      includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                                                                     allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
                                                                      includesSessionPricing: includesSessionPricing)
     }
 
@@ -119,6 +123,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         // A normal reopen can receive records already published by the opt-in trial.
         try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding,
             includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+            allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
             includesSessionPricing: includesSessionPricing)
     }
 
@@ -128,6 +133,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
             includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
             includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
             replaysStagedSoloAttendance: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+            allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
             includesSessionPricing: includesSessionPricing)
         if projected > 0 { projectedAfterAcknowledgment(projected) }
     }
