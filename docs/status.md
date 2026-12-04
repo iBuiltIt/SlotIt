@@ -703,6 +703,16 @@ The Store can assess a proposed personal transfer against its current
 ledger. A competing transfer stays held when it would displace a paid
 visit or an already-applied onward transfer. Independent credit remains
 eligible. The check reads both sides together without changing the ledger.
+The closed transfer receiver keeps one exact transfer tied to an
+acknowledged unused solo purchase and two verified client roots. It waits
+for missing receipts, moves the selected sessions on both balances, and
+keeps payments unchanged. When the transfer and an attendance claim for
+the same credit are both staged, they wait for review. A late rival keeps
+the first applied accounting and retains both receipts. Verified copies
+wait for a format that can carry the exact transfer and its dependencies.
+Thirty-eight focused transfer and prepaid attendance tests passed.
+Ordinary delivery, using received credit, and settling this conflict in the
+apps remain open.
 The Store can settle two claims funded by competing transfers of one
 personal prepaid session. The owner’s choice keeps one visit prepaid, keeps both
 attendance records, and sends the other visit to payment review. The save
@@ -1080,7 +1090,8 @@ Median screen-load times were 85 ms for seven Day loads, 62 ms for three
 History loads, and 82 ms for three Year Overview loads. The interval ran
 from the start of each load until data reached the view. Device Hub showed
 the November booking, Example Client 1’s history, and 532 worked hours.
-Touch-to-render timing and the oldest supported iOS runtime remain open.
+Touch-to-render timing and the iOS 17 deployment target still need checks.
+The Mac currently has only iOS 27.2 installed for Simulator verification.
 The only locally installed Simulator runtime is iOS 27.2.
 
 ## Mac capabilities and verification

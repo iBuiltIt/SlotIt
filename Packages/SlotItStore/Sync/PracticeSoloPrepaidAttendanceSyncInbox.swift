@@ -58,10 +58,11 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         let byVisit = Dictionary(grouping: candidates, by: \.visit)
         let otherVisits = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
         let otherLedger = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
+        let heldTransfers = try PracticePersonalTransferSyncInbox.unprojectedPurchaseIDs(for: binding, in: db)
         var projectedCount = 0
         for (purchase, group) in Dictionary(grouping: candidates, by: \.purchase) {
             let visits = Set(group.map(\.visit))
-            guard let root = try PracticeLedgerSyncWire.stored(purchase, in: db),
+            guard !heldTransfers.contains(purchase), let root = try PracticeLedgerSyncWire.stored(purchase, in: db),
                   let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: root.entry)
             else { continue }
             let competingForOneSession = terms.sessions == 1 && group.count == 2
@@ -126,7 +127,9 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
 
     static func permitsAdditionalClaim(_ purchase: PracticeLedgerSyncWire.Record, on visit: UUID, adding id: UUID? = nil,
                                        for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Bool {
-        guard let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry) else { return false }
+        guard let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
+              try !PracticePersonalTransferSyncInbox.unprojectedPurchaseIDs(for: binding, in: db).contains(purchase.id)
+        else { return false }
         let claims = try records(for: binding, in: db).filter { $0.purchase == purchase.id || $0.visit == visit }
         let visits = Set(claims.map(\.visit))
         guard claims.count < terms.sessions, visits.count == claims.count, !visits.contains(visit),

@@ -721,6 +721,7 @@ extension PracticeStore {
         let pricingChoices = try requirePortablePricingProjection(in: db)
         let attendanceEvidence = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
         try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
+        try PracticePersonalTransferSyncInbox.requirePortableProjection(in: db)
         let moveKeeps = try PracticeAttendanceMoveKeepWireEvidence.capture(in: db)
         guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db, preservingNoShowPayloads: moveKeeps.noShowPayloads)
         else { throw PracticeBackupError.attendanceChangesHeld }
@@ -993,6 +994,7 @@ extension PracticeStore {
             let pricingChoices = try Self.requirePortablePricingProjection(in: db)
             let attendanceEvidence = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
             try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
+            try PracticePersonalTransferSyncInbox.requirePortableProjection(in: db)
             let moveKeeps = try PracticeAttendanceMoveKeepWireEvidence.capture(in: db)
             guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db, preservingNoShowPayloads: moveKeeps.noShowPayloads)
             else { throw PracticeBackupError.attendanceChangesHeld }

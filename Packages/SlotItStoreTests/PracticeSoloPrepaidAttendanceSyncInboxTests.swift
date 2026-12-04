@@ -34,8 +34,9 @@ import Testing
         try cold.applyReceivedPracticeSyncOperations([receipt, receipt], for: fixture.binding, includesFirstSoloPrepaidAttendance: true)
         #expect(try cold.practiceSyncReplayBlockReason(for: fixture.binding) == nil)
         #expect(try cold.attendanceReview(appointmentID: visit.id).decision == nil)
+        // The booking acknowledgment changes action availability and replays the paid attendance.
         #expect(try cold.acknowledgeVerifiedPracticeSyncOperations([booking], for: fixture.binding,
-            includesSessionNotes: false, includesFirstSoloPrepaidAttendance: true) == 1)
+            includesSessionNotes: false, includesFirstSoloPrepaidAttendance: true) == 2)
         #expect(try cold.attendanceReview(appointmentID: visit.id).decision == expected)
         #expect(try cold.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
         try cold.applyReceivedPracticeSyncOperations([receipt], for: fixture.binding, includesFirstSoloPrepaidAttendance: true)
