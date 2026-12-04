@@ -60,16 +60,21 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         var projectedCount = 0
         for (purchase, group) in Dictionary(grouping: candidates, by: \.purchase) {
             let visits = Set(group.map(\.visit))
+            let move: PracticeSoloPrepaidAttendanceSyncWire.SequentialMove = group.count == 1 ? .waitingToReceive : .none
             guard group.count <= 2, group.count == visits.count,
                   group.contains(where: { !$0.installed }), !group.contains(where: \.quarantined),
                   group.allSatisfy({ byVisit[$0.visit]?.count == 1 && otherVisits[$0.visit, default: []].isEmpty }),
                   !otherLedger.contains(where: { touches($0.entry, purchase: purchase, visits: visits, in: store) }),
                   try group.allSatisfy({
-                      try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies($0.receipt, for: binding, in: store, db: db)
+                      try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies($0.receipt, for: binding, allowing: move,
+                                                                                    in: store, db: db)
                   })
             else { continue }
             projectedCount += try project(group, purchase: purchase, visits: visits, for: binding, in: store, db: db)
         }
+        // A proven sequential move may have arrived first and waited for its
+        // observed attendance. Project both before publishing the transaction.
+        if projectedCount > 0 { try store.applyStagedBookingSyncOperations(for: binding, in: db) }
         return projectedCount
     }
 

@@ -92,9 +92,16 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
             record.proof.purchaseID == purchase.id && record.proof.purchaseDigest == digest(purchase.payload)
     }
 
+    enum SequentialMove: Equatable {
+        case none
+        case waitingToReceive
+        case locallyPending
+    }
+
     /// Exact static witnesses, shared by later closed enrollment and replay.
     /// A match does not choose or settle a claim on the purchase.
     static func hasExactDependencies(_ receipt: PracticeSyncStoredOperation, for binding: PracticeSyncBinding,
+                                     allowing move: SequentialMove = .none,
                                      in store: PracticeStore, db: Database) throws -> Bool {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
         try PracticeBookingSync.requireAddress(receipt, for: binding)
@@ -103,11 +110,9 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
         guard binding.account.environment == .development, record.id != binding.practiceID,
               try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
               try !PracticeBookingSync.isQuarantined(record.id, in: db),
-              try !PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db).contains(record.appointmentID),
               let booking = try store.bookingStates(in: db).first(where: { $0.id == record.appointmentID }),
-              booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty, booking.headIDs == [proof.bookingCreateID],
-              let create = try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: record.appointmentID,
-                  clientID: record.clientID, time: record.decision.scheduled, rootID: proof.bookingCreateID, binding: binding, in: db),
+              booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty,
+              let create = try bookingCreateReceipt(for: record, booking: booking, allowing: move, binding: binding, in: store, db: db),
               let purchase = try PracticeLedgerSyncWire.stored(proof.purchaseID, in: db),
               purchase.entry.clientID == record.clientID,
               let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
@@ -127,6 +132,53 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
         let client = try PracticeStore.client(withID: record.clientID, in: db)
         let planned = try store.plannedAttendance(for: booking, roster: .solo(client), in: db)
         return planned.dropIns.isEmpty && planned.away.isEmpty
+    }
+
+    private static func bookingCreateReceipt(for record: Record, booking: BookingState, allowing move: SequentialMove,
+                                             binding: PracticeSyncBinding, in store: PracticeStore, db: Database)
+        throws -> PracticeSyncStoredOperation? {
+        let visit = record.appointmentID
+        let rootID = record.proof.bookingCreateID
+        guard try !PracticeBookingSync.heldOperations(in: db).contains(where: { $0.appointmentID == visit }) else { return nil }
+        let staged = try PracticeBookingSync.stagedOperations(for: binding, in: db).filter { $0.appointmentID == visit }
+        if staged.isEmpty, booking.headIDs == [rootID] {
+            return try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: visit, clientID: record.clientID,
+                time: record.decision.scheduled, rootID: rootID, binding: binding, in: db)
+        }
+        guard move != .none else { return nil }
+        let history = try BookingRecords.operations(in: db, appointmentID: visit)
+        guard let root = history.first(where: { $0.id == rootID }), root.kind == .create, root.predecessors.isEmpty,
+              root.group == nil, root.standingSlotID == nil, root.occurrenceDate == nil,
+              root.clientID == record.clientID, root.time == record.decision.scheduled,
+              let create = try PracticeSoloAttendanceSyncInbox.exactBookingReceipt(rootID, for: binding, in: db),
+              try PracticeBookingSyncWire.booking(create) == root,
+              try PracticeSoloAttendanceSyncInbox.isReady(root, in: db)
+        else { return nil }
+
+        let moved: BookingOperation
+        switch move {
+        case .none:
+            return nil
+        case .waitingToReceive:
+            guard history == [root], booking.headIDs == [rootID], staged.count == 1, let successor = staged.first,
+                  try !store.bookingStates(in: db).contains(where: { state in
+                      state.id != visit && state.occupiedTimes.contains { $0.overlaps(successor.time) }
+                  })
+            else { return nil }
+            moved = successor
+        case .locallyPending:
+            guard staged.isEmpty, history.count == 2, booking.heads.count == 1, let successor = booking.heads.first,
+                  history.contains(successor) else { return nil }
+            moved = successor
+        }
+        guard moved.kind == .move, moved.predecessors == [rootID], moved.observedOutcomeHeads == [record.id],
+              moved.group == nil, moved.standingSlotID == nil, moved.occurrenceDate == nil,
+              moved.clientID == root.clientID, moved.time != root.time,
+              let movement = try PracticeSoloAttendanceSyncInbox.exactBookingReceipt(moved.id, for: binding, in: db),
+              try PracticeBookingSyncWire.booking(movement) == moved
+        else { return nil }
+        if move == .locallyPending, try PracticeBookingSync.pendingEntry(moved.id, in: db) != movement { return nil }
+        return create
     }
 
     private static func digest(_ bytes: Data) -> String {

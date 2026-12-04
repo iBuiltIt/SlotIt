@@ -688,6 +688,11 @@ intent together. An exact acknowledgment retires that intent. A competing
 claim arriving first keeps the local original eligible to send. Settlement
 waits for both acknowledgments. The focused run passed 97 tests, including
 an interrupted save, reopen, and one paid handoff between test copies.
+An ordinary move that explicitly observed the paid outcome can now follow
+that outcome in the closed replay. The original paid receipt stays eligible
+while the local move waits. Both delivery orders preserved the moved time
+and one debit. The focused run passed 41 tests, including a replay failure
+and an unobserved move that remained held for review.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

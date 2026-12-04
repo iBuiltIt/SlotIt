@@ -80,14 +80,17 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
         return try envelopes.compactMap { bytes in
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
             let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+            let isSingleton = snapshot.soloPackageClaims[record.proof.purchaseID] == 1
             guard try exactInstalled(record.id, for: binding, in: db) == receipt,
-                  try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(receipt, for: binding, in: store, db: db),
+                  try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(receipt, for: binding,
+                                                                                allowing: isSingleton ? .locallyPending : .none,
+                                                                                in: store, db: db),
                   otherAttendance[record.appointmentID] == nil,
                   !snapshot.hasPendingOutcome(record.appointmentID),
                   let outcome = snapshot.outcomes[record.appointmentID],
                   outcome.headIDs == [record.id], !outcome.needsResolution, outcome.decision == record.decision
             else { return nil }
-            if snapshot.soloPackageClaims[record.proof.purchaseID] == 1 {
+            if isSingleton {
                 let exact = try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([receipt], purchaseID: record.proof.purchaseID,
                     visits: [record.appointmentID], for: binding, in: db)
                 return exact && !snapshot.soloPackageConflicts.contains(record.appointmentID) ? receipt : nil
