@@ -889,6 +889,7 @@ final class CalendarPractice {
     private(set) var dayAttendeePlans: DayAttendeePlans?
     private(set) var attendeePlansFailed = false
     @ObservationIgnored private var balanceRefresh: Task<Void, Never>?
+    @ObservationIgnored var pricingSyncBinding: (() throws -> PracticeSyncBinding)?
     private(set) var pricingSettingsRevision = 0
     private(set) var visitPlanningRevision = 0
     private(set) var sessionNotesRevision = 0
@@ -1612,7 +1613,8 @@ final class CalendarPractice {
     func recordPricingEdit(before: SessionPricingSnapshot, after: SessionPricingSnapshot) {
         registerSessionEdit("Edit Pricing", resource: .pricing, before: before, after: after) { practice, desired, expected in
             do {
-                let saved = try practice.store.restoreSessionPricing(desired, ifCurrent: expected)
+                let saved = try practice.store.restoreSessionPricing(desired, ifCurrent: expected,
+                    sessionPricingSyncBinding: practice.pricingSyncBinding?())
                 practice.pricingSettingsRevision += 1
                 return saved
             } catch SessionPricingError.settingsChanged {

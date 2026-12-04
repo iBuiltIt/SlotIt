@@ -289,7 +289,8 @@ extension PracticeStore {
         return id
     }
 
-    public func editSessionPricing(_ pricing: SessionPricing, expectedRevisionID: UUID?) throws
+    public func editSessionPricing(_ pricing: SessionPricing, expectedRevisionID: UUID?,
+                                   sessionPricingSyncBinding: PracticeSyncBinding? = nil) throws
         -> (before: SessionPricingSnapshot, after: SessionPricingSnapshot) {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
@@ -297,26 +298,30 @@ extension PracticeStore {
             let before = SessionPricingSnapshot(settings: current.settings, revisionID: current.revisionID)
             if before.revisionID != nil, before.settings == pricing { return (before, before) }
             guard before.revisionID == expectedRevisionID else { throw SessionPricingError.settingsChanged }
-            return (before, try appendSessionPricing(pricing, replacing: before.settings, using: snapshot, in: db))
+            return (before, try appendSessionPricing(pricing, replacing: before.settings, using: snapshot,
+                                                     syncBinding: sessionPricingSyncBinding, in: db))
         }
     }
 
-    public func restoreSessionPricing(_ desired: SessionPricingSnapshot, ifCurrent expected: SessionPricingSnapshot)
+    public func restoreSessionPricing(_ desired: SessionPricingSnapshot, ifCurrent expected: SessionPricingSnapshot,
+                                      sessionPricingSyncBinding: PracticeSyncBinding? = nil)
         throws -> SessionPricingSnapshot {
         try db.write { db in
             let snapshot = try ledgerSnapshot(db)
             let current = try sessionPricing(from: snapshot)
             guard current.revisionID == expected.revisionID, current.settings == expected.settings
             else { throw SessionPricingError.settingsChanged }
-            return try appendSessionPricing(desired.settings, replacing: current.settings, using: snapshot, in: db)
+            return try appendSessionPricing(desired.settings, replacing: current.settings, using: snapshot,
+                                            syncBinding: sessionPricingSyncBinding, in: db)
         }
     }
 
     private func appendSessionPricing(_ pricing: SessionPricing, replacing previous: SessionPricing,
-                                      using snapshot: LedgerSnapshot, in db: Database) throws
+                                      using snapshot: LedgerSnapshot, syncBinding: PracticeSyncBinding?, in db: Database) throws
         -> SessionPricingSnapshot {
         let predecessors = Set(snapshot.billingHeads(for: .sessionPricing).map(\.id))
         let entry = try appendBilling(.sessionPricing(pricing), clientID: nil, predecessors: predecessors, in: db)
+        if let syncBinding { try PracticeSessionPricingSync.enrollNewRevision(entry.id, for: syncBinding, in: db) }
         if let planID = previous.defaultPlanID ?? pricing.defaultPlanID {
             try PracticeDataRecords.assignUnassignedPricePlans(to: planID, in: db)
         }

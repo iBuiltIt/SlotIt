@@ -39,10 +39,50 @@ import Testing
         #expect(original.details.soloPricingPlanID == nil)
         try peer.applyReceivedPracticeSyncOperations(changes, for: binding, includesSessionPricing: true)
         #expect(try peer.clientProfile(id: fixture.client.id) == original)
+        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeSessionPricingSync.recordType)) {
+            try peer.applyReceivedPracticeSyncOperations([receipt], for: binding)
+        }
+        #expect(try peer.sessionPricing().revisionID == nil)
         try peer.applyReceivedPracticeSyncOperations([receipt, receipt], for: binding, includesSessionPricing: true)
         #expect(try peer.sessionPricing().settings == price)
         #expect(try peer.clientProfile(id: fixture.client.id).details.soloPricingPlanID == price.defaultPlanID)
         #expect(try peer.clientProfile(id: fixture.client.id).revisionID == changes.first?.operation.id)
+    }
+
+    @Test func pricingSaveAndUndoEnrollWithTheirLocalChanges() throws {
+        let fixture = try Fixture()
+        let source = fixture.author
+        let binding = fixture.binding
+        let price = fixture.pricing(cents: 8_800)
+        let original = try source.clientProfile(id: fixture.client.id)
+        try source.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER reject_price_assignment BEFORE INSERT ON client_profile_op
+                WHEN NEW.predecessor_id IS NOT NULL
+                BEGIN SELECT RAISE(ABORT, 'fake interrupted pricing save'); END;
+                """)
+        }
+        #expect(throws: DatabaseError.self) {
+            try source.editSessionPricing(price, expectedRevisionID: nil, sessionPricingSyncBinding: binding)
+        }
+        #expect(try source.sessionPricing().revisionID == nil)
+        #expect(try source.clientProfile(id: fixture.client.id) == original)
+        #expect(try source.pendingSessionPricingSyncOperations(for: binding).isEmpty)
+        try source.db.write { try $0.execute(sql: "DROP TRIGGER reject_price_assignment") }
+
+        let pair = try source.editSessionPricing(price, expectedRevisionID: nil, sessionPricingSyncBinding: binding)
+        let root = try #require(try source.pendingSessionPricingSyncOperations(for: binding).first)
+        #expect(root.operation.id == pair.after.revisionID)
+        #expect(try source.pendingProfileSyncOperations(for: binding).count == 1)
+        let undone = try source.restoreSessionPricing(pair.before, ifCurrent: pair.after, sessionPricingSyncBinding: binding)
+        #expect(try source.pendingSessionPricingSyncOperations(for: binding) == [root])
+        try source.acknowledgeVerifiedPracticeSyncOperations([root], for: binding, includesSessionNotes: false,
+                                                             includesSessionPricing: true)
+        let undo = try #require(try source.pendingSessionPricingSyncOperations(for: binding).first)
+        #expect(undo.operation.id == undone.revisionID)
+        try fixture.peer.applyReceivedPracticeSyncOperations([undo, root, undo], for: binding, includesSessionPricing: true)
+        #expect(try fixture.peer.sessionPricing().revisionID == undone.revisionID)
+        #expect(try fixture.peer.sessionPricing().settings == pair.before.settings)
     }
 
     @Test func outOfOrderLinearReceiptsRetainOriginalBytesAndTheEditorCompareAndSave() throws {
@@ -166,8 +206,8 @@ import Testing
 
         func save(_ settings: SessionPricing, after revision: UUID?, in store: PracticeStore) throws
             -> PracticeSyncStoredOperation {
-            let id = try store.saveSessionPricing(settings, expectedRevisionID: revision)
-            try store.db.write { try PracticeSessionPricingSync.enrollNewRevision(id, for: binding, in: $0) }
+            let saved = try store.editSessionPricing(settings, expectedRevisionID: revision, sessionPricingSyncBinding: binding)
+            let id = try #require(saved.after.revisionID)
             return entry(try store.previewPendingSessionPricingRevision(id, for: binding))
         }
 

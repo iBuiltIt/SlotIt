@@ -89,6 +89,9 @@ struct MacDevelopmentTrial: View {
                 sync.localEditCommitted()
             }
         }
+        .onChange(of: practice?.pricingSettingsRevision) {
+            if DevelopmentSyncHost.includesSessionPricing { sync.localEditCommitted() }
+        }
         .onChange(of: sync.revision) {
             practice?.refreshAfterSessionBookingEdit(refreshingBlackouts: true)
             practice?.refreshPackageBalances()
@@ -303,6 +306,14 @@ struct MacDevelopmentTrial: View {
         let loaded = try await CalendarPractice.openDevelopmentAdoption(opened)
         let location = try JSONEncoder().encode(opened.location)
         try await sync.connect(loaded.store, binding: opened.binding, location: location)
+        if DevelopmentSyncHost.includesSessionPricing {
+            loaded.pricingSyncBinding = { [weak sync = sync, weak loaded] in
+                guard let sync, let loaded, let access = sync.access, let binding = sync.cachedBinding,
+                      sync.session.canPresentLocalReview(in: loaded.store, binding: binding, access: access)
+                else { throw PracticeSyncError.headChanged }
+                return binding
+            }
+        }
         openedWorkspace = opened
         usesLegacyWorkspace = false
         practice = loaded

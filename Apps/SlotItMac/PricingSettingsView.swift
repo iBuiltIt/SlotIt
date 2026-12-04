@@ -349,7 +349,8 @@ struct PricingSettingsView: View {
         guard canSave, let store else { return }
         do {
             let settings = try draft.settings(locale: locale)
-            let (before, after) = try store.editSessionPricing(settings, expectedRevisionID: revisionID)
+            let (before, after) = try store.editSessionPricing(settings, expectedRevisionID: revisionID,
+                sessionPricingSyncBinding: practice?.pricingSyncBinding?())
             revisionID = after.revisionID
             // Rebuild normalized fields while keeping discount row identities and keyboard focus.
             draft.keepSavedValues(settings, locale: locale)

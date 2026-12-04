@@ -179,6 +179,9 @@ both devices. On the isolated Mac, **Share Pricing Settings** sends the
 exact current pending price after verifying the active generation. On iPhone,
 check that the saved client profile changes and booking remain intact, and
 that the pricing wait clears after the setting arrives.
+After sharing the previously saved rate, use **Save Pricing** in Mac Settings
+for a later rate change. **Undo Edit Pricing** sends a new revision that
+restores the earlier rate. Check both arrivals on the iPhone.
 
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom

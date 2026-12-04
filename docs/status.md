@@ -792,8 +792,13 @@ attendance and four sessions stayed intact. A portable export and restore of
 the copied phone store retained six clients, thirteen bookings, the same
 pricing revision, the same attendance head, and four sessions. Ten focused
 tests passed, including out-of-order pricing, stale saves, duplicate bytes,
-and preservation of competing pricing heads. Automatic authoring from both
-devices and a pricing conflict review remain open.
+and preservation of competing pricing heads. A later normal Mac Settings
+save changed the fake 60-minute rate from $80 to $81 and **Undo Edit Pricing**
+returned it to $80. Both changes reached the signed iPhone without **Sync Now**.
+The phone retained all three exact pricing receipts and Taylor's four
+sessions. Five focused tests covered atomic save and undo, a rollback during
+default profile assignment, and replay after opening the opt-in version.
+iPhone pricing authoring and a pricing conflict review remain open.
 
 ### Signed recovery and release checks
 
