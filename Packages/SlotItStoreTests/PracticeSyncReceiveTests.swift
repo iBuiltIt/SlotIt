@@ -91,7 +91,9 @@ import Testing
     @Test func aDatedBookingKeepsItsUnknownWireFieldInBackupAndTheNextGeneration() throws {
         let fixture = try Fixture()
         let original = try fixture.ordinaryBooking(for: fixture.knownClientID, at: 540)
-        let payload = String(original.operation.payloadJSON.dropLast()) + #", "futureOptional": {"source": "newer", "value": 1.0000000000000000003}}"#
+        let decomposedName = "Cafe\u{0301}"
+        let payload = String(original.operation.payloadJSON.dropLast())
+            + #", "futureOptional": {"source": "\#(decomposedName)", "value": 1.0000000000000000003}}"#
         let incoming = Fixture.replacingPayload(in: original, with: payload)
         let receiver = try fixture.peer()
         try receiver.applyReceivedPracticeSyncOperations([incoming, incoming], for: fixture.binding)
@@ -114,7 +116,8 @@ import Testing
         let peer = try PracticeStore(inMemoryWith: .gmt, now: Fixture.today)
         try peer.importInitialSyncBaseline(Fixture.contents(from: captured, binding: target), for: target)
         #expect(try peer.appointments() == [visit])
-        #expect(try peer.db.read { try PracticeBookingWireEvidence.snapshotPayloads(in: $0).map(\.payload) } == [payload])
+        let carried = try peer.db.read { try PracticeBookingWireEvidence.snapshotPayloads(in: $0) }
+        #expect(carried.map { Data($0.payload.utf8) } == [Data(payload.utf8)])
         #expect(try Fixture.variants(for: incoming, in: peer).isEmpty)
         #expect(try peer.pendingBookingSyncOperations(for: target).isEmpty)
 

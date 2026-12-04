@@ -29,9 +29,10 @@ enum PracticeBookingWireEvidence {
         for bytes in receipts {
             let operation = try decoder.decode(PracticeSyncStoredOperation.self, from: bytes).operation
             guard try PracticeBookingSyncWire.hasUnknownFields(in: operation.payloadJSON) else { continue }
-            if let previous = payloads.updateValue(operation.payloadJSON, forKey: operation.id), previous != operation.payloadJSON {
+            if let previous = payloads[operation.id], !previous.utf8.elementsEqual(operation.payloadJSON.utf8) {
                 throw PracticeSyncError.operationIdentityCollision
             }
+            payloads[operation.id] = operation.payloadJSON
         }
         try validate(payloads, in: db)
         return payloads.sorted { $0.key.uuidString < $1.key.uuidString }.map { ($0.key, $0.value) }
