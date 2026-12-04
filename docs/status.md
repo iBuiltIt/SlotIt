@@ -712,8 +712,11 @@ receipt in its queue. An acknowledgment leaves a held receipt queued.
 A transfer from a different purchase leaves
 the save and delivery eligible. The focused tests reproduced the older gap
 and verified the correction. The full shared run passed 694 Store and 27
-Sync tests. Authoring and signed delivery through the app
-remain open, along with a same-visit paid versus no-show comparison.
+Sync tests. The development Day editors now pass their reviewed booking
+head and attendance decision to the verified paid save when the explicit
+paid trial is enabled. Both native apps compiled, and the targeted test ran
+the same preview, Save, and acknowledgment on two copies. Live signed
+delivery and the same-visit choice in the app remain open.
 Closed replay now keeps an exact paid Attended and uncharged No-show on
 the same visit in either arrival order. Neither choice debits the account
 while review is open, and the single prepaid session stays reserved.

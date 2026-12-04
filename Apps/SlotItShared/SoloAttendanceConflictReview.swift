@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SoloAttendanceTrialAccess: Sendable {
     let binding: PracticeSyncBinding
+    let includesFirstSoloPrepaidAttendance: Bool
     let isAvailable: @MainActor @Sendable () -> Bool
     let verify: @MainActor @Sendable () throws -> Void
     let didCommit: @MainActor @Sendable () -> Void
@@ -14,7 +15,7 @@ struct SoloAttendanceTrialAccess: Sendable {
     }
 
     static func actions(for ids: Set<UUID>, in store: PracticeStore,
-                        binding: PracticeSyncBinding) -> [UUID: Action] {
+                        binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool) -> [UUID: Action] {
         var actions: [UUID: Action] = [:]
         for id in ids {
             guard (try? store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding)) == true,
@@ -22,17 +23,19 @@ struct SoloAttendanceTrialAccess: Sendable {
             if review.hasLedgerConflict {
                 actions[id] = .review
             } else {
-                let choices = recordChoices(for: id, in: store, binding: binding)
+                let choices = recordChoices(for: id, in: store, binding: binding,
+                                            includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
                 if !choices.isEmpty { actions[id] = .record(choices) }
             }
         }
         return actions
     }
 
-    static func recordChoices(for id: UUID, in store: PracticeStore, binding: PracticeSyncBinding) -> [AttendanceKind] {
+    static func recordChoices(for id: UUID, in store: PracticeStore, binding: PracticeSyncBinding,
+                              includesFirstSoloPrepaidAttendance: Bool) -> [AttendanceKind] {
         [AttendanceKind.attended, .noShow].filter {
             (try? store.previewAttendance(AttendanceInput($0), appointmentID: id,
-                                          soloAttendanceTrialBinding: binding)) != nil
+                soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)) != nil
         }
     }
 }
@@ -70,7 +73,8 @@ extension DevelopmentSyncHost {
             guard let self, let store, foreground(), self.access != nil, self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
-        return .scoped(SoloAttendanceTrialAccess(binding: binding, isAvailable: isAvailable, verify: { [weak self] in
+        return .scoped(SoloAttendanceTrialAccess(binding: binding, includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+                                                isAvailable: isAvailable, verify: { [weak self] in
             guard let self, isAvailable() else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
         }, didCommit: { [weak self] in self?.localEditCommitted() }))

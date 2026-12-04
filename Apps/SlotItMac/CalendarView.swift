@@ -330,6 +330,7 @@ struct CalendarView: View {
         .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.ledgerRevision,
                                   planning: practice.visitPlanningRevision, soloAttendanceBinding: soloAttendanceBinding)) {
             let ids = Set(dayAppointments.filter { $0.group == nil }.map(\.id))
+            let includesPaid = soloAttendanceTrial.access?.includesFirstSoloPrepaidAttendance == true
             let review = try? await practice.reader.read { store in
                 let reviews = ids.isEmpty ? [:] : (try? store.attendanceReviews()) ?? [:]
                 let disputed = ids.filter { id in
@@ -342,7 +343,8 @@ struct CalendarView: View {
                     prepaid = Set(dayAppointments.filter { (try? trial.comparison(for: $0, in: store)) != nil }.map(\.id))
                 }
                 #endif
-                let trial = soloAttendanceBinding.map { SoloAttendanceTrialAccess.actions(for: ids, in: store, binding: $0) } ?? [:]
+                let trial = soloAttendanceBinding.map { SoloAttendanceTrialAccess.actions(for: ids, in: store, binding: $0,
+                    includesFirstSoloPrepaidAttendance: includesPaid) } ?? [:]
                 return (try store.attendanceCorrectionMenus(for: ids), disputed, prepaid, trial)
             }
             guard !Task.isCancelled else { return }
@@ -770,10 +772,10 @@ struct CalendarView: View {
             else { throw BookingError.appointmentChanged }
             let input = AttendanceInput(kind)
             let preview = try practice.store.previewAttendance(input, appointmentID: appointment.id,
-                                                               soloAttendanceTrialBinding: access.binding)
+                soloAttendanceTrialBinding: access.binding, includesFirstSoloPrepaidAttendance: access.includesFirstSoloPrepaidAttendance)
             try practice.store.recordAttendance(input, appointmentID: appointment.id,
-                                               expectedBookingHeads: booking.headIDs, expectedDecision: preview.proposed,
-                                               soloAttendanceTrialBinding: access.binding)
+                expectedBookingHeads: booking.headIDs, expectedDecision: preview.proposed,
+                soloAttendanceTrialBinding: access.binding, includesFirstSoloPrepaidAttendance: access.includesFirstSoloPrepaidAttendance)
             practice.refreshPackageBalances()
             access.didCommit()
         } catch {
@@ -1628,7 +1630,9 @@ private struct DayTimeline: View {
             switch soloAttendanceTrialActions[appointment.id] {
             case .record(let choices):
                 if choices.contains(.attended) {
-                    Button("Attended (No Charge)") { recordTrialAttendance(.attended, appointment, access) }
+                    Button(access.includesFirstSoloPrepaidAttendance ? "Attended" : "Attended (No Charge)") {
+                        recordTrialAttendance(.attended, appointment, access)
+                    }
                         .accessibilityIdentifier("record-trial-no-charge")
                 }
                 if choices.contains(.noShow) {

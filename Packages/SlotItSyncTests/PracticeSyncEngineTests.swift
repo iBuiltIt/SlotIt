@@ -237,9 +237,11 @@ import Testing
         let create = try #require(try await sender.pendingOperations(for: binding).first)
         try await receiver.applyReceivedOperations([create], for: binding)
         try await sender.acknowledgeOperations([create], for: binding)
-        let decision = try #require(try author.previewAttendance(.init(.attended), appointmentID: visit.id).proposed)
-        #expect(try author.recordFirstSoloPrepaidAttendance(appointmentID: visit.id, expectedBookingCreateID: create.operation.id,
-            expectedDecision: decision, binding: binding, id: UUID()) == decision)
+        let preview = try author.previewAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding,
+                                                   includesFirstSoloPrepaidAttendance: true)
+        let decision = try #require(preview.proposed)
+        try author.recordAttendance(.init(.attended), appointmentID: visit.id, expectedBookingHeads: [create.operation.id],
+            expectedDecision: decision, soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: true)
 
         #expect(try await disabled.pendingOperations(for: binding).isEmpty)
         let receipt = try #require(try await sender.pendingOperations(for: binding).first)

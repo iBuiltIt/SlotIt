@@ -757,7 +757,9 @@ struct DayView: View {
             return booking.id
         })
         guard !ids.isEmpty else { return [:] }
-        return (try? await practice.reader.read { SoloAttendanceTrialAccess.actions(for: ids, in: $0, binding: binding) }) ?? [:]
+        let includesPaid = soloAttendanceTrial.access?.includesFirstSoloPrepaidAttendance == true
+        return (try? await practice.reader.read { SoloAttendanceTrialAccess.actions(for: ids, in: $0, binding: binding,
+            includesFirstSoloPrepaidAttendance: includesPaid) }) ?? [:]
     }
 
     private func loadAttendanceMoveReviews(in day: PhoneDay) async -> Set<UUID> {

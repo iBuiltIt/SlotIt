@@ -443,14 +443,16 @@ extension PracticeStore {
 
     public func previewAttendance(_ input: AttendanceInput, appointmentID: UUID,
                                   cancellingBooking: Bool = false,
-                                  soloAttendanceTrialBinding: PracticeSyncBinding? = nil) throws -> AttendanceImpact {
+                                  soloAttendanceTrialBinding: PracticeSyncBinding? = nil,
+                                  includesFirstSoloPrepaidAttendance: Bool = false) throws -> AttendanceImpact {
         try db.read { db in
             let booking = try ledgerBooking(appointmentID, in: db)
             let snapshot = try ledgerSnapshot(db)
             if let binding = soloAttendanceTrialBinding {
                 try requireSoloAttendanceTrialBinding(binding, in: db)
                 guard !cancellingBooking, isSoloAttendanceTrialInput(input) else { throw AttendanceError.invalidEntry }
-                try requireTrialFirstAttendance(input, booking: booking, snapshot: snapshot, binding: binding, in: db)
+                try requireTrialFirstAttendance(input, booking: booking, snapshot: snapshot, binding: binding,
+                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance, in: db)
             }
             if !input.kind.isCancellation {
                 try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
@@ -460,8 +462,18 @@ extension PracticeStore {
             let proposed = try newDecision(
                 input, booking: booking, cancellingBooking: cancellingBooking, snapshot: snapshot
             )
-            if soloAttendanceTrialBinding != nil, !PracticeSoloAttendanceSyncWire.isZeroEffect(proposed) {
-                throw AttendanceError.outcomeChanged
+            if let binding = soloAttendanceTrialBinding, !PracticeSoloAttendanceSyncWire.isZeroEffect(proposed) {
+                guard includesFirstSoloPrepaidAttendance, proposed.kind == .attended,
+                      case .prepaid(let purchaseID) = proposed.packagePayment,
+                      let purchase = try PracticeLedgerSyncWire.stored(purchaseID, in: db),
+                      try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
+                      try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([], purchaseID: purchaseID,
+                          visits: [booking.id], for: binding, in: db)
+                else { throw AttendanceError.outcomeChanged }
+                let staged = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
+                guard PracticeSoloPrepaidAttendanceSyncInbox.relatedLedgerIDs(in: snapshot.entries + staged.map(\.entry),
+                    purchase: purchaseID, visits: [booking.id], store: self).isEmpty
+                else { throw AttendanceError.outcomeChanged }
             }
             if booking.group == nil, !input.kind.isCancellation {
                 try requireCertainRecurringAttendees(for: booking, in: db)
@@ -536,7 +548,17 @@ extension PracticeStore {
     public func recordAttendance(_ input: AttendanceInput, appointmentID: UUID,
                                  expectedBookingHeads: Set<UUID>? = nil, expectedDecision: AttendanceDecision? = nil,
                                  soloAttendanceTrialBinding: PracticeSyncBinding? = nil,
+                                 includesFirstSoloPrepaidAttendance: Bool = false,
                                  id: UUID = UUID()) throws {
+        if includesFirstSoloPrepaidAttendance, let binding = soloAttendanceTrialBinding,
+           let decision = expectedDecision, case .prepaid = decision.packagePayment {
+            guard input.kind == .attended, isSoloAttendanceTrialInput(input),
+                  let heads = expectedBookingHeads, heads.count == 1, let create = heads.first
+            else { throw AttendanceError.outcomeChanged }
+            _ = try recordFirstSoloPrepaidAttendance(appointmentID: appointmentID, expectedBookingCreateID: create,
+                                                   expectedDecision: decision, binding: binding, id: id)
+            return
+        }
         _ = try saveAttendance(input, appointmentID: appointmentID, selected: nil, expectedBookingHeads: expectedBookingHeads,
                                expectedDecision: expectedDecision, trialBinding: soloAttendanceTrialBinding, id: id)
     }
@@ -621,9 +643,10 @@ extension PracticeStore {
     }
 
     private func requireTrialFirstAttendance(_ input: AttendanceInput, booking: BookingState, snapshot: LedgerSnapshot,
-                                             binding: PracticeSyncBinding, in db: Database) throws {
+                                             binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool = false,
+                                             in db: Database) throws {
         guard snapshot.outcomes[booking.id] == nil,
-              input.kind != .attended || snapshot.noChargeClientIDs.contains(booking.clientID),
+              input.kind != .attended || snapshot.noChargeClientIDs.contains(booking.clientID) || includesFirstSoloPrepaidAttendance,
               try isEligibleSoloAttendanceTrialBooking(booking, binding: binding, in: db),
               try PracticeSoloAttendanceConflictSync.canReview(booking, for: binding, in: self, db: db)
         else { throw AttendanceError.outcomeChanged }

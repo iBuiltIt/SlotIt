@@ -170,7 +170,7 @@ struct PhoneSoloAttendanceEditor: View {
         Picker("Outcome", selection: $choice) {
             Text("Choose an outcome").tag(nil as Outcome?)
             ForEach(session.choices, id: \.self) { outcome in
-                Text(trialAccess != nil && outcome == .attended ? "Attended (No Charge)" : outcome.rawValue)
+                Text(trialAccess?.includesFirstSoloPrepaidAttendance == false && outcome == .attended ? "Attended (No Charge)" : outcome.rawValue)
                     .tag(Optional(outcome))
             }
         }
@@ -182,6 +182,7 @@ struct PhoneSoloAttendanceEditor: View {
         error = nil
         let appointment = appointment
         let binding = trialAccess?.binding
+        let includesPaid = trialAccess?.includesFirstSoloPrepaidAttendance == true
         do {
             try trialAccess?.verify()
             let initial = try await practice.reader.read { store in
@@ -193,7 +194,8 @@ struct PhoneSoloAttendanceEditor: View {
                 guard !review.hasLedgerConflict, !review.hasPendingOutcome, !review.hasActiveCancellation
                 else { throw AttendanceError.outcomeNeedsReview }
                 if let binding {
-                    let choices = SoloAttendanceTrialAccess.recordChoices(for: appointment.id, in: store, binding: binding)
+                    let choices = SoloAttendanceTrialAccess.recordChoices(for: appointment.id, in: store, binding: binding,
+                        includesFirstSoloPrepaidAttendance: includesPaid)
                     guard review.headIDs.isEmpty, !choices.isEmpty else { throw AttendanceError.appointmentNotEligible }
                     return Session(bookingHeads: booking.headIDs, review: review, allowsNoShowCharge: false,
                                    trialChoices: choices.map { $0 == .attended ? .attended : .noShow })
@@ -231,6 +233,7 @@ struct PhoneSoloAttendanceEditor: View {
         operationID = UUID()
         let appointmentID = appointment.id
         let binding = trialAccess?.binding
+        let includesPaid = trialAccess?.includesFirstSoloPrepaidAttendance == true
         do {
             let change = try await practice.reader.read { store in
                 if session.review.decision != nil {
@@ -238,7 +241,8 @@ struct PhoneSoloAttendanceEditor: View {
                         expectedHeads: session.review.headIDs, replacement: request.input)
                 }
                 guard let input = request.input else { throw AttendanceError.invalidEntry }
-                return try store.previewAttendance(input, appointmentID: appointmentID, soloAttendanceTrialBinding: binding)
+                return try store.previewAttendance(input, appointmentID: appointmentID, soloAttendanceTrialBinding: binding,
+                                                   includesFirstSoloPrepaidAttendance: includesPaid)
             }
             guard !Task.isCancelled, accessIsAvailable, request == self.request else { return }
             preview = change
@@ -273,7 +277,8 @@ struct PhoneSoloAttendanceEditor: View {
             } else if let input = request.input, let decision = preview.proposed {
                 try practice.store.recordAttendance(input, appointmentID: appointment.id,
                     expectedBookingHeads: session.bookingHeads, expectedDecision: decision,
-                    soloAttendanceTrialBinding: trialAccess?.binding, id: operationID)
+                    soloAttendanceTrialBinding: trialAccess?.binding,
+                    includesFirstSoloPrepaidAttendance: trialAccess?.includesFirstSoloPrepaidAttendance == true, id: operationID)
             } else {
                 throw AttendanceError.invalidEntry
             }

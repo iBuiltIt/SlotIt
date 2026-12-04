@@ -130,7 +130,7 @@ public final class DevelopmentPracticeSyncSession {
                       includesClientProfiles: Bool = false, includesDatedAbsences: Bool = false,
                       includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
                       includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
-                      includesSoloAttendanceChoices: Bool = false) async throws {
+                      includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false) async throws {
         try beginCommand()
         defer { isBusy = false }
         let current = try verify(request)
@@ -144,6 +144,7 @@ public final class DevelopmentPracticeSyncSession {
             includesDatedAbsences: includesDatedAbsences, includesDatedBlackouts: includesDatedBlackouts,
             includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
             includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
+            includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
             observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) },
             projectedAfterAcknowledgment: { [weak self] count in
                 guard let self, let engineID = self.engineID else { return }
@@ -180,7 +181,8 @@ public final class DevelopmentPracticeSyncSession {
 
     /// Verify replacement again after retiring the old engine. The caller
     /// reopens the committed SQLite workspace before reconnecting a writer.
-    public func adoptRequiredReplacement(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess)
+    public func adoptRequiredReplacement(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess,
+                                         includesFirstSoloPrepaidAttendance: Bool = false)
         async throws -> PracticeSyncBinding {
         try beginCommand()
         defer { isBusy = false }
@@ -202,7 +204,8 @@ public final class DevelopmentPracticeSyncSession {
                 replacementRequired = fence.replacementBinding
             }
         }
-        try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head, includesSoloAttendanceChoices: true)
+        try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head, includesSoloAttendanceChoices: true,
+                                           includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
         return download.binding
     }
 

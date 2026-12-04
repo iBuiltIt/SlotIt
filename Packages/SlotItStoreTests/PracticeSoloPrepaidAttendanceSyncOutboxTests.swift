@@ -25,8 +25,14 @@ import Testing
         }
         #expect(try author.attendanceReview(appointmentID: visit.id).decision == nil)
         try author.acknowledgeVerifiedPracticeSyncOperations([create], for: binding, includesSessionNotes: false)
-        #expect(try author.recordFirstSoloPrepaidAttendance(appointmentID: visit.id, expectedBookingCreateID: create.operation.id,
-                                                           expectedDecision: decision, binding: binding, id: id) == decision)
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try author.previewAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
+        }
+        let shown = try author.previewAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding,
+                                                includesFirstSoloPrepaidAttendance: true)
+        #expect(shown.proposed == decision)
+        try author.recordAttendance(.init(.attended), appointmentID: visit.id, expectedBookingHeads: [create.operation.id],
+            expectedDecision: shown.proposed, soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: true, id: id)
         let exact = try #require(try author.pendingFirstSoloPrepaidAttendance(for: binding).first)
         let original = try fixture.raw(id, in: author)
         #expect(exact.operation.id == id)

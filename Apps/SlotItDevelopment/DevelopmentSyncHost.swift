@@ -51,6 +51,10 @@ final class DevelopmentSyncHost {
         runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-solo-attendance")
     }
 
+    nonisolated static var includesFirstSoloPrepaidAttendance: Bool {
+        includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-paid-attendance")
+    }
+
     nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "SlotIt/Verification/DevelopmentSync", directoryHint: .isDirectory)
     }
@@ -305,7 +309,8 @@ final class DevelopmentSyncHost {
                                 includesDatedBlackouts: Self.includesDatedBlackouts,
                                 includesSessionNotes: Self.includesSessionNotes, includesSessionAttention: Self.includesSessionAttention,
                                 includesRecurringStopChoices: Self.includesRecurringEndDateReview,
-                                includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices)
+                                includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
+                                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance)
     }
 
     func syncNow() async {
@@ -322,7 +327,8 @@ final class DevelopmentSyncHost {
         guard let access, let binding = cachedBinding else { throw PracticeSyncError.wrongAccount }
         failure = nil
         do {
-            return try await session.adoptRequiredReplacement(in: store, access: access)
+            return try await session.adoptRequiredReplacement(in: store, access: access,
+                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance)
         } catch {
             if session.binding == nil, self.access?.account == access.account,
                (try? store.syncInitializationStore.initializationState(for: access.account).acceptedBinding) == binding {
@@ -332,7 +338,8 @@ final class DevelopmentSyncHost {
                                          includesSessionNotes: Self.includesSessionNotes,
                                          includesSessionAttention: Self.includesSessionAttention,
                                          includesRecurringStopChoices: Self.includesRecurringEndDateReview,
-                                         includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices)
+                                         includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
+                                         includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance)
             }
             throw error
         }
