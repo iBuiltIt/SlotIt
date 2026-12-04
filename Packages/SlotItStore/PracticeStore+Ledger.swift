@@ -548,6 +548,34 @@ extension PracticeStore {
                            expectedDecision: nil, trialBinding: soloAttendanceTrialBinding, id: id)
     }
 
+    /// Commit the reviewed first paid decision and its exact delivery intent together.
+    func recordFirstSoloPrepaidAttendance(appointmentID: UUID, expectedBookingCreateID: UUID,
+                                          expectedDecision: AttendanceDecision, binding: PracticeSyncBinding,
+                                          id: UUID) throws -> AttendanceDecision {
+        try db.write { db in
+            try requireSoloAttendanceTrialBinding(binding, in: db)
+            let input = AttendanceInput(.attended)
+            let snapshot = try ledgerSnapshot(db)
+            if let saved = try savedOutcome(id, appointmentID: appointmentID, input: input, snapshot: snapshot) {
+                guard saved == expectedDecision,
+                      let receipt = try PracticeSoloPrepaidAttendanceSyncOutbox.exactInstalled(id, for: binding, in: db),
+                      try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt).proof.bookingCreateID == expectedBookingCreateID
+                else { throw AttendanceError.outcomeChanged }
+                return saved
+            }
+            let booking = try ledgerBooking(appointmentID, expectedHeads: [expectedBookingCreateID], in: db)
+            guard snapshot.outcomes[appointmentID] == nil,
+                  try isEligibleSoloAttendanceTrialBooking(booking, binding: binding, in: db),
+                  let time = booking.time
+            else { throw AttendanceError.outcomeChanged }
+            try requireAvailableForAttendance(time, in: db)
+            let saved = try record(input, booking: booking, id: id, expectedDecision: expectedDecision,
+                                   snapshot: snapshot, pendingUpload: false, in: db)
+            try PracticeSoloPrepaidAttendanceSyncOutbox.enroll(id, booking: booking, for: binding, in: self, db: db)
+            return saved
+        }
+    }
+
     private func saveAttendance(_ input: AttendanceInput, appointmentID: UUID, selected: Appointment?,
                                 expectedBookingHeads: Set<UUID>?, expectedDecision: AttendanceDecision?,
                                 trialBinding: PracticeSyncBinding?, id: UUID) throws -> AttendanceDecision {
@@ -756,7 +784,8 @@ extension PracticeStore {
     @discardableResult
     private func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
                         expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot,
-                        standaloneFirstAttendance: Bool = false, in db: Database) throws -> AttendanceDecision {
+                        standaloneFirstAttendance: Bool = false, pendingUpload: Bool = true,
+                        in db: Database) throws -> AttendanceDecision {
         if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
         let current = snapshot.outcomes[booking.id]
         if current?.needsResolution != true, !activeCancellation(booking, outcome: current),
@@ -775,7 +804,7 @@ extension PracticeStore {
         let enrollTyped = standaloneFirstAttendance && booking.phase == .scheduled && booking.overlappingBookingIDs.isEmpty
             && snapshot.groupAttendance.reviews[booking.id] == nil && current == nil
         try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)),
-                                 standaloneFirstAttendance: enrollTyped, in: db)
+                                 pendingUpload: pendingUpload, standaloneFirstAttendance: enrollTyped, in: db)
         return decision
     }
 

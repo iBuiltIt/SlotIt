@@ -48,11 +48,15 @@ enum PracticeSoloAttendanceTypedOutbox {
         guard (try? PracticeSoloAttendanceSyncWire.decode(receipt)) != nil else { return false }
         guard entry.id != binding.practiceID, try PracticeBookingSync.variants(for: entry.id, in: db).isEmpty
         else { throw PracticeSyncError.operationIdentityCollision }
+        try insert(receipt, in: db)
+        return true
+    }
+
+    static func insert(_ receipt: PracticeSyncStoredOperation, in db: Database) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        try db.execute(sql: "INSERT INTO \(table) VALUES (?, ?)", arguments: [entry.id, try encoder.encode(receipt)])
+        try db.execute(sql: "INSERT INTO \(table) VALUES (?, ?)", arguments: [receipt.operation.id, try encoder.encode(receipt)])
         try PracticeBookingSync.remember(receipt, asQuarantined: false, in: db)
-        return true
     }
 
     static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
@@ -86,8 +90,10 @@ enum PracticeSoloAttendanceTypedOutbox {
     private static func enrolled(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
         try Row.fetchAll(db, sql: """
             SELECT enrolled.op_id, enrolled.envelope, ledger.payload FROM \(table) enrolled
-            JOIN ledger_op ledger ON ledger.id = enrolled.op_id ORDER BY ledger.created_at, ledger.id
-            """).map { row in
+            JOIN ledger_op ledger ON ledger.id = enrolled.op_id
+            WHERE json_extract(CAST(enrolled.envelope AS TEXT), '$.operation.recordType') = ?
+            ORDER BY ledger.created_at, ledger.id
+            """, arguments: [PracticeSoloAttendanceSyncWire.recordType]).map { row in
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             let decoded = try PracticeSoloAttendanceSyncWire.decode(receipt)

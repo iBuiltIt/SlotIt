@@ -1,0 +1,101 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+extension PracticeStore {
+    /// The normal dispatcher still keeps the paid stream closed.
+    func pendingFirstSoloPrepaidAttendance(for binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
+        try db.read { try PracticeSoloPrepaidAttendanceSyncOutbox.pending(for: binding, in: self, db: $0) }
+    }
+
+    func acknowledgeFirstSoloPrepaidAttendance(_ receipts: [PracticeSyncStoredOperation],
+                                               for binding: PracticeSyncBinding) throws {
+        try db.write { db in
+            try requireSoloAttendanceTrialBinding(binding, in: db)
+            let sendable = try PracticeSoloPrepaidAttendanceSyncOutbox.pending(for: binding, in: self, db: db)
+            for receipt in receipts {
+                try PracticeBookingSync.requireAddress(receipt, for: binding)
+                guard try PracticeSoloPrepaidAttendanceSyncOutbox.exactInstalled(receipt.operation.id, for: binding, in: db) == receipt
+                else { throw PracticeSyncError.operationIdentityCollision }
+                if sendable.contains(receipt) {
+                    try db.execute(sql: "DELETE FROM ledger_outbox WHERE op_id = ?", arguments: [receipt.operation.id])
+                }
+            }
+        }
+    }
+}
+
+enum PracticeSoloPrepaidAttendanceSyncOutbox {
+    static func enroll(_ id: UUID, booking: BookingState, for binding: PracticeSyncBinding,
+                       in store: PracticeStore, db: Database) throws {
+        guard id != binding.practiceID, try PracticeBookingSync.variants(for: id, in: db).isEmpty,
+              let stored = try PracticeLedgerSyncWire.stored(id, in: db),
+              case .outcome(let outcome) = stored.entry.fact, let decision = outcome.decision,
+              case .prepaid(let purchaseID) = decision.packagePayment,
+              let purchase = try PracticeLedgerSyncWire.stored(purchaseID, in: db),
+              let root = booking.headIDs.first,
+              let create = try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: booking.id,
+                  clientID: booking.clientID, time: decision.scheduled, rootID: root, binding: binding, in: db)
+        else { throw AttendanceError.outcomeChanged }
+        let receipt = try PracticeSoloPrepaidAttendanceSyncWire.envelope(
+            id: id, ledgerPayload: stored.payload, bookingCreate: create, purchase: purchase, for: binding)
+        guard try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(receipt, for: binding, in: store, db: db),
+              try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([], purchaseID: purchaseID, visits: [booking.id],
+                                                                       for: binding, in: db),
+              try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)[booking.id] == nil
+        else { throw AttendanceError.outcomeChanged }
+        try db.execute(sql: "INSERT INTO ledger_outbox VALUES (?)", arguments: [id])
+        try PracticeSoloAttendanceTypedOutbox.insert(receipt, in: db)
+    }
+
+    static func exactInstalled(_ id: UUID, for binding: PracticeSyncBinding, in db: Database)
+        throws -> PracticeSyncStoredOperation? {
+        let variants = try PracticeBookingSync.variants(for: id, in: db)
+        guard variants.count == 1, let receipt = variants.first,
+              receipt.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType,
+              try !PracticeBookingSync.isQuarantined(id, in: db),
+              try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt).ledger.payload ==
+                  PracticeLedgerSyncWire.stored(id, in: db)?.payload
+        else { return nil }
+        try PracticeBookingSync.requireAddress(receipt, for: binding)
+        return receipt
+    }
+
+    static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database)
+        throws -> [PracticeSyncStoredOperation] {
+        try PracticeBookingSync.requireBinding(binding, in: db)
+        guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+        else { return [] }
+        let envelopes = try Data.fetchAll(db, sql: """
+            SELECT enrolled.envelope FROM \(PracticeSoloAttendanceTypedOutbox.table) enrolled
+            JOIN ledger_op ledger ON ledger.id = enrolled.op_id
+            WHERE json_extract(CAST(enrolled.envelope AS TEXT), '$.operation.recordType') = ?
+            ORDER BY ledger.created_at, ledger.id
+            """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType])
+        guard !envelopes.isEmpty else { return [] }
+        let snapshot = try store.ledgerSnapshot(db)
+        let otherAttendance = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
+        return try envelopes.compactMap { bytes in
+            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
+            let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+            guard try exactInstalled(record.id, for: binding, in: db) == receipt,
+                  try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(receipt, for: binding, in: store, db: db),
+                  otherAttendance[record.appointmentID] == nil,
+                  !snapshot.hasPendingOutcome(record.appointmentID),
+                  let outcome = snapshot.outcomes[record.appointmentID],
+                  outcome.headIDs == [record.id], !outcome.needsResolution, outcome.decision == record.decision
+            else { return nil }
+            if snapshot.soloPackageClaims[record.proof.purchaseID] == 1 {
+                let exact = try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims([receipt], purchaseID: record.proof.purchaseID,
+                    visits: [record.appointmentID], for: binding, in: db)
+                return exact && !snapshot.soloPackageConflicts.contains(record.appointmentID) ? receipt : nil
+            }
+            // The peer’s claim may arrive before our first upload. Send the exact
+            // installed original so both devices can receive both choices.
+            let review = try store.directPrepaidConflict(for: record.appointmentID, binding: binding, snapshot: snapshot,
+                                                         mayIncludeUnacknowledgedClaims: true, in: db)
+            return review?.claims.contains(where: { $0.attendanceReceipt == receipt }) == true ? receipt : nil
+        }
+    }
+}

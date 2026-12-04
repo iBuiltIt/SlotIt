@@ -676,6 +676,11 @@ be lost, and ordinary delivery remains closed.
 The same local choice now accepts two exact typed claims. Both choices and
 an exact retry passed after reopen. Mixed receipt types, changed payloads,
 and missing purchase proof leave the comparison held.
+The closed paid authoring path saves the attendance and its exact send
+intent together. An exact acknowledgment retires that intent. A competing
+claim arriving first keeps the local original eligible to send. Settlement
+waits for both acknowledgments. The focused run passed 97 tests, including
+an interrupted save, reopen, and one paid handoff between test copies.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

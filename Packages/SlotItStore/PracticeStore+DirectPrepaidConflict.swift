@@ -34,6 +34,7 @@ extension PracticeStore {
 
     func directPrepaidConflict(for visitID: UUID, expectedBookingHeads: Set<UUID>? = nil,
                                binding: PracticeSyncBinding, snapshot: LedgerSnapshot,
+                               mayIncludeUnacknowledgedClaims: Bool = false,
                                in db: Database) throws -> BoundDirectPrepaidConflictReview? {
         guard binding.account.environment == .development,
               try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return nil }
@@ -61,7 +62,8 @@ extension PracticeStore {
               Set(claims.map(\.attendanceReceipt.operation.recordType)).count == 1,
               let selected = claims.first(where: { $0.visitID == visitID }),
               expectedBookingHeads == nil || expectedBookingHeads == [selected.bookingCreateID],
-              try !hasPendingDirectPrepaidEvidence(for: claims, purchaseID: purchaseID, binding: binding, in: db)
+              try !hasPendingDirectPrepaidEvidence(for: claims, purchaseID: purchaseID, binding: binding,
+                                                   mayIncludeUnacknowledgedClaims: mayIncludeUnacknowledgedClaims, in: db)
         else { return nil }
         return BoundDirectPrepaidConflictReview(binding: binding, purchaseID: purchaseID, clientID: clientID,
             claims: claims.sorted { ($0.decision.scheduled.start, $0.visitID.uuidString) < ($1.decision.scheduled.start, $1.visitID.uuidString) })
@@ -123,13 +125,19 @@ extension PracticeStore {
     }
 
     private func hasPendingDirectPrepaidEvidence(for claims: [BoundDirectPrepaidConflictReview.Claim], purchaseID: UUID,
-                                                 binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+                                                 binding: PracticeSyncBinding, mayIncludeUnacknowledgedClaims: Bool,
+                                                 in db: Database) throws -> Bool {
         let visits = Set(claims.map(\.visitID))
         let pendingBookings = try PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db)
         if !pendingBookings.isDisjoint(with: visits) { return true }
         let observedAttendance = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
         let typedReceipts = claims.map(\.attendanceReceipt).filter {
             $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType
+        }
+        if !typedReceipts.isEmpty, !mayIncludeUnacknowledgedClaims,
+           try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id IN (?, ?))",
+                             arguments: [claims[0].attendanceID, claims[1].attendanceID]) == true {
+            return true
         }
         for claim in claims {
             let expected: Set<UUID> = typedReceipts.isEmpty ? [claim.attendanceID] : []
