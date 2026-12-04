@@ -44,7 +44,9 @@ The Simulator changed a weekly Thursday series to every two weeks from
 December 10. The review said booked visits would keep their dates and
 times. The locked December 17 visit kept its original ID and 9:00–11:40
 time. The January 7 repeat stayed a proposal, and the edit added no ledger
-entries. The standard-text review heading clipped between its two actions.
+entries. The full review heading now appears below Back and Save Schedule.
+The Simulator verified both controls and the full heading at standard and
+largest text sizes, including after opening the review from a scrolled form.
 The Simulator skipped a projected weekly visit and restored the same
 occurrence through **Skipped Repeats** in the Day schedule menu.
 Rendered Day captures show the booked ellipsis and Available plus on the

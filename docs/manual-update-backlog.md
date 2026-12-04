@@ -25,7 +25,9 @@ and pictures have been checked in bundled Help. Follow the
   repeating visit, its time lock, and the Day schedule actions. Show how
   to skip and restore the same occurrence. Add `ios-move-visit.png` and
   `ios-schedule-actions.png` showing the time editor, Undo/Redo, and
-  **Skipped Repeats** in the schedule menu.
+  **Skipped Repeats** in the schedule menu. Capture
+  `ios-repeating-schedule-review.png` with the full heading, both actions,
+  and the booked-visit preservation message.
 - Add the iPhone blackout steps to [Day Calendar](../manual/day-calendar.md).
   Capture `ios-blackout-review.png` with an affected fake booking and
   `ios-blackout-cancel.png` with **Cancel Without Charge?**, the client,

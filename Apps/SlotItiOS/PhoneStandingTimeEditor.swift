@@ -89,7 +89,15 @@ struct PhoneStandingTimeEditor: View {
                 }
                 if let review {
                     switch review {
-                    case .revision(let preview): revisionReview(preview)
+                    case .revision(let preview):
+                        Text("Review Repeating Schedule")
+                            .font(.title2.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("standing.review.title")
+                            .listRowBackground(Color.clear)
+                        revisionReview(preview)
                     case .move(let preview): moveReview(preview)
                     }
                 } else {
@@ -104,7 +112,8 @@ struct PhoneStandingTimeEditor: View {
                     }
                 }
             }
-            .navigationTitle(reviewTitle)
+            .id(isReviewingRepeats)
+            .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -222,9 +231,14 @@ struct PhoneStandingTimeEditor: View {
         return !repeats || recurrence?.acceptsFirstDate(date, calendar: practice.calendar) == true
     }
 
-    private var reviewTitle: String {
+    private var isReviewingRepeats: Bool {
+        if case .revision = review { return true }
+        return false
+    }
+
+    private var navigationTitle: String {
         switch review {
-        case .revision: "Review Repeating Schedule"
+        case .revision: ""
         case .move: "Review Move"
         case nil: purpose.title
         }
