@@ -44,11 +44,11 @@ import Testing
             let originalVariants = try PracticeBookingSync.variants(for: kept.operation.id, in: db)
             let choiceVariants = try PracticeBookingSync.variants(for: id, in: db)
             let installed = try PracticeLedgerSyncWire.stored(id, in: db)
-            let hasUnportableEvidence = try PracticeSessionPricingChoiceSync.hasUnportableEvidence(in: db)
+            let hasJournalEvidence = try PracticeSessionPricingChoiceSync.hasJournalEvidence(in: db)
             #expect(originalVariants == [kept])
             #expect(choiceVariants == [receipt])
             #expect(installed?.payload == record.payload)
-            #expect(hasUnportableEvidence)
+            #expect(hasJournalEvidence)
         }
         try author.acknowledgeSessionPricingChoiceSyncOperations([receipt, receipt], for: binding)
         #expect(try author.pendingSessionPricingChoiceSyncOperations(for: binding).isEmpty)
@@ -100,9 +100,147 @@ import Testing
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             #expect(variants.count == 2 && variants.contains(original) && variants.contains(changed))
             #expect(try PracticeLedgerSyncWire.stored(id, in: db) == nil)
-            #expect(try PracticeSessionPricingChoiceSync.hasUnportableEvidence(in: db))
+            #expect(try PracticeSessionPricingChoiceSync.hasJournalEvidence(in: db))
         }
         #expect(throws: AttendanceError.billingTermsNeedReview) { try fixture.peer.sessionPricing() }
+    }
+
+    @Test(arguments: [true, false]) func portableChoiceRetainsExactReceiptsAndLatestLinearSettings(keepLeft: Bool) throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let author = try fixture.newCopy()
+        let left = Self.withUnknownField(fixture.left)
+        let right = fixture.right
+        try author.applyReceivedSessionPricingSyncOperations([right, left], for: binding)
+        let chosen = keepLeft ? left : right
+        let expected = keepLeft ? fixture.leftSettings : fixture.rightSettings
+        let saved = try author.resolveSessionPricingConflict(keeping: chosen.operation.id, expectedHeads: fixture.heads, for: binding)
+        let receipt = try #require(try author.pendingSessionPricingChoiceSyncOperations(for: binding).first)
+        #expect(saved.settings == expected)
+        #expect(throws: PracticeBackupError.pricingChangesHeld) { try author.prepareBackupExport() }
+        #expect(throws: PracticeBackupError.pricingChangesHeld) { try author.captureInitialSyncSource() }
+        try author.acknowledgeSessionPricingChoiceSyncOperations([receipt], for: binding)
+        _ = try author.prepareBackupExport()
+
+        let copy = try fixture.newCopy()
+        let choice = Self.withUnknownField(receipt)
+        try copy.applyReceivedPracticeSyncOperations([choice], for: binding, includesSessionPricing: true)
+        #expect(throws: PracticeBackupError.pricingChangesHeld) { try copy.prepareBackupExport() }
+        try copy.applyReceivedPracticeSyncOperations([right, left], for: binding, includesSessionPricing: true)
+        #expect(try copy.sessionPricing().settings == expected)
+        #expect(try copy.sessionPricing().revisionID == saved.revisionID)
+
+        let next = keepLeft ? fixture.rightSettings : fixture.leftSettings
+        let (_, latest) = try copy.editSessionPricing(next, expectedRevisionID: saved.revisionID, sessionPricingSyncBinding: binding)
+        let linearReceipt = try #require(try copy.pendingSessionPricingSyncOperations(for: binding).first)
+        try copy.acknowledgeSessionPricingSyncOperations([linearReceipt], for: binding)
+        let source = try copy.captureInitialSyncSource()
+        let baseline = source.baseline
+        let baselineChoice = try #require(baseline.operations.first { $0.id == choice.operation.id })
+        #expect(baselineChoice.recordType == PracticeSessionPricingChoiceWireEvidence.baselineRecordType)
+
+        let backupURL = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+        let backup = try copy.prepareBackupExport().data
+        try backup.write(to: backupURL)
+        let header = try Self.json(backup)
+        #expect(header["appSchemaVersion"] as? Int == 9)
+        let contents = String(decoding: backup, as: UTF8.self)
+        #expect(!contents.contains(binding.account.userRecordName))
+        #expect(!contents.contains(binding.generation.zone.zoneName))
+
+        let unbound = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        try unbound.restoreBackup(unbound.previewRestore(from: backupURL))
+        let replacement = fixture.replacementBinding(for: baseline)
+        let head = PracticeSyncHeadRevision(head: .init(account: replacement.account, practiceID: replacement.practiceID,
+            phase: .active(replacement.generation), highestAllocatedGeneration: replacement.generation.number,
+            latestDisposition: .published(UUID())), changeTag: "fake pricing replacement")
+        try copy.adoptVerifiedReplacement(.init(binding: replacement, baseline: baseline, laterOperations: []),
+                                          from: binding, authenticatedHead: head)
+        for destination in [unbound, copy] {
+            #expect(try destination.sessionPricing().revisionID == latest.revisionID)
+            #expect(try destination.sessionPricing().settings == next)
+            #expect(try destination.captureInitialSyncSource().baseline == baseline)
+            try destination.db.read { db in
+                let stored = try #require(try String.fetchOne(db, sql: """
+                    SELECT payload_json FROM \(PracticeSessionPricingChoiceWireEvidence.table) WHERE ledger_op_id = ?
+                    """, arguments: [choice.operation.id]))
+                #expect(stored.utf8.elementsEqual(choice.operation.payloadJSON.utf8))
+                for original in [left, right] {
+                    #expect(try PracticeLedgerSyncWire.stored(original.operation.id, in: db)?.payload ==
+                        Data(original.operation.payloadJSON.utf8))
+                }
+                #expect(try PracticeBookingSync.variants(for: choice.operation.id, in: db).isEmpty)
+            }
+        }
+    }
+
+    @Test func absentAndChangedChoiceProofRejectBaselineBeforeInstallation() throws {
+        let fixture = try Fixture()
+        let copy = try fixture.newCopy()
+        try copy.applyReceivedSessionPricingSyncOperations([fixture.left, fixture.right], for: fixture.binding)
+        let saved = try copy.resolveSessionPricingConflict(keeping: fixture.left.operation.id,
+                                                            expectedHeads: fixture.heads, for: fixture.binding)
+        let choice = try #require(try copy.pendingSessionPricingChoiceSyncOperations(for: fixture.binding).first)
+        try copy.acknowledgeSessionPricingChoiceSyncOperations([choice], for: fixture.binding)
+        let baseline = try copy.captureInitialSyncSource().baseline
+        let choiceID = try #require(saved.revisionID)
+        let table = PracticeSessionPricingChoiceWireEvidence.table
+        let missing = try Self.change(baseline, at: choiceID) { payload in
+            var relations = try #require(payload["relations"] as? [String: Any])
+            relations.removeValue(forKey: table)
+            payload["relations"] = relations
+        }
+        let wrongChoice = try Self.change(baseline, at: choiceID) { payload in
+            var relations = try #require(payload["relations"] as? [String: Any])
+            var evidence = try #require(relations[table] as? [[String: Any]])
+            let exact = try #require(evidence[0]["payload_json"] as? String)
+            var wrapper = try Self.json(Data(exact.utf8))
+            wrapper["keeping"] = fixture.right.operation.id.uuidString
+            evidence[0]["payload_json"] = try Self.jsonText(wrapper)
+            relations[table] = evidence
+            payload["relations"] = relations
+        }
+        let changedOriginal = try Self.change(baseline, at: fixture.left.operation.id) { payload in
+            var original = try #require(payload["record"] as? [String: Any])
+            let bytes = try #require(original["payload"] as? String)
+            original["payload"] = bytes + " "
+            payload["record"] = original
+        }
+        for damaged in [missing, wrongChoice, changedOriginal] {
+            let destination = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+            #expect(throws: (any Error).self) {
+                try destination.importInitialSyncDownload(.init(binding: fixture.replacementBinding(for: damaged),
+                                                                  baseline: damaged, laterOperations: []))
+            }
+            #expect(try destination.ledgerHistory().isEmpty)
+            #expect(try destination.syncInitializationStore.initializationState(for: fixture.binding.account).acceptedBinding == nil)
+        }
+    }
+
+    private static func withUnknownField(_ receipt: PracticeSyncStoredOperation) -> PracticeSyncStoredOperation {
+        let operation = receipt.operation
+        let extended = String(operation.payloadJSON.dropLast()) + ",\"future\":1.125}"
+        return .init(operation: .init(id: operation.id, recordType: operation.recordType, payloadJSON: extended),
+                     address: receipt.address, isBaseline: receipt.isBaseline)
+    }
+
+    private static func json(_ bytes: Data) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    }
+
+    private static func jsonText(_ payload: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+    }
+
+    private static func change(_ baseline: PracticeSyncBaseline, at id: UUID,
+                               change: (inout [String: Any]) throws -> Void) throws -> PracticeSyncBaseline {
+        try PracticeSyncBaseline(operations: baseline.operations.map { operation in
+            guard operation.id == id else { return operation }
+            var payload = try json(Data(operation.payloadJSON.utf8))
+            try change(&payload)
+            return .init(id: id, recordType: operation.recordType, payloadJSON: try jsonText(payload))
+        })
     }
 
     private struct Fixture {
@@ -151,6 +289,12 @@ import Testing
         func acknowledgeOriginals() throws {
             try author.acknowledgeSessionPricingSyncOperations([left], for: binding)
             try peer.acknowledgeSessionPricingSyncOperations([right], for: binding)
+        }
+
+        func replacementBinding(for baseline: PracticeSyncBaseline) -> PracticeSyncBinding {
+            .init(account: binding.account, practiceID: binding.practiceID,
+                  generation: .init(number: binding.generation.number + 1,
+                                    zone: .init(ownerName: binding.account.userRecordName), baseline: baseline))
         }
 
         func newCopy() throws -> PracticeStore {

@@ -88,7 +88,7 @@ public final class DevelopmentPracticeSyncSession {
         let before = DevelopmentPracticeSyncIdentity.current
         let verified: PracticeSyncAccount
         do {
-            verified = try await transport.verifiedAccount()
+            verified = try await verifiedAccount(using: transport)
         } catch {
             try checkAccountLookup(requested, before: before)
             if DevelopmentPracticeSyncIdentity.permitsOfflineAccess(after: error),
@@ -598,11 +598,20 @@ public final class DevelopmentPracticeSyncSession {
 
     private func verifyOnline(_ request: DevelopmentPracticeSyncAccess, using transport: CloudKitPracticeSyncTransport) async throws {
         _ = try verify(request)
-        guard try await transport.verifiedAccount() == request.account else {
+        guard try await verifiedAccount(using: transport) == request.account else {
             lockAccount()
             throw PracticeSyncError.wrongAccount
         }
         _ = try verify(request)
+    }
+
+    private func verifiedAccount(using transport: CloudKitPracticeSyncTransport) async throws -> PracticeSyncAccount {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--simulate-development-sync-offline") {
+            throw CKError(.networkUnavailable)
+        }
+        #endif
+        return try await transport.verifiedAccount()
     }
 
     private func checkAccountLookup(_ requested: UUID, before: NSObject?) throws {

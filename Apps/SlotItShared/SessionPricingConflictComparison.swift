@@ -8,13 +8,30 @@ struct SessionPricingConflictComparison: View {
     let canChoose: () -> Bool
     let save: (UUID) throws -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var selected: UUID?
     @State private var error: String?
+
+    private let title = "Review Pricing Conflict"
+    private var navigationTitle: String {
+        #if os(iOS)
+        textSize.isAccessibilitySize ? "" : "Pricing Conflict"
+        #else
+        title
+        #endif
+    }
 
     var body: some View {
         let eligible = isAvailable() && canChoose()
         NavigationStack {
             Form {
+                if textSize.isAccessibilitySize {
+                    Text(title)
+                        .font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .listRowBackground(Color.clear)
+                }
                 Text("Both devices saved different pricing. Choose the settings to use for future quotes.")
                 if !eligible { Text("Both versions need to be available for this review.").foregroundStyle(.secondary) }
                 ForEach(Array(review.versions.enumerated()), id: \.element.id) { index, version in
@@ -25,17 +42,22 @@ struct SessionPricingConflictComparison: View {
                         } label: {
                             Label(selected == version.id ? "Selected" : "Keep this version",
                                   systemImage: selected == version.id ? "checkmark.circle.fill" : "circle")
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .accessibilityLabel("Keep version \(index + 1)")
                         .accessibilityAddTraits(selected == version.id ? .isSelected : [])
                         .disabled(!eligible)
                     } header: {
                         Text("Version \(index + 1) · \(version.recordedAt.formatted(date: .abbreviated, time: .shortened))")
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Review Pricing Conflict")
+            .navigationTitle(navigationTitle)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -54,15 +76,15 @@ struct SessionPricingConflictComparison: View {
     }
 
     @ViewBuilder private func pricing(_ settings: SessionPricing) -> some View {
-        LabeledContent("Currency", value: settings.currency.code)
-        LabeledContent("Maximum people", value: settings.maximumPeople.formatted())
+        pricingValue("Currency", value: settings.currency.code)
+        pricingValue("Maximum people", value: settings.maximumPeople.formatted())
         if settings.durations.isEmpty {
             Text("No session lengths")
         } else {
-            LabeledContent("Session lengths", value: settings.durations.map { "\($0) min" }.joined(separator: ", "))
+            pricingValue("Session lengths", value: settings.durations.map { "\($0) min" }.joined(separator: ", "))
         }
         let tax = (Decimal(settings.taxBasisPoints) / 10_000).formatted(.percent.precision(.fractionLength(0...2)))
-        LabeledContent("Sales tax", value: settings.taxIncludedInPrice ? "\(tax) included" : "\(tax) added")
+        pricingValue("Sales tax", value: settings.taxIncludedInPrice ? "\(tax) included" : "\(tax) added")
         ForEach(settings.plans) { plan in
             VStack(alignment: .leading, spacing: 6) {
                 Text(plan.id == settings.defaultPlanID ? "\(plan.name) (default)" : plan.name).font(.headline)
@@ -71,7 +93,7 @@ struct SessionPricingConflictComparison: View {
                     let amount = settings.currency.amount(price.cents).formatted(.currency(code: settings.currency.code)
                         .precision(.fractionLength(settings.currency.fractionDigits)))
                     let people = price.people == 1 ? "1 person" : "\(price.people) people"
-                    LabeledContent("\(price.duration) min · \(people)", value: amount)
+                    pricingValue("\(price.duration) min · \(people)", value: amount)
                 }
             }
         }
@@ -80,8 +102,21 @@ struct SessionPricingConflictComparison: View {
                 let first = index == 0 ? 0 : (settings.discounts[index - 1].maximumSessions ?? 0) + 1
                 let range = band.maximumSessions.map { "\(first)–\($0) sessions" } ?? "\(first)+ sessions"
                 let discount = (Decimal(band.basisPoints) / 10_000).formatted(.percent.precision(.fractionLength(0...2)))
-                LabeledContent("Discount · \(range)", value: discount)
+                pricingValue("Discount · \(range)", value: discount)
             }
+        }
+    }
+
+    @ViewBuilder private func pricingValue(_ label: String, value: String) -> some View {
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).foregroundStyle(.secondary)
+                Text(value)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+        } else {
+            LabeledContent(label, value: value)
         }
     }
 

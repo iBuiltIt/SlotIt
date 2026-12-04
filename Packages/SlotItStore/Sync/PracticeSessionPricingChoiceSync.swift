@@ -106,10 +106,12 @@ enum PracticeSessionPricingChoiceSync {
     }
 
     static func decode(_ receipt: PracticeSyncStoredOperation) throws -> Record {
-        guard !receipt.isBaseline, receipt.operation.recordType == recordType else {
-            throw PracticeSyncImportError.unsupportedStream(receipt.operation.recordType)
-        }
-        let operation = receipt.operation
+        guard !receipt.isBaseline else { throw PracticeSyncImportError.unsupportedStream(receipt.operation.recordType) }
+        return try decode(receipt.operation)
+    }
+
+    static func decode(_ operation: PracticeSyncOperation) throws -> Record {
+        guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
         guard let proof = try? JSONDecoder().decode(Payload.self, from: Data(operation.payloadJSON.utf8)),
               proof.originals.count == 2, proof.originals[0].id.uuidString < proof.originals[1].id.uuidString,
               proof.originals.allSatisfy({ $0.digest.count == SHA256.Digest.byteCount && $0.id != operation.id }),
@@ -145,8 +147,24 @@ enum PracticeSessionPricingChoiceSync {
     }
 
     fileprivate static func matchesOriginals(_ choice: Record, for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
-        guard let parents = try originals(choice.heads, for: binding, in: db),
-              let selected = parents[choice.keeping], selected.settings == choice.settings,
+        guard let parents = try originals(choice.heads, for: binding, in: db) else { return false }
+        return matches(choice, originals: parents)
+    }
+
+    static func matchesHistoricalOriginals(_ choice: Record, in db: Database) throws -> Bool {
+        var parents: [UUID: Original] = [:]
+        for id in choice.heads {
+            guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db), ledger.entry.clientID == nil,
+                  case .billing(let revision) = ledger.entry.fact, revision.predecessors.count <= 1,
+                  case .sessionPricing(let settings) = revision.change, (try? settings.validate()) != nil
+            else { return false }
+            parents[id] = Original(witness: Witness(id: id, digest: Data(SHA256.hash(data: ledger.payload))), settings: settings)
+        }
+        return matches(choice, originals: parents)
+    }
+
+    private static func matches(_ choice: Record, originals parents: [UUID: Original]) -> Bool {
+        guard let selected = parents[choice.keeping], selected.settings == choice.settings,
               parents.values.contains(where: { $0.settings != selected.settings })
         else { return false }
         return choice.proof.originals.allSatisfy { parents[$0.id]?.witness == $0 }
@@ -191,7 +209,7 @@ enum PracticeSessionPricingChoiceSync {
             let choice = item.record
             guard try matchesOriginals(choice, for: binding, in: db) else { continue }
             let snapshot = try store.ledgerSnapshot(db)
-            guard independentPair(choice.heads, in: snapshot.byID, store: store) else { continue }
+            guard independentPair(choice.heads, in: snapshot.byID, predecessors: store.previousEntries(for:)) else { continue }
             try store.validateLedgerEntry(choice.ledger.entry, in: db)
             try store.validateDependencies(choice.ledger.entry, with: snapshot.byID)
             // This revision subsumes only its two original heads. An independently
@@ -202,14 +220,15 @@ enum PracticeSessionPricingChoiceSync {
         return applied
     }
 
-    private static func independentPair(_ heads: Set<UUID>, in entries: [UUID: LedgerEntry], store: PracticeStore) -> Bool {
+    static func independentPair(_ heads: Set<UUID>, in entries: [UUID: LedgerEntry],
+                                predecessors: (LedgerEntry) -> Set<UUID>) -> Bool {
         for head in heads {
             guard let entry = entries[head] else { return false }
-            var predecessors = Array(store.previousEntries(for: entry))
+            var pending = Array(predecessors(entry))
             var seen: Set<UUID> = []
-            while let id = predecessors.popLast() {
+            while let id = pending.popLast() {
                 guard !heads.contains(id), let parent = entries[id] else { return false }
-                if seen.insert(id).inserted { predecessors.append(contentsOf: store.previousEntries(for: parent)) }
+                if seen.insert(id).inserted { pending.append(contentsOf: predecessors(parent)) }
             }
         }
         return true
@@ -244,9 +263,18 @@ enum PracticeSessionPricingChoiceSync {
         }
     }
 
-    /// Until portable backup preserves the exact reviewed choice, even a
-    /// settled choice must keep its journal evidence in the accepted practice.
-    static func hasUnportableEvidence(in db: Database) throws -> Bool {
+    static func acknowledgedChoices(for binding: PracticeSyncBinding, in db: Database) throws -> [Record] {
+        try journal(for: binding, in: db).map { item in
+            let choice = item.record
+            guard item.installed, !item.quarantined, try !isPending(choice.id, in: db),
+                  try PracticeBookingSync.variants(for: choice.id, in: db) == [item.receipt],
+                  try matchesOriginals(choice, for: binding, in: db)
+            else { throw PracticeBackupError.pricingChangesHeld }
+            return choice
+        }
+    }
+
+    static func hasJournalEvidence(in db: Database) throws -> Bool {
         try Bool.fetchOne(db, sql: """
             SELECT EXISTS(SELECT 1 FROM practice_sync_received
             WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?)

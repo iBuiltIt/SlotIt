@@ -23,7 +23,9 @@ The signed fake recovery drill and first paid handoff passed. In the sample
 practice, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
 **Attended**. The fake five-session purchase has four sessions left on both
 devices. Sharing the existing Mac pricing revision also cleared the iPhone's
-wait and applied all six held profile changes. See the [paid trial details](#paid-attendance-trial).
+wait and applied all six held profile changes. The signed iPhone settled a
+pricing conflict and the Mac verified a backup with the exact choice. See
+the [paid and pricing trial details](#paid-attendance-trial).
 
 The signed development build has launched on the owner’s iPhone 13. In the
 independent **Sample practice** trial, choose **Available** or **Add**, select a fake
@@ -810,10 +812,21 @@ Both trial apps now offer **Review Pricing Conflict** for two different saved
 pricing revisions. A choice keeps one complete set of pricing settings and
 records the exact two revisions it settles. Thirteen focused tests passed,
 including delayed originals, stale review, and a second saved choice that
-arrives later. Both development builds compiled and signed. Reviewing two
-competing choices, backup and restore of exact choices, and one signed
-two-device review remain open. Keep choices out of the shared sample practice
-until the portable evidence check passes.
+arrives later. The signed check held the iPhone app’s CloudKit connection
+without changing the phone’s network settings. It saved a tax-display change
+on iPhone and an $81 rate on Mac. After reconnecting, both apps showed the
+two versions. The iPhone kept its $80 version, and the Mac received the
+choice after **Sync Now**. A later Mac save restored the original $80 and
+included-tax display on both devices. Taylor’s attendance and four prepaid
+sessions stayed intact.
+
+The signed Mac verified a v9 backup. Restoring that file into an isolated
+local store preserved six clients, thirteen bookings, the exact pricing
+choice and its two originals, the later price, and Taylor’s four sessions.
+Fifteen focused pricing tests passed, including missing and changed evidence
+rejected before installing a baseline. Backups without pricing choices
+continue to use their existing versions. Reviewing additional competing
+choices and saving a pricing conflict choice on the signed Mac remain open.
 
 ### Signed recovery and release checks
 

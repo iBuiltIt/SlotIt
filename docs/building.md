@@ -187,6 +187,17 @@ to Settings to undo it. Verify each change on the Mac. Open an unsaved iPhone
 draft and send a later Mac price. Verify that the phone keeps its draft and
 disables Save until the owner chooses to reload.
 
+For the pricing conflict trial, open the existing fake practice with both
+builds online first. Relaunch the signed iPhone with
+`--simulate-development-sync-offline` in addition to the usual development
+flags to hold only SlotIt's CloudKit connection. The app must already know
+this account and practice. Save a fake rate on the iPhone and a different
+rate on the Mac, then relaunch the iPhone without that flag. Open **Review
+Pricing Conflict** in iPhone Settings or the Mac sync bar. Keep one complete
+version and verify that both devices show it, preserve the original receipt
+and attendance, and can make a verified backup. This simulates an app
+connection failure without changing the iPhone's radio or iCloud settings.
+
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking
