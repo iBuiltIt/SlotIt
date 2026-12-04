@@ -580,6 +580,23 @@ extension PracticeStore {
         return PracticeSyncSource(practiceID: practiceID, baseline: baseline)
     }
 
+    static func directPrepaidPurchases(in baseline: PracticeSyncBaseline) throws -> [PracticeLedgerSyncWire.Record] {
+        let records = try baseline.operations.filter {
+            $0.recordType == InitialSyncRecords.streams["ledger_op"] || $0.recordType == AttendanceSequentialClearRecords.baselineRecordType
+        }.map { operation in
+            let payload = try InitialSyncRecords.decode(InitialSyncRecords.Payload.self, from: operation)
+            guard try InitialSyncRecords.id(payload.record["id"]) == operation.id,
+                  case .string(let ledger)? = payload.record["payload"]
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            return try PracticeLedgerSyncWire.record(id: operation.id, payload: Data(ledger.utf8))
+        }
+        let referenced = Set(records.flatMap { PracticeLedgerSyncReplay.dependencies($0.entry, predecessors: []) })
+        // A payment can create a receipt with the same buyer fields as a standalone purchase.
+        // Exclude any receipt already linked to a payment or other ledger use in this baseline.
+        return records.filter { !referenced.contains($0.id) &&
+            PracticeDirectPrepaidBaselineMembership.purchase(in: $0.entry) != nil }
+    }
+
     static func recurringSoloStandingProof(in baseline: PracticeSyncBaseline)
         throws -> [UUID: PracticeRecurringBaselineMembership.SoloStandingProof] {
         var roots: [UUID: [(operation: PracticeSyncOperation, matchesOwner: Bool)]] = [:]
@@ -650,6 +667,7 @@ extension PracticeStore {
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: db)
             try PracticeRecurringBaselineMembership.record(download.baseline, for: binding, in: db)
+            try PracticeDirectPrepaidBaselineMembership.record(download.baseline, for: binding, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding,
                                                                 includesSoloAttendanceChoices: includesSoloAttendanceChoices, in: db)
@@ -693,6 +711,7 @@ extension PracticeStore {
             try content.install(in: db)
             try PracticeSyncLocalStore.acceptReplacementBinding(replacement, from: source, in: db)
             try PracticeRecurringBaselineMembership.record(download.baseline, for: replacement, in: db)
+            try PracticeDirectPrepaidBaselineMembership.record(download.baseline, for: replacement, in: db)
             try PracticeBookingSyncEngineState.rebind(sourceFence, to: replacement, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement,

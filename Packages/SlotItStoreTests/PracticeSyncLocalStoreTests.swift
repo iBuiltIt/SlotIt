@@ -167,6 +167,64 @@ import Testing
         }
     }
 
+    @Test func publicationIndexesOnlyUnusedSingleSessionPersonalPurchases() async throws {
+        let store = try PracticeStore(inMemoryWith: .gmt, now: { Date(timeIntervalSince1970: 1_798_560_000) })
+        let client = try store.addClient(name: "Taylor Example")
+        let plan = SessionPricing.Plan(name: "Example Rates", prices: [.init(duration: 60, people: 1, cents: 8_800)])
+        try store.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
+        let package = GroupPackage(duration: 60, people: 1)
+        let used = UUID(), unused = UUID(), multiple = UUID()
+        for (id, date, quantity) in [(used, "2026-11-25", 1), (unused, "2026-11-26", 1), (multiple, "2026-11-27", 2)] {
+            let offer = try store.packagePurchaseOffer(for: .personal(client.id))
+            let quote = try #require(offer.quote(package, sessions: quantity, date: date, planID: plan.id))
+            try store.recordPackagePurchase(quote, for: .personal(client.id), id: id)
+        }
+        let booked = try store.book(clientID: client.id, at: AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 540, zone: .gmt, duration: 60))
+        let decision = try store.recordAttendance(.init(.attended), for: booked)
+        #expect(decision.packagePayment == .prepaid(used))
+        let source = try store.captureInitialSyncSource()
+        await #expect(throws: StopAfterJournal.interrupted) {
+            try await makeInitializer(for: store).publish(account: account, practiceID: source.practiceID,
+                zoneOwnerName: account.userRecordName, source: source.baseline)
+        }
+        let local = store.syncInitializationStore
+        let journal = try #require(try local.initializationState(for: account).journal)
+        let staging = journal.stagingHead
+        guard case .staging(let attempt) = staging.phase else { Issue.record("Expected a staging journal"); return }
+        let binding = PracticeSyncBinding(account: account, practiceID: source.practiceID, generation: attempt.target)
+        let active = PracticeSyncHeadRevision(head: staging.replacingPhase(.active(attempt.target), disposition: .published(attempt.id)),
+                                              changeTag: "Fake published baseline")
+
+        try await store.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_package_membership BEFORE UPDATE OF direct_prepaid_baseline_membership ON practice_sync_state
+                BEGIN SELECT RAISE(ABORT, 'Fake interrupted membership'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) { try local.finalizeInitialization(binding, activeHead: active) }
+        #expect(try local.initializationState(for: account).journal != nil)
+        #expect(try local.initializationState(for: account).acceptedBinding == nil)
+        #expect(try local.areEditsPaused())
+        try await store.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_package_membership") }
+        try local.finalizeInitialization(binding, activeHead: active)
+        #expect(try local.initializationState(for: account).acceptedBinding == binding)
+        #expect(try !local.areEditsPaused())
+        try await store.db.read { db in
+            for (id, expected) in [(unused, true), (used, false), (multiple, false)] {
+                let row = try #require(try PracticeLedgerSyncWire.stored(id, in: db))
+                #expect(try PracticeDirectPrepaidBaselineMembership.confirms(row, for: binding, in: db) == expected)
+            }
+        }
+
+        let changed = try PracticeSyncBaseline(operations: source.baseline.operations.map {
+            $0.id == unused ? .init(id: $0.id, recordType: $0.recordType, payloadJSON: $0.payloadJSON + "\n") : $0
+        })
+        #expect(changed.operations.count == source.baseline.operations.count && changed.digest != source.baseline.digest)
+        await #expect(throws: PracticeSyncError.invalidBaseline) {
+            try await store.db.write { try PracticeDirectPrepaidBaselineMembership.record(changed, for: binding, in: $0) }
+        }
+    }
+
     private func makeInitializer(for store: PracticeStore) -> PracticeSyncInitializer {
         PracticeSyncInitializer(transport: JournalOnlyTransport(account: account), store: store.syncInitializationStore)
     }

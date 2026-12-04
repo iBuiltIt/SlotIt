@@ -148,6 +148,7 @@ public struct PracticeSyncLocalStore: PracticeSyncInitializationStore {
             }
             try Self.store(.init(acceptedBinding: binding), for: binding.account, in: db)
             try PracticeRecurringBaselineMembership.record(journal.baseline, for: binding, in: db)
+            try PracticeDirectPrepaidBaselineMembership.record(journal.baseline, for: binding, in: db)
         }
     }
 

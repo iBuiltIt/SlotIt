@@ -607,8 +607,8 @@ The Store can assess a proposed personal transfer against its current
 ledger. A competing transfer stays held when it would displace a paid
 visit or an already-applied onward transfer. Independent credit remains
 eligible. The check reads both sides together without changing the ledger.
-The Store can settle two competing claims on one standalone personal
-prepaid session. The owner’s choice keeps one visit prepaid, keeps both
+The Store can settle two claims funded by competing transfers of one
+personal prepaid session. The owner’s choice keeps one visit prepaid, keeps both
 attendance records, and sends the other visit to payment review. The save
 checks the reviewed booking and ledger records again and writes the choice
 and payment change together. Tests cover both choices, retries, stale
@@ -631,6 +631,14 @@ Mac check kept Robin prepaid and opened Morgan's payment review. The
 iPhone Simulator chose opposite visits at standard and largest text and
 opened payment review for the other visit each time. Signed transport
 for the selection and the connected route remain open.
+
+The Store can also compare two visits for one client that claim the same
+single-session purchase directly. The comparison checks the unused
+purchase from the accepted baseline and both exact booking and attendance
+receipts. Focused checks covered reopened peers, wrong owner and generation,
+portable restore, an additive upgrade and interrupted publication. This
+comparison is available locally for testing. Paid attendance delivery and
+settlement for direct claims are still in development.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

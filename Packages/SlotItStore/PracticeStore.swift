@@ -256,6 +256,8 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeScopedRecurringPlanRootEvidence.migration, migrate: PracticeScopedRecurringPlanRootEvidence.migrate)
         migrator.registerMigration(PracticeSoloAttendanceTypedOutbox.migration, migrate: PracticeSoloAttendanceTypedOutbox.migrate)
         migrator.registerMigration(PracticeBookingWireEvidence.migration, migrate: PracticeBookingWireEvidence.migrate)
+        migrator.registerMigration(PracticeDirectPrepaidBaselineMembership.migration,
+                                   migrate: PracticeDirectPrepaidBaselineMembership.migrate)
         return migrator
     }()
 

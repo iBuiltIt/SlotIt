@@ -9,12 +9,12 @@ governs architecture.
 
 | Workflow | Mac | iPhone |
 | --- | --- | --- |
-| Set up the practice | Start with an empty local practice or recover an existing practice. Set practice zone and hours, add clients and standing slots, and review iCloud state. For a first connection, check for an existing remote practice before sending local data. | Open the same practice through the same Apple ID. After the initial download, browse and edit using the local copy. An empty installation shows that setup or download is needed if it has neither a local practice nor access to iCloud. |
+| Set up the practice | Start with an empty local practice or recover an existing practice. Set practice zone and hours, add clients and standing slots, and review iCloud state. For a first connection, check for an existing remote practice before sending local data. | Create a local practice or open the practice on the same Apple ID. An empty Mac can open a practice published from iPhone. Browse and edit using the local copy. |
 | Plan the day or week | Open to Today in the day timeline. Navigate by date and switch to week view. See standing proposals, scheduled and confirmed bookings, availability, conditions requiring attention, and cancellation history. From a client profile, add or retire multiple standing slots independently. | Open to Today in a day list, with a date picker and visible gaps, proposals, blocks, and holds. Tap for client name, available contact actions, appointment history for that booking, and balance. A desktop-only link is a labelled row. |
 | Handle an absence | Enter inclusive whole dates or a dated partial-day interval. Preview newly vacant proposals and affected bookings. For a professional block, review every affected booking. Move or cancel the bookings explicitly. Withdraw the exception from the same view. | See absences and booking conflicts in the day list. Make individual dated changes. Manage standing rules, absences, and working hours on the Mac. |
 | Book, confirm, move, or cancel | Use the calendar or an appointment detail form. Dragging opens the same validation and save path as the keyboard-accessible date/time form. Review affected dates before committing a selection. Record confirmation after agreement by phone, in person, or through another channel. | Use Add or tap a row for Choose time, Confirm, or Cancel. Show old and proposed times, duration, confirmation impact, and any charge consequence before save. Use a date/time picker for every move. |
-| Reconcile attendance | Open Unrecorded for a selected day. Review a preselected list of eligible past bookings and explicitly apply attendance. Change individual outcomes, enter actual time if needed, and correct prior entries from history. Enter purchases, refunds, and adjustments in the client ledger. | Mark an individual booking's outcome and see the charge before saving. Show the updated balance and local/cloud state. Send ledger disputes and corrections to the Mac. |
-| Resolve and recover | Review schedule and ledger conflicts separately, with both intents and their effects. Export a snapshot, inspect its summary, and run Replace when needed. | See and inspect conflicts, held times, and sync details. Resolve dated schedule conflicts through the same validations as the Mac, provisionally. Recover the restored view through sync. Limit phone export to owner-authorized recovery of unsent work at sign-out. |
+| Reconcile attendance | Open Unrecorded for a selected day. Review a preselected list of eligible past bookings and explicitly apply attendance. Change individual outcomes, enter actual time if needed, and correct prior entries from history. Enter purchases, refunds, and adjustments in the client ledger. | Record and correct attendance with the charge preview. Show the updated balance and sync state. Carry over supported purchase and payment edits and let the owner settle supported ledger disputes. |
+| Resolve and recover | Review schedule and ledger conflicts separately, with both intents and their effects. Export a snapshot, inspect its summary, and run Replace when needed. | Review supported conflicts through the same rules as the Mac. Export a verified backup through Files. Open the restored practice after a Mac-led replacement and keep unsent work available for recovery. |
 
 The client profile provides a basic date-range attendance and ledger history on the Mac. It answers date lookup, counts, actual duration, purchases, and available units. The dedicated report, mail composition, and template workflows follow the initial vertical slices. Mac booked and confirmed cards show **Files** and **URLs** when the client has those references. Each button opens a single reference directly or lists multiple references by their profile names. The profile editor shows **Name** beside the filename or URL. Sync URL and labelled desktop-only reference metadata. Keep device-specific file access grants local. After moving to another Mac, relink missing files against the stable reference ID. The iPhone may open web URLs with the system browser.
 
@@ -287,7 +287,7 @@ Settle these choices when their slices come up.
 | When | Decision |
 | --- | --- |
 | Mac daily-use acceptance | Decide which remaining scheduling, renewal, reporting, or communication work the trainer needs. |
-| iPhone scope | Confirm dated schedule conflict resolution and the sign-out export flow. Keep purchases, refunds, and ledger disputes on Mac. |
+| Sign-out and replacement recovery | Confirm which backup versions to support and how the owner recovers unsent work. |
 | Sync acceptance | Decide what background and cellular freshness the practice needs. Compare against signed measurements and the foreground catch-up path. |
 | Distribution | Choose the iPhone distribution channel before submission. See [ADR-001](ADR-001-shared-engine-persistence-and-sync.md#distribution-decisions). |
 
@@ -899,9 +899,10 @@ retain the facts of competing requests and show an unapplied move as
 needing review. A move competing for a session already claimed by
 settled attendance cannot allocate that credit to its recipient.
 
-If competing offline transfers fund two visits with the same final prepaid
-session, let the owner choose which visit keeps that session. Keep the
-attendance for both visits and send the other visit to payment review.
+If two offline attendance records claim the same final prepaid session, let
+the owner choose which visit keeps it. This applies to two visits using one
+purchase directly and to visits using competing transfers from that purchase.
+Keep both attendance records and send the other visit to payment review.
 
 #### Group ownership and client cards
 
