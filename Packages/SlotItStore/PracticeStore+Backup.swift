@@ -52,10 +52,12 @@ private enum BackupSchema {
     static let sequentialClear = AttendanceSequentialClearRecords.table
     static let clearRelations = [reviewedClear, sequentialClear]
     static let scopedPlanRoot = PracticeScopedRecurringPlanRootEvidence.table
+    static let bookingWireEvidence = PracticeBookingWireEvidence.table
+    static let optionalEvidence = attendanceMoveRelations + clearRelations + [scopedPlanRoot, bookingWireEvidence]
 
     static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + attendanceMoveRelations +
         clearRelations +
-        [scopedPlanRoot, "scheduled_drop_in_stop_choice_outbox"] + """
+        [scopedPlanRoot, bookingWireEvidence, "scheduled_drop_in_stop_choice_outbox"] + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
@@ -170,6 +172,14 @@ private struct BackupTable: Codable {
         }
     }
 
+    static func bookingWireEvidence(in db: Database) throws -> Self {
+        let columns = try db.columns(in: BackupSchema.bookingWireEvidence).map(\.name)
+        let rows: [[BackupValue]] = try PracticeBookingWireEvidence.snapshotPayloads(in: db).map {
+            [.string($0.id.uuidString.lowercased()), .string($0.payload)]
+        }
+        return Self(columns: columns, rows: rows)
+    }
+
     func insert(into table: String, in db: Database) throws {
         let info = try db.columns(in: table)
         guard columns == info.map(\.name) else { throw PracticeBackupError.unsupported }
@@ -236,6 +246,7 @@ private enum InitialSyncRecords {
         PracticeSessionNoteResolutionRecords.parentsTable: (operationTable: "session_note_op", key: "revision_id"),
         PracticeSessionNoteResolutionRecords.evidenceTable: (operationTable: "session_note_op", key: "revision_id"),
         "appointment_parent": (operationTable: "appointment_op", key: "child_id"),
+        BackupSchema.bookingWireEvidence: (operationTable: "appointment_op", key: "booking_op_id"),
         AttendanceMoveRecords.contextTable: (operationTable: "appointment_op", key: "booking_op_id"),
         AttendanceMoveRecords.keepTable: (operationTable: "appointment_op", key: "booking_op_id"),
         BackupSchema.reviewedClear: (operationTable: "ledger_op", key: "ledger_op_id"),
@@ -258,6 +269,7 @@ private enum InitialSyncRecords {
         streams.map { ($0.value, $0.key) } + [
             (AttendanceSequentialClearRecords.baselineRecordType, "ledger_op"),
             (PracticeScopedRecurringPlanRootEvidence.baselineRecordType, "scheduled_drop_in"),
+            (PracticeBookingWireEvidence.baselineRecordType, "appointment_op"),
         ])
     static let headerType = "practice-v1"
 
@@ -292,8 +304,8 @@ private enum InitialSyncRecords {
     }
 
     static func rows(_ table: String, in db: Database) throws -> [[String: BackupValue]] {
-        let data = try BackupTable(table, in: db)
-        return data.rows.map { Dictionary(uniqueKeysWithValues: zip(data.columns, $0)) }
+        let snapshot = try table == BackupSchema.bookingWireEvidence ? BackupTable.bookingWireEvidence(in: db) : BackupTable(table, in: db)
+        return snapshot.rows.map { Dictionary(uniqueKeysWithValues: zip(snapshot.columns, $0)) }
     }
 
     static func record(_ table: String, id: UUID, in db: Database) throws -> [String: BackupValue]? {
@@ -337,6 +349,8 @@ private enum InitialSyncRecords {
                     PracticeScopedRecurringPlanRootEvidence.baselineRecordType
                 } else if relations[BackupSchema.sequentialClear] != nil {
                     AttendanceSequentialClearRecords.baselineRecordType
+                } else if relations[BackupSchema.bookingWireEvidence] != nil {
+                    PracticeBookingWireEvidence.baselineRecordType
                 } else {
                     type
                 }
@@ -360,6 +374,12 @@ private enum InitialSyncRecords {
                 throw PracticeSyncImportError.unsupportedStream(operation.recordType)
             }
             let value = try decode(Payload.self, from: operation)
+            let bookingEvidence = value.relations[BackupSchema.bookingWireEvidence]
+            if operation.recordType == PracticeBookingWireEvidence.baselineRecordType {
+                guard bookingEvidence?.count == 1 else { throw PracticeSyncImportError.unsupportedPayload }
+            } else {
+                guard bookingEvidence == nil else { throw PracticeSyncImportError.unsupportedPayload }
+            }
             let sequentialEvidence = value.relations[BackupSchema.sequentialClear]
             if operation.recordType == AttendanceSequentialClearRecords.baselineRecordType {
                 guard sequentialEvidence?.count == 1 else { throw PracticeSyncImportError.unsupportedPayload }
@@ -424,6 +444,7 @@ private struct BackupContent: Codable {
     let linkedFiles: [String]
 
     var appSchemaVersion: Int {
+        if tables[BackupSchema.bookingWireEvidence]?.rows.isEmpty == false { return 5 }
         if tables[BackupSchema.scopedPlanRoot]?.rows.isEmpty == false { return 4 }
         if tables[BackupSchema.sequentialClear]?.rows.isEmpty == false { return 3 }
         return tables[BackupSchema.reviewedClear]?.rows.isEmpty == false ? 2 : 1
@@ -471,7 +492,7 @@ private struct BackupContent: Codable {
     }
 
     func install(in db: Database) throws {
-        let optionalEvidence = BackupSchema.attendanceMoveRelations + BackupSchema.clearRelations + [BackupSchema.scopedPlanRoot]
+        let optionalEvidence = BackupSchema.optionalEvidence
         let known = Set(BackupSchema.tables).subtracting(optionalEvidence)
         // Snapshots predating multi-parent resolutions contain only the
         // predecessor_id columns. They have no extra edges to restore.
@@ -529,7 +550,7 @@ private struct PracticeBackupFile: Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
-        guard header.format == "slotit-snapshot", header.formatVersion == 1, [1, 2, 3, 4].contains(header.appSchemaVersion)
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...5).contains(header.appSchemaVersion)
         else { throw PracticeBackupError.unsupported }
         guard let file = try? decoder.decode(Self.self, from: data),
               file.operationCount == file.content.operationCount,
@@ -785,9 +806,10 @@ extension PracticeStore {
                 }
             }
             var tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
+            tables[BackupSchema.bookingWireEvidence] = try BackupTable.bookingWireEvidence(in: db)
             for optional in [BackupSchema.noteResolutionTables, BackupSchema.recurringStopTables,
                              Set(BackupSchema.attendanceMoveRelations), [BackupSchema.reviewedClear], [BackupSchema.sequentialClear],
-                             [BackupSchema.scopedPlanRoot]]
+                             [BackupSchema.scopedPlanRoot], [BackupSchema.bookingWireEvidence]]
                 where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
                 for name in optional { tables.removeValue(forKey: name) }
             }
@@ -864,6 +886,7 @@ extension PracticeStore {
 extension PracticeStore {
     private func validateRestoredHistory(_ db: Database) throws {
         try PracticeScopedRecurringPlanRootEvidence.validateAll(zone: timeZone, in: db)
+        try PracticeBookingWireEvidence.validateRestored(in: db)
         let bookings = try BookingRecords.operations(in: db)
         let byID = Dictionary(uniqueKeysWithValues: bookings.map { ($0.id, $0) })
         let visitIDs = Set(bookings.map(\.appointmentID))

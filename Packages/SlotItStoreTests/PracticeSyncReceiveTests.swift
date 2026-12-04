@@ -88,6 +88,51 @@ import Testing
         #expect(try Fixture.variants(for: booking, in: reopened) == [booking])
     }
 
+    @Test func aDatedBookingKeepsItsUnknownWireFieldInBackupAndTheNextGeneration() throws {
+        let fixture = try Fixture()
+        let original = try fixture.ordinaryBooking(for: fixture.knownClientID, at: 540)
+        let payload = String(original.operation.payloadJSON.dropLast()) + #", "futureOptional": {"source": "newer", "value": 1.0000000000000000003}}"#
+        let incoming = Fixture.replacingPayload(in: original, with: payload)
+        let receiver = try fixture.peer()
+        try receiver.applyReceivedPracticeSyncOperations([incoming, incoming], for: fixture.binding)
+        let visit = try #require(try receiver.appointments().first)
+        let captured = try receiver.captureInitialSyncSource()
+        let baselineRecord = try #require(captured.baseline.operations.first { $0.id == incoming.operation.id })
+        #expect(baselineRecord.recordType == PracticeBookingWireEvidence.baselineRecordType)
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let backup = directory.appending(path: "Backup.json")
+        _ = try receiver.exportBackup(to: backup)
+        let restored = try PracticeStore(inMemoryWith: .gmt, now: Fixture.today)
+        try restored.restoreBackup(restored.previewRestore(from: backup))
+        #expect(try restored.appointments() == [visit])
+        #expect(try restored.captureInitialSyncSource().baseline == captured.baseline)
+
+        let target = Fixture.binding(for: captured, account: fixture.binding.account, generation: 2)
+        let peer = try PracticeStore(inMemoryWith: .gmt, now: Fixture.today)
+        try peer.importInitialSyncBaseline(Fixture.contents(from: captured, binding: target), for: target)
+        #expect(try peer.appointments() == [visit])
+        #expect(try peer.db.read { try PracticeBookingWireEvidence.snapshotPayloads(in: $0).map(\.payload) } == [payload])
+        #expect(try Fixture.variants(for: incoming, in: peer).isEmpty)
+        #expect(try peer.pendingBookingSyncOperations(for: target).isEmpty)
+
+        let changed = PracticeSyncOperation(id: baselineRecord.id, recordType: baselineRecord.recordType,
+            payloadJSON: baselineRecord.payloadJSON.replacingOccurrences(of: #"\"minuteOfDay\":540"#, with: #"\"minuteOfDay\":600"#))
+        #expect(changed != baselineRecord)
+        let changedBaseline = try PracticeSyncBaseline(operations: captured.baseline.operations.map {
+            $0.id == changed.id ? changed : $0
+        })
+        let changedGeneration = Fixture.binding(for: .init(practiceID: captured.practiceID, baseline: changedBaseline),
+            account: fixture.binding.account, generation: 3)
+        let empty = try PracticeStore(inMemoryWith: .gmt, now: Fixture.today)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try empty.importInitialSyncDownload(.init(binding: changedGeneration, baseline: changedBaseline, laterOperations: []))
+        }
+        #expect(try empty.appointments().isEmpty)
+    }
+
     @Test func unsupportedOrInvalidUnrelatedRecordLeavesEveryReceiptAndCheckpointUnchanged() throws {
         let fixture = try Fixture()
         let delivery = try fixture.newClientAndBooking()

@@ -4,6 +4,11 @@ import SlotItDomain
 struct PracticeBookingSyncWire: Codable {
     static let recordType = "dated-solo-visit-v1"
 
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case appointmentID, clientID, kind, civilDate, minuteOfDay, duration, timeZone, predecessors
+        case standingSlotID, occurrenceDate, reason, chosenOperationID, recordedAt, observedOutcomeHeads
+    }
+
     let appointmentID: UUID
     let clientID: UUID
     let kind: String
@@ -63,5 +68,26 @@ struct PracticeBookingSyncWire: Codable {
                                 occurrenceDate: payload.occurrenceDate, reason: payload.reason, chosenOperationID: payload.chosenOperationID,
                                 recordedAt: Date(timeIntervalSince1970: payload.recordedAt),
                                 observedOutcomeHeads: payload.observedOutcomeHeads.map { Set($0) })
+    }
+
+    static func hasUnknownFields(in payload: String) throws -> Bool {
+        let fields = try JSONDecoder().decode(FieldNames.self, from: Data(payload.utf8))
+        return !fields.names.isSubset(of: Set(CodingKeys.allCases.map(\.rawValue)))
+    }
+
+    private struct FieldNames: Decodable {
+        let names: Set<String>
+
+        init(from decoder: Decoder) throws {
+            names = Set(try decoder.container(keyedBy: Key.self).allKeys.map(\.stringValue))
+        }
+
+        private struct Key: CodingKey {
+            let stringValue: String
+            var intValue: Int? { nil }
+
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
     }
 }

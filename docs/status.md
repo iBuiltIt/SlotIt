@@ -433,7 +433,11 @@ checkpoint and pending edits, required the full accepted retry to clear the
 hold, and archived the evidence after a verified replacement. Both apps
 distinguish an unreadable change from a record that needs an updated build.
 Malformed envelopes rejected before Store replay, representative cloud
-timing, and passive delivery still need checks. In a signed sequential
+timing, and passive delivery still need checks. Focused Store checks
+preserved an applied dated booking’s exact unknown optional field through
+backup, restore and a new verified baseline without carrying an old receipt
+into the new generation. Backups with this evidence require the updated
+reader. The mixed-version signed exchange remains open. In a signed sequential
 profile trial, the Mac and iPhone saved different nicknames from the same
 fake profile. The client card now shows the common saved profile with
 **Review Profile Conflict**. Both signed apps displayed the two distinct
