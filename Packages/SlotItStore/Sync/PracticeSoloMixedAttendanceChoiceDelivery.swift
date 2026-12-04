@@ -15,36 +15,49 @@ enum PracticeSoloMixedAttendanceChoiceDelivery {
     }
 
     struct Record {
-        let receipt: PracticeSyncStoredOperation
+        let operation: PracticeSyncOperation
         let ledger: PracticeLedgerSyncWire.Record
         let outcome: OutcomeOperation
         fileprivate let proof: Payload
 
         var id: UUID { ledger.id }
         var visit: UUID { outcome.appointmentID }
+        var paidID: UUID { proof.paidID }
+        var noShowID: UUID { proof.noShowID }
 
         func matches(_ pair: PracticeSoloMixedAttendanceConflictSync.Pair) -> Bool {
-            guard proof.paidID == pair.paid.id, proof.noShowID == pair.noShow.id,
-                  proof.paidDigest == PracticeSoloMixedAttendanceChoiceDelivery.digest(pair.paid.receipt),
-                  proof.noShowDigest == PracticeSoloMixedAttendanceChoiceDelivery.digest(pair.noShow.receipt),
-                  ledger.entry.clientID == pair.paid.record.clientID,
-                  outcome.observedBookingHeads == [pair.paid.record.proof.bookingCreateID]
+            matches(paid: pair.paid.receipt.operation, noShow: pair.noShow.receipt.operation,
+                    paidRecord: pair.paid.record, noShowRecord: pair.noShow.record)
+        }
+
+        func matches(paid: PracticeSyncOperation, noShow: PracticeSyncOperation,
+                     paidRecord: PracticeSoloPrepaidAttendanceSyncWire.Record, noShowRecord: PracticeSoloAttendanceSyncWire.Record) -> Bool {
+            guard proof.paidID == paid.id, proof.noShowID == noShow.id,
+                  proof.paidDigest == PracticeSoloMixedAttendanceChoiceDelivery.digest(paid),
+                  proof.noShowDigest == PracticeSoloMixedAttendanceChoiceDelivery.digest(noShow),
+                  ledger.entry.clientID == paidRecord.clientID,
+                  outcome.observedBookingHeads == [paidRecord.proof.bookingCreateID]
             else { return false }
-            let selected = outcome.chosenOperationID == pair.paid.id ? pair.paid.record.decision : pair.noShow.record.decision
+            let selected = outcome.chosenOperationID == paid.id ? paidRecord.decision : noShowRecord.decision
             return outcome.decision == selected
         }
     }
 
-    private static func digest(_ receipt: PracticeSyncStoredOperation) -> Data {
-        Data(SHA256.hash(data: Data(receipt.operation.payloadJSON.utf8)))
+    private static func digest(_ operation: PracticeSyncOperation) -> Data {
+        Data(SHA256.hash(data: Data(operation.payloadJSON.utf8)))
     }
 
     static func decode(_ receipt: PracticeSyncStoredOperation) throws -> Record {
-        guard !receipt.isBaseline, receipt.operation.recordType == recordType,
-              let proof = try? JSONDecoder().decode(Payload.self, from: Data(receipt.operation.payloadJSON.utf8)),
+        guard !receipt.isBaseline else { throw PracticeSyncImportError.unsupportedPayload }
+        return try decode(receipt.operation)
+    }
+
+    static func decode(_ operation: PracticeSyncOperation) throws -> Record {
+        guard operation.recordType == recordType,
+              let proof = try? JSONDecoder().decode(Payload.self, from: Data(operation.payloadJSON.utf8)),
               proof.paidDigest.count == SHA256.Digest.byteCount, proof.noShowDigest.count == SHA256.Digest.byteCount
         else { throw PracticeSyncImportError.unsupportedPayload }
-        let ledger = try PracticeLedgerSyncWire.record(id: receipt.operation.id, payload: proof.ledgerPayload)
+        let ledger = try PracticeLedgerSyncWire.record(id: operation.id, payload: proof.ledgerPayload)
         guard ledger.entry.clientID != nil, case .outcome(let outcome) = ledger.entry.fact,
               Set([ledger.id, proof.paidID, proof.noShowID]).count == 3,
               outcome.predecessors == [proof.paidID, proof.noShowID],
@@ -53,14 +66,14 @@ enum PracticeSoloMixedAttendanceChoiceDelivery {
               outcome.observedBookingHeads?.count == 1, outcome.note == nil, outcome.refundContext == nil,
               outcome.personalTransferSettlementID == nil, outcome.directPrepaidSettlementID == nil, outcome.reviewedMoveClear == nil
         else { throw PracticeSyncImportError.unsupportedPayload }
-        return Record(receipt: receipt, ledger: ledger, outcome: outcome, proof: proof)
+        return Record(operation: operation, ledger: ledger, outcome: outcome, proof: proof)
     }
 
     static func enroll(_ id: UUID, pair: PracticeSoloMixedAttendanceConflictSync.Pair,
                        for binding: PracticeSyncBinding, in db: Database) throws {
         guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db) else { throw AttendanceError.outcomeChanged }
-        let proof = Payload(paidID: pair.paid.id, noShowID: pair.noShow.id, paidDigest: digest(pair.paid.receipt),
-                            noShowDigest: digest(pair.noShow.receipt), ledgerPayload: ledger.payload)
+        let proof = Payload(paidID: pair.paid.id, noShowID: pair.noShow.id, paidDigest: digest(pair.paid.receipt.operation),
+                            noShowDigest: digest(pair.noShow.receipt.operation), ledgerPayload: ledger.payload)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let operation = PracticeSyncOperation(id: id, recordType: recordType,
@@ -99,37 +112,33 @@ enum PracticeSoloMixedAttendanceChoiceDelivery {
                           arguments: [pair.paid.id, pair.noShow.id]) == true
     }
 
-    private static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Record] {
+    static func journalEnvelopes(in db: Database) throws -> [PracticeSyncStoredOperation] {
         try Data.fetchAll(db, sql: """
             SELECT envelope FROM practice_sync_received
             WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
-            """, arguments: [recordType]).map { bytes in
-            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
-            try PracticeBookingSync.requireAddress(receipt, for: binding)
-            return try decode(receipt)
+            """, arguments: [recordType]).map {
+                try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: $0)
+            }
+    }
+
+    private static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Record] {
+        try journalEnvelopes(in: db).map {
+            try PracticeBookingSync.requireAddress($0, for: binding)
+            return try decode($0)
         }
     }
 
     static func heldVisits(for binding: PracticeSyncBinding, in db: Database) throws -> Set<UUID> {
         var visits: Set<UUID> = []
         for record in try records(for: binding, in: db) {
-            if try !isCanonical(record, in: db) || !isInstalled(record, in: db) { visits.insert(record.visit) }
+            if try !isCanonical(record, for: binding, in: db) || !isInstalled(record, in: db) { visits.insert(record.visit) }
         }
         return visits
     }
 
-    static func holdsPortableEvidence(in db: Database) throws -> Bool {
-        if try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(SELECT 1 FROM practice_sync_received
-            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?)
-            """, arguments: [recordType]) == true { return true }
-        guard let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db) else { return false }
-        return try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
-            .contains { $0.operation.recordType == recordType }
-    }
-
-    private static func isCanonical(_ record: Record, in db: Database) throws -> Bool {
-        try PracticeBookingSync.variants(for: record.id, in: db) == [record.receipt] &&
+    private static func isCanonical(_ record: Record, for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        let receipt = PracticeSyncStoredOperation(operation: record.operation, address: binding.address(for: record.id), isBaseline: false)
+        return try PracticeBookingSync.variants(for: record.id, in: db) == [receipt] &&
             !PracticeBookingSync.isQuarantined(record.id, in: db)
     }
 
@@ -144,7 +153,7 @@ enum PracticeSoloMixedAttendanceChoiceDelivery {
         var inserted = 0
         for (visit, group) in recordsByVisit {
             guard group.count == 1, let record = group.first,
-                  try !isInstalled(record, in: db), try isCanonical(record, in: db)
+                  try !isInstalled(record, in: db), try isCanonical(record, for: binding, in: db)
             else { continue }
             let snapshot = try store.ledgerSnapshot(db)
             guard let pair = try PracticeSoloMixedAttendanceConflictSync.exactOpenPair(for: visit, binding: binding,
@@ -182,7 +191,7 @@ enum PracticeSoloMixedAttendanceChoiceDelivery {
             let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             let record = try decode(receipt)
-            guard groups[record.visit]?.count == 1, try isCanonical(record, in: db), try isInstalled(record, in: db),
+            guard groups[record.visit]?.count == 1, try isCanonical(record, for: binding, in: db), try isInstalled(record, in: db),
                   let pair = try PracticeSoloMixedAttendanceConflictSync.installedPair(for: record.visit, binding: binding,
                       in: store, db: db),
                   record.matches(pair), try hasAcknowledgedRoots(pair, in: db),

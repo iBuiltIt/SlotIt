@@ -739,7 +739,14 @@ Two different choices on the same pair remain held. Both signed builds now
 compile the shared attendance review for the opted-in paid pair. It shows
 both outcomes and unlocks the choice after both original receipts are
 confirmed. The targeted test saved both choices through the same Store
-entry point. The live signed handoff and portable export remain open.
+entry point. The live signed handoff remains open.
+Both fully acknowledged outcomes of that one-session review now survive
+portable export, initial download, and verified replacement. The focused
+checks retained the exact original No-show and choice payloads, preserved
+the paid receipt, and verified zero or one remaining session as selected.
+Missing evidence prevented installation, and unfinished choices still hold
+export. Later corrections and reuse of the released credit remain held in
+this connected trial.
 The first paid handoff also accepts an unused multi-session personal
 purchase from the verified baseline. With a five-session receipt, the two
 test copies each retained four sessions after a duplicate delivery. Backup
@@ -767,9 +774,9 @@ same signing entitlements as the trial builds. The iPhone returned to the
 previous signed build and reopened the twelve-booking sample. The Mac
 completed a manual sync and the five-session purchase remains unsaved.
 The iPhone diagnostic build signed successfully with the same entitlements.
-On its next signed retry, use the existing booking to check catch-up before
-saving the purchase. The opt-in diagnostic captures the failing sync step
-and redacted numeric error codes, including failures inside the SDK delegate.
+On the signed retry it captured a failure in the SDK's finish-fetch callback.
+The copied phone still had twelve original bookings and empty outboxes.
+The Mac purchase is still unsaved, pending the booking catch-up check.
 
 ### Signed recovery and release checks
 

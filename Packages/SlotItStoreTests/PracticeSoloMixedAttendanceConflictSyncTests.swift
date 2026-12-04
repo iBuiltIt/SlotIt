@@ -79,6 +79,8 @@ import Testing
         #expect(try author.settleSoloMixedAttendanceConflict(pair, choosing: selected.operation.id,
             for: binding, id: id, enrollForSync: true) == decision)
         #expect(try pending(on: author) == [outbound])
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try author.prepareBackupExport() }
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try author.captureInitialSyncSource() }
         #expect(throws: PracticeSyncError.operationIdentityCollision) { try ack([outbound, changed(outbound)], on: author) }
         #expect(try pending(on: author) == [outbound])
         _ = try ack([outbound, outbound], on: author)
@@ -90,8 +92,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "Fake mixed choice receiver.sqlite")
         let peer = try fixture.peer(at: file)
-        try receive([outbound], on: peer)
+        let receivedChoice = changed(outbound)
+        try receive([receivedChoice], on: peer)
         #expect(throws: PracticeBackupError.attendanceChangesHeld) { try peer.prepareBackupExport() }
+        #expect(throws: PracticeBackupError.attendanceChangesHeld) { try peer.captureInitialSyncSource() }
         let firstRoot = choosingPaid ? fixture.paid : fixture.noShow
         let lastRoot = choosingPaid ? fixture.noShow : fixture.paid
         try receive([firstRoot], on: peer)
@@ -107,10 +111,10 @@ import Testing
         }
         #expect(throws: DatabaseError.self) { try receive([lastRoot], on: cold) }
         #expect(try fixture.variants(lastRoot, in: cold).isEmpty)
-        #expect(try fixture.variants(outbound, in: cold) == [outbound])
+        #expect(try fixture.variants(receivedChoice, in: cold) == [receivedChoice])
         #expect(try cold.attendanceReview(appointmentID: fixture.visit.id).headIDs.isEmpty)
         try cold.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_mixed_choice_delivery") }
-        try receive([lastRoot, outbound, outbound], on: cold)
+        try receive([lastRoot, receivedChoice, receivedChoice], on: cold)
 
         // The other author needs an exact acknowledgment of its own No-show
         // before the incoming choice can become the recorded outcome.
@@ -119,10 +123,10 @@ import Testing
         #expect(try other.attendanceReview(appointmentID: fixture.visit.id).headIDs == fixture.heads)
         #expect(try pending(on: other) == [fixture.noShow])
         #expect(try ack([fixture.noShow], on: other) == 1)
-        for store in [author, cold, other] {
+        for (store, choice) in [(author, outbound), (cold, receivedChoice), (other, outbound)] {
             try fixture.assertExact(fixture.paid, in: store)
             try fixture.assertExact(fixture.noShow, in: store)
-            #expect(try fixture.variants(outbound, in: store) == [outbound])
+            #expect(try fixture.variants(choice, in: store) == [choice])
             let review = try store.attendanceReview(appointmentID: fixture.visit.id)
             #expect(review.headIDs == [id] && review.decision == decision && !review.hasLedgerConflict)
             #expect(try fixture.remainingSessions(in: store) == (choosingPaid ? 0 : 1))
@@ -131,11 +135,86 @@ import Testing
             }
         }
 
+        try assertPortableChoice(receivedChoice, decision: decision, choosingPaid: choosingPaid,
+                                 fixture: fixture, source: cold, folder: folder)
+
         let collided = try fixture.peer()
         try receive([changed(outbound), outbound, lastRoot, firstRoot], on: collided)
         #expect(try fixture.variants(outbound, in: collided).count == 2)
         #expect(try collided.attendanceReview(appointmentID: fixture.visit.id).headIDs == fixture.heads)
         #expect(try fixture.remainingSessions(in: collided) == 0)
+    }
+
+    private func assertPortableChoice(_ choice: PracticeSyncStoredOperation, decision: AttendanceDecision,
+                                      choosingPaid: Bool, fixture: Fixture, source: PracticeStore, folder: URL) throws {
+        let original = try source.captureInitialSyncSource()
+        let backup = folder.appending(path: "Fake settled mixed choice.slotitbackup")
+        _ = try source.exportBackup(to: backup)
+        let header = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: backup)) as? [String: Any])
+        #expect(header["appSchemaVersion"] as? Int == 8)
+        let restored = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+        try restored.restoreBackup(restored.previewRestore(from: backup))
+
+        let baseline = try restored.captureInitialSyncSource().baseline
+        #expect(baseline == original.baseline)
+        let previous = fixture.binding
+        let target = PracticeSyncBinding(account: previous.account, practiceID: previous.practiceID,
+            generation: .init(number: previous.generation.number + 1,
+                              zone: .init(ownerName: previous.account.userRecordName), baseline: baseline))
+        try assertBaselineRequiresMixedChoiceEvidence(baseline, choiceID: choice.operation.id, binding: target)
+        let download = PracticeSyncDownload(binding: target, baseline: baseline, laterOperations: [])
+        let initial = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+        try initial.importInitialSyncDownload(download)
+        let head = PracticeSyncHeadRevision(head: .init(account: target.account, practiceID: target.practiceID,
+            phase: .active(target.generation), highestAllocatedGeneration: target.generation.number,
+            latestDisposition: .published(UUID())), changeTag: "Fake settled mixed choice replacement")
+        try source.adoptVerifiedReplacement(download, from: previous, authenticatedHead: head)
+
+        let id = choice.operation.id
+        for store in [restored, initial, source] {
+            let review = try store.attendanceReview(appointmentID: fixture.visit.id)
+            #expect(review.headIDs == [id] && review.decision == decision && !review.hasLedgerConflict)
+            #expect(try fixture.remainingSessions(in: store) == (choosingPaid ? 0 : 1))
+            try store.db.read { db in
+                let evidence = try #require(try Row.fetchOne(db, sql: """
+                    SELECT no_show_payload_json, choice_payload_json
+                    FROM ledger_mixed_attendance_choice_wire_evidence WHERE ledger_op_id = ?
+                    """, arguments: [id]))
+                let noShowPayload: String = evidence["no_show_payload_json"]
+                let choicePayload: String = evidence["choice_payload_json"]
+                #expect(noShowPayload.utf8.elementsEqual(fixture.noShow.operation.payloadJSON.utf8))
+                #expect(choicePayload.utf8.elementsEqual(choice.operation.payloadJSON.utf8))
+                #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM practice_sync_received") == 0)
+                #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ledger_outbox") == 0)
+            }
+            #expect(try store.captureInitialSyncSource().baseline == baseline)
+        }
+    }
+
+    private func assertBaselineRequiresMixedChoiceEvidence(_ baseline: PracticeSyncBaseline, choiceID: UUID,
+                                                           binding: PracticeSyncBinding) throws {
+        let choice = try #require(baseline.operations.first { $0.id == choiceID })
+        #expect(choice.recordType == "ledger-with-mixed-attendance-choice-wire-v1")
+        var body = try #require(try JSONSerialization.jsonObject(with: Data(choice.payloadJSON.utf8)) as? [String: Any])
+        var relations = try #require(body["relations"] as? [String: Any])
+        let removed = relations.removeValue(forKey: "ledger_mixed_attendance_choice_wire_evidence")
+        try #require(removed != nil)
+        body["relations"] = relations
+        let payload = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let incomplete = try PracticeSyncBaseline(operations: baseline.operations.map { operation in
+            guard operation.id == choiceID else { return operation }
+            return .init(id: choiceID, recordType: choice.recordType, payloadJSON: String(decoding: payload, as: UTF8.self))
+        })
+        let incompleteBinding = PracticeSyncBinding(account: binding.account, practiceID: binding.practiceID,
+            generation: .init(number: binding.generation.number, zone: binding.generation.zone, baseline: incomplete))
+        let empty = try PracticeStore(inMemoryWith: .gmt, now: WireTests.clock)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
+            try empty.importInitialSyncDownload(.init(binding: incompleteBinding, baseline: incomplete, laterOperations: []))
+        }
+        #expect(try empty.clients().isEmpty)
+        #expect(try empty.appointments().isEmpty)
+        #expect(try empty.ledgerHistory().isEmpty)
+        #expect(try empty.syncInitializationStore.initializationState(for: binding.account).acceptedBinding == nil)
     }
 
     @Test func aMultiSessionPurchaseCannotOpenTheSingleSessionMixedReview() throws {

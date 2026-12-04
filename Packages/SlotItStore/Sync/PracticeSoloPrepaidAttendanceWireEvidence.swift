@@ -45,23 +45,27 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
         try records(in: db).contains { $0.appointmentID == visit }
     }
 
-    static func validateForExport(currentReceiptIDs: Set<UUID>, binding: PracticeSyncBinding?, in db: Database) throws {
+    static func validateForExport(currentReceiptIDs: Set<UUID>, binding: PracticeSyncBinding?,
+                                  verifiedMixedPaidIDs: Set<UUID>, in db: Database) throws {
         do {
-            try validate(currentReceiptIDs: currentReceiptIDs, binding: binding, in: db)
+            try validate(currentReceiptIDs: currentReceiptIDs, binding: binding, verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
         } catch PracticeBackupError.damaged {
             throw PracticeBackupError.attendanceChangesHeld
         }
     }
 
-    static func validateRestored(in db: Database) throws {
-        try validate(currentReceiptIDs: [], binding: nil, in: db)
+    static func validateRestored(verifiedMixedPaidIDs: Set<UUID>, in db: Database) throws {
+        try validate(currentReceiptIDs: [], binding: nil, verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
     }
 
-    private static func validate(currentReceiptIDs: Set<UUID>, binding: PracticeSyncBinding?, in db: Database) throws {
-        let receipts = try records(in: db)
+    private static func validate(currentReceiptIDs: Set<UUID>, binding: PracticeSyncBinding?,
+                                 verifiedMixedPaidIDs: Set<UUID>, in db: Database) throws {
+        let originals = try records(in: db)
+        guard Set(originals.map(\.appointmentID)).count == originals.count else { throw PracticeBackupError.damaged }
+        // The separately verified mixed histories already account for both original outcomes,
+        // all purchase effects, and the exact two-parent choice.
+        let receipts = originals.filter { !verifiedMixedPaidIDs.contains($0.id) }
         guard !receipts.isEmpty else { return }
-        guard Set(receipts.map(\.appointmentID)).count == receipts.count
-        else { throw PracticeBackupError.damaged }
         let receiptsByPurchase = Dictionary(grouping: receipts, by: \.proof.purchaseID)
 
         let entries = try LedgerRecords.entries(in: db)
@@ -144,7 +148,7 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
         }
     }
 
-    private static func touches(_ entry: LedgerEntry, visit: UUID, purchase: UUID) -> Bool {
+    static func touches(_ entry: LedgerEntry, visit: UUID, purchase: UUID) -> Bool {
         switch entry.fact {
         case .outcome(let outcome) where outcome.appointmentID == visit: return true
         case .groupAttendance(let outcome) where outcome.appointmentID == visit: return true
@@ -155,7 +159,7 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
         return PracticeLedgerSyncReplay.dependencies(entry, predecessors: []).contains(purchase)
     }
 
-    private static func originalRows(for receipt: PracticeSoloPrepaidAttendanceSyncWire.Record, in db: Database) throws
+    static func originalRows(for receipt: PracticeSoloPrepaidAttendanceSyncWire.Record, in db: Database) throws
         -> (BookingOperation, PracticeLedgerSyncWire.Record) {
         let proof = receipt.proof
         guard try PracticeLedgerSyncWire.stored(receipt.id, in: db)?.payload == receipt.ledger.payload,
@@ -183,6 +187,12 @@ enum PracticeSoloPrepaidAttendanceWireEvidence {
             let operation = PracticeSyncOperation(id: row["ledger_op_id"], recordType: PracticeSoloPrepaidAttendanceSyncWire.recordType,
                                                   payloadJSON: row["payload_json"])
             return try PracticeSoloPrepaidAttendanceSyncWire.decode(operation)
+        }
+    }
+
+    static func operation(for id: UUID, in db: Database) throws -> PracticeSyncOperation? {
+        try storedPayload(for: id, in: db).map {
+            PracticeSyncOperation(id: id, recordType: PracticeSoloPrepaidAttendanceSyncWire.recordType, payloadJSON: $0)
         }
     }
 

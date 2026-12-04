@@ -262,6 +262,8 @@ public final class PracticeStore {
         migrator.registerMigration("direct-prepaid-settlement") { _ in }
         migrator.registerMigration(PracticeSoloPrepaidAttendanceWireEvidence.migration,
                                    migrate: PracticeSoloPrepaidAttendanceWireEvidence.migrate)
+        migrator.registerMigration(PracticeSoloMixedAttendanceChoiceWireEvidence.migration,
+                                   migrate: PracticeSoloMixedAttendanceChoiceWireEvidence.migrate)
         return migrator
     }()
 

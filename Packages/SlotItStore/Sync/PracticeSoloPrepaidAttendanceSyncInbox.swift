@@ -181,17 +181,18 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         return try PracticeSoloPrepaidAttendanceWireEvidence.containsVisit(visit, in: db)
     }
 
-    static func requirePortableProjection(in db: Database) throws {
-        guard try !PracticeSoloMixedAttendanceChoiceDelivery.holdsPortableEvidence(in: db)
-        else { throw PracticeBackupError.attendanceChangesHeld }
+    static func requirePortableProjection(in db: Database) throws -> [PracticeSoloMixedAttendanceChoiceWireEvidence.RowValue] {
+        let mixedRows = try PracticeSoloMixedAttendanceChoiceWireEvidence.portableRows(in: db)
+        let verifiedMixedPaidIDs = Set(mixedRows.map(\.paidID))
         guard let binding = try acceptedBinding(in: db) else {
             let unboundReceipt = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS(SELECT 1 FROM practice_sync_received
                 WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?))
                 """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType]) == true
             guard !unboundReceipt else { throw PracticeBackupError.attendanceChangesHeld }
-            try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: [], binding: nil, in: db)
-            return
+            try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: [], binding: nil,
+                                                                            verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
+            return mixedRows
         }
         let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
         guard !blocked.contains(where: {
@@ -206,7 +207,8 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
             else { throw PracticeBackupError.attendanceChangesHeld }
         }
         try PracticeSoloPrepaidAttendanceWireEvidence.validateForExport(currentReceiptIDs: Set(claims.map(\.id)),
-                                                                         binding: binding, in: db)
+                                                                         binding: binding, verifiedMixedPaidIDs: verifiedMixedPaidIDs, in: db)
+        return mixedRows
     }
 
     static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Candidate] {
