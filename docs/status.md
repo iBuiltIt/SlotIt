@@ -500,8 +500,11 @@ its original outcomes across reopen, then applies it once both exact
 receipts arrive. A third outcome or a conflicting choice in the journal
 keeps settlement on hold. The development apps now expose this comparison
 from a finished standalone visit’s Day actions. The development receiver
-can read these records on an ordinary reopen. Authoring and sending require
-the solo attendance trial flag. The ordinary queue sends the choice after
+can read these records on an ordinary reopen. The solo attendance trial flag
+enables its native actions and sending. An eligible individual save can
+enroll the exact receipt locally on an accepted development binding even
+with the flag off. Bulk reconciliation uses legacy ledger entries. The
+ordinary queue sends the choice after
 both exact outcomes are confirmed. If an outcome arrives before the original
 booking is acknowledged, the acknowledgment releases the held result in the
 same transaction. Store checks covered both chooser devices, first download,

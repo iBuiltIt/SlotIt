@@ -113,8 +113,12 @@ import Testing
         try receiver.applyReceivedPracticeSyncOperations([acceptedBooking], for: fixture.binding)
         let ledgerFixture = try fixture.peer()
         try ledgerFixture.applyReceivedPracticeSyncOperations([acceptedBooking], for: fixture.binding)
-        try ledgerFixture.recordAttendance(.init(.noShow), appointmentID: visit.id)
+        // Reconciliation creates a legacy outcome that can be corrected locally.
+        try ledgerFixture.reconcileAttendance([visit.id: .init(.noShow)])
         let review = try ledgerFixture.attendanceReview(appointmentID: visit.id)
+        let original = try #require(review.headIDs.first)
+        let records = try ledgerFixture.db.read { try PracticeBookingSync.variants(for: original, in: $0) }
+        #expect(records.map(\.operation.recordType) == [PracticeLedgerSyncWire.recordType])
         let cleared = UUID()
         try ledgerFixture.correctAttendance(appointmentID: visit.id, expectedHeads: review.headIDs,
             replacement: nil, note: "Fake correction", id: cleared)
