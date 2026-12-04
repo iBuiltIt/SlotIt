@@ -820,13 +820,19 @@ choice after **Sync Now**. A later Mac save restored the original $80 and
 included-tax display on both devices. Taylor’s attendance and four prepaid
 sessions stayed intact.
 
+The reverse signed check saved the choice on Mac. The iPhone showed the
+two saved versions, aligned the rates and tax values on the right, and kept
+the complete **Pricing Conflict** title visible while scrolling. After
+**Sync Now**, the iPhone showed the selected $79 rate and reopened Pricing.
+The Mac restored the original $80 and included-tax display after the check.
+
 The signed Mac verified a v9 backup. Restoring that file into an isolated
 local store preserved six clients, thirteen bookings, the exact pricing
 choice and its two originals, the later price, and Taylor’s four sessions.
 Fifteen focused pricing tests passed, including missing and changed evidence
 rejected before installing a baseline. Backups without pricing choices
 continue to use their existing versions. Reviewing additional competing
-choices and saving a pricing conflict choice on the signed Mac remain open.
+choices remains open.
 
 ### Signed recovery and release checks
 
