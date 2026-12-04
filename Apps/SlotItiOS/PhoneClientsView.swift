@@ -11,6 +11,7 @@ struct PhoneClientsView: View {
     let pendingClient: UUID?
     let history: PhoneScheduleHistory?
     let profilesOnly: Bool
+    let personalPurchaseAccess: PhonePersonalPurchaseAccess?
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var list = ClientList.active
@@ -35,6 +36,7 @@ struct PhoneClientsView: View {
 
     init(practice: PhonePractice, dataRevision: Int = 0, pendingClient: UUID? = nil,
          history: PhoneScheduleHistory? = nil, profilesOnly: Bool = false,
+         personalPurchaseAccess: PhonePersonalPurchaseAccess? = nil,
          onProfileEdit: @escaping (PhoneProfileEditReceipt) -> Void = { _ in },
          didChangeWorkspace: @escaping () -> Void = {},
          onOpenVisit: @escaping (UUID, Date) -> Void) {
@@ -46,6 +48,7 @@ struct PhoneClientsView: View {
         self.pendingClient = pendingClient
         self.history = history
         self.profilesOnly = profilesOnly
+        self.personalPurchaseAccess = personalPurchaseAccess
     }
 
     var body: some View {
@@ -156,6 +159,7 @@ struct PhoneClientsView: View {
                                      identity: phoneClientIdentityLabels(profiles ?? [profile])[id],
                                      pricing: pricing, needsAttention: attention.contains(id), history: history,
                                      dataRevision: dataRevision, profilesOnly: profilesOnly,
+                                     personalPurchaseAccess: personalPurchaseAccess,
                                      onOpenVisit: { id, date in
             relatedClient = nil
             onOpenVisit(id, date)
@@ -230,6 +234,7 @@ private struct PhoneClientDetailView: View {
     let history: PhoneScheduleHistory?
     let dataRevision: Int
     let profilesOnly: Bool
+    let personalPurchaseAccess: PhonePersonalPurchaseAccess?
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -242,14 +247,25 @@ private struct PhoneClientDetailView: View {
     @State private var actionMessage: String?
     @State private var refresh = 0
 
-    private enum ClientSheet: String, Identifiable {
+    private enum ClientSheet: Identifiable {
         case profile, profileConflict, group, purchase, transfer
-        var id: Self { self }
+        case connectedPurchase(PhonePersonalPurchaseAccess)
+
+        var id: String {
+            switch self {
+            case .profile: "profile"
+            case .profileConflict: "profile-conflict"
+            case .group: "group"
+            case .purchase: "purchase"
+            case .transfer: "transfer"
+            case .connectedPurchase: "connected-purchase"
+            }
+        }
     }
 
     init(practice: PhonePractice, initialProfile: ClientProfile, identity: String?, pricing: SessionPricing?,
          needsAttention: Bool, history: PhoneScheduleHistory?, dataRevision: Int,
-         profilesOnly: Bool,
+         profilesOnly: Bool, personalPurchaseAccess: PhonePersonalPurchaseAccess?,
          onOpenVisit: @escaping (UUID, Date) -> Void,
          onOpenClient: @escaping (UUID) -> Void,
          didChange: @escaping (ClientProfile, PhoneProfileEditReceipt?) -> Void, didChangeRelatedData: @escaping () -> Void) {
@@ -263,6 +279,7 @@ private struct PhoneClientDetailView: View {
         self.history = history
         self.dataRevision = dataRevision
         self.profilesOnly = profilesOnly
+        self.personalPurchaseAccess = personalPurchaseAccess
         _profile = State(initialValue: initialProfile)
         _needsAttention = State(initialValue: needsAttention)
     }
@@ -303,8 +320,14 @@ private struct PhoneClientDetailView: View {
                                    createGroup: { sheet = .group }, onOpenClient: onOpenClient,
                                    onOpenVisit: onOpenVisit, onGroupEdit: { history?.record($0, $1) }, didChange: didChangeRelatedData)
                 PhonePurchaseSection(practice: practice, client: profile.client, dataRevision: relatedRevision,
-                                     buy: { sheet = .purchase }, transfer: { sheet = .transfer },
+                                     buy: { sheet = .purchase }, mode: .local(transfer: { sheet = .transfer }),
                                      onEdit: { history?.record($0) }, didChange: didChangeRelatedData)
+            } else if let access = personalPurchaseAccess, !profile.client.hasProfileConflict {
+                PhonePurchaseSection(practice: practice, client: profile.client, dataRevision: dataRevision + relatedRevision,
+                    buy: {
+                        guard access.isAvailable() else { return }
+                        sheet = .connectedPurchase(access)
+                    }, mode: .connected(canBuy: access.isAvailable()), onEdit: { _ in }, didChange: didChangeRelatedData)
             }
             Section {
                 if archived {
@@ -371,6 +394,9 @@ private struct PhoneClientDetailView: View {
         case .purchase:
             PhonePurchaseEditor(practice: practice, account: .personal(profile.client.id),
                                 onEdit: { history?.record($0) }, didSave: relatedDataChanged)
+        case .connectedPurchase(let access):
+            PhonePurchaseEditor(practice: practice, account: .personal(profile.client.id),
+                connectedAccess: access, onEdit: { _ in }, didSave: relatedDataChanged)
         case .transfer:
             PhonePurchaseTransferEditor(practice: practice, client: profile.client, didSave: relatedDataChanged)
         }

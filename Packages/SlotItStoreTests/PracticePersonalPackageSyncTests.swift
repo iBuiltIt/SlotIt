@@ -5,7 +5,7 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticePersonalPackageSyncTests {
-    @Test func standaloneEnrollmentRollsBackWithThePurchaseAndRetriesOnce() throws {
+    @Test func connectedEnrollmentRollsBackWithThePurchaseAndRetriesOnce() throws {
         let fixture = try Fixture()
         let id = UUID()
         let quote = try fixture.quote(for: fixture.client.id)
@@ -16,15 +16,28 @@ import Testing
                 """)
         }
         #expect(throws: DatabaseError.self) {
-            try fixture.source.recordPackagePurchase(quote, for: .personal(fixture.client.id), id: id)
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: fixture.client.id, binding: fixture.binding, id: id)
         }
         #expect(try fixture.source.soloPackages(clientID: fixture.client.id).history.isEmpty)
         #expect(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).allSatisfy { $0.operation.id != id })
         #expect(try fixture.variants(id, in: fixture.source).isEmpty)
-        try fixture.source.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_package_enrollment") }
+        try fixture.source.db.write { db in
+            try db.execute(sql: "DROP TRIGGER interrupt_package_enrollment")
+            try db.execute(sql: """
+                CREATE TRIGGER skip_package_enrollment BEFORE INSERT ON practice_sync_ledger_outbox
+                BEGIN SELECT RAISE(IGNORE); END
+                """)
+        }
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: fixture.client.id, binding: fixture.binding, id: id)
+        }
+        #expect(try fixture.source.soloPackages(clientID: fixture.client.id).history.isEmpty)
+        #expect(try fixture.variants(id, in: fixture.source).isEmpty)
+        try fixture.source.db.write { try $0.execute(sql: "DROP TRIGGER skip_package_enrollment") }
 
         for _ in 0..<2 {
-            #expect(try fixture.source.recordPackagePurchase(quote, for: .personal(fixture.client.id), id: id) == .recorded)
+            #expect(try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: fixture.client.id,
+                                                                             binding: fixture.binding, id: id) == .recorded)
         }
         let receipt = try fixture.pending(id)
         let stored = try #require(try fixture.source.db.read { try PracticeLedgerSyncWire.stored(id, in: $0) })
@@ -33,6 +46,84 @@ import Testing
         #expect(stored.payload == Data(receipt.operation.payloadJSON.utf8))
         #expect(try fixture.variants(id, in: fixture.source) == [receipt])
         #expect(try fixture.source.soloPackages(clientID: fixture.client.id).balances == [quote.package: 4])
+
+        try fixture.peer.applyReceivedPracticeSyncOperations([receipt, receipt], for: fixture.binding,
+                                                             includesFirstSoloPrepaidAttendance: true)
+        let peerAccount = try fixture.peer.soloPackages(clientID: fixture.client.id)
+        #expect(peerAccount.history.map(\.purchase) == [quote])
+        #expect(peerAccount.balances == [quote.package: 4])
+        try fixture.source.acknowledgeVerifiedPracticeSyncOperations([receipt], for: fixture.binding,
+            includesSessionNotes: false, includesFirstSoloPrepaidAttendance: true)
+        #expect(try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: fixture.client.id,
+                                                                         binding: fixture.binding, id: id) == .recorded)
+        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).isEmpty)
+    }
+
+    @Test func connectedPurchaseRechecksQuoteBuyerAndExactBindingBeforeWriting() throws {
+        let fixture = try Fixture()
+        let id = UUID()
+        let clientID = fixture.client.id
+        let offer = try fixture.peer.packagePurchaseOffer(for: .personal(clientID))
+        let stale = try #require(offer.quote(fixture.package, sessions: 4, date: fixture.date, planID: fixture.plan.id))
+        let current = try fixture.source.packagePurchaseOffer(for: .personal(clientID))
+        #expect(try fixture.source.recordConnectedPersonalPackagePurchase(stale, for: clientID,
+            binding: fixture.binding, id: id) == .review(current))
+        let quote = try fixture.quote(for: clientID)
+        let otherAccount = PracticeSyncAccount(containerIdentifier: fixture.binding.account.containerIdentifier,
+                                               environment: .development, userRecordName: "OtherFakeOwner")
+        let otherBinding = PracticeSyncBinding(account: otherAccount, practiceID: fixture.binding.practiceID,
+                                               generation: fixture.binding.generation)
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: clientID, binding: otherBinding, id: id)
+        }
+        let capture = try fixture.source.captureInitialSyncSource()
+        let newer = PracticeSyncBinding(account: fixture.binding.account, practiceID: fixture.binding.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: fixture.binding.account.userRecordName), baseline: capture.baseline))
+        #expect(throws: PracticeSyncError.headChanged) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: clientID, binding: newer, id: id)
+        }
+        let doubles = try fixture.quote(for: clientID, package: .init(duration: 90, people: 2))
+        #expect(throws: AttendanceError.invalidEntry) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(doubles, for: clientID, binding: fixture.binding, id: id)
+        }
+
+        let incoming = try fixture.envelope(clientID: clientID, fact: .groupPurchase(quote), recordType: "unknown-test-stream")
+        try fixture.source.db.write { db in
+            try PracticeBookingSyncEngineState.recordRejectedReplay([incoming], stream: incoming.operation.recordType,
+                                                                    for: fixture.binding, in: db)
+        }
+        #expect(throws: PracticeSyncError.headChanged) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: clientID, binding: fixture.binding, id: id)
+        }
+        try fixture.source.db.write { db in
+            try PracticeBookingSyncEngineState.recordProcessedReplay([incoming], for: fixture.binding, in: db)
+            try db.execute(sql: "UPDATE practice_sync_engine SET restore_pending = 1")
+        }
+        #expect(throws: PracticeSyncError.headChanged) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: clientID, binding: fixture.binding, id: id)
+        }
+        try fixture.source.db.write { db in
+            try db.execute(sql: "UPDATE practice_sync_engine SET restore_pending = 0")
+        }
+
+        let buyer = try fixture.source.clientProfile(id: clientID)
+        var details = buyer.details
+        details.nickname = "Updated Example"
+        let pendingProfile = try fixture.source.updateClientProfile(clientID: clientID, expectedRevisionID: buyer.revisionID,
+                                                                    name: buyer.client.name, details: details)
+        #expect(throws: ScheduleError.clientProfileChanged) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: clientID, binding: fixture.binding, id: id)
+        }
+        try fixture.source.acknowledgeProfileSyncOperations([fixture.binding.address(for: pendingProfile.revisionID)],
+                                                            for: fixture.binding)
+        details.inactiveFrom = fixture.date
+        _ = try fixture.source.updateClientProfile(clientID: clientID, expectedRevisionID: pendingProfile.revisionID,
+                                                    name: buyer.client.name, details: details)
+        #expect(throws: ScheduleError.clientUnavailable) {
+            try fixture.source.recordConnectedPersonalPackagePurchase(quote, for: clientID, binding: fixture.binding, id: id)
+        }
+        #expect(try fixture.source.soloPackages(clientID: clientID).history.isEmpty)
+        #expect(try fixture.variants(id, in: fixture.source).isEmpty)
     }
 
     @Test func aPurchaseBeforeItsBuyerSurvivesReopenAndPreservesOriginalTerms() throws {

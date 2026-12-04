@@ -773,6 +773,15 @@ The same scoped trial also accepts a standalone personal purchase made in
 an existing connected copy. The first paid visit waits for the exact
 purchase acknowledgment. The targeted adapter test recorded a five-session
 receipt, delivered it twice, and left four on each copy after attendance.
+The connected iPhone trial now offers **Buy Sessions** and **Available
+Sessions** on an active client's profile. The signed iPhone recorded two
+60-minute solo sessions for Casey Example at CAD $80 each. The Mac showed
+one CAD $160 receipt and the same two available sessions after **Sync Now**.
+Both builds are open on Casey's sample profile for the owner to try. The
+purchase save checks the accepted practice, buyer, and quote and enrolls
+the exact receipt in the same transaction. Focused Store and adapter
+checks passed for stale pricing, account and restore holds, interrupted
+enrollment, exact retry, and duplicate delivery.
 On the signed iPhone, a new Mac pricing plan had not reached the phone.
 Six profile revisions referenced it and rejected the whole fetch, which
 included Taylor's new booking. The exact fake batch reproduced that failure

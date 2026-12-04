@@ -242,6 +242,7 @@ struct PhoneDevelopmentTrial: View {
                 calendar(practice).tabItem { Label("Calendar", systemImage: "calendar") }
                 if DevelopmentSyncHost.includesClientProfiles {
                     PhoneClientsView(practice: practice, dataRevision: sync.revision, profilesOnly: true,
+                        personalPurchaseAccess: personalPurchaseAccess(for: practice),
                         didChangeWorkspace: localEdit, onOpenVisit: { _, _ in })
                         .environment(sync)
                         .disabled(!canEditWorkspace)
@@ -262,6 +263,12 @@ struct PhoneDevelopmentTrial: View {
     private func localEdit() {
         localWorkspaceRevision += 1
         sync.localEditCommitted()
+    }
+
+    private func personalPurchaseAccess(for practice: PhonePractice) -> PhonePersonalPurchaseAccess? {
+        guard let access = sync.soloAttendanceTrial(in: practice.store, foreground: { canEditWorkspace }).access,
+              access.includesFirstSoloPrepaidAttendance else { return nil }
+        return PhonePersonalPurchaseAccess(binding: access.binding, isAvailable: access.isAvailable, verify: access.verify)
     }
 
     private func pricingAccess(for practice: PhonePractice) -> PhonePricingSyncAccess {

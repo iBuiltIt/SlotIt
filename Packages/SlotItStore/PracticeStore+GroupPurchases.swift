@@ -232,9 +232,24 @@ extension PracticeStore {
         return try recordGroupPurchase(purchase, target: .account(account), id: id)
     }
 
+    @discardableResult
+    public func recordConnectedPersonalPackagePurchase(_ purchase: GroupPackagePurchase, for clientID: UUID,
+                                                       binding: PracticeSyncBinding,
+                                                       id: UUID = UUID()) throws -> GroupPurchaseSaveResult {
+        guard purchase.groupID == clientID, purchase.sharedGroupID == nil, purchase.package.people == 1
+        else { throw AttendanceError.invalidEntry }
+        return try recordGroupPurchase(purchase, target: .account(.personal(clientID)), id: id, binding: binding)
+    }
+
     private func recordGroupPurchase(_ purchase: GroupPackagePurchase, target: PurchaseTarget,
-                                     id: UUID) throws -> GroupPurchaseSaveResult {
+                                     id: UUID, binding: PracticeSyncBinding? = nil) throws -> GroupPurchaseSaveResult {
         try db.write { db in
+            if let binding {
+                try PracticeBookingSync.requireActiveBinding(binding, in: db)
+                guard binding.account.environment == .development,
+                      try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+                else { throw PracticeSyncError.headChanged }
+            }
             let snapshot = try ledgerSnapshot(db)
             let fact = LedgerEntry.Fact.groupPurchase(purchase)
             if let saved = snapshot.byID[id] {
@@ -246,7 +261,23 @@ extension PracticeStore {
                 case .account(.groupBuyer(_, let clientID)): saved.clientID == clientID
                 }
                 guard saved.fact == fact, matchesAccount else { throw AttendanceError.invalidEntry }
+                if let binding {
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = .sortedKeys
+                    guard try encoder.encode(saved.fact) == encoder.encode(fact)
+                    else { throw PracticeSyncError.operationIdentityCollision }
+                    try Self.requireConnectedPersonalPurchaseReceipt(id, for: binding, in: db)
+                }
                 return .recorded
+            }
+            if let binding {
+                guard id != binding.practiceID, try !Self.containsBaselineOperationID(id, in: db),
+                      try PracticeBookingSync.variants(for: id, in: db).isEmpty
+                else { throw PracticeSyncError.operationIdentityCollision }
+                guard try !PracticeSessionPricingSync.hasHeldReceipts(for: binding, in: db),
+                      try !PracticeSessionPricingChoiceSync.hasHeldReceipts(for: binding, in: db)
+                else { throw AttendanceError.billingTermsNeedReview }
+                try requireConnectedPersonalPurchaseBuyer(purchase.groupID, in: db)
             }
             let offer = try groupPurchaseOffer(for: target, snapshot: snapshot, in: db)
             let pricedGroup = offer.buyer == nil ? nil : offer.group?.id
@@ -259,7 +290,53 @@ extension PracticeStore {
             let entry = LedgerEntry(id: id, clientID: offer.buyer?.id, recordedAt: now(), fact: fact)
             try validateLedgerEntry(entry, in: db)
             try LedgerRecords.append(entry, standalonePurchase: true, in: db)
+            if let binding { try Self.requireConnectedPersonalPurchaseReceipt(id, for: binding, requiresPendingIntent: true, in: db) }
             return .recorded
+        }
+    }
+
+    private func requireConnectedPersonalPurchaseBuyer(_ id: UUID, in db: Database) throws {
+        let profile = try PracticeDataRecords.profile(for: id, in: db)
+        let today = AppointmentTime.dayKey(now(), in: sessionCalendar)
+        guard profile.client.isActive(on: today) else { throw ScheduleError.clientUnavailable }
+        let hasUnsharedProfile = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(
+                SELECT 1 FROM practice_data_outbox pending
+                JOIN client_profile_op profile ON profile.id = pending.client_op_id
+                WHERE profile.client_id = ?
+                UNION ALL
+                SELECT 1 FROM practice_sync_received received
+                LEFT JOIN client_profile_op profile ON profile.id = received.op_id
+                WHERE (received.quarantined AND profile.client_id = ?)
+                   OR ((received.quarantined OR profile.id IS NULL)
+                       AND json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
+                       AND upper(json_extract(json_extract(CAST(received.envelope AS TEXT), '$.operation.payloadJSON'),
+                                              '$.clientID')) = ?)
+            )
+            """, arguments: [id, id, PracticeProfileSyncWire.recordType, id.uuidString]) == true
+        guard !hasUnsharedProfile else { throw ScheduleError.clientProfileChanged }
+    }
+
+    private static func requireConnectedPersonalPurchaseReceipt(_ id: UUID, for binding: PracticeSyncBinding,
+                                                               requiresPendingIntent: Bool = false, in db: Database) throws {
+        guard var record = try PracticeLedgerSyncWire.stored(id, in: db),
+              PracticeLedgerSyncWire.isPersonalPurchase(record.entry),
+              try !PracticeBookingSync.isQuarantined(id, in: db)
+        else { throw PracticeSyncError.operationIdentityCollision }
+        record.recordType = PracticeLedgerSyncWire.personalPurchaseRecordType
+        let expected = PracticeLedgerSyncWire.envelope(record, for: binding)
+        guard try PracticeBookingSync.variants(for: id, in: db) == [expected]
+        else { throw PracticeSyncError.operationIdentityCollision }
+        let intent = try Row.fetchOne(db, sql: """
+            SELECT enrolled.envelope FROM ledger_outbox intent
+            LEFT JOIN practice_sync_ledger_outbox enrolled ON enrolled.op_id = intent.op_id
+            WHERE intent.op_id = ?
+            """, arguments: [id])
+        if intent == nil && !requiresPendingIntent { return }
+        guard let pending: Data = intent?["envelope"],
+              try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: pending) == expected
+        else {
+            throw PracticeSyncError.operationIdentityCollision
         }
     }
 

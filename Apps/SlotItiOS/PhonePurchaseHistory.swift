@@ -3,11 +3,16 @@ import SlotItStore
 import SwiftUI
 
 struct PhonePurchaseSection: View {
+    enum Mode {
+        case local(transfer: () -> Void)
+        case connected(canBuy: Bool)
+    }
+
     let practice: PhonePractice
     let client: Client
     let dataRevision: Int
     let buy: () -> Void
-    let transfer: () -> Void
+    let mode: Mode
     let onEdit: (PhonePurchaseEditReceipt) -> Void
     let didChange: () -> Void
 
@@ -22,16 +27,23 @@ struct PhonePurchaseSection: View {
         let earlier: Int
     }
 
+    private var canBuy: Bool {
+        if case .connected(let canBuy) = mode { return canBuy && client.isActive(on: today) }
+        return true
+    }
+
     var body: some View {
         Section("Purchases") {
-            NavigationLink("Purchase History") {
-                PhonePurchaseHistory(practice: practice, client: client, dataRevision: dataRevision, onEdit: onEdit, didChange: changed)
+            if case .local = mode {
+                NavigationLink("Purchase History") {
+                    PhonePurchaseHistory(practice: practice, client: client, dataRevision: dataRevision, onEdit: onEdit, didChange: changed)
+                }
+                .accessibilityIdentifier("open-purchase-history")
             }
-            .accessibilityIdentifier("open-purchase-history")
             Button("Buy Sessions", systemImage: "cart.badge.plus", action: buy)
-                .disabled(client.isArchived(on: today))
+                .disabled(client.isArchived(on: today) || !canBuy)
                 .accessibilityIdentifier("buy-sessions")
-            if !phonePurchaseAvailablePackages(snapshot?.packages ?? [:]).isEmpty {
+            if case .local(let transfer) = mode, !phonePurchaseAvailablePackages(snapshot?.packages ?? [:]).isEmpty {
                 Button("Transfer Sessions…", systemImage: "arrow.left.arrow.right", action: transfer)
                     .disabled(loadFailed)
                     .accessibilityIdentifier("transfer-sessions")

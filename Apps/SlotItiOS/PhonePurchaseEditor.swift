@@ -18,6 +18,12 @@ struct PhonePurchaseRevisionRequest: Identifiable {
     let buyerName: String
 }
 
+struct PhonePersonalPurchaseAccess: Sendable {
+    let binding: PracticeSyncBinding
+    let isAvailable: @MainActor @Sendable () -> Bool
+    let verify: @MainActor @Sendable () throws -> Void
+}
+
 struct PhonePurchaseEditor: View {
     private enum Source {
         case account(PackagePurchaseAccount)
@@ -41,6 +47,7 @@ struct PhonePurchaseEditor: View {
 
     let practice: PhonePractice
     private let source: Source
+    private let connectedAccess: PhonePersonalPurchaseAccess?
     let onEdit: (PhonePurchaseEditReceipt) -> Void
     let didSave: () -> Void
 
@@ -58,10 +65,12 @@ struct PhonePurchaseEditor: View {
     @State private var saveError: String?
     @State private var loadError = false
 
-    init(practice: PhonePractice, account: PackagePurchaseAccount, onEdit: @escaping (PhonePurchaseEditReceipt) -> Void,
+    init(practice: PhonePractice, account: PackagePurchaseAccount, connectedAccess: PhonePersonalPurchaseAccess? = nil,
+         onEdit: @escaping (PhonePurchaseEditReceipt) -> Void,
          didSave: @escaping () -> Void) {
         self.practice = practice
         source = .account(account)
+        self.connectedAccess = connectedAccess
         self.onEdit = onEdit
         self.didSave = didSave
         let terms = Terms(date: practice.now)
@@ -73,6 +82,7 @@ struct PhonePurchaseEditor: View {
          didSave: @escaping () -> Void) {
         self.practice = practice
         source = .receipt(receipt)
+        connectedAccess = nil
         self.onEdit = onEdit
         self.didSave = didSave
         let purchase = receipt.purchase
@@ -211,7 +221,7 @@ struct PhonePurchaseEditor: View {
                         .keyboardShortcut("s", modifiers: .command)
                         .accessibilityLabel(receipt == nil ? "Record Purchase" : "Save Purchase Changes")
                         .accessibilityIdentifier("save-purchase")
-                        .disabled(quote == nil || saving || staleReceipt ||
+                        .disabled(quote == nil || saving || staleReceipt || connectedAccess?.isAvailable() == false ||
                                   (quote == receipt?.purchase && receipt?.version.needsReview == false))
                 }
             }
@@ -247,9 +257,13 @@ struct PhonePurchaseEditor: View {
                 if terms.duration == nil { Text("Choose a duration").tag(nil as Int?) }
                 ForEach(durations, id: \.self) { minutes in Text("\(minutes) minutes").tag(Optional(minutes)) }
             }
-            Picker("People per session", selection: $terms.people) {
-                ForEach(headcounts, id: \.self) { people in
-                    Text(people == 1 ? "1 person" : "\(people) people").tag(people)
+            if connectedAccess != nil {
+                LabeledContent("People per session", value: "1 person")
+            } else {
+                Picker("People per session", selection: $terms.people) {
+                    ForEach(headcounts, id: \.self) { people in
+                        Text(people == 1 ? "1 person" : "\(people) people").tag(people)
+                    }
                 }
             }
             PhonePurchaseNumberField("Sessions", text: $terms.sessions, keyboard: .numberPad,
@@ -330,7 +344,7 @@ struct PhonePurchaseEditor: View {
             offer = loaded
             terms.planID = loaded.plan?.id
             terms.duration = loaded.defaultDuration
-            terms.people = loaded.defaultPeople
+            terms.people = connectedAccess == nil ? loaded.defaultPeople : 1
             baseline = terms
         } catch {
             guard !Task.isCancelled else { return }
@@ -350,7 +364,15 @@ struct PhonePurchaseEditor: View {
         do {
             switch source {
             case .account(let account):
-                let result = try practice.store.recordPackagePurchase(quote, for: account, id: requestID)
+                let result: GroupPurchaseSaveResult
+                if let connectedAccess {
+                    guard case .personal(let clientID) = account else { throw PracticeSyncError.headChanged }
+                    try connectedAccess.verify()
+                    result = try practice.store.recordConnectedPersonalPackagePurchase(quote, for: clientID,
+                        binding: connectedAccess.binding, id: requestID)
+                } else {
+                    result = try practice.store.recordPackagePurchase(quote, for: account, id: requestID)
+                }
                 if case .review(let latest) = result {
                     if latest.pricing.currency != currency {
                         terms.price = nil
@@ -381,8 +403,21 @@ struct PhonePurchaseEditor: View {
         } catch {
             saving = false
             staleReceipt = (error as? GroupPurchaseEditError) == .changed
-            saveError = phonePurchaseError(error)
+            saveError = connectedAccess == nil ? phonePurchaseError(error) : connectedPurchaseError(error)
         }
+    }
+
+    private func connectedPurchaseError(_ error: Error) -> String {
+        if error as? ScheduleError == .clientProfileChanged || error is PracticeSyncError {
+            return "Check that this practice and client are synced, then try again."
+        }
+        if error as? ScheduleError == .clientUnavailable {
+            return "This client is no longer active."
+        }
+        if error as? AttendanceError == .billingTermsNeedReview {
+            return "Review the conflicting pricing settings before recording a purchase."
+        }
+        return phonePurchaseError(error)
     }
 }
 
