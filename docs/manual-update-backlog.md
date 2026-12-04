@@ -66,6 +66,11 @@ and pictures have been checked in bundled Help. Follow the
   heading and both actions in a capture from the top. Use a second
   large-text view, `ios-purchase-pricing-plan.png`, to show the complete
   name of the selected pricing plan and its picker.
+- In [Follow up on a visit](../manual/follow-up.md#cover-an-extra-person),
+  show the iPhone **Buy & Apply** action for a group-billed drop-in.
+  Capture `ios-buy-and-apply-large-text.png` with the full heading and
+  both actions visible. The existing `review-payment.png` shows the Mac
+  review before this action opens the purchase form.
 - In [Purchases](../manual/purchases.md), show how to undo a standalone
   purchase recorded from **Review Payment** in iPhone History or Needs
   Attention. Capture `ios-undo-payment-purchase.png` with **Undo Purchase**

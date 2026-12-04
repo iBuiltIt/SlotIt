@@ -135,7 +135,11 @@ transferred. A purchase entered from **Review Payment** in History or
 Needs Attention goes into the same undo history as a purchase entered
 from Day. Both Simulator paths verified that the visit still needed
 payment, **Undo Purchase** removed the single receipt, and **Redo Purchase**
-restored its original ID. Other payment paths still need native checks. The signed
+restored its original ID. The largest-text Simulator also bought two
+three-person sessions for an unpaid group-billed drop-in through **Buy &
+Apply**. The full heading wrapped below both actions. One receipt applied
+one session to the original visit and left one available after relaunch.
+Other payment paths still need native checks. The signed
 iPhone 13 saved and verified a fake backup through **On My iPhone** in
 Files, then chose it from **Restore Backup** in an empty verification
 workspace. After relaunch, the four client operations, three booking
@@ -664,9 +668,8 @@ comparison can now save either choice locally. One visit keeps the session,
 both remain attended, and the other opens normal payment review. The
 choice and payment change commit together. Reopen, stale review, rollback,
 backup, verified baseline, and later booking-move checks passed. Backups
-containing the choice need the updated reader. The full shared run passed
-670 Store and 26 Sync tests. Native access and signed delivery for direct
-claims are still in development.
+containing the choice need the updated reader. Native access and signed
+delivery for direct claims are still in development.
 The first paid receipt preserves the original attendance bytes and checks
 the exact acknowledged booking and baseline purchase. Focused checks
 kept both contender receipts eligible on the same proof and refused
@@ -702,7 +705,8 @@ purchase blocks a new paid attendance save and holds an existing paid
 receipt in its queue. An acknowledgment leaves a held receipt queued.
 A transfer from a different purchase leaves
 the save and delivery eligible. The focused tests reproduced the older gap
-and verified the correction. Authoring and signed delivery through the app
+and verified the correction. The full shared run passed 694 Store and 27
+Sync tests. Authoring and signed delivery through the app
 remain open, along with a same-visit paid versus no-show comparison.
 
 The shared backup tests verify the selected export copy before recording

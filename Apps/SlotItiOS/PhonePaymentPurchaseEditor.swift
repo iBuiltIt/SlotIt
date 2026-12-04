@@ -142,7 +142,7 @@ struct PhonePaymentPurchaseEditor: View {
     }
 
     private var title: String { source.applying ? "Buy & Apply Sessions" : "Record Purchase" }
-    private var showsTitleInForm: Bool { !source.applying && textSize.isAccessibilitySize }
+    private var showsTitleInForm: Bool { textSize.isAccessibilitySize }
 
     var body: some View {
         NavigationStack {
@@ -153,7 +153,7 @@ struct PhonePaymentPurchaseEditor: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("record-payment-purchase-title")
+                        .accessibilityIdentifier(source.applying ? "buy-apply-payment-title" : "record-payment-purchase-title")
                         .listRowBackground(Color.clear)
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
