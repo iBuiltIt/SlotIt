@@ -109,7 +109,7 @@ Keep the following domain facts distinct in storage and sync. See [product desig
 
 | Object | Identity | Mutability | What syncs | Conflict behavior |
 | --- | --- | --- | --- | --- |
-| `Client` | `ClientID` (UUID) | `ClientRevision` records. Each stores `predecessorRevisionIds`, the revision ids for that client already in the author's log. | Revisions | Same causal rule as appointments, on the whole revision. One maximal revision is shown. Two concurrent revisions with different payloads are both shown. No field-by-field merge. Deactivate does not hard-delete history. |
+| `Client` | `ClientID` (UUID) | `ClientRevision` records. Each stores `predecessorRevisionIds`, the revision ids for that client already in the author's log. | Revisions | The verified name-and-phone slice merges independent edits and reviews disputed fields. Other profile fields still need the [complete sync policy](Phase-B-design.md#complete-practice-sync-coverage). Deactivation preserves history. |
 | `RecurringPattern` | `PatternID` stable across edits | `PatternRevision` records with the same `predecessorRevisionIds` field. | Revisions | Same causal rule. The expander reads the single maximal revision. Two concurrent maximal revisions suspend expansion for that pattern until a revision names both. A revision does not rewrite dated appointments. |
 | `Exception` | `ExceptionID` | An immutable revision or withdrawal | Exception ops | An absence suppresses proposals and flags committed visits for review. It preserves booked history. |
 | `DatedAppointment` | `AppointmentID` stable when moved | Not a synced row. Derived. | Nothing directly | Identity survives move, cancel, and conflict. Generated ids are deterministic. Manual ids are random. |
@@ -145,6 +145,33 @@ Store, on every schedule op that names a time:
 Also store `createdAt` as an absolute instant for display and audit only. Do not sort conflicting edits by `createdAt`. Device clocks skew, and a later clock must not silently beat an earlier one.
 
 The reducer derives an absolute interval only when it needs to test overlap, using the civil fields and the identifier. A DST spring-forward gap is a validation error on write: the wall time does not exist, and `commit` refuses it. There is no disambiguation field on the op. A fall-back repeated hour always uses the zone's first occurrence, which is the earlier absolute instant. For `America/New_York` on 2026-11-01, 01:30 is the first occurrence, Eastern Daylight Time, offset −04:00, not the repeated Eastern Standard Time at −05:00. A recurring rule stores weekday, wall time, duration, and the same identifier. It does not store a UTC offset.
+
+### Client profile merge
+
+Name and phone track changes independently in the immutable profile revision
+history. Display name and the structured name components form one value.
+Each field compares the edit to the value its revision observed. A revision
+that changes only the name does not overwrite an unseen phone edit. Equal
+concurrent changes settle to one value. Clearing the phone is a saved
+change. A later ordinary edit from a merged profile observes every current
+revision, including revisions whose effects agree.
+
+Different concurrent values for the same field require a choice on either
+device. The choice records the field, the selected revision and the reviewed
+alternatives. It settles only that field. The store checks the review again
+before committing the choice and its sync intent. New competing work can
+reopen the field. Equal concurrent choices settle to one value.
+Different choices require review again.
+
+Other profile details still compete as a unit. Keep the archive,
+group-owner and pricing checks. The profile display and history remain
+available during review. Ordinary profile writes, scheduling and payment
+retain their existing conflict checks.
+
+A verified backup from the same build keeps the source revisions and the
+field choices. Restoring rebuilds the same merged profile or open review.
+Old profile histories, earlier backup versions and mixed-version sync
+belong to the release compatibility checks.
 
 ### Local store
 
@@ -222,7 +249,13 @@ The maximal ops of an appointment are those that no other op of that appointment
 
 A normal appointment occupies one interval. A `conflictHold` occupies its hold intervals as holds, not as extra confirmed appointments. New bookings treat a hold as busy. The professional sees one conflict with both intents. The losing intent stays in the log.
 
-Client revisions and pattern revisions use the same rule, with `predecessorRevisionIds` in place of `predecessorOpIds`, and the effect is the whole revision payload. The reducer does not merge fields. The expander uses a pattern only when it has exactly one maximal revision.
+Client and pattern revisions use `predecessorRevisionIds` to track which
+changes an edit observed. The [complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage)
+requires field-level merging for compatible edits across all record types.
+Use the shared sync lifecycle for all operations and keep domain validation
+in the shared reducers. The current whole-revision pattern policy and the
+remaining profile fields are migration work. A disputed pattern keeps the
+affected expansion paused and preserves its committed appointments.
 
 | Case | Ops in the log | Projection | What is forbidden |
 | --- | --- | --- | --- |
@@ -231,7 +264,7 @@ Client revisions and pattern revisions use the same rule, with `predecessorRevis
 | Move versus move, different slots | Two concurrent moves, one to 12:00 and one to 16:00. Each names only the create. | `conflictHold`. Holds on both intervals. Both moves listed. Confirmed slot nil. | Picking the later `createdAt` or a larger counter. Dropping either intent. A chain is not this row. |
 | Move versus cancel, concurrent | Move to 12:00 and a cancel. Neither predecessor set contains the other. The cancel's past still contains the create at 15:00. | `conflictHold`. Holds on 12:00–13:30 and on 15:00–16:30. The appointment id remains. | Removing the appointment. Leaving one normal confirmed booking. |
 | Cancel after the move was seen | Cancel whose predecessors include the move. | Cancelled. No conflict. No hold. | Leaving a permanent conflict for an ordinary follow-up cancel. |
-| Client deactivated or "deleted" | A maximal `ClientRevision` with `active = false`. A concurrent revision with `active = true` is a client conflict instead, and expansion waits. | History and committed appointments remain. Expansion stops while the inactive revision is the only maximal one. The appointment view shows the client as inactive. A hard delete is not synced. | Cascading away ledger rows or past appointments. Merging `active` from one revision with the phone number from the other. |
+| Client deactivated or "deleted" | A settled `ClientRevision` with `active = false`. Competing changes to activation keep the profile in review, and expansion waits. | History and committed appointments remain. Expansion stops while the profile is inactive. The appointment view shows the client as inactive. A hard delete is not synced. | Cascading away ledger rows or past appointments. Silently choosing between competing changes to activation. |
 | Overlapping slots | Two different `AppointmentID`s whose confirmed intervals overlap, or whose holds overlap a confirmed interval. | Both remain. Both are flagged overlap. Neither is dropped. | Auto-cancelling the "loser." Collapsing two manual creates that happen to share a clock time. |
 | Pattern change versus a committed date | A new maximal `PatternRevision`. An existing create or move for that civil date. | The dated appointment stays as its own ops describe it. The new revision applies only to dates without a committed occurrence. Two concurrent pattern revisions produce no expansions. | Rewriting stored ops because the pattern row changed. |
 | Ledger, same debit twice | Two `LedgerOp`s with idempotency key `appt:<id>:reason:attended` and the same units | One debit applied. Balance moves once. The second op is stored and marked suppressed. | Subtracting twice. |

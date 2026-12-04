@@ -15,6 +15,8 @@ struct PhoneDevelopmentTrial: View {
     @State private var showingPublish = false
     @State private var sampleNeedsRetry = false
     @State private var localWorkspaceRevision = 0
+    @State private var tab = Tab.calendar
+    @State private var jump: PhoneCalendarJump?
     @State private var checked = false
     @State private var loading = false
     @State private var foregroundRequest: UUID?
@@ -27,6 +29,8 @@ struct PhoneDevelopmentTrial: View {
     @State private var hasParkedSetupPractice = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var textSize
+
+    private enum Tab { case calendar, clients, settings }
 
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
          onOpenLocal: (() -> Void)? = nil) {
@@ -231,6 +235,8 @@ struct PhoneDevelopmentTrial: View {
             preservedWork = nil
             showingPreservedWork = false
             showingRecurringEndDates = false
+            tab = .calendar
+            jump = nil
         }
     }
 
@@ -238,22 +244,32 @@ struct PhoneDevelopmentTrial: View {
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
         if sync.cachedBinding != nil,
            DevelopmentSyncHost.includesClientProfiles || DevelopmentSyncHost.includesSessionPricing {
-            TabView {
-                calendar(practice).tabItem { Label("Calendar", systemImage: "calendar") }
+            TabView(selection: $tab) {
+                calendar(practice)
+                    .tabItem { Label("Calendar", systemImage: "calendar") }
+                    .tag(Tab.calendar)
                 if DevelopmentSyncHost.includesClientProfiles {
                     PhoneClientsView(practice: practice, dataRevision: sync.revision, profilesOnly: true,
                         personalPurchaseAccess: personalPurchaseAccess(for: practice),
-                        didChangeWorkspace: localEdit, onOpenVisit: { _, _ in })
+                        didChangeWorkspace: localEdit) { id, date in
+                            jump = PhoneCalendarJump(visitID: id, date: date)
+                            tab = .calendar
+                        }
                         .environment(sync)
                         .disabled(!canEditWorkspace)
                         .tabItem { Label("Clients", systemImage: "person.2") }
+                        .tag(Tab.clients)
                 }
                 if DevelopmentSyncHost.includesSessionPricing {
                     PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
                         syncRevision: sync.revision + localWorkspaceRevision, didSave: localEdit)
                         .id(sync.cachedBinding?.generation.zone.zoneName)
                         .tabItem { Label("Settings", systemImage: "gearshape") }
+                        .tag(Tab.settings)
                 }
+            }
+            .onChange(of: tab) {
+                if tab != .calendar { jump = nil }
             }
         } else {
             calendar(practice)
@@ -283,7 +299,7 @@ struct PhoneDevelopmentTrial: View {
 
     private func calendar(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
-        return PhoneCalendarView(practice: practice, dataRevision: revision) { day in
+        return PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: revision) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
                     dataRevision: revision, developmentSync: true,
                     includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots && sync.cachedBinding != nil,

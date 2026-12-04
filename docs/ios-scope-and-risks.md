@@ -97,13 +97,12 @@ interruption during a save, and returning to a visit from History or Overview.
 
 ### Make the full product data set sync safely
 
-Inventory the transport for every operation stream the phone will read or
-write. In addition to bookings and ledger entries, cover client profiles,
-practice settings and pricing, groups and ownership, standing revisions and
-exceptions, blackouts, attendee plans, notes, and attention deferrals. Use the
-current store’s [backup stream inventory](../Packages/SlotItStore/PracticeStore+Backup.swift)
-and outboxes as a cross-check. Define import dependencies, stable IDs,
-duplicate handling, and what an older peer can preserve or must pause on.
+Use the [complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage)
+for every saved practice record, including records a workflow authors on
+only one platform. Cross-check the normal write paths, the store’s
+[backup stream inventory](../Packages/SlotItStore/PracticeStore+Backup.swift),
+and the outboxes. Track dependencies, stable IDs, duplicate handling,
+conflict resolution on both apps, and recovery for each operation.
 The signed development trial shares one unnamed recurring guest for an
 unchanged solo series with one acknowledged linked booking. It also verified
 that an older iPhone kept an unsent booking while it waited for an update.

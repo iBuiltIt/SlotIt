@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-03.
+Updated 2026-12-04.
 
 ## Current focus
 
@@ -19,12 +19,22 @@ and one iPhone on the same Apple ID. Keep supported conflicts resolvable on
 either device. Use a sequential handoff with one offline device for signed
 conflict checks.
 
-Resume with the end-to-end personal session transfer. The local receiver
-already verifies the exact transfer and holds competing claims. First make
-verified backups carry the transfer and its dependencies, then verify that a
-session transferred on one device can be used on the other and that the
-result survives recovery. The signed recurring guest and older-build upgrade
-check is complete. Spoken VoiceOver and the iOS 17 runtime check remain open.
+The owner requires [one sync mechanism for every saved practice record](Phase-B-design.md#complete-practice-sync-coverage),
+with independent changes merged automatically and disputed fields or domain
+effects resolvable from either device. The next task is to complete the full
+[record inventory and migration](ios-development-plan.md#next-task-for-shared-conflict-resolution).
+The [signed name-and-phone walkthrough](#signed-name-and-phone-walkthrough)
+and adapter batches verified the first implementation, including same-build
+backup and restore. Full coverage is open. Use batch tests and matching
+development builds with isolated fake data. Legacy history, older backups,
+and mixed-version sync are release compatibility work.
+
+Completion includes the prepaid transfer, spend, and restore trial. The
+local receiver verifies the exact transfer and holds competing claims.
+Ordinary delivery, spending the received credit, and verifying both balances
+after restore are still due. The signed recurring guest and older-build
+upgrade check is complete. Spoken VoiceOver and the iOS 17 runtime check
+remain open.
 
 The signed fake recovery drill and first paid handoff passed. In the sample
 practice, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
@@ -504,7 +514,7 @@ backup, restore and a new verified baseline without carrying an old receipt
 into the new generation. Backups with this evidence require the updated
 reader. The mixed-version signed exchange remains open. In a signed sequential
 profile trial, the Mac and iPhone saved different nicknames from the same
-fake profile. The client card now shows the common saved profile with
+fake profile. The client card showed the common saved profile with
 **Review Profile Conflict**. Both signed apps displayed the two distinct
 nicknames. The iPhone saved the choice locally and the Mac showed it
 after **Sync Now**. Both databases retained the same resolution, both
@@ -517,11 +527,9 @@ copies retained one exact resolution and both original edits, with no pending
 profile entries. The open comparison now refreshes after accepted sync. A
 Simulator check kept the selection after an unrelated edit, then dismissed
 the confirmation and cleared both choices when the peer’s resolution arrived.
-At accessibility sizes the iPhone comparison wraps its heading and keeps
-**Done** and **Use Selected Version** above the list. Simulator checks passed
-at standard and largest text. The signed iPhone 13 showed the full heading
-and kept both controls available while scrolling and selecting at the
-largest text size.
+The signed iPhone 13 verified the previous whole-profile comparison at the
+largest text size. The field-choice layout needs its large-text capture
+in the [manual update backlog](manual-update-backlog.md).
 The Mac hides the practice when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
 account notification reopened the same fake practice without a manual retry.
@@ -1692,10 +1700,14 @@ drop-in ready to try in the isolated Mac build.
 
 ## Verification and release
 
-- The latest full shared package regression passed 721 tests on December 3
-  after the prepaid adapter and funding guard. The later two-visit change
-  passed eight focused Store and Sync tests, including the five-session
-  handoff and portable restore checks.
+- The full shared package regression passed 787 tests on December 4.
+  The name-and-phone adapter batches passed 12 cases. They exercised exact
+  conflict lists on both peers, both delivery orders, dependency waits,
+  interrupted choice retry, equivalent and different choices, and a lost
+  acknowledgement. Same-build exports preserved an automatic merge and
+  a partially resolved review, including the source revisions and the
+  first choice. Both restored copies accepted another edit and synced it
+  to a fresh peer.
 - The [December 1 code review](code-review-20261201.md) recommends continued
   fake-client trials.
   Local replay checks cover competing attendance payments, unequal
@@ -1752,3 +1764,20 @@ drop-in ready to try in the isolated Mac build.
   first sync from a populated Release 1 practice. Production schema
   promotion needs separate owner authorization.
   [Release acceptance](Phase-B-design.md#8-milestones-and-acceptance)
+
+### Signed name and phone walkthrough
+
+The December 4 check used matching signed Mac and iPhone 13 builds, a fresh
+private development zone and separate local fake workspaces. SlotIt’s
+simulated offline launch held the iPhone edits for the sequential handoff.
+The Mac rename and iPhone phone edit merged into Cameron Example at
+604-555-0101. A subsequent email edit reached both client cards and its
+saved revision names the two contributors to the merge.
+
+The next handoff kept Charlie Example and the email visible on both cards
+while **Review Profile Conflict** offered 604-555-0102 and 604-555-0103.
+**Skip for Now** left the review open and iPhone **History** still opened.
+The iPhone saved 604-555-0102. The Mac received it through **Sync Now** and
+both cards returned to ordinary editing. The verified Mac backup and
+iPhone store had the same profile revisions and phone choice, with empty
+profile outboxes.

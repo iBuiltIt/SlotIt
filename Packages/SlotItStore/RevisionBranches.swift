@@ -54,7 +54,14 @@ enum RevisionStream: CaseIterable {
                 SELECT c.client_id, c.id AS root_id,
                        (SELECT id FROM client_profile_head h WHERE h.client_id = c.client_id
                         ORDER BY id LIMIT 1) AS first_id FROM client_revision c;
-            CREATE VIEW client_profile_dispute AS
+            DROP VIEW current_client;
+            """)
+        try createProfileSnapshotViews(profile: "current_client", dispute: "client_profile_dispute", in: db)
+    }
+
+    static func createProfileSnapshotViews(profile: String, dispute: String, in db: Database) throws {
+        try db.execute(sql: """
+            CREATE VIEW \(dispute) AS
                 SELECT s.client_id FROM client_profile_state s JOIN client_profile_op a ON a.id = s.first_id
                 WHERE EXISTS (SELECT 1 FROM client_profile_head b WHERE b.client_id = a.client_id AND b.id <> a.id
                     AND (a.name IS NOT b.name OR a.active_from IS NOT b.active_from
@@ -73,11 +80,10 @@ enum RevisionStream: CaseIterable {
                                         THEN CAST(a.details AS TEXT) -> fullkey ELSE atom END
                                     FROM json_tree(CAST(a.details AS TEXT)))
                          ))));
-            DROP VIEW current_client;
-            CREATE VIEW current_client AS
+            CREATE VIEW \(profile) AS
                 SELECT p.id AS revision_id, p.client_id, p.name, p.active_from, p.inactive_from, p.details,
                        d.client_id IS NOT NULL AS has_profile_conflict
-                FROM client_profile_state s LEFT JOIN client_profile_dispute d ON d.client_id = s.client_id
+                FROM client_profile_state s LEFT JOIN \(dispute) d ON d.client_id = s.client_id
                 JOIN client_profile_op p ON p.id = CASE WHEN d.client_id IS NULL THEN s.first_id ELSE s.root_id END;
             """)
     }
@@ -162,13 +168,15 @@ extension PracticeStore {
 
     public func resolveClientProfile(_ clientID: UUID, choosing chosen: UUID, observedHeads: Set<UUID>, id: UUID = UUID()) throws {
         try db.write { db in
-            guard try RevisionStream.profile.resolve(clientID, choosing: chosen, observed: observedHeads, id: id, in: db)
-            else { return }
-            let today = AppointmentTime.dayKey(now(), in: sessionCalendar)
-            if try !PracticeDataRecords.profile(for: clientID, in: db).client.isActive(on: today),
-               try GroupRecords.groups(in: db).contains(where: { $0.ownerID == clientID }) {
-                throw ClientGroupError.transferGroupOwnershipFirst
+            if let saved = try PracticeProfileSyncWire.storedRevision(id, in: db) {
+                guard saved.clientID == clientID, saved.choice?.chosen == chosen, saved.choice?.scope == .other,
+                      Set(saved.parents) == observedHeads else { throw PracticeRevisionConflict.headsChanged }
+                return
             }
+            let choice = try ClientProfileConflictRecords.otherChoice(for: clientID, choosing: chosen,
+                                                                       observing: observedHeads, in: db)
+            try ClientProfileConflictRecords.appendChoice(choice, for: clientID, observing: observedHeads, id: id, in: db)
+            try validateResolvedProfileOwner(clientID, in: db)
         }
     }
 

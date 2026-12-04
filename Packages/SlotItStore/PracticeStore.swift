@@ -15,6 +15,7 @@ public struct ClientFileLocation: Equatable, Sendable {
 public struct ClientProfileSnapshot: Equatable, Sendable {
     public let profile: ClientProfile
     public let fileLocations: [UUID: ClientFileLocation]
+    let rawDetails: Data
 }
 
 public enum PracticeOpenError: Error {
@@ -275,6 +276,7 @@ public final class PracticeStore {
                                    migrate: PracticeAttendanceMoveKeepWireEvidence.migrate)
         migrator.registerMigration(PracticeSoloAttendanceClearDelivery.migration, migrate: PracticeSoloAttendanceClearDelivery.migrate)
         migrator.registerMigration(PracticeRecurringScopedPlanRootDelivery.migration, migrate: PracticeRecurringScopedPlanRootDelivery.migrate)
+        migrator.registerMigration(ClientProfileConflictRecords.migration, migrate: ClientProfileConflictRecords.migrate)
         return migrator
     }()
 
@@ -307,7 +309,7 @@ public final class PracticeStore {
         try db.read { try PracticeDataRecords.profile(for: id, in: $0) }
     }
 
-    /// Displays the saved fallback profile and its conflict flag when revisions disagree.
+    /// Displays settled fields alongside the shared prior values of fields still in review.
     public func clientProfileForDisplay(id: UUID) throws -> ClientProfile {
         try db.read { try PracticeDataRecords.profileForDisplay(for: id, in: $0) }
     }
@@ -360,7 +362,7 @@ public final class PracticeStore {
             let current = try PracticeDataRecords.profile(for: clientID, in: db)
             guard try clientProfileSnapshot(current, in: db) == expected else { throw ScheduleError.clientProfileChanged }
             let saved = try updateClientProfile(profile, current: current, expectedRevisionID: current.revisionID,
-                                                fileLocations: target.fileLocations, copying: target.profile.revisionID, in: db)
+                                                fileLocations: target.fileLocations, retaining: target.rawDetails, in: db)
             let retainedFiles = Set(saved.details.references.filter { $0.target == .desktopFile }.map(\.id))
             for id in expected.fileLocations.keys where retainedFiles.contains(id) && target.fileLocations[id] == nil {
                 try deleteFileLocation(clientID: clientID, referenceID: id, in: db)
@@ -370,7 +372,7 @@ public final class PracticeStore {
     }
 
     private func updateClientProfile(_ profile: ClientProfile, current: ClientProfile, expectedRevisionID: UUID,
-                                     fileLocations: [UUID: ClientFileLocation], copying source: UUID? = nil,
+                                     fileLocations: [UUID: ClientFileLocation], retaining rawDetails: Data? = nil,
                                      in db: Database) throws -> ClientProfile {
         let clientID = profile.client.id
         if current.client == profile.client, current.details == profile.details {
@@ -390,7 +392,7 @@ public final class PracticeStore {
            try GroupRecords.groups(in: db).contains(where: { $0.ownerID == clientID }) {
             throw ClientGroupError.transferGroupOwnershipFirst
         }
-        try PracticeDataRecords.append(profile, replacing: current.revisionID, copying: source, in: db)
+        try PracticeDataRecords.append(profile, replacing: current.revisionID, retaining: rawDetails, in: db)
         try saveFileLocations(fileLocations, clientID: clientID, in: db)
         let retainedFiles = Set(profile.details.references.filter { $0.target == .desktopFile }.map(\.id))
         for reference in current.details.references where reference.target == .desktopFile && !retainedFiles.contains(reference.id) {
@@ -404,7 +406,10 @@ public final class PracticeStore {
         for reference in profile.details.references where reference.target == .desktopFile {
             locations[reference.id] = try fileLocation(clientID: profile.client.id, referenceID: reference.id, in: db)
         }
-        return ClientProfileSnapshot(profile: profile, fileLocations: locations)
+        guard let raw = try Data.fetchOne(db, sql: "SELECT details FROM current_client WHERE client_id = ?",
+                                          arguments: [profile.client.id])
+        else { throw ScheduleError.clientUnavailable }
+        return ClientProfileSnapshot(profile: profile, fileLocations: locations, rawDetails: raw)
     }
 
     public func setClientArchived(_ archived: Bool, clientID: UUID, expectedRevisionID: UUID) throws -> ClientProfile {

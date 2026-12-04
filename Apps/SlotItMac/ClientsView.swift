@@ -686,7 +686,7 @@ private struct ClientProfileView: View {
         }
         .sheet(isPresented: $reviewingConflict) {
             ClientProfileConflictReview(store: practice.store, reader: practice.reader, clientID: client.id) {
-                refreshResolvedProfile()
+                refreshProfileAfterReview()
             }
         }
         .referenceOpenAlert($referenceError)
@@ -897,16 +897,16 @@ private struct ClientProfileView: View {
         loadFailed = profile == nil
     }
 
-    private func refreshResolvedProfile() {
+    private func refreshProfileAfterReview() {
         do {
-            try practice.refreshResolvedProfile(client.id)
+            try practice.refreshProfileAfterReview(client.id)
             load()
             if let profile, practice.isArchived(profile.client) != archived {
                 reviewingConflict = false
                 didChangeArchive(practice.isArchived(profile.client))
             }
         } catch {
-            self.error = "The profile was resolved. Reopen the client list to refresh it."
+            self.error = "The choice was saved. Reopen the client list to refresh the profile."
         }
     }
 

@@ -7,16 +7,12 @@ import SlotItDomain
 enum ProfileDetailsJSON {
     private typealias Object = [String: NSObject]
 
-    static func encode(_ details: ClientDetails, copying source: UUID?, in db: Database) throws -> Data {
-        let encoded = try JSONEncoder().encode(details)
-        guard let source else { return encoded }
-        guard let raw = try Data.fetchOne(db, sql: "SELECT details FROM client_profile_op WHERE id = ?", arguments: [source])
-        else { throw ScheduleError.clientProfileChanged }
+    static func encode(_ details: ClientDetails, retainingRawFieldsFrom raw: Data, in db: Database) throws -> Data {
         let previous = try JSONDecoder().decode(ClientDetails.self, from: raw)
         if previous == details { return raw }
 
         let old = try object(JSONEncoder().encode(previous))
-        let new = try object(encoded)
+        let new = try object(JSONEncoder().encode(details))
         var changes = patch(from: old, to: new)
         var json = String(decoding: raw, as: UTF8.self)
         // Array positions can change. Carry each retained object's fields by

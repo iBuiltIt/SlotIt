@@ -71,14 +71,29 @@ import Testing
         #expect(try Set(pair.first.clientProfileHeads(for: client).map(\.revisionID)) == heads)
         #expect(try Set(pair.second.clientProfileHeads(for: client).map(\.revisionID)) == heads)
         #expect(throws: PracticeRevisionConflict.client(client)) { try pair.first.clientProfile(id: client) }
+        let nameReview = try #require(pair.first.clientProfileFieldReviews(for: client).first)
+        #expect(nameReview.field == .name)
+        #expect(nameReview.observedHeads == heads)
         #expect(throws: PracticeRevisionConflict.headsChanged) {
-            try pair.first.resolveClientProfile(client, choosing: first.operation.id, observedHeads: [first.operation.id])
+            try pair.first.resolveClientProfile(client, choosing: first.operation.id, observedHeads: heads)
         }
 
         let resolutionID = UUID()
-        try pair.first.resolveClientProfile(client, choosing: first.operation.id, observedHeads: heads, id: resolutionID)
+        try pair.first.db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_profile_choice BEFORE INSERT ON practice_data_outbox
+                BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
+                """)
+        }
+        #expect(throws: DatabaseError.self) {
+            try pair.first.resolveClientProfileField(client, choosing: first.operation.id, in: nameReview, id: resolutionID)
+        }
+        #expect(try pair.first.clientProfileFieldReviews(for: client) == [nameReview])
+        #expect(try pair.first.pendingProfileSyncOperations(for: pair.binding) == [first])
+        try pair.first.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_profile_choice") }
+        try pair.first.resolveClientProfileField(client, choosing: first.operation.id, in: nameReview, id: resolutionID)
         let resolved = try #require(pair.first.pendingProfileSyncOperations(for: pair.binding).first { $0.operation.id == resolutionID })
-        try pair.first.resolveClientProfile(client, choosing: first.operation.id, observedHeads: heads, id: resolutionID)
+        try pair.first.resolveClientProfileField(client, choosing: first.operation.id, in: nameReview, id: resolutionID)
         #expect(try pair.first.pendingProfileSyncOperations(for: pair.binding) == [first, resolved])
         try pair.second.applyReceivedProfileSyncOperations([resolved, second, first], for: pair.binding)
         #expect(try pair.second.clientProfile(id: client).client.name == "Taylor First")
@@ -89,6 +104,32 @@ import Testing
         let remaining: Set = [resolutionID, later.operation.id]
         #expect(try Set(pair.first.clientProfileHeads(for: client).map(\.revisionID)) == remaining)
         #expect(try Set(laterPeer.clientProfileHeads(for: client).map(\.revisionID)) == remaining)
+    }
+
+    @Test func undoAfterAMergedProfileEditKeepsBothEarlierEdits() throws {
+        let pair = try Fixture()
+        let client = pair.original.client.id
+        let name = try pair.rename(to: "Taylor Renamed", in: pair.first)
+        var phoneDetails = pair.original.details
+        phoneDetails.phone = "604-555-0101"
+        let phone = try pair.second.updateClientProfile(clientID: client, expectedRevisionID: pair.original.revisionID,
+                                                       name: pair.original.client.name, details: phoneDetails)
+        try pair.first.applyReceivedProfileSyncOperations(pair.second.pendingProfileSyncOperations(for: pair.binding),
+                                                         for: pair.binding)
+        let merged = try pair.first.clientProfile(id: client)
+        var details = merged.details
+        details.email = "taylor@example.invalid"
+        let edit = try pair.first.editClientProfile(clientID: client, expectedRevisionID: merged.revisionID,
+                                                    name: merged.client.name, details: details, fileLocations: [:])
+        let undone = try pair.first.restoreClientProfileEdit(edit.before, ifCurrent: edit.after)
+        #expect(undone.profile.client.name == "Taylor Renamed")
+        #expect(undone.profile.details.phone == "604-555-0101")
+        #expect(undone.profile.details.email == nil)
+        let redone = try pair.first.restoreClientProfileEdit(edit.after, ifCurrent: undone)
+        #expect(redone.profile.client == undone.profile.client)
+        #expect(redone.profile.details == details)
+        let saved = try pair.first.db.read { try PracticeProfileSyncWire.storedRevision(edit.after.profile.revisionID, in: $0) }
+        #expect(Set(try #require(saved).parents) == [name.operation.id, phone.revisionID])
     }
 
     @Test func divergentSameIDIsQuarantinedWithoutProjectingEitherCandidate() throws {

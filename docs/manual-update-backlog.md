@@ -124,12 +124,14 @@ and pictures have been checked in bundled Help. Follow the
   with their settled examples. Capture `mac-booking-conflict.png` and
   `ios-booking-conflict.png` to show where held times are reviewed. Include
   the complete iPhone title and both actions in the large-text capture.
-  Capture `mac-profile-conflict.png` and `ios-profile-conflict.png` with
-  two distinct fake profile values. Show how **Review Profile Conflict**
-  opens from the client card and returns to the settled profile. If a choice
-  arrives from the other device, the open comparison shows that the conflict
-  is settled. Capture `ios-profile-conflict-large-text.png` with the wrapped
-  heading and both actions at the largest text size.
+  In [Clients and History](../manual/client-history.md), explain automatic
+  merging of independent name and phone edits. Capture
+  `mac-profile-conflict.png` and `ios-profile-conflict.png` with two distinct
+  fake phone values under **Review Profile Conflict**. Show **Save Choice**
+  and **Skip for Now**, and check that the saved name stays on the card
+  after the phone settles. Explain that the next disputed field opens after
+  saving. Capture `ios-profile-conflict-large-text.png` with the full heading,
+  both options and both actions at the largest text size.
   Capture `mac-solo-attendance-conflict.png` and
   `ios-solo-attendance-conflict.png` with conflicting fake attended and
   no-show results for the same visit. Show how the owner opens the review

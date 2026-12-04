@@ -72,7 +72,9 @@ enum PracticeObsoleteRawPendingRows {
         let keys: [(String, String)]
         switch table {
         case "appointment_op": keys = [("appointment_parent", "child_id")]
-        case "client_profile_op": keys = [("client_profile_parent", "revision_id"), ("client_revision", "id")]
+        case "client_profile_op":
+            keys = [("client_profile_parent", "revision_id"), ("client_revision", "id"),
+                    (ClientProfileConflictRecords.choiceTable, "revision_id")]
         case "client_group_revision":
             keys = [("client_group_member", "added_revision_id"), ("client_group_revision_member", "revision_id"),
                     ("client_group_schedule_handover", "revision_id")]

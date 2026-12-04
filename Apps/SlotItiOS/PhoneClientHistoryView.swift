@@ -5,6 +5,7 @@ import SwiftUI
 struct PhoneClientHistoryView: View {
     let practice: PhonePractice
     let client: Client
+    let canEditVisits: Bool
     let onOpenVisit: (UUID, Date) -> Void
     let onPurchaseEdit: (PhonePurchaseEditReceipt) -> Void
     let didChangeAttention: () -> Void
@@ -249,9 +250,11 @@ struct PhoneClientHistoryView: View {
                 if let text = visit.note?.text {
                     Button("Read Note") { visitNote = VisitNote(id: visit.id, text: text) }
                 }
-                reviewActions(visit, asOf: now)
-                if filter == .attention || filter == .all {
-                    attentionActions(visit, asOf: now)
+                if canEditVisits {
+                    reviewActions(visit, asOf: now)
+                    if filter == .attention || filter == .all {
+                        attentionActions(visit, asOf: now)
+                    }
                 }
             } label: {
                 PhoneRowActionIcon(systemName: "ellipsis.circle")

@@ -300,19 +300,17 @@ private struct PhoneClientDetailView: View {
                     Button("Review Profile Conflict", systemImage: "exclamationmark.triangle") { sheet = .profileConflict }
                         .accessibilityIdentifier("review-profile-conflict")
                 }
-                if !profilesOnly {
-                    NavigationLink {
-                        PhoneClientHistoryView(practice: practice, client: profile.client, onOpenVisit: onOpenVisit,
-                                               onPurchaseEdit: { history?.record($0) }) {
-                            refresh += 1
-                            didChangeRelatedData()
-                        }
-                    } label: {
-                        Label("History", systemImage: needsAttention ? "exclamationmark.circle.fill" : "clock")
+                NavigationLink {
+                    PhoneClientHistoryView(practice: practice, client: profile.client, canEditVisits: !profilesOnly,
+                                           onOpenVisit: onOpenVisit, onPurchaseEdit: { history?.record($0) }) {
+                        refresh += 1
+                        didChangeRelatedData()
                     }
-                    .accessibilityValue(needsAttention ? "Needs Attention" : "")
-                    .accessibilityIdentifier("open-client-history")
+                } label: {
+                    Label("History", systemImage: needsAttention ? "exclamationmark.circle.fill" : "clock")
                 }
+                .accessibilityValue(needsAttention ? "Needs Attention" : "")
+                .accessibilityIdentifier("open-client-history")
             }
             profileSections
             if !profilesOnly, !profile.client.hasProfileConflict {

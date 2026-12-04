@@ -1250,8 +1250,9 @@ final class CalendarPractice {
         return edit.after.profile
     }
 
-    func refreshResolvedProfile(_ clientID: UUID) throws {
-        updateClient(try store.clientProfile(id: clientID))
+    func refreshProfileAfterReview(_ clientID: UUID) throws {
+        invalidateSessionEdits(for: [.profile(clientID)])
+        updateClient(try store.clientProfileForDisplay(id: clientID))
     }
 
     private func updateClient(_ profile: ClientProfile) {

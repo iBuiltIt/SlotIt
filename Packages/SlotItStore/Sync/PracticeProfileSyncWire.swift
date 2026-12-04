@@ -12,6 +12,17 @@ struct PracticeProfileSyncWire: Codable {
     let predecessor: UUID?
     let otherParents: [UUID]
     let detailsJSON: String
+    let choice: ClientProfileChoiceEvidence?
+
+    init(clientID: UUID, name: String, predecessor: UUID?, otherParents: [UUID], detailsJSON: String,
+         choice: ClientProfileChoiceEvidence? = nil) {
+        self.clientID = clientID
+        self.name = name
+        self.predecessor = predecessor
+        self.otherParents = otherParents
+        self.detailsJSON = detailsJSON
+        self.choice = choice
+    }
 
     var parents: [UUID] { (predecessor.map { [$0] } ?? []) + otherParents }
 
@@ -36,6 +47,10 @@ struct PracticeProfileSyncWire: Codable {
               !wire.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               wire.predecessor != nil || wire.otherParents.isEmpty,
               Set(wire.parents).count == wire.parents.count, !wire.parents.contains(operation.id),
+              wire.choice.map({ choice in
+                  wire.predecessor != nil && choice.reviewed.count > 1 && choice.reviewed.contains(choice.chosen) &&
+                      Set(choice.reviewed).count == choice.reviewed.count && !choice.reviewed.contains(operation.id)
+              }) ?? true,
               let details = try? JSONDecoder().decode(ClientDetails.self, from: Data(wire.detailsJSON.utf8))
         else { throw PracticeSyncImportError.unsupportedPayload }
         try details.validate(in: zone)
@@ -51,6 +66,7 @@ struct PracticeProfileSyncWire: Codable {
             SELECT parent_id FROM client_profile_parent WHERE revision_id = ? ORDER BY parent_id
             """, arguments: [id]).sorted { $0.uuidString < $1.uuidString }
         return Self(clientID: row["client_id"], name: row["name"], predecessor: row["predecessor_id"],
-                    otherParents: otherParents, detailsJSON: detailsJSON)
+                    otherParents: otherParents, detailsJSON: detailsJSON,
+                    choice: try ClientProfileConflictRecords.evidence(for: id, in: db))
     }
 }

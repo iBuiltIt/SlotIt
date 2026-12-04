@@ -44,6 +44,9 @@ import Testing
         }
         #expect(try Set(store.plannedAttendeeHeads(for: visit.id).map(\.id)) == rosterHeads)
         #expect(try Set(store.clientProfileHeads(for: a.client.id).map(\.revisionID)) == profileHeads)
+        let nameReview = try #require(store.clientProfileFieldReviews(for: a.client.id).first)
+        #expect(nameReview.field == .name)
+        #expect(nameReview.observedHeads == profileHeads)
         #expect(throws: PracticeRevisionConflict.attendees(visit.id)) { try store.groupAttendanceSession(for: visit) }
         #expect(throws: PracticeRevisionConflict.attendees(visit.id)) { try store.previewGroupAttendance([b.id], in: stale) }
         #expect(throws: PracticeRevisionConflict.client(a.client.id)) { try store.clientProfile(id: a.client.id) }
@@ -66,9 +69,10 @@ import Testing
         try recovered.restoreBackup(recovered.previewRestore(from: backup))
         #expect(try recovered.plannedAttendeeHeads(for: visit.id) == store.plannedAttendeeHeads(for: visit.id))
         #expect(try recovered.clientProfileHeads(for: a.client.id) == store.clientProfileHeads(for: a.client.id))
+        #expect(try recovered.clientProfileFieldReviews(for: a.client.id) == [nameReview])
         for _ in 0..<2 {
             try store.resolvePlannedAttendees(visit.id, choosing: planB, observedHeads: rosterHeads, id: settledPlan)
-            try store.resolveClientProfile(a.client.id, choosing: profileA, observedHeads: profileHeads, id: settledProfile)
+            try store.resolveClientProfileField(a.client.id, choosing: profileA, in: nameReview, id: settledProfile)
         }
         #expect(try store.clientProfile(id: a.client.id).client.name == "Avery One")
         let session = try store.groupAttendanceSession(for: visit)

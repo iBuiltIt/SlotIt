@@ -61,16 +61,17 @@ private enum BackupSchema {
     static let sessionPricingFrontierWireEvidence = PracticeSessionPricingChoiceWireEvidence.frontierTable
     static let directPrepaidChoiceWireEvidence = PracticeDirectPrepaidChoiceWireEvidence.table
     static let attendanceMoveKeepWireEvidence = PracticeAttendanceMoveKeepWireEvidence.table
+    static let profileChoices = ClientProfileConflictRecords.choiceTable
     static let optionalEvidence = attendanceMoveRelations + clearRelations +
         [scopedPlanRoot, bookingWireEvidence, paidAttendanceWireEvidence, mixedAttendanceChoiceWireEvidence,
          sessionPricingChoiceWireEvidence, sessionPricingFrontierWireEvidence, directPrepaidChoiceWireEvidence,
-         attendanceMoveKeepWireEvidence]
+         attendanceMoveKeepWireEvidence, profileChoices]
 
     static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + attendanceMoveRelations +
         clearRelations +
         [scopedPlanRoot, bookingWireEvidence, paidAttendanceWireEvidence, mixedAttendanceChoiceWireEvidence,
          sessionPricingChoiceWireEvidence, sessionPricingFrontierWireEvidence, directPrepaidChoiceWireEvidence, attendanceMoveKeepWireEvidence,
-         "scheduled_drop_in_stop_choice_outbox"] + """
+         profileChoices, "scheduled_drop_in_stop_choice_outbox"] + """
         client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
@@ -81,7 +82,8 @@ private enum BackupSchema {
 
     static func check(_ db: Database) throws {
         let names = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")
-        let required = Set(tables + ["practice", "backup_state", "client_file_location", "grdb_migrations"])
+        let required = Set(tables + [ClientProfileConflictRecords.projectionTable, "practice", "backup_state",
+                                     "client_file_location", "grdb_migrations"])
         let allowed = required.union([
             "practice_sync_state", "local_practice_draft", "practice_sync_booking_outbox",
             "practice_sync_received", "practice_sync_engine", "practice_sync_profile_outbox",
@@ -325,6 +327,7 @@ private enum InitialSyncRecords {
         "client_group_revision_member": (operationTable: "client_group_revision", key: "revision_id"),
         "client_group_schedule_handover": (operationTable: "client_group_revision", key: "revision_id"),
         "client_profile_parent": (operationTable: "client_profile_op", key: "revision_id"),
+        BackupSchema.profileChoices: (operationTable: "client_profile_op", key: "revision_id"),
         "client_revision": (operationTable: "client_profile_op", key: "id"),
         "planned_attendees_parent": (operationTable: "planned_attendees_revision", key: "revision_id"),
         "planned_attendees_restoration": (operationTable: "planned_attendees_revision", key: "id"),
@@ -580,6 +583,7 @@ private struct BackupContent: Codable {
     let linkedFiles: [String]
 
     var appSchemaVersion: Int {
+        if tables[BackupSchema.profileChoices]?.rows.isEmpty == false { return 13 }
         if tables[BackupSchema.attendanceMoveKeepWireEvidence]?.rows.isEmpty == false { return 12 }
         if tables[BackupSchema.directPrepaidChoiceWireEvidence]?.rows.isEmpty == false { return 11 }
         if tables[BackupSchema.sessionPricingFrontierWireEvidence]?.rows.isEmpty == false { return 10 }
@@ -678,6 +682,7 @@ private struct BackupContent: Codable {
             }
         }
         try db.checkForeignKeys()
+        try ClientProfileConflictRecords.refreshAll(in: db)
         try db.execute(sql: "UPDATE practice SET time_zone = ?", arguments: [timeZone])
         try db.execute(sql: "UPDATE backup_state SET practice_id = ?, verified_at = NULL", arguments: [practiceID])
     }
@@ -699,7 +704,7 @@ private struct PracticeBackupFile: Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
-        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...12).contains(header.appSchemaVersion)
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...13).contains(header.appSchemaVersion)
         else { throw PracticeBackupError.unsupported }
         guard let file = try? decoder.decode(Self.self, from: data),
               file.operationCount == file.content.operationCount,
@@ -1029,7 +1034,7 @@ extension PracticeStore {
                              [BackupSchema.scopedPlanRoot], [BackupSchema.bookingWireEvidence], [BackupSchema.paidAttendanceWireEvidence],
                              [BackupSchema.mixedAttendanceChoiceWireEvidence], [BackupSchema.sessionPricingChoiceWireEvidence],
                              [BackupSchema.sessionPricingFrontierWireEvidence], [BackupSchema.directPrepaidChoiceWireEvidence],
-                             [BackupSchema.attendanceMoveKeepWireEvidence]]
+                             [BackupSchema.attendanceMoveKeepWireEvidence], [BackupSchema.profileChoices]]
                 where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
                 for name in optional { tables.removeValue(forKey: name) }
             }
@@ -1207,6 +1212,7 @@ extension PracticeStore {
         }
 
         for stream in RevisionStream.allCases { try stream.validateHistory(in: db) }
+        try ClientProfileConflictRecords.validateRestoredChoices(in: db)
         _ = try Row.fetchAll(db, sql: "SELECT *, id AS revision_id FROM client_profile_op").map(PracticeDataRecords.profile)
         _ = try ScheduledDropIns.schedules(in: db, seriesID: nil, includingHidden: true)
         _ = try ScheduledDropIns.revisions(in: db, seriesID: nil, includingHidden: true)

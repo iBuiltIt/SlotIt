@@ -45,6 +45,9 @@ extension PracticeStore {
         let groupOwners = Set(try GroupRecords.groups(in: db).compactMap(\.ownerID))
         let applied = try PracticeProfileSync.applyReady(for: binding, zone: timeZone,
                                                          defersMissingPricingPlans: defersMissingPricingPlans, in: db)
+        for id in applied.clients {
+            try ClientProfileConflictRecords.refresh(id, validating: applied.requiresAncestryValidation[id, default: []], in: db)
+        }
         try validateReplayedProfiles(applied, groupOwners: groupOwners, in: db)
     }
 
@@ -59,8 +62,8 @@ extension PracticeStore {
         try PracticeProfileSync.hasStagedReceipts(in: db)
     }
 
-    /// Identity collisions need their own review. Ordinary concurrent profile
-    /// branches still use clientProfileHeads and resolveClientProfile.
+    /// Identity collisions are separate from the field and profile choices
+    /// returned by clientProfileReview.
     public func profileSyncCollisionClientIDs(for binding: PracticeSyncBinding) throws -> Set<UUID> {
         try db.read { db in
             try PracticeBookingSync.requireBinding(binding, in: db)
@@ -81,10 +84,9 @@ extension PracticeStore {
         }
         let today = AppointmentTime.dayKey(now(), in: sessionCalendar)
         for clientID in applied.clients.intersection(groupOwners) {
-            let profile: ClientProfile
-            do { profile = try PracticeDataRecords.profile(for: clientID, in: db) }
-            catch PracticeRevisionConflict.client { continue }
-            if !profile.client.isActive(on: today) {
+            let client = try PracticeDataRecords.profileForDisplay(for: clientID, in: db).client
+            if (client.isArchived(on: today) || client.activeFrom.map { $0 > today } == true),
+               try ClientProfileConflictRecords.review(for: clientID, in: db).wholeProfileAlternatives.isEmpty {
                 throw PracticeProfileSyncError.inactiveGroupOwner(clientID)
             }
         }
@@ -95,6 +97,7 @@ private enum PracticeProfileSync {
     struct Applied {
         var clients: Set<UUID> = []
         var pricingPlans: Set<UUID> = []
+        var requiresAncestryValidation: [UUID: Set<UUID>] = [:]
     }
 
     static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
@@ -191,6 +194,10 @@ private enum PracticeProfileSync {
                 try insert(revision, in: db)
                 subjects[revision.id] = revision.wire.clientID
                 applied.clients.insert(revision.wire.clientID)
+                if try revision.wire.choice != nil || !revision.wire.otherParents.isEmpty ||
+                    revision.wire.predecessor.map({ try ClientProfileConflictRecords.evidence(for: $0, in: db) != nil }) == true {
+                    applied.requiresAncestryValidation[revision.wire.clientID, default: []].insert(revision.id)
+                }
                 if !defersMissingPricingPlans, let plan = revision.details.soloPricingPlanID {
                     applied.pricingPlans.insert(plan)
                 }
@@ -242,6 +249,7 @@ private enum PracticeProfileSync {
             """, arguments: [revision.id, wire.clientID, wire.predecessor, wire.name, revision.details.activeFrom,
                               revision.details.inactiveFrom, Data(wire.detailsJSON.utf8)])
         try RevisionStream.profile.attach(Set(wire.otherParents), to: revision.id, in: db)
+        if let choice = wire.choice { try ClientProfileConflictRecords.record(choice, for: revision.id, in: db) }
     }
 
     static func envelopes(where condition: String, in db: Database) throws -> [PracticeSyncStoredOperation] {

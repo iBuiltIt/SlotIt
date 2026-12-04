@@ -236,11 +236,67 @@ on the other. Merge independent edits automatically. Make every supported
 conflict reviewable and resolvable on either device after reconnecting.
 
 - Commands use the local projection and save offline. Write the causal predecessors the authoring device has seen. Both devices reduce the same facts to the same result, independent of wall-clock timestamps and arrival order. Concurrent incompatible moves and move-versus-cancel produce one appointment with holds on both candidate intervals, including the interval the cancelling device observed. Identical schedule effects coalesce. Distinct appointment IDs that overlap remain visible and blocked for further booking. A hold occupies time while displaying the underlying intent instead of two confirmed appointments.
-- Show side-by-side changes with the prior slot, each device's intent, and related confirmation and outcome history. Pick a schedule intent or first settle it and then move to another free slot. Resolve against all known maximal predecessors. Recheck validation and surface a newly arrived competing intent. Schedule resolution never writes the ledger. Ledger resolution never clears a schedule conflict. Concurrent different client or pattern revisions require a whole-revision choice and suspend affected expansion. Preserve booked rows and history.
+- Show side-by-side changes with the prior slot, each device's intent, and related confirmation and outcome history. Pick a schedule intent or first settle it and then move to another free slot. Resolve against all known maximal predecessors. Recheck validation and surface a newly arrived competing intent. Schedule resolution never writes the ledger. Ledger resolution never clears a schedule conflict. For pattern and profile changes, keep compatible fields and ask about competing fields. Pause affected expansion when an unresolved choice changes its result. Preserve booked rows and history.
 - Display **Saved on this device** as soon as the transaction commits. Show pending count until server acknowledgement, last successful fetch, and conflict count. Distinguish Offline, Sync off, Unavailable (with reason), iCloud storage full, Sync stopped, and Restoring. An up-to-date indicator describes this device's last successful exchange. Offer Sync Now via the ADR adapter on each device. Recommend a foreground catch-up trigger on activation when sync is enabled. Test it separately from passive delivery. Coalesce fetches and let the engine schedule transient retries.
 - On an ordinary offline launch or reconnect, an existing account-bound practice stays editable using its last accepted generation. Put new changes in that generation’s local outbox. Block transmission until the adapter verifies the bound account and active generation. A timeout, missing network, or incomplete ordinary fetch keeps sends paused and local edits available.
 - Enter **Restoring** and mark the old projection stale only with positive restore evidence, such as a head that names an in-progress restore or a newer generation. Keep the write pause across a relaunch until the head verifies either a completed abort back to the same active generation or a completed replacement that the device can adopt. A reported deletion or `zoneNotFound` triggers a head check and stops sends. An unexplained missing zone or encryption-key reset enters its own recovery state with local work retained. Record the trigger in diagnostics. [ADR-001 offline and recovery states](ADR-001-shared-engine-persistence-and-sync.md#offline-behavior-and-sync-states)
 - Sign-out hides the account-bound practice. Retain unsent edits in a protected account-bound store until explicit Export or Discard. The phone recovery prompt exposes the pending count. Require the original account to be reverified before opening or exporting its readable recovery snapshot. Label it as containing local pending work, let the owner choose the destination, and verify success before offering to discard the local copy. A different Apple ID opens a separate empty or downloaded practice and cannot send the prior account's ops. An unbound local practice can be uploaded after explicit choice and an empty-zone check. If the account already has a practice, offer to export the local one and open the cloud copy, or use explicit Replace on the Mac.
+
+### Complete practice sync coverage
+
+Every saved SlotIt practice record and every operation that changes it must
+go through the same sync mechanism on Mac and iPhone. This includes every
+client and group field, practice settings and pricing, standing schedules
+and exceptions, dated bookings and confirmations, blackouts, rosters and
+drop-ins, attendance, notes, follow-up, and accounting. Purchases, credits,
+transfers, refunds, corrections, and conflict decisions are included. This
+applies to practice records created by a workflow on either platform.
+
+- Commit each saved change and its pending operation together. Use the
+  shared path for outbound delivery, receipt, replay, acknowledgement,
+  conflict review, and verified backup and restore. Apply the shared domain
+  rules regardless of which device authored the change.
+- Compare concurrent edits against the state each author had seen. Merge
+  compatible changes to different fields or independent records. Apply a
+  matching effect once. When two edits give the same field different values,
+  ask which value to keep and preserve the other changes. Treat a field as a
+  meaningful editable value, such as a date and time with its time zone or
+  an attendee identified by a stable ID. Use the same review flow when a
+  combined result breaks a domain rule, including two bookings claiming one
+  time or two visits using the last session.
+- Both apps show the item, disputed field or effect, and supported choices.
+  Saving a choice rechecks the reviewed changes, preserves independent edits
+  and other disputes, and syncs the decision. Skipping keeps the dispute and
+  any hold. A later save builds on the merged changes it has seen.
+- Track completion against the full inventory of app write paths and stored
+  records. Record derived views and device-private state separately. Resolve
+  any ambiguity about practice data with the owner before excluding it.
+  A trial, one-way stream, backup-only stream, or subset of fields does not
+  complete a record family. The name-and-phone slice is the first verified
+  implementation of this contract. Full coverage includes the prepaid
+  transfer on one device, spending it on the other, and verifying both
+  balances after a restore.
+
+### Client profile sync review
+
+- On either app, edit the name on one device and the phone on the other
+  from the same saved profile. Once both devices catch up, both cards show
+  both edits without a review. An ordinary edit from the merged card keeps
+  both changes. An explicit phone clear and equivalent edits also sync.
+- When the devices save different values for a field, open **Review Profile
+  Conflict** on either client card. Check the field label and the available
+  values. **Skip for Now** leaves the review open. **Save Choice** saves
+  the selected value and opens the next unresolved field. Check the
+  exact values and remaining choices on both devices. A newly arrived
+  alternative refreshes the review before a choice can be saved.
+- While a review is open, the client card still shows settled details
+  and opens History. Existing restrictions on profile edits, scheduling and
+  payments apply. After the last choice syncs, make another profile edit
+  and verify that it reaches the other device.
+- Export and restore a merged profile and a profile with an open review
+  using the same build. The restored values, choices and supporting
+  revisions match the source. Resolve any remaining choice, then save and
+  sync another edit from the restored profile.
 
 ## 6. Backup and restore
 

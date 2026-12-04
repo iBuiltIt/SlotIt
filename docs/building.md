@@ -133,6 +133,18 @@ For the client profile trial, launch both builds with
 fake profile in **Clients** on either device and check the same profile on the
 other device. This trial sends profile revisions and dated solo bookings.
 
+For the [name-and-phone walkthrough](ios-development-plan.md#next-task-for-shared-conflict-resolution),
+use matching signed builds and a fresh fake practice with its own
+development CloudKit control zone and local workspaces. Enable
+`--sync-development-pricing` on both builds as well. After both devices
+receive the original profile, relaunch the iPhone with
+`--simulate-development-sync-offline` to save a local edit from the same
+starting profile as the Mac. Relaunch without that flag to exchange the
+edits. Check the merged card on both devices and save a follow-up edit.
+Repeat with different changes to the phone and a name change on just one
+device. Open **Review Profile Conflict**, save the phone choice and check
+the exact name and phone on both cards.
+
 For the one-time blackout trial, launch the Mac verification build with
 `--development-sync --sync-development-blackouts`. Use **Block Time** to
 save a one-time blackout over a future fake booking. Verify the booking

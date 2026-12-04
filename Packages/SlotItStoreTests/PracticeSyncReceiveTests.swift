@@ -275,7 +275,7 @@ import Testing
         let phoneDisplay = try await detailReader.read { try $0.clientProfileForDisplay(id: id) }
         #expect(try detailStore.clientProfiles() == [macDisplay])
         #expect(macDisplay == phoneDisplay)
-        #expect(macDisplay.revisionID == original.revisionID)
+        #expect(macDisplay.revisionID != original.revisionID)
         #expect(macDisplay.client.hasProfileConflict && phoneDisplay.client.hasProfileConflict)
         #expect(macDisplay.details == original.details)
         let alternatives = try detailStore.clientProfileHeads(for: id)
@@ -314,8 +314,9 @@ import Testing
                                                     name: "Taylor Second", details: original.details)
         try first.applyReceivedPracticeSyncOperations(second.pendingProfileSyncOperations(for: fixture.binding), for: fixture.binding)
         let resolved = UUID()
-        try first.resolveClientProfile(fixture.knownClientID, choosing: left.revisionID,
-                                       observedHeads: [left.revisionID, right.revisionID], id: resolved)
+        let nameReview = try #require(first.clientProfileFieldReviews(for: fixture.knownClientID).first)
+        #expect(nameReview.field == .name && nameReview.observedHeads == [left.revisionID, right.revisionID])
+        try first.resolveClientProfileField(fixture.knownClientID, choosing: left.revisionID, in: nameReview, id: resolved)
 
         let source = try first.captureInitialSyncSource()
         let binding = Fixture.binding(for: source, account: fixture.binding.account, generation: 2)

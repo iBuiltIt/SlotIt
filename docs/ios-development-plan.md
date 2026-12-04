@@ -170,13 +170,12 @@ Repeat with the Mac as the final device. In a separate run, record different
 attendance on each device and follow the ledger review while keeping the
 booked time. Check that a separate edit syncs without review.
 
-**Decision.** The owner wants every supported conflict to be resolvable on
-either device. Provide a review for dated schedule, profile, recurrence,
-roster, and ledger disputes wherever the shared store supports settlement.
-Both apps need a route where settlement currently exists only in the store.
+**Decision.** The [complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage)
+applies to every saved practice record and its write paths. Both apps must
+deliver edits through the shared sync mechanism and resolve conflicts.
 
-**Check.** Finish the read and write transport for all streams in the
-agreed parity scope. As each stream is added, replay out-of-order deliveries,
+**Check.** Finish read and write transport for the full practice inventory.
+As each stream is added, replay out-of-order deliveries,
 duplicates, and stale resolutions before opening it to two-device trials.
 Check the update-required path for an unsupported operation and preservation
 of unknown optional fields. Check independent schedule and ledger resolution,
@@ -186,6 +185,68 @@ device knows about the hold. Repeat attendance must apply at most one debit.
 Compare IDs, balances, and open issues on both apps after convergence.
 [Local cases A5 and A8](Phase-B-design.md#automated-domain-and-local-store-cases)
 · [Signed case D3](Phase-B-design.md#signed-mac-and-iphone-cases)
+
+### Next task for shared conflict resolution
+
+Complete the migration for every saved practice record in the
+[complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage).
+The [verified name-and-phone slice](status.md#signed-name-and-phone-walkthrough)
+is the starting implementation. Track progress by record family and keep
+the migration open until the whole inventory meets the contract.
+
+- **Inventory every record and write path.** Cross-check the schema,
+  normal save actions on both platforms, backup inventory, and outboxes.
+  List each record family and operation, including creation, editing,
+  clearing, cancellation or withdrawal, and resolution where applicable.
+  List the editable fields and semantic conflicts across records. Track
+  outbound, inbound, review, and recovery coverage per entry. Account for
+  any saved draft, reference, attachment, template, or other practice data
+  found by the audit. Document which records are derived views or
+  device-private state and surface any uncertain boundary to the owner.
+- **Use one sync path.** Route the full inventory through the shared
+  save-and-queue, send, receive, replay, acknowledgement, and recovery
+  paths. Remove trial restrictions as each operation becomes supported in
+  the normal app workflow. Reuse the same change comparison and review
+  lifecycle across record types. Each type supplies its meaningful fields,
+  validation, and supported choices. A missing prerequisite waits and
+  resumes through the same path.
+- **Use one conflict review flow on both apps.** Compare each edit with
+  what its author observed. Automatically keep compatible edits. Show the
+  item, disputed field or effect, and choices when different values collide
+  or their combination violates a domain constraint. Save only the decision
+  being reviewed, preserve independent work and other disputes, and sync
+  the result. **Skip for now** keeps the review and any hold in place.
+- **Batch compatible edits.** Use two account- and generation-bound stores
+  and the app adapter with fake CloudKit transport. Drive ordinary writes,
+  exchange operations in both orders, and verify exact values, history,
+  IDs, and empty eligible outboxes. For every record family, cover ordinary
+  delivery and all applicable editable fields and operations. Include
+  independent edits to the same record, such as a move plus a drop-in.
+  Check equal edits, explicit clears, missing parents and prerequisites,
+  replay after a lost acknowledgement, duplicate delivery, and a further
+  save after a merge. Reuse parameterized tests across equivalent fields.
+- **Batch conflicts and resolutions.** Assert the exact conflict list on
+  both peers, including subjects, fields or effects, options, and holds.
+  Cover unequal edits to the same field and conflicting effects across
+  records. Resolve from either peer, including choices from opposite
+  branches. Verify independent values, other unresolved fields, exact
+  history, balances, and queues after convergence. Cover a third edit,
+  equal and unequal concurrent decisions, stale Save, and Skip. Export and
+  restore open and settled reviews on the same build, then save and sync
+  another edit.
+- **Finish on matching development builds with isolated fake practices.**
+  Use representative signed Mac–iPhone walkthroughs through the normal
+  screens for changed behavior. Reuse existing signed evidence where the
+  path is unchanged. Include transfer on one device, spending the credit
+  on the other, and verifying both balances and one debit after restore.
+  The competing claim for the last session also needs a shared review that
+  can be settled on either device. Defer older backups, mixed-version sync,
+  and legacy migration to release compatibility work.
+
+Completion requires evidence that every inventory entry uses the shared
+mechanism, that all editable fields and cross-record constraints follow
+the conflict contract, and that both apps can settle every actionable
+dispute. Keep unresolved entries visible in project status.
 
 ## 8. Recover a practice and change accounts
 

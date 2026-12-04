@@ -84,15 +84,29 @@ enum PracticeDataRecords {
                hasProfileConflict: row.hasColumn("has_profile_conflict") && row["has_profile_conflict"])
     }
 
-    static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, copying source: UUID? = nil, in db: Database) throws {
-        let heads = try predecessor.map { _ in try RevisionStream.profile.headIDs(for: profile.client.id, in: db) } ?? []
-        let details = try ProfileDetailsJSON.encode(profile.details, copying: source ?? predecessor, in: db)
+    static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, retaining rawDetails: Data? = nil,
+                       in db: Database) throws {
+        var parents: Set<UUID> = []
+        var primary: UUID?
+        let details: Data
+        if let predecessor {
+            let clientID = profile.client.id
+            parents = try RevisionStream.profile.headIDs(for: clientID, in: db)
+            primary = parents.contains(predecessor) ? predecessor : parents.min { $0.uuidString < $1.uuidString }
+            guard primary != nil,
+                  let raw = try rawDetails ?? Data.fetchOne(db, sql: "SELECT details FROM current_client WHERE client_id = ?",
+                                                            arguments: [clientID])
+            else { throw ScheduleError.clientProfileChanged }
+            details = try ProfileDetailsJSON.encode(profile.details, retainingRawFieldsFrom: raw, in: db)
+        } else {
+            details = try JSONEncoder().encode(profile.details)
+        }
         try db.execute(sql: """
             INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details)
             VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, arguments: [profile.revisionID, profile.client.id, predecessor, profile.client.name, profile.details.activeFrom,
+            """, arguments: [profile.revisionID, profile.client.id, primary, profile.client.name, profile.details.activeFrom,
                               profile.details.inactiveFrom, details])
-        if let predecessor { try RevisionStream.profile.attach(heads.subtracting([predecessor]), to: profile.revisionID, in: db) }
+        if let primary { try RevisionStream.profile.attach(parents.subtracting([primary]), to: profile.revisionID, in: db) }
         try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [profile.revisionID])
         try PracticeProfileSyncOutbox.enroll(profile.revisionID, in: db)
     }

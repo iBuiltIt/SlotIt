@@ -6,7 +6,7 @@ struct ClientProfileConflictReview: View {
     let store: PracticeStore
     let reader: PracticeReader
     let clientID: UUID
-    let onResolved: () -> Void
+    let didSaveChoice: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -29,8 +29,12 @@ struct ClientProfileConflictReview: View {
     @State private var errorMessage: String?
 
     private struct Snapshot: Equatable, Sendable {
-        let alternatives: [ClientProfile]
+        let review: ClientProfileConflictReviewSnapshot
         let planLabels: [UUID: String]
+
+        var fieldReview: ClientProfileFieldReview? { review.fieldReviews.first }
+        var alternatives: [ClientProfile] { review.wholeProfileAlternatives }
+        var hasConflict: Bool { fieldReview != nil || alternatives.count > 1 }
     }
 
     private struct Field: Identifiable {
@@ -67,17 +71,18 @@ struct ClientProfileConflictReview: View {
             reviewLayout
                 .toolbar {
                     if !pinsActions {
-                        ToolbarItem(placement: .cancellationAction) { doneButton }
-                        ToolbarItem(placement: .confirmationAction) { useVersionButton }
+                        ToolbarItem(placement: .cancellationAction) { closeButton }
+                        ToolbarItem(placement: .confirmationAction) { saveButton }
                     }
                 }
         }
         .conflictSheetSize()
         .task(id: request) { await load() }
-        .onChange(of: acceptedSyncRevision) { reload(clearMessage: false) }
+        .onChange(of: acceptedSyncRevision) { reload() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { reload(clearMessage: false) }
+            if phase == .active { reload() }
         }
+        .interactiveDismissDisabled(saving)
         .alert("Use the selected profile?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button("Save Profile", action: save)
@@ -120,36 +125,53 @@ struct ClientProfileConflictReview: View {
             }
             #endif
             if let message { Text(message).foregroundStyle(.secondary) }
-            if loadFailed { Button("Try Again") { reload(clearMessage: true) } }
+            if loadFailed {
+                Text("Couldn’t check the latest profile changes.").foregroundStyle(.secondary)
+                Button("Try Again", action: reload)
+            }
             if let snapshot {
-                profileOptions(snapshot)
+                if let review = snapshot.fieldReview {
+                    fieldOptions(review, clientName: snapshot.review.profile.client.name)
+                } else {
+                    profileOptions(snapshot)
+                }
             } else if !loadFailed {
-                ProgressView("Checking profile versions")
+                ProgressView("Checking profile changes")
             }
         }
+        .id(snapshot?.fieldReview?.field)
     }
 
-    private var doneButton: some View {
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+    private var closeButton: some View {
+        Button(snapshot?.hasConflict == false ? "Done" : "Skip for Now") { dismiss() }
+            .keyboardShortcut(.cancelAction)
+            .disabled(saving)
+            .accessibilityIdentifier("close-profile-conflict")
     }
 
-    private var useVersionButton: some View {
-        Button("Use Selected Version") { confirming = true }
+    @ViewBuilder
+    private var saveButton: some View {
+        if let snapshot, snapshot.hasConflict {
+            Button(snapshot.fieldReview != nil ? "Save Choice" : "Use Selected Version") {
+                if snapshot.fieldReview != nil { save() }
+                else { confirming = true }
+            }
             .disabled(selection == nil || !canAct)
             .accessibilityIdentifier("save-profile-resolution")
+        }
     }
 
     #if os(iOS)
     private var pinnedActions: some View {
         ViewThatFits(in: .horizontal) {
             HStack {
-                doneButton.buttonStyle(.bordered).fixedSize(horizontal: true, vertical: false)
+                closeButton.buttonStyle(.bordered).fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 12)
-                useVersionButton.buttonStyle(.borderedProminent).fixedSize(horizontal: true, vertical: false)
+                saveButton.buttonStyle(.borderedProminent).fixedSize(horizontal: true, vertical: false)
             }
             VStack(alignment: .trailing, spacing: 8) {
-                doneButton.buttonStyle(.bordered)
-                useVersionButton.buttonStyle(.borderedProminent)
+                closeButton.buttonStyle(.bordered)
+                saveButton.buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -158,6 +180,43 @@ struct ClientProfileConflictReview: View {
         .background(.bar)
     }
     #endif
+
+    private func fieldOptions(_ review: ClientProfileFieldReview, clientName: String) -> some View {
+        let repeatedValues = Set(Dictionary(grouping: review.options, by: \.value).filter { $0.value.count > 1 }.keys)
+        return Section {
+            Text(review.field == .name ? "Which name should SlotIt keep?" : "Which phone number should SlotIt keep?")
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(review.options, id: \.revisionID) { option in
+                let selected = selection == option.revisionID
+                Button {
+                    select(option.revisionID)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(option.value ?? "No phone number")
+                            if review.field == .name && repeatedValues.contains(option.value) {
+                                LabeledContent("First name", value: displayedNamePart(option.firstName))
+                                LabeledContent("Last name", value: displayedNamePart(option.lastName))
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .disabled(!canAct)
+            }
+        } header: {
+            Text(clientName)
+        }
+    }
+
+    private func displayedNamePart(_ value: String?) -> String {
+        value.flatMap { $0.isEmpty ? nil : $0 } ?? "—"
+    }
 
     @ViewBuilder
     private func profileOptions(_ snapshot: Snapshot) -> some View {
@@ -181,8 +240,7 @@ struct ClientProfileConflictReview: View {
                 Section {
                     if !unreadable {
                         Button {
-                            if selection != profile.revisionID { resolutionID = UUID() }
-                            selection = profile.revisionID
+                            select(profile.revisionID)
                         } label: {
                             Label(selection == profile.revisionID ? "Selected" : "Choose This Version",
                                   systemImage: selection == profile.revisionID ? "checkmark.circle.fill" : "circle")
@@ -252,8 +310,12 @@ struct ClientProfileConflictReview: View {
         return (try? AppointmentTime(civilDate: key, minuteOfDay: 720, zone: zone, duration: 1).start.formatted(format)) ?? key
     }
 
-    private func reload(clearMessage: Bool) {
-        if clearMessage { message = nil }
+    private func select(_ revisionID: UUID) {
+        if selection != revisionID { resolutionID = UUID() }
+        selection = revisionID
+    }
+
+    private func reload() {
         refreshing = true
         request += 1
     }
@@ -263,10 +325,9 @@ struct ClientProfileConflictReview: View {
         let attempt = request
         do {
             let result = try await reader.read { store in
-                let disputed = try store.clients().first(where: { $0.id == id })?.hasProfileConflict == true
-                let alternatives = disputed ? try store.clientProfileHeads(for: id) : []
-                let plans = (try? store.sessionPricing().settings.plans) ?? []
-                return Snapshot(alternatives: alternatives, planLabels: Dictionary(uniqueKeysWithValues: plans.map { ($0.id, $0.name) }))
+                let review = try store.clientProfileReview(for: id)
+                let plans = review.wholeProfileAlternatives.isEmpty ? [] : (try? store.sessionPricing().settings.plans) ?? []
+                return Snapshot(review: review, planLabels: Dictionary(uniqueKeysWithValues: plans.map { ($0.id, $0.name) }))
             }
             guard !Task.isCancelled, attempt == request else { return }
             if snapshot != result {
@@ -278,29 +339,35 @@ struct ClientProfileConflictReview: View {
             refreshing = false
         } catch {
             guard !Task.isCancelled, attempt == request else { return }
-            message = "Couldn’t check the latest profile versions."
             loadFailed = true
             refreshing = false
         }
     }
 
     private func save() {
-        guard canAct, let snapshot, snapshot.alternatives.count > 1, let selection,
-              !indistinguishable(snapshot.alternatives.map { fields($0, plans: snapshot.planLabels) })
-        else { return }
+        guard canAct, let snapshot, let selection else { return }
         saving = true
         defer { saving = false }
         do {
-            try store.resolveClientProfile(clientID, choosing: selection,
-                                          observedHeads: Set(snapshot.alternatives.map(\.revisionID)), id: resolutionID)
-            message = "Profile saved on this device."
+            if let review = snapshot.fieldReview {
+                try store.resolveClientProfileField(clientID, choosing: selection, in: review, id: resolutionID)
+                message = review.field == .name ? "Name saved on this device." : "Phone choice saved on this device."
+            } else {
+                guard snapshot.alternatives.count > 1,
+                      !indistinguishable(snapshot.alternatives.map { fields($0, plans: snapshot.planLabels) })
+                else { return }
+                try store.resolveClientProfile(clientID, choosing: selection,
+                                              observedHeads: snapshot.review.observedHeads, id: resolutionID)
+                message = "Profile saved on this device."
+            }
             self.selection = nil
-            onResolved()
-            reload(clearMessage: false)
+            didSaveChoice()
+            reload()
         } catch {
             if conflictReviewIsStale(error) {
-                message = "The profile changed. Review the latest versions before saving."
-                reload(clearMessage: false)
+                self.selection = nil
+                message = "The profile changed. Review the latest choices before saving."
+                reload()
             } else if (error as? ClientGroupError) == .transferGroupOwnershipFirst {
                 errorMessage = "Transfer this client’s groups before keeping an inactive profile."
             } else {
