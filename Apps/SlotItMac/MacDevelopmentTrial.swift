@@ -92,6 +92,7 @@ struct MacDevelopmentTrial: View {
         .onChange(of: sync.revision) {
             practice?.refreshAfterSessionBookingEdit(refreshingBlackouts: true)
             practice?.refreshPackageBalances()
+            if DevelopmentSyncHost.includesSessionPricing { practice?.refreshDevelopmentPricingSettings() }
             if DevelopmentSyncHost.includesClientProfiles {
                 Task { await practice?.refreshDevelopmentClientProfiles() }
             }
@@ -185,6 +186,10 @@ struct MacDevelopmentTrial: View {
                     Button("Cancel Replacement…") { Task { await reviewRestoreAction(.abort) } }
                         .disabled(sync.session.isBusy || choosing)
                 } else {
+                    if let store = practice?.store, let reviewed = sync.reviewPendingSessionPricing(in: store) {
+                        Button("Share Pricing Settings") { Task { await sync.shareSessionPricing(reviewed, in: store) } }
+                            .disabled(sync.session.isBusy || choosing)
+                    }
                     if recurringEndDateAccess != nil {
                         Button("Review End Dates…") { showingRecurringEndDates = true }
                             .disabled(sync.session.isBusy)

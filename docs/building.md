@@ -173,6 +173,13 @@ build can leave the latest failing step and numeric error codes in
 The file holds no practice or account details and is cleared on each launch
 with that flag. Copy it before relaunching.
 
+For the signed pricing handoff, add `--sync-development-pricing` to both
+development builds before sharing a rate. Open the same fake practice on
+both devices. On the isolated Mac, **Share Pricing Settings** sends the
+exact current pending price after verifying the active generation. On iPhone,
+check that the saved client profile changes and booking remain intact, and
+that the pricing wait clears after the setting arrives.
+
 To check the Mac replacement preview, save the fake practice through
 **File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking

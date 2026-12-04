@@ -22,8 +22,8 @@ conflict checks.
 The signed fake recovery drill and first paid handoff passed. In the sample
 practice, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
 **Attended**. The fake five-session purchase has four sessions left on both
-devices. The iPhone is holding the client profile updates until it can
-receive their new pricing settings. See the [paid trial details](#paid-attendance-trial).
+devices. Sharing the existing Mac pricing revision also cleared the iPhone's
+wait and applied all six held profile changes. See the [paid trial details](#paid-attendance-trial).
 
 The signed development build has launched on the owner’s iPhone 13. In the
 independent **Sample practice** trial, choose **Available** or **Add**, select a fake
@@ -772,8 +772,7 @@ with their exact bytes and applies unrelated bookings. The focused run
 passed eight tests, covering duplicate delivery, reopening while held,
 protection against incomplete backups, and replay when the plan arrives.
 The signed phone received Taylor's booking, kept all six profile revisions
-staged, and showed the pricing wait in the footer. Pricing settings still
-need their own connected delivery.
+staged, and showed the pricing wait in the footer.
 
 In the existing fake practice, the signed Mac recorded five 60-minute
 sessions for Taylor Example and sent the purchase with **Sync Now**. The
@@ -784,6 +783,17 @@ store had one paid attendance, four remaining sessions, and an empty
 ledger outbox. The Mac used **Sync Now**, showed four sessions, and recorded
 one session deducted in History. The paid conflict review still needs its
 own signed trial.
+
+The opt-in pricing stream passed a signed Mac-to-iPhone check. **Share Pricing
+Settings** enrolled the Mac's exact saved rate under the verified active
+generation. The iPhone received it automatically and applied all six original
+profile revisions. The footer returned to **Last synced**, and Taylor's
+attendance and four sessions stayed intact. A portable export and restore of
+the copied phone store retained six clients, thirteen bookings, the same
+pricing revision, the same attendance head, and four sessions. Ten focused
+tests passed, including out-of-order pricing, stale saves, duplicate bytes,
+and preservation of competing pricing heads. Automatic authoring from both
+devices and a pricing conflict review remain open.
 
 ### Signed recovery and release checks
 

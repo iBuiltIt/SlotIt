@@ -125,7 +125,8 @@ struct MacDevelopmentPracticeAdoption {
                 guard accepted == binding else { throw PracticeSyncError.headChanged }
             } else {
                 try store.importInitialSyncDownload(download, includesSoloAttendanceChoices: true,
-                    includesFirstSoloPrepaidAttendance: DevelopmentSyncHost.includesFirstSoloPrepaidAttendance)
+                    includesFirstSoloPrepaidAttendance: DevelopmentSyncHost.includesFirstSoloPrepaidAttendance,
+                    includesSessionPricing: DevelopmentSyncHost.includesSessionPricing)
             }
             return Opened(binding: binding, store: store, reader: try PracticeReader(url: url), location: location)
         }

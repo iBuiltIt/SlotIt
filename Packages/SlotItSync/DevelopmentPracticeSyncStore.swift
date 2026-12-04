@@ -13,6 +13,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let includesRecurringStopChoices: Bool
     private let includesSoloAttendanceChoices: Bool
     private let includesFirstSoloPrepaidAttendance: Bool
+    private let includesSessionPricing: Bool
     private let hasAccess: @MainActor () -> Bool
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
     private let projectedAfterAcknowledgment: @MainActor (Int) -> Void
@@ -21,6 +22,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
          includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
          includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
          includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
+         includesSessionPricing: Bool = false,
          observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
          projectedAfterAcknowledgment: @escaping @MainActor (Int) -> Void = { _ in },
          hasAccess: @escaping @MainActor () -> Bool) {
@@ -34,6 +36,7 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         self.includesRecurringStopChoices = includesRecurringStopChoices
         self.includesSoloAttendanceChoices = includesSoloAttendanceChoices
         self.includesFirstSoloPrepaidAttendance = includesFirstSoloPrepaidAttendance
+        self.includesSessionPricing = includesSessionPricing
         self.observedWriteAccess = observedWriteAccess
         self.projectedAfterAcknowledgment = projectedAfterAcknowledgment
         self.hasAccess = hasAccess
@@ -108,13 +111,15 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
                                                                      includesSessionAttention: includesSessionAttention,
                                                                      includesRecurringStopChoices: includesRecurringStopChoices,
                                                                      includesSoloAttendanceChoices: includesSoloAttendanceChoices,
-                                                                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
+                                                                     includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                                                                     includesSessionPricing: includesSessionPricing)
     }
 
     func applyReceivedOperations(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
         // A normal reopen can receive records already published by the opt-in trial.
         try currentStore(for: binding).applyReceivedPracticeSyncOperations(operations, for: binding,
-            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
+            includesSoloAttendanceChoices: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+            includesSessionPricing: includesSessionPricing)
     }
 
     func acknowledgeOperations(_ confirmed: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding) async throws {
@@ -122,7 +127,8 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
             includesDatedAbsences: includesDatedAbsences, includesDatedBlackouts: includesDatedBlackouts,
             includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
             includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
-            replaysStagedSoloAttendance: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
+            replaysStagedSoloAttendance: true, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+            includesSessionPricing: includesSessionPricing)
         if projected > 0 { projectedAfterAcknowledgment(projected) }
     }
 

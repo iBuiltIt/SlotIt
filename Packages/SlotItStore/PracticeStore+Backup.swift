@@ -4,7 +4,7 @@ import GRDB
 import SlotItDomain
 
 public enum PracticeBackupError: LocalizedError {
-    case unsupported, damaged, occupied, attendanceChangesHeld, profileChangesHeld
+    case unsupported, damaged, occupied, attendanceChangesHeld, profileChangesHeld, pricingChangesHeld
 
     public var errorDescription: String? {
         switch self {
@@ -13,6 +13,7 @@ public enum PracticeBackupError: LocalizedError {
         case .occupied: "This practice already has saved work. Open an empty practice to restore a backup."
         case .attendanceChangesHeld: "Some attendance changes are still held for sync. They can’t be included in a copy of this practice yet."
         case .profileChangesHeld: "Some client profile changes are still waiting to sync. Try backing up again after they sync."
+        case .pricingChangesHeld: "Some pricing changes are still waiting to sync. Try backing up again after they sync."
         }
     }
 }
@@ -626,6 +627,7 @@ extension PracticeStore {
     static func captureInitialSyncSource(in db: Database) throws -> PracticeSyncSource {
         try BackupSchema.check(db)
         guard try !Self.hasStagedProfileReceipts(in: db) else { throw PracticeBackupError.profileChangesHeld }
+        try requirePortablePricingProjection(in: db)
         let mixedChoices = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
         try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
         guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
@@ -719,7 +721,8 @@ extension PracticeStore {
     }
 
     public func importInitialSyncDownload(_ download: PracticeSyncDownload, includesSoloAttendanceChoices: Bool = false,
-                                          includesFirstSoloPrepaidAttendance: Bool = false) throws {
+                                          includesFirstSoloPrepaidAttendance: Bool = false,
+                                          includesSessionPricing: Bool = false) throws {
         let binding = download.binding
         let content = try db.read { db in
             try requireEmptyForRestore(db)
@@ -735,7 +738,8 @@ extension PracticeStore {
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding,
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
-                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance, in: db)
+                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                    includesSessionPricing: includesSessionPricing, in: db)
             }
         }
         timeZone = staging.timeZone
@@ -746,7 +750,8 @@ extension PracticeStore {
     public func adoptVerifiedReplacement(_ download: PracticeSyncDownload, from source: PracticeSyncBinding,
                                          authenticatedHead head: PracticeSyncHeadRevision,
                                          includesSoloAttendanceChoices: Bool = false,
-                                         includesFirstSoloPrepaidAttendance: Bool = false) throws {
+                                         includesFirstSoloPrepaidAttendance: Bool = false,
+                                         includesSessionPricing: Bool = false) throws {
         let unlock = try databaseURL.map { try MigrationBackups.lockDirectory(for: $0) }
         defer { unlock?() }
         let replacement = download.binding
@@ -782,7 +787,8 @@ extension PracticeStore {
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement,
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
-                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance, in: db)
+                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                    includesSessionPricing: includesSessionPricing, in: db)
             }
             try Self.restoreSurvivingFileLocations(localFiles, from: source, in: db)
             var omittedHistory: [String: BackupTable] = [:]
@@ -872,6 +878,7 @@ extension PracticeStore {
         let content = try db.read { db in
             try BackupSchema.check(db)
             guard try !Self.hasStagedProfileReceipts(in: db) else { throw PracticeBackupError.profileChangesHeld }
+            try Self.requirePortablePricingProjection(in: db)
             let mixedChoices = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
             try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
             guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
@@ -970,6 +977,15 @@ extension PracticeStore {
                                   pending: content.pending, payments: ledger.payments(),
                                   remainingSessions: Decimal(packageSessions) + Decimal(legacyQuarterUnits) / 4,
                                   linkedFiles: content.linkedFiles)
+    }
+
+    private static func requirePortablePricingProjection(in db: Database) throws {
+        guard let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
+              binding.account.environment == .development else { return }
+        let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
+        guard !blocked.contains(where: { $0.operation.recordType == PracticeSessionPricingSync.recordType }),
+              try !PracticeSessionPricingSync.hasHeldReceipts(for: binding, in: db)
+        else { throw PracticeBackupError.pricingChangesHeld }
     }
 }
 

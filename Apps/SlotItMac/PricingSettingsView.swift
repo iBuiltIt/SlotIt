@@ -327,7 +327,7 @@ struct PricingSettingsView: View {
 
     private func load() {
         do {
-            let store = try store ?? openMacPracticeStore()
+            let store = try practice?.store ?? store ?? openMacPracticeStore()
             let current = try store.sessionPricing()
             self.store = store
             revisionID = current.revisionID

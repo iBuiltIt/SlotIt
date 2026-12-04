@@ -1623,6 +1623,12 @@ final class CalendarPractice {
         if before != after { pricingSettingsRevision += 1 }
     }
 
+    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    func refreshDevelopmentPricingSettings() {
+        pricingSettingsRevision += 1
+    }
+    #endif
+
     func dropInName(_ person: DropInPerson) -> String {
         switch person {
         case .client(let id): clients.first(where: { $0.id == id })?.name ?? "Client"

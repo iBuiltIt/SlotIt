@@ -60,6 +60,10 @@ final class DevelopmentSyncHost {
         includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-paid-attendance")
     }
 
+    nonisolated static var includesSessionPricing: Bool {
+        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-pricing")
+    }
+
     nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "SlotIt/Verification/DevelopmentSync", directoryHint: .isDirectory)
     }
@@ -330,7 +334,8 @@ final class DevelopmentSyncHost {
                                 includesSessionNotes: Self.includesSessionNotes, includesSessionAttention: Self.includesSessionAttention,
                                 includesRecurringStopChoices: Self.includesRecurringEndDateReview,
                                 includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
-                                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance)
+                                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+                                includesSessionPricing: Self.includesSessionPricing)
     }
 
     func syncNow() async {
@@ -343,12 +348,34 @@ final class DevelopmentSyncHost {
         }
     }
 
+    #if os(macOS)
+    func reviewPendingSessionPricing(in store: PracticeStore) -> PracticeSyncOperation? {
+        guard Self.includesSessionPricing, let access, let binding = cachedBinding,
+              session.canPresentLocalReview(in: store, binding: binding, access: access),
+              let revisionID = try? store.sessionPricing().revisionID else { return nil }
+        return try? store.previewPendingSessionPricingRevision(revisionID, for: binding)
+    }
+
+    func shareSessionPricing(_ reviewed: PracticeSyncOperation, in store: PracticeStore) async {
+        guard Self.includesSessionPricing, let access else { return }
+        failure = nil
+        do {
+            try await session.sharePendingSessionPricing(reviewed, in: store, access: access)
+            try await session.localChangesCommitted()
+            await syncNow()
+        } catch {
+            display(error)
+        }
+    }
+    #endif
+
     func adoptRequiredReplacement(in store: PracticeStore) async throws -> PracticeSyncBinding {
         guard let access, let binding = cachedBinding else { throw PracticeSyncError.wrongAccount }
         failure = nil
         do {
             return try await session.adoptRequiredReplacement(in: store, access: access,
-                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance)
+                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+                includesSessionPricing: Self.includesSessionPricing)
         } catch {
             if session.binding == nil, self.access?.account == access.account,
                (try? store.syncInitializationStore.initializationState(for: access.account).acceptedBinding) == binding {
@@ -359,7 +386,8 @@ final class DevelopmentSyncHost {
                                          includesSessionAttention: Self.includesSessionAttention,
                                          includesRecurringStopChoices: Self.includesRecurringEndDateReview,
                                          includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
-                                         includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance)
+                                         includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+                                         includesSessionPricing: Self.includesSessionPricing)
             }
             throw error
         }
