@@ -337,6 +337,7 @@ enum PracticeSoloAttendanceConflictSync {
     /// Ordinary correction cannot publish a successor of this exact history.
     /// Portable and legacy rows have no same-generation typed receipt.
     static func holdsOrdinaryCorrection(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
+        if try PracticeSoloPrepaidAttendanceSyncInbox.holdsOrdinaryCorrection(for: visit, heads: heads, in: db) { return true }
         guard heads.count == 1, let head = heads.first,
               let binding = try acceptedBinding(in: db), binding.account.environment == .development
         else { return false }

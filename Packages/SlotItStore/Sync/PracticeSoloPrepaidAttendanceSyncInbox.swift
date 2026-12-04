@@ -1,0 +1,163 @@
+import Foundation
+import GRDB
+import SlotItDomain
+
+extension PracticeStore {
+    /// Closed development replay. The ordinary receive and send routes do not use this inbox.
+    @discardableResult
+    func applyReceivedFirstSoloPrepaidAttendanceSyncOperations(_ operations: [PracticeSyncStoredOperation],
+                                                               for binding: PracticeSyncBinding) throws -> Int {
+        try db.write { db in
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
+            guard binding.account.environment == .development else {
+                throw PracticeSyncImportError.unsupportedStream(PracticeSoloPrepaidAttendanceSyncWire.recordType)
+            }
+            guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else {
+                throw PracticeSyncError.headChanged
+            }
+            try PracticeSoloPrepaidAttendanceSyncInbox.remember(operations, for: binding, in: db)
+            return try PracticeSoloPrepaidAttendanceSyncInbox.applyReady(for: binding, in: self, db: db)
+        }
+    }
+}
+
+enum PracticeSoloPrepaidAttendanceSyncInbox {
+    private struct Candidate {
+        let receipt: PracticeSyncStoredOperation
+        let record: PracticeSoloPrepaidAttendanceSyncWire.Record
+        let quarantined: Bool
+        let installed: Bool
+
+        var id: UUID { record.id }
+        var visit: UUID { record.appointmentID }
+        var purchase: UUID { record.proof.purchaseID }
+    }
+
+    static func remember(_ operations: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                         in db: Database) throws {
+        for receipt in operations {
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+            let known = try PracticeBookingSync.variants(for: record.id, in: db)
+            if known.contains(receipt) { continue }
+            if let prior = known.first {
+                try PracticeBookingSync.quarantine(prior, and: receipt, for: binding, in: db)
+            } else {
+                // A restored row has no ordinary paid receipt. Never type a row
+                // under a reused ID, even if its inner ledger bytes match.
+                let collides = try record.id == binding.practiceID || PracticeStore.containsBaselineOperationID(record.id, in: db)
+                try PracticeBookingSync.remember(receipt, asQuarantined: collides, in: db)
+            }
+        }
+    }
+
+    static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
+        let candidates = try records(for: binding, in: db)
+        guard candidates.contains(where: { !$0.installed }) else { return 0 }
+        let byVisit = Dictionary(grouping: candidates, by: \.visit)
+        let otherVisits = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
+        let otherLedger = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
+        var projectedCount = 0
+        for (purchase, group) in Dictionary(grouping: candidates, by: \.purchase) {
+            let visits = Set(group.map(\.visit))
+            guard group.count <= 2, group.count == visits.count,
+                  group.contains(where: { !$0.installed }), !group.contains(where: \.quarantined),
+                  group.allSatisfy({ byVisit[$0.visit]?.count == 1 && otherVisits[$0.visit, default: []].isEmpty }),
+                  !otherLedger.contains(where: { touches($0.entry, purchase: purchase, visits: visits, in: store) }),
+                  try group.allSatisfy({
+                      try PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies($0.receipt, for: binding, in: store, db: db)
+                  })
+            else { continue }
+            projectedCount += try project(group, purchase: purchase, visits: visits, in: store, db: db)
+        }
+        return projectedCount
+    }
+
+    private static func project(_ group: [Candidate], purchase: UUID, visits: Set<UUID>,
+                                in store: PracticeStore, db: Database) throws -> Int {
+        let installed = Set(group.filter(\.installed).map(\.id))
+        let pending = group.filter { !$0.installed }
+        let entries = try LedgerRecords.entries(in: db)
+        let before = try store.ledgerSnapshot(db, entries: entries)
+        let uses = Set(entries.filter { touches($0, purchase: purchase, visits: visits, in: store) }.map(\.id))
+        guard uses == installed, before.soloPackageClaims[purchase, default: 0] == installed.count else { return 0 }
+
+        let after = try store.ledgerSnapshot(db, entries: entries + pending.map { $0.record.ledger.entry })
+        guard let original = after.credits.records[purchase],
+              after.soloPackageClaims[purchase, default: 0] == group.count,
+              after.remainingSoloSessions(in: original) == 0,
+              after.soloPackageConflicts == before.soloPackageConflicts.union(group.count == 2 ? visits : []),
+              group.allSatisfy({ item in
+                  let outcome = after.outcomes[item.visit]
+                  return outcome?.headIDs == [item.id] && outcome?.decision == item.record.decision &&
+                      outcome?.needsResolution == false && !after.hasPendingOutcome(item.visit)
+              })
+        else { return 0 }
+        for candidate in pending {
+            let ledger = candidate.record.ledger
+            try store.validateLedgerEntry(ledger.entry, in: db)
+            try store.validateDependencies(ledger.entry, with: after.byID)
+            try PracticeLedgerSyncWire.insert(ledger, in: db)
+        }
+        return pending.count
+    }
+
+    private static func touches(_ entry: LedgerEntry, purchase: UUID, visits: Set<UUID>, in store: PracticeStore) -> Bool {
+        switch entry.fact {
+        case .outcome(let outcome) where visits.contains(outcome.appointmentID): return true
+        case .groupAttendance(let outcome) where visits.contains(outcome.appointmentID): return true
+        case .billing(let revision):
+            if case .visit(let id, _) = revision.change, visits.contains(id) { return true }
+        default: break
+        }
+        return PracticeLedgerSyncReplay.dependencies(entry, predecessors: store.previousEntries(for: entry)).contains(purchase)
+    }
+
+    static func heldVisits(in db: Database) throws -> Set<UUID> {
+        guard let binding = try acceptedBinding(in: db) else { return [] }
+        let groups = Dictionary(grouping: try records(for: binding, in: db), by: \.purchase)
+        return Set(groups.values.filter { $0.contains { !$0.installed || $0.quarantined } }.flatMap { $0.map(\.visit) })
+    }
+
+    /// Clear and correction successors of typed paid history have no closed receiver.
+    static func holdsOrdinaryCorrection(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
+        guard !heads.isEmpty, let binding = try acceptedBinding(in: db) else { return false }
+        return try records(for: binding, in: db).contains { $0.visit == visit && heads.contains($0.id) && $0.installed }
+    }
+
+    /// No portable format currently carries the outer paid receipt and its witnesses.
+    /// A raw projected ledger row cannot safely substitute for either of them.
+    static func requirePortableProjection(in db: Database) throws {
+        let found = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(SELECT 1 FROM practice_sync_received
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?)
+            """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType]) == true
+        if found { throw PracticeBackupError.attendanceChangesHeld }
+        if let binding = try acceptedBinding(in: db),
+           try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
+                .contains(where: { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType }) {
+            throw PracticeBackupError.attendanceChangesHeld
+        }
+    }
+
+    private static func records(for binding: PracticeSyncBinding, in db: Database) throws -> [Candidate] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT received.envelope, received.quarantined, ledger.payload AS installed
+            FROM practice_sync_received received LEFT JOIN ledger_op ledger ON ledger.id = received.op_id
+            WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
+            """, arguments: [PracticeSoloPrepaidAttendanceSyncWire.recordType])
+        return try rows.map { row in
+            let receipt = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))
+            try PracticeBookingSync.requireAddress(receipt, for: binding)
+            let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+            return Candidate(receipt: receipt, record: record, quarantined: row["quarantined"],
+                             installed: record.ledger.payload == (row["installed"] as Data?))
+        }
+    }
+
+    private static func acceptedBinding(in db: Database) throws -> PracticeSyncBinding? {
+        try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1").flatMap {
+            try JSONDecoder().decode(PracticeSyncInitializationState.self, from: $0).acceptedBinding
+        }
+    }
+}

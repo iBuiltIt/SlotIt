@@ -10,6 +10,7 @@ struct LedgerSnapshot {
     let soloPurchases: [UUID: [GroupPurchaseRecord]]
     let soloPackageClaims: [UUID: Int]
     let soloPackageConflicts: Set<UUID>
+    var heldSoloPrepaidVisits: Set<UUID> = []
     let conflictedProfileIDs: Set<UUID>
     let noChargeClientIDs: Set<UUID>
     let groupPurchases: [GroupPurchaseRecord]
@@ -300,7 +301,8 @@ struct LedgerSnapshot {
     }
 
     func hasPendingOutcome(_ appointmentID: UUID) -> Bool {
-        outcomesWaitingForDependency.contains(appointmentID) || outcomes[appointmentID]?.hasPendingOperations == true
+        heldSoloPrepaidVisits.contains(appointmentID) || outcomesWaitingForDependency.contains(appointmentID) ||
+            outcomes[appointmentID]?.hasPendingOperations == true
     }
 
     func refundFunding(for clientID: UUID) -> SessionRefund.Funding {

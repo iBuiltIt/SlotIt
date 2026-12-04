@@ -121,7 +121,7 @@ import Testing
         }
     }
 
-    private struct Fixture {
+    struct Fixture {
         let author: PracticeStore
         let clientID: UUID
         let binding: PracticeSyncBinding
@@ -149,8 +149,9 @@ import Testing
             try author.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
         }
 
-        func openPeer() throws -> PracticeStore {
-            let peer = try PracticeStore(inMemoryWith: .gmt, now: PracticeSoloPrepaidAttendanceSyncWireTests.clock)
+        func openPeer(at file: URL? = nil) throws -> PracticeStore {
+            let peer = try file.map { try PracticeStore(url: $0, initialTimeZone: .gmt, now: PracticeSoloPrepaidAttendanceSyncWireTests.clock) }
+                ?? PracticeStore(inMemoryWith: .gmt, now: PracticeSoloPrepaidAttendanceSyncWireTests.clock)
             try peer.importInitialSyncDownload(.init(binding: binding, baseline: baseline, laterOperations: []))
             return peer
         }
@@ -172,8 +173,8 @@ import Testing
         }
     }
 
-    private static func clock() -> Date { Date(timeIntervalSince1970: 1_798_560_000) }
-    private static func time(_ minute: Int) throws -> AppointmentTime {
+    static func clock() -> Date { Date(timeIntervalSince1970: 1_798_560_000) }
+    static func time(_ minute: Int) throws -> AppointmentTime {
         try .init(civilDate: "2026-12-03", minuteOfDay: minute, zone: .gmt, duration: 60)
     }
 }

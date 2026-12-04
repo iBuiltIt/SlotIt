@@ -662,8 +662,11 @@ claims are still in development.
 The first paid receipt preserves the original attendance bytes and checks
 the exact acknowledged booking and baseline purchase. Focused checks
 kept both contender receipts eligible on the same proof and refused
-changed booking or purchase evidence. The ordinary path still awaits
-the closed replay check before it can send these receipts.
+changed booking or purchase evidence. Closed replay waits for those
+witnesses, keeps both received claims without choosing one, and applies an
+exact duplicate only once. A verified replacement archives old paid receipts
+under their original binding. Exports wait while paid receipt proof would
+be lost, and ordinary delivery remains closed.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

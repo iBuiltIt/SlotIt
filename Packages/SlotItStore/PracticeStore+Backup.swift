@@ -581,6 +581,7 @@ extension PracticeStore {
 
     static func captureInitialSyncSource(in db: Database) throws -> PracticeSyncSource {
         try BackupSchema.check(db)
+        try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
         try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
         guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
         else { throw PracticeBackupError.attendanceChangesHeld }
@@ -817,6 +818,7 @@ extension PracticeStore {
         let date = now()
         let content = try db.read { db in
             try BackupSchema.check(db)
+            try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
             try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
             guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db)
             else { throw PracticeBackupError.attendanceChangesHeld }

@@ -906,7 +906,8 @@ extension PracticeStore {
     func ledgerSnapshot(_ db: Database) throws -> LedgerSnapshot {
         try projectionCache?.refresh(in: db)
         if let cached = projectionCache?.ledger { return cached }
-        let snapshot = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
+        var snapshot = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
+        snapshot.heldSoloPrepaidVisits = try PracticeSoloPrepaidAttendanceSyncInbox.heldVisits(in: db)
         projectionCache?.ledger = snapshot
         return snapshot
     }
