@@ -209,6 +209,88 @@ import Testing
         _ = try peer.prepareBackupExport()
     }
 
+    @Test(arguments: [false, true])
+    func exactTypedClaimsCanEitherKeepTheSessionAfterReopen(keepingFirst: Bool) throws {
+        let fixture = try Fixture()
+        let inputs = try competingClaims(2, fixture: fixture)
+        let directory = Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "Exact paid review.sqlite")
+        let peer = try fixture.openPeer(at: file)
+        let binding = fixture.binding
+        try peer.applyReceivedPracticeSyncOperations(inputs.bookings, for: binding)
+        #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations(inputs.receipts, for: binding) == 2)
+        let bookingCreates = Dictionary(uniqueKeysWithValues: try inputs.bookings.map {
+            (try PracticeBookingSyncWire.booking($0).appointmentID, $0)
+        })
+        let review = try #require(try peer.reviewDirectPrepaidConflict(for: inputs.visits[0].id, binding: binding))
+        #expect(review.claims.map(\.attendanceReceipt) == inputs.receipts)
+        #expect(review.claims.map(\.bookingReceipt) == inputs.visits.compactMap { bookingCreates[$0.id] })
+
+        let reopened = try PracticeStore(url: file, initialTimeZone: .gmt, now: WireTests.clock)
+        #expect(try reopened.reviewDirectPrepaidConflict(for: inputs.visits[1].id, binding: binding) == review)
+        let winner = inputs.visits[keepingFirst ? 0 : 1], loser = inputs.visits[keepingFirst ? 1 : 0]
+        let id = UUID()
+        let settled = try reopened.settleDirectPrepaidConflict(review, keeping: winner.id, id: id)
+        let again = try PracticeStore(url: file, initialTimeZone: .gmt, now: WireTests.clock)
+        #expect(try again.settleDirectPrepaidConflict(review, keeping: winner.id, id: id) == settled)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try again.settleDirectPrepaidConflict(review, keeping: loser.id, id: id)
+        }
+        #expect(try again.reviewDirectPrepaidConflict(for: loser.id, binding: binding) == nil)
+        let paid = try again.attendanceReview(appointmentID: winner.id)
+        let released = try again.attendanceReview(appointmentID: loser.id)
+        #expect(paid.decision?.kind == .attended && paid.decision?.packagePayment == .prepaid(fixture.purchaseID))
+        #expect(released.decision?.kind == .attended && released.decision?.packagePayment == .needsPayment)
+        #expect(!paid.hasLedgerConflict && !released.hasLedgerConflict)
+        #expect(try again.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
+        #expect(try !again.reviewVisitPayment(for: loser).isEmpty)
+        #expect(try again.ledgerHistory().filter { $0.fact == .settleDirectPrepaid(settled) }.map(\.id) == [id])
+        for receipt in inputs.receipts {
+            #expect(try variants(of: receipt, in: again) == [receipt])
+            #expect(try fixture.raw(receipt.operation.id, in: again).payload ==
+                    PracticeSoloPrepaidAttendanceSyncWire.decode(receipt).ledger.payload)
+        }
+        #expect(try again.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
+                                                       includesSoloAttendanceChoices: true).isEmpty)
+    }
+
+    @Test func mixedOrChangedPaidReceiptsCannotAuthorizeAChoice() throws {
+        let fixture = try Fixture()
+        let inputs = try competingClaims(2, fixture: fixture)
+        let binding = fixture.binding
+        let mixed = try fixture.openPeer(), changedPeer = try fixture.openPeer()
+        let first = inputs.receipts[0], second = inputs.receipts[1]
+        let visit = inputs.visits[0]
+        for peer in [mixed, changedPeer] {
+            try peer.applyReceivedPracticeSyncOperations(inputs.bookings, for: binding)
+            #expect(try peer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([first], for: binding) == 1)
+        }
+        let legacy = PracticeLedgerSyncWire.envelope(try PracticeSoloPrepaidAttendanceSyncWire.decode(second).ledger, for: binding)
+        try mixed.applyReceivedLegacyLedgerSyncOperations([legacy], for: binding)
+        #expect(try mixed.attendanceReview(appointmentID: visit.id).hasLedgerConflict)
+        #expect(try mixed.reviewDirectPrepaidConflict(for: visit.id, binding: binding) == nil)
+
+        #expect(try changedPeer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([second], for: binding) == 1)
+        let review = try #require(try changedPeer.reviewDirectPrepaidConflict(for: visit.id, binding: binding))
+        let before = try changedPeer.ledgerHistory()
+        try changedPeer.db.write { try $0.execute(sql: "UPDATE practice_sync_state SET direct_prepaid_baseline_membership = NULL") }
+        #expect(throws: AttendanceError.outcomeChanged) {
+            try changedPeer.settleDirectPrepaidConflict(review, keeping: visit.id, id: UUID())
+        }
+        try changedPeer.db.write { try PracticeDirectPrepaidBaselineMembership.record(fixture.baseline, for: binding, in: $0) }
+        #expect(try changedPeer.reviewDirectPrepaidConflict(for: visit.id, binding: binding) == review)
+        let variant = changed(second, payload: second.operation.payloadJSON + "\n")
+        #expect(try changedPeer.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([variant], for: binding) == 0)
+        #expect(try changedPeer.reviewDirectPrepaidConflict(for: visit.id, binding: binding) == nil)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try changedPeer.settleDirectPrepaidConflict(review, keeping: visit.id, id: UUID())
+        }
+        let retained = try variants(of: second, in: changedPeer)
+        #expect(retained.count == 2 && retained.contains(second) && retained.contains(variant))
+        #expect(try changedPeer.ledgerHistory() == before)
+    }
+
     private func claim(for visit: Appointment, on author: PracticeStore, booking: PracticeSyncStoredOperation,
                        fixture: Fixture) throws -> PracticeSyncStoredOperation {
         let id = UUID()

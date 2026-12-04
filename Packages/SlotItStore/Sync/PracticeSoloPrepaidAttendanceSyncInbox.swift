@@ -113,6 +113,15 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
         return PracticeLedgerSyncReplay.dependencies(entry, predecessors: store.previousEntries(for: entry)).contains(purchase)
     }
 
+    /// A direct comparison must account for every paid receipt in its purchase or either visit.
+    static func hasExactClaims(_ receipts: [PracticeSyncStoredOperation], purchaseID: UUID, visits: Set<UUID>,
+                               for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        let related = try records(for: binding, in: db).filter { $0.purchase == purchaseID || visits.contains($0.visit) }
+        return related.count == receipts.count && related.allSatisfy {
+            $0.installed && !$0.quarantined && receipts.contains($0.receipt)
+        }
+    }
+
     static func heldVisits(in db: Database) throws -> Set<UUID> {
         guard let binding = try acceptedBinding(in: db) else { return [] }
         let groups = Dictionary(grouping: try records(for: binding, in: db), by: \.purchase)

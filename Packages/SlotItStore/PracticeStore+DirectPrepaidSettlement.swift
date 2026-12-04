@@ -39,7 +39,8 @@ extension PracticeStore {
             guard binding.account.environment == .development,
                   try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
             else { throw PracticeSyncError.headChanged }
-            guard review.claims.count == 2, let winner = review.claims.first(where: { $0.visitID == visitID }),
+            guard review.claims.count == 2, Set(review.claims.map(\.attendanceReceipt.operation.recordType)).count == 1,
+                  let winner = review.claims.first(where: { $0.visitID == visitID }),
                   let loser = review.claims.first(where: { $0.visitID != visitID })
             else { throw AttendanceError.invalidEntry }
 
@@ -58,8 +59,8 @@ extension PracticeStore {
                 else { throw PracticeSyncError.operationIdentityCollision }
                 for claim in review.claims {
                     guard let original = try PracticeLedgerSyncWire.stored(claim.attendanceID, in: db),
-                          PracticeLedgerSyncWire.envelope(original, for: binding) == claim.attendanceReceipt,
-                          try PracticeBookingSync.variants(for: claim.attendanceID, in: db) == [claim.attendanceReceipt],
+                          try Self.directPrepaidReceipt(for: original, purchase: purchase, bookingCreate: claim.bookingReceipt,
+                                                       binding: binding, in: db) == claim.attendanceReceipt,
                           try PracticeBookingSync.variants(for: claim.bookingCreateID, in: db) == [claim.bookingReceipt]
                     else { throw PracticeSyncError.operationIdentityCollision }
                 }

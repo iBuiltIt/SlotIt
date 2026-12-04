@@ -667,6 +667,9 @@ witnesses, keeps both received claims without choosing one, and applies an
 exact duplicate only once. A verified replacement archives old paid receipts
 under their original binding. Exports wait while paid receipt proof would
 be lost, and ordinary delivery remains closed.
+The same local choice now accepts two exact typed claims. Both choices and
+an exact retry passed after reopen. Mixed receipt types, changed payloads,
+and missing purchase proof leave the comparison held.
 
 The shared backup tests verify the selected export copy before recording
 the backup date. Creating a local practice records the choice even if it

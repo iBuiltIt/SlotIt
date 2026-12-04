@@ -76,6 +76,13 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
                       decision: decision)
     }
 
+    static func matchesWitnesses(_ record: Record, bookingCreate: PracticeSyncStoredOperation,
+                                 purchase: PracticeLedgerSyncWire.Record) -> Bool {
+        record.proof.bookingCreateID == bookingCreate.operation.id &&
+            record.proof.bookingCreateDigest == PracticeSoloAttendanceSyncWire.bookingCreateDigest(bookingCreate) &&
+            record.proof.purchaseID == purchase.id && record.proof.purchaseDigest == digest(purchase.payload)
+    }
+
     /// Exact static witnesses, shared by later closed enrollment and replay.
     /// A match does not choose or settle a claim on the purchase.
     static func hasExactDependencies(_ receipt: PracticeSyncStoredOperation, for binding: PracticeSyncBinding,
@@ -92,11 +99,11 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
               booking.phase == .scheduled, booking.overlappingBookingIDs.isEmpty, booking.headIDs == [proof.bookingCreateID],
               let create = try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: record.appointmentID,
                   clientID: record.clientID, time: record.decision.scheduled, rootID: proof.bookingCreateID, binding: binding, in: db),
-              PracticeSoloAttendanceSyncWire.bookingCreateDigest(create) == proof.bookingCreateDigest,
               let purchase = try PracticeLedgerSyncWire.stored(proof.purchaseID, in: db),
               purchase.entry.clientID == record.clientID,
               let terms = PracticeDirectPrepaidBaselineMembership.purchase(in: purchase.entry),
-              terms.package.duration == record.decision.scheduled.duration, digest(purchase.payload) == proof.purchaseDigest,
+              terms.package.duration == record.decision.scheduled.duration,
+              matchesWitnesses(record, bookingCreate: create, purchase: purchase),
               try !PracticeBookingSync.isQuarantined(purchase.id, in: db),
               try PracticeDirectPrepaidBaselineMembership.confirms(purchase, for: binding, in: db),
               try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",

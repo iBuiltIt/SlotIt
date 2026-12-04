@@ -54,10 +54,11 @@ extension PracticeStore {
         guard uses.count == 2 else { return nil }
         let bookings = Dictionary(uniqueKeysWithValues: try bookingStates(in: db).map { ($0.id, $0) })
         let claims = try uses.compactMap {
-            try directPrepaidClaim($0, purchaseID: purchaseID, clientID: clientID, duration: terms.package.duration,
+            try directPrepaidClaim($0, purchase: purchase, clientID: clientID, duration: terms.package.duration,
                                   snapshot: snapshot, bookings: bookings, binding: binding, in: db)
         }
         guard claims.count == 2, Set(claims.map(\.visitID)).count == 2,
+              Set(claims.map(\.attendanceReceipt.operation.recordType)).count == 1,
               let selected = claims.first(where: { $0.visitID == visitID }),
               expectedBookingHeads == nil || expectedBookingHeads == [selected.bookingCreateID],
               try !hasPendingDirectPrepaidEvidence(for: claims, purchaseID: purchaseID, binding: binding, in: db)
@@ -66,7 +67,7 @@ extension PracticeStore {
             claims: claims.sorted { ($0.decision.scheduled.start, $0.visitID.uuidString) < ($1.decision.scheduled.start, $1.visitID.uuidString) })
     }
 
-    private func directPrepaidClaim(_ entry: LedgerEntry, purchaseID: UUID, clientID: UUID, duration: Int,
+    private func directPrepaidClaim(_ entry: LedgerEntry, purchase: PracticeLedgerSyncWire.Record, clientID: UUID, duration: Int,
                                     snapshot: LedgerSnapshot, bookings: [UUID: BookingState], binding: PracticeSyncBinding,
                                     in db: Database) throws -> BoundDirectPrepaidConflictReview.Claim? {
         guard case .outcome(let operation) = entry.fact,
@@ -75,7 +76,7 @@ extension PracticeStore {
               let bookingCreate = booking.headIDs.first, booking.headIDs == [bookingCreate],
               let decision = DirectPrepaidSettlement.chargedVisit(
                 .init(visitID: booking.id, bookingCreateID: bookingCreate, attendanceID: entry.id),
-                purchaseID: purchaseID, clientID: clientID, duration: duration, in: snapshot.byID),
+                purchaseID: purchase.id, clientID: clientID, duration: duration, in: snapshot.byID),
               let outcome = snapshot.outcomes[booking.id], outcome.headIDs == [entry.id], outcome.decision == decision,
               !outcome.needsResolution, !snapshot.hasPendingOutcome(booking.id),
               snapshot.groupAttendance.reviews[booking.id] == nil,
@@ -83,15 +84,42 @@ extension PracticeStore {
               let bookingReceipt = try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: booking.id,
                   clientID: clientID, time: decision.scheduled, rootID: bookingCreate, binding: binding, in: db),
               let stored = try PracticeLedgerSyncWire.stored(entry.id, in: db),
-              try !PracticeBookingSync.isQuarantined(entry.id, in: db)
+              let attendanceReceipt = try Self.directPrepaidReceipt(for: stored, purchase: purchase,
+                  bookingCreate: bookingReceipt, binding: binding, in: db)
         else { return nil }
-        let attendanceReceipt = PracticeLedgerSyncWire.envelope(stored, for: binding)
-        guard try PracticeBookingSync.variants(for: entry.id, in: db) == [attendanceReceipt] else { return nil }
+        if attendanceReceipt.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType,
+           try !PracticeSoloPrepaidAttendanceSyncWire.hasExactDependencies(attendanceReceipt, for: binding, in: self, db: db) {
+            return nil
+        }
         let client = try Self.client(withID: clientID, in: db)
         let planned = try plannedAttendance(for: booking, roster: .solo(client), in: db)
         guard planned.dropIns.isEmpty, planned.away.isEmpty else { return nil }
         return .init(visitID: booking.id, bookingCreateID: bookingCreate, attendanceID: entry.id, decision: decision,
                      bookingReceipt: bookingReceipt, attendanceReceipt: attendanceReceipt)
+    }
+
+    /// Read the original receipt and verify its immutable witnesses. A terminal retry
+    /// can use this after its paid decision or booking is no longer the current head.
+    static func directPrepaidReceipt(for original: PracticeLedgerSyncWire.Record, purchase: PracticeLedgerSyncWire.Record,
+                                     bookingCreate: PracticeSyncStoredOperation, binding: PracticeSyncBinding, in db: Database)
+        throws -> PracticeSyncStoredOperation? {
+        let receipts = try PracticeBookingSync.variants(for: original.id, in: db)
+        guard receipts.count == 1, let receipt = receipts.first, try !PracticeBookingSync.isQuarantined(original.id, in: db)
+        else { return nil }
+        try PracticeBookingSync.requireAddress(receipt, for: binding)
+        try PracticeBookingSync.requireAddress(bookingCreate, for: binding)
+        switch receipt.operation.recordType {
+        case PracticeLedgerSyncWire.recordType:
+            return receipt == PracticeLedgerSyncWire.envelope(original, for: binding) ? receipt : nil
+        case PracticeSoloPrepaidAttendanceSyncWire.recordType:
+            let record = try PracticeSoloPrepaidAttendanceSyncWire.decode(receipt)
+            guard record.ledger.payload == original.payload,
+                  PracticeSoloPrepaidAttendanceSyncWire.matchesWitnesses(record, bookingCreate: bookingCreate, purchase: purchase)
+            else { return nil }
+            return receipt
+        default:
+            return nil
+        }
     }
 
     private func hasPendingDirectPrepaidEvidence(for claims: [BoundDirectPrepaidConflictReview.Claim], purchaseID: UUID,
@@ -100,7 +128,15 @@ extension PracticeStore {
         let pendingBookings = try PracticeSoloAttendanceTypedOutbox.pendingBookingChanges(for: binding, in: db)
         if !pendingBookings.isDisjoint(with: visits) { return true }
         let observedAttendance = try PracticeSoloAttendanceSyncDelivery.receivedAttendanceIDs(for: binding, in: db)
-        if claims.contains(where: { observedAttendance[$0.visitID] != [$0.attendanceID] }) { return true }
+        let typedReceipts = claims.map(\.attendanceReceipt).filter {
+            $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType
+        }
+        for claim in claims {
+            let expected: Set<UUID> = typedReceipts.isEmpty ? [claim.attendanceID] : []
+            if observedAttendance[claim.visitID, default: []] != expected { return true }
+        }
+        guard try PracticeSoloPrepaidAttendanceSyncInbox.hasExactClaims(typedReceipts, purchaseID: purchaseID,
+            visits: visits, for: binding, in: db) else { return true }
 
         let funding = Set(claims.map(\.attendanceID)).union([purchaseID])
         let staged = try PracticeLedgerSyncReplay.unprojectedRecords(for: binding, includingQuarantined: true, in: db)
