@@ -195,11 +195,216 @@ private struct PhoneWorkspace: View {
     }
 }
 
+enum PhoneWorkspacePage {
+    case calendar, clients, overview, settings, syncIssues
+
+    static let mainPages: [Self] = [.calendar, .clients, .overview, .settings]
+
+    var title: String {
+        switch self {
+        case .calendar: "Calendar"
+        case .clients: "Clients"
+        case .overview: "Overview"
+        case .settings: "Settings"
+        case .syncIssues: "Review Sync Issues"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .calendar: "calendar"
+        case .clients: "person.2"
+        case .overview: "chart.bar"
+        case .settings: "gearshape"
+        case .syncIssues: "arrow.triangle.2.circlepath"
+        }
+    }
+}
+
+private struct PhoneClientAttentionKey: EnvironmentKey {
+    static let defaultValue: Set<UUID> = []
+}
+
+private struct PhoneWorkspaceRevisionKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+struct PhoneWorkspaceNavigation {
+    let page: Binding<PhoneWorkspacePage>
+    let hasSyncIssues: Bool
+}
+
+private struct PhoneWorkspaceNavigationKey: EnvironmentKey {
+    static let defaultValue: PhoneWorkspaceNavigation? = nil
+}
+
+extension EnvironmentValues {
+    var phoneWorkspaceNavigation: PhoneWorkspaceNavigation? {
+        get { self[PhoneWorkspaceNavigationKey.self] }
+        set { self[PhoneWorkspaceNavigationKey.self] = newValue }
+    }
+
+    var phoneAttentionClientIDs: Set<UUID> {
+        get { self[PhoneClientAttentionKey.self] }
+        set { self[PhoneClientAttentionKey.self] = newValue }
+    }
+
+    var phoneWorkspaceRevision: Int {
+        get { self[PhoneWorkspaceRevisionKey.self] }
+        set { self[PhoneWorkspaceRevisionKey.self] = newValue }
+    }
+}
+
+struct PhoneWorkspacePages<Content: View>: View {
+    let practice: PhonePractice
+    let revision: Int
+    @Binding var selected: PhoneWorkspacePage
+    var hasSyncIssues = false
+    @ViewBuilder let content: (PhoneWorkspacePage) -> Content
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visited: Set<PhoneWorkspacePage> = []
+    @State private var attentionClientIDs: Set<UUID> = []
+
+    var body: some View {
+        ZStack {
+            ForEach(PhoneWorkspacePage.mainPages + [.syncIssues], id: \.self) { page in
+                if page == selected || visited.contains(page) {
+                    content(page)
+                        .opacity(page == selected ? 1 : 0)
+                        .allowsHitTesting(page == selected)
+                        .accessibilityHidden(page != selected)
+                        .zIndex(page == selected ? 1 : 0)
+                }
+            }
+        }
+        .environment(\.phoneAttentionClientIDs, attentionClientIDs)
+        .environment(\.phoneWorkspaceRevision, revision)
+        .environment(\.phoneWorkspaceNavigation, PhoneWorkspaceNavigation(page: $selected, hasSyncIssues: hasSyncIssues))
+        .onChange(of: selected, initial: true) { visited.insert(selected) }
+        .task(id: AttentionRequest(revision: revision, phase: scenePhase)) {
+            if scenePhase == .active { await refreshAttention() }
+        }
+    }
+
+    private struct AttentionRequest: Equatable {
+        let revision: Int
+        let phase: ScenePhase
+    }
+
+    private func refreshAttention() async {
+        while !Task.isCancelled {
+            guard let summary = try? await practice.reader.read({ try $0.sessionAttentionSummary() }),
+                  !Task.isCancelled else { return }
+            attentionClientIDs = summary.clientIDs
+            try? await Task.sleep(for: .seconds(max(1, summary.refreshAt.timeIntervalSince(practice.now))))
+        }
+    }
+}
+
+struct PhoneAttentionDot: View {
+    var body: some View {
+        Circle().fill(.red).frame(width: 7, height: 7).accessibilityHidden(true)
+    }
+}
+
+struct PhoneWorkspaceMenu: View {
+    @Environment(\.phoneWorkspaceNavigation) private var navigation
+    @Environment(\.phoneAttentionClientIDs) private var attentionClientIDs
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showingMenu = false
+
+    private var clientsNeedAttention: Bool { !attentionClientIDs.isEmpty }
+
+    var body: some View {
+        if let navigation {
+            let needsAttention = clientsNeedAttention || navigation.hasSyncIssues
+            Button {
+                showingMenu = true
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .frame(width: 28, height: 32)
+                    .overlay(alignment: .topTrailing) {
+                        if needsAttention { PhoneAttentionDot() }
+                    }
+            }
+            .accessibilityLabel("Menu")
+            .accessibilityValue(needsAttention ? "Needs Attention" : "")
+            .accessibilityIdentifier("workspace-menu")
+            .popover(isPresented: $showingMenu, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                ViewThatFits(in: .vertical) {
+                    menuItems(navigation)
+                    ScrollView { menuItems(navigation) }
+                }
+                .frame(idealWidth: 280)
+                .presentationCompactAdaptation(.popover)
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase != .active { showingMenu = false }
+            }
+        }
+    }
+
+    private func menuItems(_ navigation: PhoneWorkspaceNavigation) -> some View {
+        let selected = navigation.page.wrappedValue
+        return VStack(spacing: 0) {
+            ForEach(PhoneWorkspacePage.mainPages, id: \.self) { destination in
+                item(destination.title, icon: destination.icon, selected: selected == destination,
+                     needsAttention: destination == .clients && clientsNeedAttention) {
+                    navigation.page.wrappedValue = destination
+                }
+            }
+            if navigation.hasSyncIssues {
+                Divider()
+                item(PhoneWorkspacePage.syncIssues.title, icon: PhoneWorkspacePage.syncIssues.icon,
+                     selected: selected == .syncIssues, needsAttention: true) {
+                    navigation.page.wrappedValue = .syncIssues
+                }
+            }
+        }
+        .padding(8)
+    }
+
+    private func item(_ title: String, icon: String, selected: Bool = false,
+                      needsAttention: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            showingMenu = false
+            action()
+        } label: {
+            HStack {
+                Image(systemName: icon)
+                    .frame(width: 26)
+                    .accessibilityHidden(true)
+                Text(title)
+                if needsAttention { PhoneAttentionDot() }
+                Spacer(minLength: 6)
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(needsAttention ? "Needs Attention" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+}
+
+extension View {
+    func phoneWorkspaceMenu() -> some View {
+        toolbar {
+            ToolbarItem(placement: .topBarLeading) { PhoneWorkspaceMenu() }
+        }
+    }
+}
+
 private struct PhonePracticeTabs: View {
     let practice: PhonePractice
     let didRestore: () -> Void
     var cloudSetup: (() -> PhonePracticeSetupView)?
-    @State private var tab = Tab.calendar
+    @State private var tab = PhoneWorkspacePage.calendar
     @State private var jump: PhoneCalendarJump?
     @State private var pendingClient: UUID?
     @State private var returnToOverview = false
@@ -208,32 +413,28 @@ private struct PhonePracticeTabs: View {
     @State private var dataRevision = 0
     @State private var scheduleHistory = PhoneScheduleHistory()
 
-    private enum Tab { case calendar, clients, overview, settings }
-
     var body: some View {
-        TabView(selection: $tab) {
-            calendar
-                .tabItem { Label("Calendar", systemImage: "calendar") }
-                .tag(Tab.calendar)
-            PhoneClientsView(practice: practice, dataRevision: dataRevision, pendingClient: pendingClient,
-                             history: scheduleHistory, didChangeWorkspace: { dataRevision += 1 }) { visitID, date in
-                jump = PhoneCalendarJump(visitID: visitID, date: date)
-                returnToOverview = false
-                tab = .calendar
+        PhoneWorkspacePages(practice: practice, revision: dataRevision, selected: $tab) { page in
+            switch page {
+            case .calendar:
+                calendar
+            case .clients:
+                PhoneClientsView(practice: practice, dataRevision: dataRevision, pendingClient: pendingClient,
+                                 history: scheduleHistory, didChangeWorkspace: { dataRevision += 1 }) { visitID, date in
+                    jump = PhoneCalendarJump(visitID: visitID, date: date)
+                    returnToOverview = false
+                    tab = .calendar
+                }
+            case .overview:
+                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: dataRevision) { selected in
+                    jump = selected
+                    returnToOverview = true
+                    tab = .calendar
+                }
+            case .settings, .syncIssues:
+                PhonePracticeSettings(practice: practice, history: scheduleHistory,
+                                      didChange: { dataRevision += 1 }, didRestore: didRestore, cloudSetup: cloudSetup)
             }
-            .tabItem { Label("Clients", systemImage: "person.2") }
-            .tag(Tab.clients)
-            PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: dataRevision) { selected in
-                jump = selected
-                returnToOverview = true
-                tab = .calendar
-            }
-            .tabItem { Label("Overview", systemImage: "chart.bar") }
-            .tag(Tab.overview)
-            PhonePracticeSettings(practice: practice, history: scheduleHistory,
-                                  didChange: { dataRevision += 1 }, didRestore: didRestore, cloudSetup: cloudSetup)
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-                .tag(Tab.settings)
         }
         .onChange(of: tab) {
             if tab != .clients { pendingClient = nil }

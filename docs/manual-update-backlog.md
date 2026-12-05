@@ -9,6 +9,15 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- In [Practice setup](../manual/practice-setup.md), show **Settings > iCloud**
+  for sync status and **Sync Now** on Mac. Capture `mac-practice-sync-settings.png`.
+  In [Day Calendar](../manual/day-calendar.md), capture `mac-sync-issues.png`
+  with the red dots on **Clients** and **Review Sync Issues** and a fake
+  conflict. The existing Day, Week, Year and Overview pictures match
+  a workspace without a sync issue. In [Backup](../manual/backup.md), show
+  **File > Restore Practice…** for starting a connected restore and
+  **Review Sync Issues** for resuming an interrupted replacement.
+
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for booking
   a visit from **Available** or **Add**, choosing a client, and changing
   the date, start time, or duration after an overlap. Add
@@ -39,6 +48,8 @@ and pictures have been checked in bundled Help. Follow the
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.
+  Explain that pulling down in History syncs a connected practice with
+  iCloud, and that received changes appear while History stays open.
   Add `ios-clients-history.png` showing the filter and a visit that opens Day.
 - Add iPhone steps to [Attendance and notes](../manual/attendance.md) for
   opening a visit’s actions, recording or correcting solo attendance,
@@ -158,7 +169,7 @@ and pictures have been checked in bundled Help. Follow the
   Capture `mac-disband-cutoff-conflict.png` with the two exact cutoff dates,
   the affected booked visit, and the choice blocked because the visit began.
 - In [Groups](../manual/groups.md), show **Review Session Assignments** from
-  the Mac and iPhone sync controls. Explain when a disputed assignment holds
+  the Mac sync controls and **Menu > Review Sync Issues** on iPhone. Explain when a disputed assignment holds
   sessions and blocks disbanding. Capture `mac-group-assignment-conflict.png`
   and `ios-group-assignment-conflict.png` with competing fake recipients and
   **Save Choice** visible. Refresh the disband pictures with the assignment
@@ -253,18 +264,18 @@ and pictures have been checked in bundled Help. Follow the
 - When connected restore enters the product build, add **Restore on All
   Devices** to [Backup](../manual/backup.md). Capture
   `mac-shared-restore-preview.png` with the backup date, totals and bulk
-  discard option. Capture `ios-restored-practice.png` after the iPhone
-  reconnects and opens the backup. Explain what happens to unsent edits
+  discard option. Capture `ios-restored-practice.png` showing the restored
+  Calendar and top-left menu after the iPhone reconnects. Explain what happens to unsent edits
   with the option on or off. The local restore pictures still apply to a
   local-only practice.
 - Explain the update required sync message in [Practice setup](../manual/practice-setup.md)
   when iCloud sync enters the product build. Show how to resume syncing
   after updating while previously saved edits remain on the device.
-- In the same iCloud Help pass, explain the footer when a saved move waits
-  for its attendance record. Show a fake Day with an ordinary pending
-  change alongside one held move in `ios-attendance-sync-hold.png`.
-  At large text, capture `ios-calendar-sync-footer.png` with the last
-  Month row and the sync controls both visible.
+- In [Practice setup](../manual/practice-setup.md), explain the status in
+  **Settings > iCloud** when a move waits for its attendance record.
+  Capture `ios-attendance-sync-hold.png` on that screen with a pending
+  change and a held move. Use `ios-workspace-menu-large-text.png` for the
+  workspace menu at large text.
 - When iCloud replacement enters the product build, add the Mac review
   and verified current-practice export steps to [Backup](../manual/backup.md).
   Capture `mac-icloud-replacement-preview.png` with a fake selected backup
@@ -347,8 +358,14 @@ and pictures have been checked in bundled Help. Follow the
   Capture `mac-billing-policy-conflict.png` and `ios-billing-policy-conflict.png`
   with fake alternatives and a second issue still open.
 
-- Show the connected iPhone’s Calendar, Clients, Overview and Settings in
-  [Practice setup](../manual/practice-setup.md), and its **Practice Backup**
-  action in [Backup](../manual/backup.md). Capture the connected Settings
-  tab in `ios-practice-settings.png`. Include the sync status while an edit
-  is waiting for a prerequisite in the connected Calendar picture.
+- Show the iPhone menu beside **Today** in [Practice setup](../manual/practice-setup.md).
+  Capture `ios-workspace-menu.png` with Calendar, Clients, Overview and
+  Settings. Capture `ios-sync-issues.png` with both attention dots visible
+  in the menu and one fake conflict ready to open. In
+  [Clients and History](../manual/client-history.md), capture
+  `ios-client-attention.png` showing the affected client’s dot. In
+  [Practice setup](../manual/practice-setup.md) and [Backup](../manual/backup.md),
+  capture `ios-practice-settings.png` showing **Practice Backup** and
+  **iCloud > Sync Now**. Frame the top-left menu in the connected Day and
+  calendar periods pictures for [Day Calendar](../manual/day-calendar.md)
+  and in `ios-overview.png` for [Overview](../manual/overview.md).

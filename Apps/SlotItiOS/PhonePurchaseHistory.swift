@@ -175,6 +175,7 @@ struct PhonePurchaseHistory: View {
             }
         }
         .navigationTitle("Purchases")
+        .phoneWorkspaceMenu()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task(id: refresh) { await load() }
@@ -420,6 +421,7 @@ private struct PhonePurchaseDetails: View {
             }
         }
         .navigationTitle("Purchase Details")
+        .phoneWorkspaceMenu()
         .navigationBarTitleDisplayMode(.inline)
         .task(id: refresh) { await load() }
         .onChange(of: dataRevision) { refresh += 1 }

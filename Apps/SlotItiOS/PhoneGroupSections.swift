@@ -201,6 +201,7 @@ private struct PhoneGroupDetails: View {
             }
         }
         .navigationTitle(group.roster.name)
+        .phoneWorkspaceMenu()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

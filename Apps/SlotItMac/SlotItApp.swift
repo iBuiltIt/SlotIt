@@ -9,6 +9,9 @@ struct SlotItApp: App {
     @State private var checkedStartupSettings = false
     @State private var practice: CalendarPractice?
     @State private var openAttempt = 0
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+    @State private var sync = DevelopmentSyncHost()
+    #endif
 
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
@@ -45,11 +48,19 @@ struct SlotItApp: App {
         .defaultSize(width: 560, height: 500)
 
         Settings {
-            PricingSettingsView(practice: practice)
+            pricingSettings
                 .id(practice.map(ObjectIdentifier.init))
                 .environment(\.quitDraftGuard, profileUndoMenu.profileDraftGuard)
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
         }
+    }
+
+    private var pricingSettings: some View {
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+        PricingSettingsView(practice: practice, sync: DevelopmentSyncHost.runsDevelopmentTrial ? sync : nil)
+        #else
+        PricingSettingsView(practice: practice)
+        #endif
     }
 
     @ViewBuilder
@@ -70,7 +81,8 @@ struct SlotItApp: App {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         if DevelopmentSyncHost.runsDevelopmentTrial {
             MacDevelopmentTrial(profileDraftGuard: profileUndoMenu.profileDraftGuard,
-                                checkedStartupSettings: $checkedStartupSettings, practice: $practice, openAttempt: $openAttempt)
+                                checkedStartupSettings: $checkedStartupSettings, practice: $practice,
+                                openAttempt: $openAttempt, sync: sync)
         } else {
             calendarWindow
         }
@@ -168,6 +180,8 @@ extension FocusedValues {
 }
 
 extension EnvironmentValues {
+    @Entry var macSyncReview: (() -> Void)?
+    @Entry var macSyncEditsPaused = false
     @Entry var pricingSettingsRevision: Int = 0
 }
 
@@ -416,6 +430,8 @@ private struct WorkspacePlanning: Identifiable {
 struct WorkspaceView: View {
     let practice: CalendarPractice
     let profileDraftGuard: ProfileDraftGuard
+    @Environment(\.macSyncReview) private var macSyncReview
+    @Environment(\.macSyncEditsPaused) private var macSyncEditsPaused
     @Environment(\.timeZone) private var deviceTimeZone
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Date.now
@@ -459,6 +475,39 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             navigationBar
             Divider()
+            workspaceContent.disabled(macSyncEditsPaused)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .sheet(item: planningPresentation) { planning in
+            planning.sheet.content(practice: practice, draft: planning.draft,
+                                   viewPerson: { open(.clients($0)) }, viewGroup: { open(.group($0)) })
+                .disabled(macSyncEditsPaused)
+        }
+        .background {
+            ProfileDraftWindowObserver(draftGuard: profileDraftGuard, changedDrafts: changedDrafts,
+                                       review: reviewDraft, discard: {
+                    profileDrafts.removeAll()
+                    newClientDrafts.removeAll()
+                    groupEdits.discardAll()
+                })
+        }
+        .focusedSceneValue(\.profileUndoContext, macSyncEditsPaused ? nil : ProfileUndoContext(practice: practice, editingProfile: isEditingProfile))
+        .focusedSceneValue(\.workspaceNavigation, macSyncEditsPaused ? nil : workspaceNavigation)
+        .background {
+            if !macSyncEditsPaused { WorkspaceShortcutMonitor(navigation: workspaceNavigation) }
+        }
+        .environment(\.calendar, practice.calendar)
+        .environment(\.timeZone, practice.store.timeZone)
+        .environment(\.travelPracticeZone, deviceTimeZone.identifier == practice.store.timeZone.identifier
+                     ? nil : practice.store.timeZone)
+        .task(id: AttentionRefresh(visits: practice.visitPlanningRevision,
+                                   ledger: practice.ledgerRevision, phase: scenePhase)) {
+            await practice.refreshSessionAttention()
+        }
+    }
+
+    private var workspaceContent: some View {
+        VStack(spacing: 0) {
             if practice.balanceRefreshFailed {
                 RefreshNotice("Attendance and session balances may be out of date.", action: "Try Again", retry: practice.refreshPackageBalances)
             }
@@ -497,30 +546,6 @@ struct WorkspaceView: View {
             case .plannedAttendees:
                 EmptyView()
             }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .sheet(item: planningPresentation) { planning in
-            planning.sheet.content(practice: practice, draft: planning.draft,
-                                   viewPerson: { open(.clients($0)) }, viewGroup: { open(.group($0)) })
-        }
-        .background {
-            ProfileDraftWindowObserver(draftGuard: profileDraftGuard, changedDrafts: changedDrafts,
-                                       review: reviewDraft, discard: {
-                    profileDrafts.removeAll()
-                    newClientDrafts.removeAll()
-                    groupEdits.discardAll()
-                })
-        }
-        .focusedSceneValue(\.profileUndoContext, ProfileUndoContext(practice: practice, editingProfile: isEditingProfile))
-        .focusedSceneValue(\.workspaceNavigation, workspaceNavigation)
-        .background(WorkspaceShortcutMonitor(navigation: workspaceNavigation))
-        .environment(\.calendar, practice.calendar)
-        .environment(\.timeZone, practice.store.timeZone)
-        .environment(\.travelPracticeZone, deviceTimeZone.identifier == practice.store.timeZone.identifier
-                     ? nil : practice.store.timeZone)
-        .task(id: AttentionRefresh(visits: practice.visitPlanningRevision,
-                                   ledger: practice.ledgerRevision, phase: scenePhase)) {
-            await practice.refreshSessionAttention()
         }
     }
 
@@ -612,41 +637,84 @@ struct WorkspaceView: View {
     }
 
     private var navigationBar: some View {
-        HStack(spacing: 10) {
-            Button(action: goBack) { Image(systemName: "chevron.left") }
-                .accessibilityLabel("Back")
-                .help("Back (⌘[)")
-                .disabled(back.isEmpty)
-            Button(action: goForward) { Image(systemName: "chevron.right") }
-                .accessibilityLabel("Forward")
-                .help("Forward (⌘])")
-                .disabled(forward.isEmpty)
-            Divider().frame(height: 16)
-            Button("Calendar", systemImage: "calendar", action: openCalendar)
-                .help("Calendar (⌥1)")
-                .disabled(route.isCalendar)
-            Button(action: openClients) {
-                HStack(spacing: 5) {
-                    Label("Clients", systemImage: "person.2")
-                    if !practice.attentionClientIDs.isEmpty { AttentionDot() }
+        Group {
+            if macSyncReview != nil {
+                ViewThatFits(in: .horizontal) {
+                    navigationBarContent(compact: false)
+                    navigationBarContent(compact: true)
                 }
-            }
-            .accessibilityValue(practice.attentionClientIDs.isEmpty ? "" : "Needs Attention")
-            .help("Clients (⌥2)")
-            .disabled(isClients)
-            Button("Overview", systemImage: "chart.bar") { open(.overview) }
-                .help("Overview (⌥3)")
-                .disabled(route == .overview)
-            Spacer()
-            if (activePlanning?.source ?? route).isCalendar {
-                periodPicker("Calendar view", selection: Binding(get: { calendarMode }, set: selectPeriod))
-            } else if route == .overview {
-                periodPicker("Overview period", selection: $overviewMode)
+            } else {
+                navigationBarContent(compact: false)
             }
         }
         .controlSize(.small)
         .padding(.horizontal, 22)
         .padding(.vertical, 8)
+    }
+
+    private func navigationBarContent(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            Group {
+                Button(action: goBack) { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Back")
+                    .help("Back (⌘[)")
+                    .disabled(back.isEmpty)
+                Button(action: goForward) { Image(systemName: "chevron.right") }
+                    .accessibilityLabel("Forward")
+                    .help("Forward (⌘])")
+                    .disabled(forward.isEmpty)
+                Divider().frame(height: 16)
+                Button(action: openCalendar) {
+                    navigationLabel("Calendar", systemImage: "calendar", compact: compact)
+                }
+                .help("Calendar (⌥1)")
+                .disabled(route.isCalendar)
+                Button(action: openClients) {
+                    HStack(spacing: 5) {
+                        navigationLabel("Clients", systemImage: "person.2", compact: compact)
+                        if !practice.attentionClientIDs.isEmpty { AttentionDot() }
+                    }
+                }
+                .accessibilityValue(practice.attentionClientIDs.isEmpty ? "" : "Needs Attention")
+                .help("Clients (⌥2)")
+                .disabled(isClients)
+                Button { open(.overview) } label: {
+                    navigationLabel("Overview", systemImage: "chart.bar", compact: compact)
+                }
+                .help("Overview (⌥3)")
+                .disabled(route == .overview)
+            }
+            .fixedSize(horizontal: macSyncReview != nil, vertical: false)
+            .disabled(macSyncEditsPaused)
+            if let macSyncReview {
+                Button(action: macSyncReview) {
+                    HStack(spacing: 5) {
+                        Text("Review Sync Issues")
+                        AttentionDot()
+                    }
+                }
+                .accessibilityValue("Needs Attention")
+                .accessibilityIdentifier("mac-review-sync-issues")
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            Spacer()
+            if (activePlanning?.source ?? route).isCalendar {
+                periodPicker("Calendar view", selection: Binding(get: { calendarMode }, set: selectPeriod))
+                    .disabled(macSyncEditsPaused)
+            } else if route == .overview {
+                periodPicker("Overview period", selection: $overviewMode)
+                    .disabled(macSyncEditsPaused)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func navigationLabel(_ title: LocalizedStringKey, systemImage: String, compact: Bool) -> some View {
+        if compact {
+            Label(title, systemImage: systemImage).labelStyle(.iconOnly)
+        } else {
+            Label(title, systemImage: systemImage)
+        }
     }
 
     private func periodPicker(_ title: String, selection: Binding<CalendarDisplayMode>) -> some View {
@@ -657,7 +725,8 @@ struct WorkspaceView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(minWidth: 180, idealWidth: 280, maxWidth: 280)
+        .frame(minWidth: macSyncReview == nil ? 180 : 160, idealWidth: macSyncReview == nil ? 280 : 160,
+               maxWidth: 280)
     }
 
     private var isClients: Bool {

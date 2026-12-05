@@ -33,6 +33,7 @@ struct PhonePracticeSettings: View {
             }
             .buttonStyle(.plain)
             .navigationTitle("Settings")
+            .phoneWorkspaceMenu()
             .sheet(item: $sheet) { choice in
                 switch choice {
                 case .pricing:

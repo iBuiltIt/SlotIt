@@ -93,6 +93,7 @@ struct PhoneCalendarView<DayContent: View>: View {
                         }
                     }
                     ToolbarItemGroup(placement: .topBarLeading) {
+                        PhoneWorkspaceMenu()
                         if let onReturnToOverview {
                             Button(action: onReturnToOverview) {
                                 Label("Back to Overview", systemImage: "chevron.backward")

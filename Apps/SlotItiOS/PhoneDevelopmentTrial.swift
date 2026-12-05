@@ -15,7 +15,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var showingPublish = false
     @State private var sampleNeedsRetry = false
     @State private var localWorkspaceRevision = 0
-    @State private var tab = Tab.calendar
+    @State private var tab = PhoneWorkspacePage.calendar
     @State private var jump: PhoneCalendarJump?
     @State private var checked = false
     @State private var loading = false
@@ -28,16 +28,16 @@ struct PhoneDevelopmentTrial: View {
     @State private var showingRecurringEndDates = false
     @State private var hasParkedSetupPractice = false
     @State private var canCreatePractice = false
-    @State private var restoreNotice: String?
+    @State private var syncIssues = PracticeSyncIssues()
+    @State private var selectedProfile: Client?
+    @State private var selectedBooking: PracticeSyncIssues.Booking?
+    @State private var showingPricingIssue = false
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.dynamicTypeSize) private var textSize
 
     @State private var scheduleHistory = PhoneScheduleHistory()
     @State private var pendingClient: UUID?
     @State private var returnToOverview = false
     private let ownerPractice = DevelopmentSyncHost.usesSharedPracticeSetup
-
-    private enum Tab { case calendar, clients, overview, settings }
 
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
          onOpenLocal: (() -> Void)? = nil) {
@@ -55,26 +55,21 @@ struct PhoneDevelopmentTrial: View {
     }()
 
     var body: some View {
-        GeometryReader { viewport in
-            VStack(spacing: 0) {
-                workspace
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                syncFooter(maxHeight: viewport.size.height * 0.45)
-                    .layoutPriority(1)
-            }
-        }
+        workspace
         .background {
             PhoneTrialPrivacyCover(suspended: privacyCoverNeeded, onDeactivate: suspendForeground)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .sheet(isPresented: $showingPreservedWork) {
-            if let preservedWork { PhonePreservedWorkView(summary: preservedWork) }
-        }
-        .sheet(isPresented: $showingRecurringEndDates) {
-            if let recurringEndDateAccess {
-                RecurringAttendeeStopInventorySheet(access: recurringEndDateAccess, revision: sync.revision)
-            }
+        .onChange(of: sync.cachedBinding) {
+            syncIssues = PracticeSyncIssues()
+            preservedWork = nil
+            selectedProfile = nil
+            selectedBooking = nil
+            showingPricingIssue = false
+            showingPreservedWork = false
+            showingRecurringEndDates = false
+            if tab == .syncIssues { tab = .calendar }
         }
         .confirmationDialog(setupWorkspace == nil && !ownerPractice ? "Publish this sample to iCloud?" : "Continue publishing this practice?",
                             isPresented: $showingPublish, titleVisibility: .visible) {
@@ -99,7 +94,7 @@ struct PhoneDevelopmentTrial: View {
                 && ProcessInfo.processInfo.arguments.contains("--open-development-practice")
             await open(download: download)
         }
-        .task(id: practice.map(ObjectIdentifier.init)) { await refreshPreservedWork() }
+
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { resumeForeground() }
             else if foregroundRequest == nil { suspendForeground() }
@@ -138,7 +133,11 @@ struct PhoneDevelopmentTrial: View {
                             Text("Use the same Apple Account on your Mac to open this practice.")
                         } else if loading {
                             Text("Checking for your practice in iCloud…")
+                        } else if let failure = sync.failure {
+                            Text(failure)
                         }
+                    } else if let failure = sync.failure {
+                        Text(failure)
                     } else if setupWorkspace != nil {
                         Text("Verify the iCloud account used to connect this practice.")
                     } else {
@@ -163,45 +162,6 @@ struct PhoneDevelopmentTrial: View {
                 }
                 .disabled(loading)
             }
-        }
-    }
-
-    private func syncFooter(maxHeight: CGFloat) -> some View {
-        PhoneSyncFooterHeight(maximum: maxHeight) {
-            ViewThatFits(in: .vertical) {
-                syncFooterContents.fixedSize(horizontal: false, vertical: true)
-                ScrollView { syncFooterContents }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background, ignoresSafeAreaEdges: .bottom)
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    private var syncFooterContents: some View {
-        Group {
-            if textSize.isAccessibilitySize {
-                stackedSyncFooter
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        status
-                        Spacer(minLength: 0)
-                        controls
-                    }
-                    stackedSyncFooter
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-    }
-
-    private var stackedSyncFooter: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            status
-            controls
         }
     }
 
@@ -253,24 +213,27 @@ struct PhoneDevelopmentTrial: View {
             localSample = nil
             cloudChoice = nil
             hasParkedSetupPractice = false
-            restoreNotice = nil
             showingPublish = false
             preservedWork = nil
             showingPreservedWork = false
             showingRecurringEndDates = false
+            selectedProfile = nil
+            selectedBooking = nil
+            showingPricingIssue = false
+            syncIssues = PracticeSyncIssues()
             tab = .calendar
             jump = nil
         }
     }
 
-    @ViewBuilder
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
-        if sync.cachedBinding != nil {
-            let revision = sync.revision + localWorkspaceRevision
-            TabView(selection: $tab) {
+        let revision = sync.revision + localWorkspaceRevision
+        return PhoneWorkspacePages(practice: practice, revision: revision, selected: $tab,
+                                   hasSyncIssues: needsSyncAttention) { page in
+            switch page {
+            case .calendar:
                 calendar(practice)
-                    .tabItem { Label("Calendar", systemImage: "calendar") }
-                    .tag(Tab.calendar)
+            case .clients:
                 PhoneClientsView(practice: practice, dataRevision: revision, pendingClient: pendingClient,
                     history: scheduleHistory, personalPurchaseAccess: personalPurchaseAccess(for: practice),
                     didChangeWorkspace: localEdit) { id, date in
@@ -279,31 +242,55 @@ struct PhoneDevelopmentTrial: View {
                         tab = .calendar
                     }
                     .environment(sync)
+                    .environment(\.phoneHistorySyncNow, syncNow)
                     .disabled(!canEditWorkspace)
-                    .tabItem { Label("Clients", systemImage: "person.2") }
-                    .tag(Tab.clients)
+            case .overview:
                 PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: revision) { selection in
                     jump = selection
                     returnToOverview = true
                     tab = .calendar
                 }
-                .tabItem { Label("Overview", systemImage: "chart.bar") }
-                .tag(Tab.overview)
-                PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
-                    history: scheduleHistory, syncRevision: revision, didSave: localEdit)
-                    .id(sync.cachedBinding?.generation.zone.zoneName)
-                    .tabItem { Label("Settings", systemImage: "gearshape") }
-                    .tag(Tab.settings)
-            }
-            .onChange(of: tab) {
-                if tab != .clients { pendingClient = nil }
-                if tab != .calendar {
-                    jump = nil
-                    returnToOverview = false
+            case .syncIssues:
+                if let binding = sync.cachedBinding {
+                    syncIssueReview(practice, binding: binding)
+                        .environment(sync)
+                }
+            case .settings:
+                if sync.cachedBinding != nil {
+                    PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
+                        history: scheduleHistory, syncRevision: revision, didSave: localEdit,
+                        syncStatus: sync.statusMessage, canSync: canSyncNow, syncNow: syncNow,
+                        openParkedPractice: hasParkedSetupPractice ? { Task { await openParkedSetupPractice() } } : nil)
+                } else {
+                    NavigationStack {
+                        List {
+                            Section("iCloud") {
+                                if let failure = sync.failure { Text(failure).foregroundStyle(.secondary) }
+                                Button(ownerPractice ? "Connect to iCloud…" : sampleNeedsRetry ? "Retry Publication…" : "Publish Sample Practice…") {
+                                    showingPublish = true
+                                }
+                                if setupWorkspace == nil, !ownerPractice {
+                                    Button("Open iCloud Sample") { Task { await inspectCloud() } }
+                                }
+                            }
+                            .disabled(loading)
+                        }
+                        .navigationTitle("Settings")
+                        .phoneWorkspaceMenu()
+                    }
                 }
             }
-        } else {
-            calendar(practice)
+        }
+        .task(id: SyncIssueRequest(binding: sync.cachedBinding, revision: revision,
+                                   canReview: canEditWorkspace)) {
+            await refreshSyncIssues(practice)
+        }
+        .onChange(of: tab) {
+            if tab != .clients { pendingClient = nil }
+            if tab != .calendar {
+                jump = nil
+                returnToOverview = false
+            }
         }
     }
 
@@ -353,69 +340,145 @@ struct PhoneDevelopmentTrial: View {
         PhoneDevelopmentFirstConnection(session: sync.session, setupWorkspace: setupWorkspace)
     }
 
-    private var status: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let restoreNotice {
-                Text(restoreNotice)
-                Button("Dismiss restore message") { self.restoreNotice = nil }
-            }
-            Text(localSample != nil && sync.cachedBinding == nil && sync.failure == nil && !loading
-                 ? "Saved on this iPhone." : sync.statusMessage)
+    private var canSyncNow: Bool {
+        scenePhase == .active && foregroundRequest == nil && !loading && !sync.session.isBusy
+            && sync.access?.canSync == true && sync.session.replacementRequired == nil
+    }
+
+    private func syncNow() async {
+        guard canSyncNow else { return }
+        await sync.syncNow()
+    }
+
+    private var needsSyncAttention: Bool {
+        sync.cachedBinding != nil && (syncIssues.hasReview || (preservedWork?.total ?? 0) > 0 || syncNeedsAction)
+    }
+
+    private var syncNeedsAction: Bool {
+        if let target = sync.session.replacementRequired {
+            return attemptedReplacement == target && !loading
         }
-        .font(.footnote)
+        return sync.needsSyncAttention
     }
 
-    private var recurringEndDateAccess: RecurringAttendeeStopInventoryAccess? {
-        guard DevelopmentSyncHost.includesRecurringEndDateReview, let practice else { return nil }
-        return sync.recurringAttendeeStopInventoryAccess(in: practice.store) { canEditWorkspace }
+    private struct SyncIssueRequest: Equatable {
+        let binding: PracticeSyncBinding?
+        let revision: Int
+        let canReview: Bool
     }
 
-    @ViewBuilder
-    private var controls: some View {
-        if sync.access != nil, practice != nil {
-            if sync.cachedBinding != nil {
-                if hasParkedSetupPractice {
-                    Button("Open This iPhone Practice") { Task { await openParkedSetupPractice() } }
-                        .disabled(loading || sync.session.isBusy)
+    private func refreshSyncIssues(_ practice: PhonePractice) async {
+        guard let binding = sync.cachedBinding, let access = sync.access, canEditWorkspace,
+              sync.session.canPresentLocalReview(in: practice.store, binding: binding, access: access) else { return }
+        if let current = try? await practice.reader.read({ store in
+            try PracticeSyncIssues.read(in: store, binding: binding)
+        }), !Task.isCancelled, self.practice === practice, sync.cachedBinding == binding {
+            syncIssues = current
+        }
+        if !Task.isCancelled { await refreshPreservedWork() }
+    }
+
+    private func syncIssueReview(_ practice: PhonePractice, binding: PracticeSyncBinding) -> some View {
+        let revision = sync.revision + localWorkspaceRevision
+        let canReview = {
+            canEditWorkspace && !sync.session.isBusy && sync.cachedBinding == binding
+                && sync.access.map { sync.session.canPresentLocalReview(in: practice.store, binding: binding, access: $0) } == true
+        }
+        let verify: () throws -> Void = {
+            guard let access = sync.access, canReview() else { throw PracticeSyncError.headChanged }
+            try sync.session.verifyLocalAccess(access)
+        }
+        return NavigationStack {
+            List {
+                if syncNeedsAction {
+                    Text(sync.statusMessage)
+                    if let target = sync.session.replacementRequired {
+                        Button("Open Restored Practice") { Task { await installReplacement(target) } }
+                            .disabled(loading || sync.session.isBusy)
+                    } else if canSyncNow {
+                        Button("Open Sync Settings") { tab = .settings }
+                    }
                 }
                 if (preservedWork?.total ?? 0) > 0 {
                     Button("Preserved Work…") { Task { await refreshPreservedWork(show: true) } }
                         .disabled(loading || foregroundRequest != nil)
                 }
-                if let target = sync.session.replacementRequired {
-                    Button("Open Restored Practice") { Task { await installReplacement(target) } }
-                        .disabled(loading || sync.session.isBusy)
-                } else {
-                    if let practice, let binding = sync.cachedBinding, let access = sync.access {
-                        let canReview = {
-                            canEditWorkspace && !sync.session.isBusy
-                                && sync.session.canPresentLocalReview(in: practice.store, binding: binding, access: access)
+                ForEach(syncIssues.profiles) { client in
+                    Button {
+                        selectedProfile = client
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(client.name)
+                            Text("Profile changes").font(.subheadline).foregroundStyle(.secondary)
                         }
-                        let verify = { try sync.session.verifyLocalAccess(access) }
-                        let revision = sync.revision + localWorkspaceRevision
-                        ScheduleConflictButton(store: practice.store, reader: practice.reader,
-                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
-                        BillingPolicyConflictButton(store: practice.store, reader: practice.reader,
-                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
-                        GroupCreditAssignmentReviewButton(store: practice.store, reader: practice.reader,
-                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
-                        GroupOwnerEligibilityReviewButton(store: practice.store, reader: practice.reader,
-                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
                     }
-                    if recurringEndDateAccess != nil {
-                        Button("Review End Dates…") { showingRecurringEndDates = true }
-                            .disabled(loading || sync.session.isBusy)
-                    }
-                    Button("Sync Now") { Task { await sync.syncNow() } }.disabled(loading || sync.session.isBusy)
+                    .disabled(!canReview())
                 }
-            } else {
-                Button(ownerPractice ? "Connect to iCloud…" : sampleNeedsRetry || setupWorkspace != nil ? "Retry Publication…" : "Publish Sample Practice…") { showingPublish = true }
-                    .disabled(loading)
-                if setupWorkspace == nil, sync.failure != nil, !ownerPractice {
-                    Button("Open iCloud Sample") { Task { await inspectCloud() } }.disabled(loading)
+                ForEach(syncIssues.bookings) { booking in
+                    Button {
+                        selectedBooking = booking
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(booking.name)
+                            Text(booking.time.start.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,
+                                                                                timeZone: booking.time.zone)))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(!canReview())
+                }
+                if syncIssues.pricing != nil {
+                    Button("Review Pricing Conflict…") { showingPricingIssue = true }
+                        .disabled(!canReview())
+                }
+                if syncIssues.hasEndDates {
+                    Button("Review End Dates…") { showingRecurringEndDates = true }
+                        .disabled(!canReview())
+                }
+                ScheduleConflictButton(store: practice.store, reader: practice.reader,
+                    revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                BillingPolicyConflictButton(store: practice.store, reader: practice.reader,
+                    revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                GroupCreditAssignmentReviewButton(store: practice.store, reader: practice.reader,
+                    revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                GroupOwnerEligibilityReviewButton(store: practice.store, reader: practice.reader,
+                    revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                if !needsSyncAttention { Text("No sync issues to review.").foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Review Sync Issues")
+            .phoneWorkspaceMenu()
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $selectedProfile) { client in
+                ClientProfileConflictReview(store: practice.store, reader: practice.reader, clientID: client.id,
+                                            didSaveChoice: localEdit)
+            }
+            .sheet(item: $selectedBooking) { booking in
+                BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: booking.id,
+                                      writesEnabled: canReview, onResolved: localEdit)
+            }
+            .sheet(isPresented: $showingPricingIssue) {
+                if let pricing = syncIssues.pricing {
+                    SessionPricingConflictComparison(review: pricing, store: practice.store, binding: binding,
+                                                     isAvailable: canReview) {
+                        scheduleHistory.invalidate(pricing: true)
+                        localEdit()
+                    }
+                }
+            }
+            .sheet(isPresented: $showingPreservedWork) {
+                if let preservedWork { PhonePreservedWorkView(summary: preservedWork) }
+            }
+            .sheet(isPresented: $showingRecurringEndDates) {
+                if let recurringEndDateAccess {
+                    RecurringAttendeeStopInventorySheet(access: recurringEndDateAccess, revision: revision)
                 }
             }
         }
+    }
+
+    private var recurringEndDateAccess: RecurringAttendeeStopInventoryAccess? {
+        guard DevelopmentSyncHost.includesRecurringEndDateReview, let practice else { return nil }
+        return sync.recurringAttendeeStopInventoryAccess(in: practice.store) { canEditWorkspace }
     }
 
     private func refreshPreservedWork(show: Bool = false) async {
@@ -547,11 +610,6 @@ struct PhoneDevelopmentTrial: View {
             guard let opened = try connection.reopenSelected(binding: source, location: location, access: access),
                   opened.binding == replacement else { throw PracticeSyncError.headChanged }
             try await connect(opened.practice, binding: replacement)
-            if ownerPractice {
-                restoreNotice = source.generation.number <= (replacement.generation.discardUnsentThroughGeneration ?? 0)
-                    ? "Restored practice opened. Old unsent changes were discarded."
-                    : "Restored practice opened."
-            }
             await sync.syncNow()
         } catch { sync.display(error) }
     }
@@ -628,6 +686,10 @@ private struct PhoneDevelopmentPricingSettings: View {
     let history: PhoneScheduleHistory
     let syncRevision: Int
     let didSave: () -> Void
+    let syncStatus: String
+    let canSync: Bool
+    let syncNow: @MainActor () async -> Void
+    var openParkedPractice: (() -> Void)?
     @State private var editing = false
     @State private var pricingConflict: SessionPricingConflictReview?
     @State private var shownConflict: SessionPricingConflictReview?
@@ -643,21 +705,36 @@ private struct PhoneDevelopmentPricingSettings: View {
                     Button("Review Pricing Conflict…", systemImage: "exclamationmark.circle") { shownConflict = pricingConflict }
                 } else {
                     Button("Pricing", systemImage: "tag") { editing = true }
+                        .disabled(syncAccess.binding() == nil)
                     if let undo = history.undoTitle {
                         Button("Undo \(undo)", systemImage: "arrow.uturn.backward") { reverse(.undo) }
+                            .disabled(syncAccess.binding() == nil)
                     }
                     if let redo = history.redoTitle {
                         Button("Redo \(redo)", systemImage: "arrow.uturn.forward") { reverse(.redo) }
+                            .disabled(syncAccess.binding() == nil)
                     }
                 }
                 Button("Practice Backup", systemImage: "externaldrive") { showingBackup = true }
+                    .disabled(syncAccess.binding() == nil)
+                Section("iCloud") {
+                    Text(syncStatus).foregroundStyle(.secondary)
+                    Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
+                        Task { await syncNow() }
+                    }
+                    .disabled(!canSync)
+                    if let openParkedPractice {
+                        Button("Open This iPhone Practice", action: openParkedPractice)
+                            .disabled(syncAccess.binding() == nil)
+                    }
+                }
                 Section("SlotIt") {
                     Button("Help", systemImage: "questionmark.circle") { showingHelp = true }
                     Button("About SlotIt", systemImage: "info.circle") { showingAbout = true }
                 }
             }
-            .disabled(syncAccess.binding() == nil)
             .navigationTitle("Settings")
+            .phoneWorkspaceMenu()
             .sheet(isPresented: $showingBackup) {
                 PhoneBackupView(practice: practice, allowsLocalRestore: false, onRestored: {})
             }
@@ -699,19 +776,6 @@ private struct PhoneDevelopmentPricingSettings: View {
         } catch {
             self.error = "Open Pricing to review the current settings."
         }
-    }
-}
-
-private struct PhoneSyncFooterHeight: Layout {
-    let maximum: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let ideal = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: ideal.width, height: min(ideal.height, maximum))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 

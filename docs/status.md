@@ -14,6 +14,45 @@ Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
 
+The owner approved replacing the iPhone tabs and sync footer with a
+top-left menu on the same toolbar row as **Today**. Calendar, Clients,
+Overview and Settings are always available inside the workspace. Client follow-up badges use the Session Log’s awake
+issues. **Review Sync Issues** appears for actionable sync and recovery
+issues and opens the existing reviews. **Settings > iCloud** holds status
+and **Sync Now**. On the signed SlotIt Test iPhone 13, a fake elapsed visit
+appeared on foreground sync and marked the menu, Clients, the client row
+and History. Competing fake phone-number edits added the sync badge and
+opened the shared field review. Saving the choice removed the sync entry
+while the Clients dot stayed. Recording a no-charge No-show cleared the
+remaining dot. **Sync Now** advanced the last-synced time from Settings.
+The final signed layout showed Menu and **Today** together in Calendar
+and Overview, and Menu beside Back on the client profile.
+See the [iPhone scope](ios-scope-and-risks.md) and
+[Help backlog](manual-update-backlog.md).
+
+The owner approved removing the Mac sync footer. The connected workspace
+shows **Review Sync Issues** beside **Overview** when a conflict or recovery
+needs attention. The Clients dot still follows the Session Log. **Settings >
+iCloud** holds sync status and **Sync Now**. **File > Restore Practice…**
+starts a restore. In the signed Mac test practice, an elapsed fake visit
+marked **Clients**, then competing phone-number edits added **Review Sync
+Issues**. Saving the choice on Mac cleared the sync button while **Clients**
+stayed marked. Recording a no-show cleared the Clients dot. **Sync Now**
+advanced the last-synced time after one account verification retry.
+Quit still offered **Review Changes** for an unsaved Pricing draft, and the
+connected File restore preview opened and cancelled. See the
+[Help backlog](manual-update-backlog.md).
+
+The owner approved iPhone History pull-to-refresh and live updates. In a
+connected practice, pulling down runs the same iCloud action as Settings’
+**Sync Now** before reloading History. The open History reloads when the
+practice receives changes. On the signed test iPhone, the test visit
+disappeared from **Needs Attention** after recording a no-show on Mac
+while History stayed open. The owner pulled down in History on the final
+signed test build, and **Last synced** showed 3:20 p.m. after the 3:19 p.m.
+launch. The earlier automatic delivery delay for Rowan Toolbar Test
+remains unexplained.
+
 The owner approved configuring both existing App IDs and promoting the
 CloudKit schema for their private customer practice. Both App IDs now authorize
 `iCloud.dev.slotit.SlotIt`. CloudKit Console confirmed deployment of the three

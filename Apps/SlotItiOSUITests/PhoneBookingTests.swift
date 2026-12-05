@@ -4,7 +4,7 @@ final class PhoneBookingTests: XCTestCase {
     @MainActor
     func testPurchaseFundsAttendanceAndClearingReturnsTheSession() {
         let app = launchSamplePractice(priced: true)
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         labelled("Avery Example", in: app).tap()
         let buy = element("buy-sessions", in: app)
         XCTAssertTrue(buy.waitForExistence(timeout: 5))
@@ -17,7 +17,7 @@ final class PhoneBookingTests: XCTestCase {
         let receipt = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "purchase-receipt-")).firstMatch
         XCTAssertTrue(receipt.waitForExistence(timeout: 8), app.debugDescription)
-        labelled("Calendar", in: app).tap()
+        openWorkspacePage("Calendar", in: app)
 
         let opening = element("day.open.540", in: app)
         XCTAssertTrue(opening.waitForExistence(timeout: 8))
@@ -86,7 +86,7 @@ final class PhoneBookingTests: XCTestCase {
         saveAttendance.tap()
         XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 8))
 
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         labelled("Avery Example", in: app).tap()
         element("open-client-history", in: app).tap()
         if needsAttention {
@@ -116,7 +116,7 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertEqual(receipts.count, 1)
         let receiptID = receipts.firstMatch.identifier
 
-        labelled("Calendar", in: app).tap()
+        openWorkspacePage("Calendar", in: app)
         let schedule = element("day.schedule-actions", in: app)
         schedule.tap()
         let undo = labelled("Undo Purchase", in: app)
@@ -124,16 +124,16 @@ final class PhoneBookingTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(element("day.visit.\(id)", in: app).exists)
 
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         XCTAssertTrue(app.navigationBars["Purchases"].waitForExistence(timeout: 8))
         XCTAssertTrue(element(receiptID, in: app).waitForNonExistence(timeout: 8))
 
-        labelled("Calendar", in: app).tap()
+        openWorkspacePage("Calendar", in: app)
         schedule.tap()
         XCTAssertFalse(undo.exists, app.debugDescription)
         labelled("Redo Purchase", in: app).tap()
 
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         XCTAssertTrue(element(receiptID, in: app).waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(receipts.count, 1)
     }
@@ -301,7 +301,7 @@ final class PhoneBookingTests: XCTestCase {
     @MainActor
     func testCreatesAndBooksAGroupFromTheClientProfile() {
         let app = launchSamplePractice(priced: true)
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         let owner = labelled("Avery Example", in: app)
         XCTAssertTrue(owner.waitForExistence(timeout: 10))
         owner.tap()
@@ -321,7 +321,7 @@ final class PhoneBookingTests: XCTestCase {
         app.buttons["save-group"].tap()
         XCTAssertTrue(labelled("Example Pair", in: app).waitForExistence(timeout: 10), app.debugDescription)
         keepScreenshot(app, named: "Client with group and purchase actions")
-        labelled("Calendar", in: app).tap()
+        openWorkspacePage("Calendar", in: app)
         let opening = element("day.open.540", in: app)
         XCTAssertTrue(opening.waitForExistence(timeout: 10))
         opening.tap()
@@ -358,13 +358,17 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         keepScreenshot(app, named: "Fresh iPhone practice setup")
         create.tap()
-        let clients = labelled("Clients", in: app)
-        XCTAssertTrue(clients.waitForExistence(timeout: 5))
-        clients.tap()
+        let menu = app.buttons["workspace-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertTrue(app.buttons["day.today"].isHittable)
+        menu.tap()
+        XCTAssertFalse(labelled("Review Sync Issues", in: app).exists)
+        labelled("Clients", in: app).tap()
         XCTAssertTrue(labelled("No active clients", in: app).waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
-        XCTAssertTrue(clients.waitForExistence(timeout: 10))
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
         XCTAssertFalse(create.exists)
     }
 
@@ -379,7 +383,7 @@ final class PhoneBookingTests: XCTestCase {
         let dayVisit = visits(in: app).firstMatch
         XCTAssertTrue(dayVisit.waitForExistence(timeout: 5))
         let dayVisitID = dayVisit.identifier
-        labelled("Overview", in: app).tap()
+        openWorkspacePage("Overview", in: app)
         let subtotal = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "overview.subject.")).firstMatch
         XCTAssertTrue(subtotal.waitForExistence(timeout: 10), app.debugDescription)
@@ -393,10 +397,40 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(visit.waitForExistence(timeout: 5))
     }
 
+    #if !targetEnvironment(simulator)
+    @MainActor
+    func testSignedTestWorkspaceMenu() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "dev.slotit.SlotIt.iOS.Test")
+        if app.state != .notRunning { app.terminate() }
+        app.launch()
+
+        let menu = app.buttons["workspace-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertFalse(app.buttons["Sync Now"].exists)
+        openWorkspacePage("Clients", in: app)
+        XCTAssertTrue(app.navigationBars["Clients"].waitForExistence(timeout: 5), app.debugDescription)
+        openWorkspacePage("Overview", in: app)
+        XCTAssertTrue(app.navigationBars["Overview"].waitForExistence(timeout: 5), app.debugDescription)
+        openWorkspacePage("Calendar", in: app)
+        XCTAssertTrue(menu.exists)
+        openWorkspacePage("Settings", in: app)
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
+        let syncNow = app.buttons["Sync Now"]
+        XCTAssertTrue(syncNow.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(syncNow.wait(for: \.isEnabled, toEqual: true, timeout: 20), app.debugDescription)
+        syncNow.tap()
+        openWorkspacePage("Calendar", in: app)
+        menu.tap()
+        keepScreenshot(app, named: "Signed iPhone workspace menu")
+    }
+    #endif
+
     @MainActor
     func testSettingsOpenBundledHelpNoticesAndBackup() {
         let app = launchSamplePractice()
-        labelled("Settings", in: app).tap()
+        openWorkspacePage("Settings", in: app)
         labelled("Help", in: app).tap()
         let search = app.textFields["help.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
@@ -487,7 +521,7 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(booked.waitForExistence(timeout: 5))
         let id = String(booked.identifier.dropFirst("day.visit.".count))
         app.buttons["day.today"].tap()
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         keepScreenshot(app, named: "Clients")
         labelled("Avery Example", in: app).tap()
         element("open-client-history", in: app).tap()
@@ -498,7 +532,7 @@ final class PhoneBookingTests: XCTestCase {
 
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         XCTAssertTrue(element("history-visit-\(id)", in: app).exists)
     }
 
@@ -506,7 +540,7 @@ final class PhoneBookingTests: XCTestCase {
     func testProfileDraftReturnsOnRelaunchAndSavesOnce() {
         let app = launchSamplePractice()
         XCTAssertTrue(element("day.open.540", in: app).waitForExistence(timeout: 10))
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         let newClient = element("new-client", in: app)
         XCTAssertTrue(newClient.waitForExistence(timeout: 5))
         newClient.tap()
@@ -796,7 +830,7 @@ final class PhoneBookingTests: XCTestCase {
 
     @MainActor
     private func buyAveryReceipt(in app: XCUIApplication) {
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         let avery = labelled("Avery Example", in: app)
         XCTAssertTrue(avery.waitForExistence(timeout: 8))
         avery.tap()
@@ -883,6 +917,16 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    private func openWorkspacePage(_ name: String, in app: XCUIApplication) {
+        let menu = app.buttons["workspace-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let destination = app.buttons[name]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5), app.debugDescription)
+        destination.tap()
+    }
+
+    @MainActor
     private func labelled(_ text: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
     }
@@ -913,7 +957,7 @@ extension PhoneBookingTests {
     private func checkBuySessionsNumberFields(largest: Bool) {
         let app = launchPurchaseLabelPractice(largest: largest)
         let size = largest ? "Accessibility XXXL" : "Standard"
-        labelled("Clients", in: app).tap()
+        openWorkspacePage("Clients", in: app)
         let avery = labelled("Avery Example", in: app)
         XCTAssertTrue(avery.waitForExistence(timeout: 8), app.debugDescription)
         avery.tap()

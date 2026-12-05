@@ -2,6 +2,17 @@ import SlotItDomain
 import SlotItStore
 import SwiftUI
 
+private struct PhoneHistorySyncNowKey: EnvironmentKey {
+    static let defaultValue: (@MainActor () async -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var phoneHistorySyncNow: (@MainActor () async -> Void)? {
+        get { self[PhoneHistorySyncNowKey.self] }
+        set { self[PhoneHistorySyncNowKey.self] = newValue }
+    }
+}
+
 struct PhoneClientHistoryView: View {
     let practice: PhonePractice
     let client: Client
@@ -11,6 +22,8 @@ struct PhoneClientHistoryView: View {
     let didChangeAttention: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.phoneHistorySyncNow) private var syncNow
+    @Environment(\.phoneWorkspaceRevision) private var workspaceRevision
     @State private var filter = Filter.history
     @State private var search = ""
     @State private var visits: [SessionVisit]?
@@ -48,6 +61,7 @@ struct PhoneClientHistoryView: View {
     }
 
     private struct Request: Equatable {
+        var workspaceRevision: Int
         var refresh: Int
         var daysAhead: Int
         var searchDay: Date?
@@ -102,6 +116,7 @@ struct PhoneClientHistoryView: View {
             historyList(asOf: practice.now)
         }
         .navigationTitle("History")
+        .phoneWorkspaceMenu()
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "Search sessions")
         .task(id: request) { await load(request) }
@@ -111,7 +126,10 @@ struct PhoneClientHistoryView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh += 1 }
         }
-        .refreshable { await load(request) }
+        .refreshable {
+            await syncNow?()
+            await load(request)
+        }
         .sheet(item: $sleepRequest) { request in
             PhoneAttentionWakeDate(calendar: practice.calendar, now: practice.now) { date in
                 try saveAttention(request.issue, on: request.visit, sleepUntil: date)
@@ -157,7 +175,7 @@ struct PhoneClientHistoryView: View {
     }
 
     private var request: Request {
-        Request(refresh: refresh, daysAhead: filter.includesRepeats ? daysAhead : 0,
+        Request(workspaceRevision: workspaceRevision, refresh: refresh, daysAhead: filter.includesRepeats ? daysAhead : 0,
                 searchDay: filter.includesRepeats ? searchDay : nil)
     }
 

@@ -185,6 +185,10 @@ struct ScheduleConflictButton: View {
         }
     }
 
+    nonisolated static func hasReviews(in store: PracticeStore) throws -> Bool {
+        try !load(from: store).isEmpty
+    }
+
     private nonisolated static func load(from store: PracticeStore) throws -> [Conflict] {
         let weekly = try store.weeklyScheduleConflicts().map { review in
             let title: String

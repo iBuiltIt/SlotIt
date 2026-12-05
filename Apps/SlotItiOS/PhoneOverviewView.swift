@@ -56,7 +56,8 @@ struct PhoneOverviewView: View {
             .navigationTitle("Overview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    PhoneWorkspaceMenu()
                     Button("Today") { select(practice.now) }
                         .accessibilityIdentifier("overview.today")
                 }

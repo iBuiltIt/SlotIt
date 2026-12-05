@@ -17,7 +17,7 @@ struct PhoneClientsView: View {
     @State private var list = ClientList.active
     @State private var search = ""
     @State private var profiles: [ClientProfile]?
-    @State private var attention: Set<UUID> = []
+    @Environment(\.phoneAttentionClientIDs) private var attention
     @State private var pricing: SessionPricing?
     @State private var loadFailed = false
     @State private var showingNewClient = false
@@ -75,6 +75,7 @@ struct PhoneClientsView: View {
                 }
             }
             .navigationTitle("Clients")
+            .phoneWorkspaceMenu()
             .searchable(text: $search, prompt: "Search clients")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -99,6 +100,7 @@ struct PhoneClientsView: View {
                             }
                         }
                 }
+                .environment(\.phoneWorkspaceNavigation, nil)
             }
             .task(id: refresh) { await load() }
             .onChange(of: dataRevision) { refresh += 1 }
@@ -142,9 +144,7 @@ struct PhoneClientsView: View {
                     .accessibilityElement(children: .combine)
                     Spacer()
                     if needsAttention {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(.red)
-                            .accessibilityHidden(true)
+                        PhoneAttentionDot()
                     }
                 }
             }
@@ -157,7 +157,7 @@ struct PhoneClientsView: View {
         let id = profile.client.id
         return PhoneClientDetailView(practice: practice, initialProfile: profile,
                                      identity: phoneClientIdentityLabels(profiles ?? [profile])[id],
-                                     pricing: pricing, needsAttention: attention.contains(id), history: history,
+                                     pricing: pricing, history: history,
                                      dataRevision: dataRevision, profilesOnly: profilesOnly,
                                      personalPurchaseAccess: personalPurchaseAccess,
                                      onOpenVisit: { id, date in
@@ -208,10 +208,6 @@ struct PhoneClientsView: View {
             loadFailed = true
             return
         }
-        if let ids = try? await practice.reader.read({ try $0.sessionAttentionSummary().clientIDs }),
-           !Task.isCancelled, request == refresh {
-            attention = ids
-        }
     }
 
     private func sorted(_ profiles: [ClientProfile]) -> [ClientProfile] {
@@ -239,7 +235,8 @@ private struct PhoneClientDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @State private var profile: ClientProfile
-    @State private var needsAttention: Bool
+    @Environment(\.phoneAttentionClientIDs) private var attention
+    private var needsAttention: Bool { attention.contains(profile.client.id) }
     @State private var sheet: ClientSheet?
     @State private var relatedRevision = 0
     @State private var showingArchive = false
@@ -264,7 +261,7 @@ private struct PhoneClientDetailView: View {
     }
 
     init(practice: PhonePractice, initialProfile: ClientProfile, identity: String?, pricing: SessionPricing?,
-         needsAttention: Bool, history: PhoneScheduleHistory?, dataRevision: Int,
+         history: PhoneScheduleHistory?, dataRevision: Int,
          profilesOnly: Bool, personalPurchaseAccess: PhonePersonalPurchaseAccess?,
          onOpenVisit: @escaping (UUID, Date) -> Void,
          onOpenClient: @escaping (UUID) -> Void,
@@ -281,7 +278,6 @@ private struct PhoneClientDetailView: View {
         self.profilesOnly = profilesOnly
         self.personalPurchaseAccess = personalPurchaseAccess
         _profile = State(initialValue: initialProfile)
-        _needsAttention = State(initialValue: needsAttention)
     }
 
     var body: some View {
@@ -307,7 +303,14 @@ private struct PhoneClientDetailView: View {
                         didChangeRelatedData()
                     }
                 } label: {
-                    Label("History", systemImage: needsAttention ? "exclamationmark.circle.fill" : "clock")
+                    Label {
+                        HStack {
+                            Text("History")
+                            if needsAttention { PhoneAttentionDot() }
+                        }
+                    } icon: {
+                        Image(systemName: "clock")
+                    }
                 }
                 .accessibilityValue(needsAttention ? "Needs Attention" : "")
                 .accessibilityIdentifier("open-client-history")
@@ -337,6 +340,7 @@ private struct PhoneClientDetailView: View {
             .disabled(profile.client.hasProfileConflict)
         }
         .navigationTitle(profile.client.name)
+        .phoneWorkspaceMenu()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -500,10 +504,6 @@ private struct PhoneClientDetailView: View {
         } catch {
             guard !Task.isCancelled, request == refresh else { return }
             loadFailed = true
-        }
-        if let hasAttention = try? await practice.reader.read({ try $0.sessionAttentionSummary().clientIDs.contains(id) }),
-           !Task.isCancelled, request == refresh {
-            needsAttention = hasAttention
         }
     }
 

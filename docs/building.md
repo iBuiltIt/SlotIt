@@ -141,12 +141,12 @@ work when the other device next syncs.
 
 Use **File > Back Up Practice…** on Mac, sync a subsequent change, and
 leave another edit pending on the offline iPhone. On Mac choose
-**File > Restore Practice…** or **Restore on All Devices…**, preview the backup, and
+**File > Restore Practice…**, preview the backup, and
 select **Discard unsent changes and drafts from before this restore** if
 you want both devices to discard that work. Choose **Restore on All Devices**.
 Reconnect the iPhone. It opens the restored practice before sending any
-more edits. With the discard option off, use **Preserved Work…** on the
-iPhone to see counts of the edits and drafts it kept separately.
+more edits. With the discard option off, use **Menu > Review Sync Issues >
+Preserved Work…** on iPhone to see the edits and drafts it kept separately.
 
 ### Signed iCloud trial
 
@@ -161,9 +161,9 @@ Development environment and push entitlement on both platforms.
 Use `--development-sync` for the normal connected workspace. Per-record
 arguments in earlier signed trial evidence are specific to those trials.
 
-Launch the isolated Mac build with `--development-sync`. In the bottom bar
-choose **Publish Sample Practice** after creating the Mac sample, then
-wait for **Sync Now** to appear. Launch the signed iPhone build with
+Launch the isolated Mac build with `--development-sync`. After creating
+the Mac sample, choose **File > Connect to iCloud…** and confirm
+**Publish Sample Practice**. In **Settings > iCloud**, wait for sync to finish. Launch the signed iPhone build with
 `--development-sync` and choose **Open iCloud Sample**. The phone keeps the
 trial mode after relaunch.
 Launch with `--fake-practice` to return to the independent phone sample.
@@ -182,9 +182,9 @@ remain available. An empty isolated Mac can use **Check iCloud Again** to
 find a published practice.
 
 For a foreground transfer check, book a dated solo visit on the Mac and
-choose **Sync Now**. Open the same date on iPhone, use **Sync Now** if needed,
-and check the visit. Edit that visit on iPhone, then verify its new time on
-the Mac. Check offline, passive background, and cellular delivery separately.
+choose **Settings > iCloud > Sync Now**. Open the same date on iPhone and check the visit.
+If needed, use **Menu > Settings > iCloud > Sync Now**. Edit that visit on
+iPhone, then verify its new time on the Mac. Check offline, passive background, and cellular delivery separately.
 
 For the radio-off check, install and launch the signed iPhone build while
 the iPhone is online. Ask the owner to turn on Airplane Mode and turn off
@@ -205,8 +205,9 @@ receive the original profile, relaunch the iPhone with
 starting profile as the Mac. Relaunch without that flag to exchange the
 edits. Check the merged card on both devices and save a follow-up edit.
 Repeat with different changes to the phone and a name change on just one
-device. Open **Review Profile Conflict**, save the phone choice and check
-the exact name and phone on both cards.
+device. On iPhone, open **Menu > Review Sync Issues**. On Mac, select
+**Review Sync Issues** beside **Overview**. Select the client’s profile changes. Save the phone choice in **Review Profile Conflict** and
+compare the name and phone on both cards.
 
 For the one-time blackout trial, use **Block Time** on the Mac to save
 a one-time blackout over a future fake booking. Verify the booking
@@ -282,8 +283,8 @@ builds online first. Relaunch the signed iPhone with
 The app must already know
 this account and practice. Save a fake rate on the iPhone and a different
 rate on the Mac, then relaunch the iPhone without that flag. Open **Review
-Pricing Conflict** in iPhone Settings or the Mac sync bar. Keep one complete
-version and verify that both devices show it, preserve the original receipt
+Pricing Conflict** from **Review Sync Issues** on either device. Keep one
+complete version and verify that both devices show it, preserve the original receipt
 and attendance, and can make a verified backup. This simulates an app
 connection failure without changing the iPhone's radio or iCloud settings.
 Repeat with the same pricing change on both devices. The review should say

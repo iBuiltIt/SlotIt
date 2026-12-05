@@ -4,6 +4,9 @@ import SlotItStore
 
 struct PricingSettingsView: View {
     let practice: CalendarPractice?
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+    var sync: DevelopmentSyncHost?
+    #endif
     @Environment(\.locale) private var locale
     @Environment(\.pricingSettingsRevision) private var pricingSettingsRevision
     @State private var store: PracticeStore?
@@ -22,16 +25,21 @@ struct PricingSettingsView: View {
         Group {
             if let saved {
                 settings(saved)
-            } else if let message {
-                ContentUnavailableView {
-                    Label("Pricing settings are unavailable", systemImage: "exclamationmark.circle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Try Again", action: load)
-                }
             } else {
-                ProgressView("Opening pricing settings…")
+                VStack {
+                    iCloudSettings.padding([.horizontal, .top], 20)
+                    if let message {
+                        ContentUnavailableView {
+                            Label("Pricing settings are unavailable", systemImage: "exclamationmark.circle")
+                        } description: {
+                            Text(message)
+                        } actions: {
+                            Button("Try Again", action: load)
+                        }
+                    } else {
+                        ProgressView("Opening pricing settings…")
+                    }
+                }
             }
         }
         .frame(width: 690, height: 625)
@@ -53,6 +61,13 @@ struct PricingSettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var iCloudSettings: some View {
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+        if let sync { MacSyncSettings(sync: sync, practice: practice) }
+        #endif
+    }
+
     private var saveAction: SettingsSaveAction {
         let action: (() -> Void)? = canSave ? { save() } : nil
         return SettingsSaveAction(save: action)
@@ -62,6 +77,7 @@ struct PricingSettingsView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    iCloudSettings
                     currency
                     HStack(alignment: .top, spacing: 16) {
                         sessionSetup.frame(maxWidth: .infinity)

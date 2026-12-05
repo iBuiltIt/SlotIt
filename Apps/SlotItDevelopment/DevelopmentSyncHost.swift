@@ -14,6 +14,49 @@ struct RecurringAttendeeStopInventoryAccess: Sendable {
     )
 }
 
+struct PracticeSyncIssues: Sendable {
+    struct Booking: Identifiable, Sendable {
+        let id: UUID
+        let name: String
+        let time: AppointmentTime
+    }
+
+    var profiles: [Client] = []
+    var bookings: [Booking] = []
+    var pricing: SessionPricingConflictReview?
+    var hasEndDates = false
+    var hasCalendar = false
+    var hasBilling = false
+    var hasAssignments = false
+    var hasGroupOwnership = false
+
+    var hasReview: Bool {
+        !profiles.isEmpty || !bookings.isEmpty || pricing != nil || hasEndDates
+            || hasCalendar || hasBilling || hasAssignments || hasGroupOwnership
+    }
+
+    static func read(in store: PracticeStore, binding: PracticeSyncBinding) throws -> Self {
+        let billing = try store.billingPolicyReviewSubjects()
+        let clients = try store.clients()
+        let names = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0.name) })
+        let bookings = try store.bookingStates().compactMap { booking -> Booking? in
+            guard booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty,
+                  let time = booking.occupiedTimes.min(by: { $0.start < $1.start }) else { return nil }
+            return Booking(id: booking.id, name: booking.group?.name ?? names[booking.clientID] ?? "Booked visit", time: time)
+        }.sorted { $0.time.start < $1.time.start }
+        return try Self(profiles: clients.filter(\.hasProfileConflict), bookings: bookings,
+            pricing: store.reviewSessionPricingConflict(),
+            hasEndDates: DevelopmentSyncHost.includesRecurringEndDateReview
+                && store.unresolvedRecurringAttendeeStops(binding: binding).contains {
+                    $0.review.status != .waitingForDependencies
+                },
+            hasCalendar: ScheduleConflictButton.hasReviews(in: store),
+            hasBilling: billing.practice || !billing.clients.isEmpty || !billing.visits.isEmpty,
+            hasAssignments: !store.groupCreditAssignmentConflicts().isEmpty,
+            hasGroupOwnership: !store.groupOwnerEligibilityConflicts().isEmpty)
+    }
+}
+
 @MainActor
 @Observable
 final class DevelopmentSyncHost {
@@ -164,6 +207,18 @@ final class DevelopmentSyncHost {
     }
 
     var session: DevelopmentPracticeSyncSession { connectedSession }
+
+    var needsSyncAttention: Bool {
+        switch session.status {
+        case .accountUnavailable, .accountChanged, .storageFull, .recoveryRequired, .updateRequired,
+             .unreadableChange, .operationCollision, .failed:
+            return true
+        case .offline:
+            return false
+        default:
+            return failure != nil
+        }
+    }
 
     var statusMessage: String {
         if session.replacementRequired != nil {

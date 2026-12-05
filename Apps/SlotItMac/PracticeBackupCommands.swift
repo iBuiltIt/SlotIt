@@ -9,6 +9,7 @@ struct SharedPracticeRestore {
 
 extension FocusedValues {
     @Entry var sharedPracticeRestore: SharedPracticeRestore?
+    @Entry var connectPracticeToICloud: (() -> Void)?
 }
 
 @MainActor
@@ -18,9 +19,13 @@ struct PracticeBackupCommands: Commands {
     let reloadWorkspace: () -> Void
     @FocusedValue(\.workspaceNavigation) private var workspace
     @FocusedValue(\.sharedPracticeRestore) private var sharedRestore
+    @FocusedValue(\.connectPracticeToICloud) private var connectPracticeToICloud
 
     var body: some Commands {
         CommandGroup(after: .importExport) {
+            if let connectPracticeToICloud {
+                Button("Connect to iCloud…", action: connectPracticeToICloud)
+            }
             Button("Back Up Practice…", action: backUp)
                 .disabled(practice == nil || workspace == nil)
             Button("Restore Practice…", action: restore)
