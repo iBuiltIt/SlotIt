@@ -141,7 +141,8 @@ struct PhonePurchaseHistory: View {
                         if let receipt = item.receipt, case .transaction(let id) = item.id {
                             NavigationLink {
                                 PhonePurchaseDetails(practice: practice, purchaseID: id, initial: receipt,
-                                    needsReview: item.needsReview, buyerName: client.name, allowsEdits: allowsEdits, onEdit: onEdit) {
+                                    needsReview: item.needsReview, buyerName: client.name, allowsEdits: allowsEdits,
+                                    dataRevision: dataRevision, onEdit: onEdit) {
                                         changed()
                                     }
                             } label: {
@@ -307,7 +308,7 @@ private struct PurchaseHistoryItem: Identifiable {
             } else {
                 direction = "Transfer to \(move.recipientName)"
             }
-            title = applied ? direction : "Needs review · \(direction)"
+            title = entry.transferWasReleased ? "Released · \(direction)" : applied ? direction : "Needs review · \(direction)"
             sessions = move.sessions
             package = move.package
             showsNoPayment = true
@@ -338,6 +339,7 @@ private struct PhonePurchaseDetails: View {
     let needsReview: Bool
     let buyerName: String
     let allowsEdits: Bool
+    let dataRevision: Int
     let onEdit: (PhonePurchaseEditReceipt) -> Void
     let didChange: () -> Void
 
@@ -347,6 +349,8 @@ private struct PhonePurchaseDetails: View {
     @State private var revision: PhonePurchaseRevisionRequest?
     @State private var edit: PhonePurchaseRevisionRequest?
     @State private var deletion: PhonePurchaseRevisionRequest?
+    @State private var purchaseConflict: PackagePurchaseConflictReview?
+    @State private var selectedConflict: PackagePurchaseConflictReview?
     @State private var loadFailed = false
     @State private var pricingUnavailable = false
     @State private var removed = false
@@ -383,14 +387,18 @@ private struct PhonePurchaseDetails: View {
                                     taxRate: purchase.taxBasisPoints, taxIncluded: purchase.taxIncludedInPrice)
                 if allowsEdits {
                     Section {
-                        Button("Edit Purchase…") { edit = revision }
-                            .disabled(pricingUnavailable)
-                            .accessibilityIdentifier("edit-purchase")
-                        Button("Delete Purchase…", role: .destructive) { deletion = revision }
-                            .accessibilityIdentifier("delete-purchase")
-                        if pricingUnavailable {
-                            Text("Review Pricing Settings before editing this purchase.").foregroundStyle(.secondary)
-                            Button("Try Again") { refresh += 1 }
+                        if let purchaseConflict {
+                            Button("Review Purchase Conflict…") { selectedConflict = purchaseConflict }
+                        } else {
+                            Button("Edit Purchase…") { edit = revision }
+                                .disabled(pricingUnavailable)
+                                .accessibilityIdentifier("edit-purchase")
+                            Button("Delete Purchase…", role: .destructive) { deletion = revision }
+                                .accessibilityIdentifier("delete-purchase")
+                            if pricingUnavailable {
+                                Text("Review Pricing Settings before editing this purchase.").foregroundStyle(.secondary)
+                                Button("Try Again") { refresh += 1 }
+                            }
                         }
                     }
                     .disabled(loadFailed || revision == nil)
@@ -400,12 +408,21 @@ private struct PhonePurchaseDetails: View {
         .navigationTitle("Purchase Details")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: refresh) { await load() }
+        .onChange(of: dataRevision) { refresh += 1 }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh += 1 }
         }
         .sheet(item: $edit) { request in
             if allowsEdits {
                 PhonePurchaseEditor(practice: practice, receipt: request, onEdit: onEdit) {
+                    refresh += 1
+                    didChange()
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { selectedConflict != nil }, set: { if !$0 { selectedConflict = nil } })) {
+            if let selectedConflict {
+                PackagePurchaseConflictSheet(store: practice.store, review: selectedConflict, revision: refresh) {
                     refresh += 1
                     didChange()
                 }
@@ -443,10 +460,11 @@ private struct PhonePurchaseDetails: View {
         let request = refresh
         let includesPricing = allowsEdits
         do {
-            let (version, pricing) = try await practice.reader.read { store in
+            let (version, pricing, conflict) = try await practice.reader.read { store in
                 let version = try store.packagePurchaseVersion(id: id)
                 let pricing = includesPricing ? (try? store.sessionPricing().settings) : nil
-                return (version, pricing)
+                let conflict = try includesPricing ? store.reviewPackagePurchaseConflict(id: id) : nil
+                return (version, pricing, conflict)
             }
             guard !Task.isCancelled, request == refresh else { return }
             if let purchase = version.purchase {
@@ -456,6 +474,7 @@ private struct PhonePurchaseDetails: View {
                 revision = nil
             }
             removed = version.purchase == nil
+            purchaseConflict = conflict
             pricingUnavailable = includesPricing && pricing == nil
             loadFailed = false
         } catch {

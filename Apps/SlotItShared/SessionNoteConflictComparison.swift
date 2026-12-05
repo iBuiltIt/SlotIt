@@ -12,9 +12,10 @@ struct SessionNoteComparisonAccess: Sendable {
 
     struct Resolution: Sendable {
         let visitID: UUID
-        let selectedHead: UUID
+        let selectedHead: UUID?
         let expectedHeads: Set<UUID>
         let attemptID: UUID
+        var customText: String? = nil
     }
 
     let allowsEdits: Bool
@@ -68,6 +69,7 @@ struct SessionNoteConflictComparison: View {
     @State private var snapshot: SessionNoteConflictReviewState?
     @State private var loadFailed = false
     @State private var selection: SessionNoteComparisonAccess.Resolution?
+    @State private var draft = ""
     @State private var saving = false
     @State private var statusMessage: String?
     @State private var reloadID = UUID()
@@ -77,6 +79,7 @@ struct SessionNoteConflictComparison: View {
     private var canSave: Bool {
         guard canShowNotes, !saving, let selection else { return false }
         return selection.expectedHeads == heads(in: snapshot)
+            && (selection.selectedHead != nil || SessionNote.content(draft) != nil)
     }
 
     private var pinsComparisonActions: Bool {
@@ -197,12 +200,34 @@ struct SessionNoteConflictComparison: View {
                         versionChoice(version, shown: snapshot.visibleNote, versions: versions)
                     }
                 }
+                Section {
+                    Button("Write a Combined Note", action: { startCombinedNote(versions: versions) })
+                        .disabled(saving || (selection != nil && selection?.selectedHead == nil))
+                    if selection != nil && selection?.selectedHead == nil {
+                        TextEditor(text: $draft)
+                            .frame(minHeight: 120)
+                            .accessibilityLabel("Combined note")
+                            .onChange(of: draft) { _, _ in
+                                if let selection {
+                                    self.selection = .init(visitID: request.id, selectedHead: nil,
+                                        expectedHeads: selection.expectedHeads, attemptID: UUID(), customText: draft)
+                                }
+                            }
+                    }
+                }
             }
         case .noConflict:
             ContentUnavailableView("No competing note versions", systemImage: "note.text")
         case .unavailable(let reason):
             ContentUnavailableView("Note versions unavailable", systemImage: "note.text", description: Text(message(for: reason)))
         }
+    }
+
+    private func startCombinedNote(versions: [SessionNote]) {
+        guard canShowNotes, !saving else { return }
+        selection = .init(visitID: request.id, selectedHead: nil, expectedHeads: Set(versions.map(\.revisionID)),
+                          attemptID: UUID(), customText: draft)
+        statusMessage = nil
     }
 
     private func versionChoice(_ version: SessionNote, shown: SessionNote?, versions: [SessionNote]) -> some View {

@@ -142,7 +142,8 @@ import Testing
         let receiver = try fixture.peer()
         let absence = try receiver.saveClientAbsence(clientID: fixture.client.id, firstDate: "2026-03-07", lastDate: "2026-03-07")
         try receiver.setWeeklyAvailability(WeeklyAvailability(weekday: 7, window: 480..<1200), for: fixture.client.id)
-        let weekly = try #require(try receiver.pendingWeeklyScheduleSyncOperations(for: fixture.binding).first)
+        let weekly = try #require(try receiver.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: false)
+            .first { $0.operation.recordType == PracticeWeeklyScheduleSyncRevision.availabilityType })
         #expect(throws: PracticeSyncImportError.unsupportedStream(weekly.operation.recordType)) {
             try receiver.applyReceivedClientAbsenceSyncOperations([weekly], for: fixture.binding)
         }

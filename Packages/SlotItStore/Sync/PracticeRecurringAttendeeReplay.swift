@@ -295,6 +295,8 @@ enum PracticeRecurringAttendeeReplay {
     }
 
     static func requireUndisputedStop(planID: UUID, zone: TimeZone, in db: Database) throws {
+        guard try !PracticeRecurringAttendeeChanges.hasUnsettledChanges(for: [planID], zone: zone, in: db)
+        else { throw ScheduledDropInError.scheduleChanged }
         let stops = groupStops(try receipts(zone: zone, in: db))[planID, default: []]
         let review = try review(planID: planID, stops: stops, in: db)
         switch review.status {

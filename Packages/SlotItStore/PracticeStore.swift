@@ -196,6 +196,8 @@ public final class PracticeStore {
         migrator.registerMigration(PlannedAttendeeRecords.dropInMigration, migrate: PlannedAttendeeRecords.migrateDropIns)
         migrator.registerMigration(ScheduledDropIns.editMigration, migrate: ScheduledDropIns.migrateEdits)
         migrator.registerMigration(PlannedAttendeeRecords.removalMigration, migrate: PlannedAttendeeRecords.migrateRemovals)
+        migrator.registerMigration(PracticePlannedAttendeeSync.migration, migrate: PracticePlannedAttendeeSync.migrate)
+        migrator.registerMigration(PracticePlannedAttendeeSync.choiceMigration, migrate: PracticePlannedAttendeeSync.migrateChoices)
         migrator.registerMigration(ScheduledDropIns.billingMigration, migrate: ScheduledDropIns.migrateBilling)
         migrator.registerMigration(ScheduledDropIns.soloMigration, foreignKeyChecks: .deferred, migrate: ScheduledDropIns.migrateSolo)
         let standingRecurrenceMigration = "standing-recurrence"
@@ -214,6 +216,7 @@ public final class PracticeStore {
         }
         migrator.registerMigration(ScheduledDropIns.historyMigration, migrate: ScheduledDropIns.migrateHistory)
         migrator.registerMigration(StandingEditOperations.migration, migrate: StandingEditOperations.migrate)
+        migrator.registerMigration(PracticeStandingCommandSync.migration, migrate: PracticeStandingCommandSync.migrate)
         migrator.registerMigration(GroupRecords.ownershipMigration, migrate: GroupRecords.migrateOwnership)
         migrator.registerMigration(SessionAttentionRecords.migration, migrate: SessionAttentionRecords.migrate)
         migrator.registerMigration("trainer-block-rules", migrate: TrainerBlockRecords.migrateRules)
@@ -238,6 +241,7 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeObsoletePendingInventory.migration, migrate: PracticeObsoletePendingInventory.migrate)
         migrator.registerMigration(PracticeReplacementWriters.migration, migrate: PracticeReplacementWriters.migrate)
         migrator.registerMigration(PracticeWeeklyScheduleSyncOutbox.migration, migrate: PracticeWeeklyScheduleSyncOutbox.migrate)
+        migrator.registerMigration(PracticeWeeklyScheduleSyncRevision.migration, migrate: PracticeWeeklyScheduleSyncRevision.migrate)
         migrator.registerMigration(PracticeInitiatingReplacementHoldRecords.migration, migrate: PracticeInitiatingReplacementHoldRecords.migrate)
         migrator.registerMigration(PracticeLedgerSyncOutbox.migration, migrate: PracticeLedgerSyncOutbox.migrate)
         migrator.registerMigration(PracticeClientAbsenceSync.migration, migrate: PracticeClientAbsenceSync.migrate)
@@ -247,11 +251,13 @@ public final class PracticeStore {
                                     migrate: LocalPracticeRegistration.migratePhoneDevelopmentSetup)
         migrator.registerMigration(PracticeBlackoutSync.migration, foreignKeyChecks: .deferred,
                                     migrate: PracticeBlackoutSync.migrate)
+        migrator.registerMigration(PracticeBlackoutSync.commandMigration, migrate: PracticeBlackoutSync.migrateCommands)
         migrator.registerMigration(PracticeSessionNoteResolutionRecords.migration, migrate: PracticeSessionNoteResolutionRecords.migrate)
         migrator.registerMigration(PracticeRecurringStopChoices.migration, migrate: PracticeRecurringStopChoices.migrate)
         migrator.registerMigration(PracticeRecurringBaselineMembership.migration, migrate: PracticeRecurringBaselineMembership.migrate)
         migrator.registerMigration(PracticeRecurringAttendeeOutbox.migration, migrate: PracticeRecurringAttendeeOutbox.migrate)
         migrator.registerMigration(AttendanceMoveRecords.migration, migrate: AttendanceMoveRecords.migrate)
+        migrator.registerMigration(AttendanceMoveRecords.sharedClearMigration, migrate: AttendanceMoveRecords.migrateSharedClearWitness)
         migrator.registerMigration(AttendanceMoveClearRecords.migration, migrate: AttendanceMoveClearRecords.migrate)
         migrator.registerMigration(AttendanceSequentialClearRecords.migration, migrate: AttendanceSequentialClearRecords.migrate)
         migrator.registerMigration(PracticeScopedRecurringPlanRootEvidence.migration, migrate: PracticeScopedRecurringPlanRootEvidence.migrate)
@@ -277,6 +283,18 @@ public final class PracticeStore {
         migrator.registerMigration(PracticeSoloAttendanceClearDelivery.migration, migrate: PracticeSoloAttendanceClearDelivery.migrate)
         migrator.registerMigration(PracticeRecurringScopedPlanRootDelivery.migration, migrate: PracticeRecurringScopedPlanRootDelivery.migrate)
         migrator.registerMigration(ClientProfileConflictRecords.migration, migrate: ClientProfileConflictRecords.migrate)
+        migrator.registerMigration(GroupRecords.causalMetadataMigration, foreignKeyChecks: .deferred,
+                                   migrate: GroupRecords.migrateCausalMetadata)
+        migrator.registerMigration(GroupRecords.disbandEffectsMigration, migrate: GroupRecords.migrateDisbandEffects)
+        migrator.registerMigration(GroupRecords.rosterEvidenceMigration, migrate: GroupRecords.migrateRosterEvidence)
+        migrator.registerMigration(PracticeAttentionBaselineMembership.migration, migrate: PracticeAttentionBaselineMembership.migrate)
+        migrator.registerMigration(SessionAttentionRecords.reviewMigration, migrate: SessionAttentionRecords.migrateReviews)
+        migrator.registerMigration(PracticePortableVisitReviews.migration, migrate: PracticePortableVisitReviews.migrate)
+        migrator.registerMigration(PracticeGroupOwnerEligibilitySync.migration, migrate: PracticeGroupOwnerEligibilitySync.migrate)
+        migrator.registerMigration(PracticeRecurringAttendeeChanges.stopWitnessMigration,
+                                   migrate: PracticeRecurringAttendeeChanges.migrateStopWitness)
+        migrator.registerMigration(PracticeRecurringAttendeeChanges.compatibleRevisionMigration,
+                                   migrate: PracticeRecurringAttendeeChanges.migrateCompatibleRevisions)
         return migrator
     }()
 
@@ -392,13 +410,17 @@ public final class PracticeStore {
            try GroupRecords.groups(in: db).contains(where: { $0.ownerID == clientID }) {
             throw ClientGroupError.transferGroupOwnershipFirst
         }
-        try PracticeDataRecords.append(profile, replacing: current.revisionID, retaining: rawDetails, in: db)
+        let priorPeriods = current.details.archivePeriods ?? []
+        let newArchive = profile.details.archivePeriods?.first { $0.restoredFrom == nil && !priorPeriods.contains($0) }
+        let archiveWitness = try newArchive.map { try GroupOwnerArchiveWitness.capture(clientID, date: $0.archivedFrom, in: db) }
+        try PracticeDataRecords.append(profile, replacing: current.revisionID, retaining: rawDetails,
+                                       ownerArchiveWitness: archiveWitness, in: db)
         try saveFileLocations(fileLocations, clientID: clientID, in: db)
         let retainedFiles = Set(profile.details.references.filter { $0.target == .desktopFile }.map(\.id))
         for reference in current.details.references where reference.target == .desktopFile && !retainedFiles.contains(reference.id) {
             try deleteFileLocation(clientID: clientID, referenceID: reference.id, in: db)
         }
-        return profile
+        return try PracticeDataRecords.profileForDisplay(for: clientID, in: db)
     }
 
     private func clientProfileSnapshot(_ profile: ClientProfile, in db: Database) throws -> ClientProfileSnapshot {
@@ -514,7 +536,7 @@ public final class PracticeStore {
     }
 
     public func appointments(for clientID: UUID? = nil) throws -> [Appointment] {
-        try db.read { try Self.currentBookings($0, for: clientID) }
+        try db.read { try Self.currentBookings($0, for: clientID, states: bookingStates(in: $0)) }
     }
 
     @discardableResult
@@ -550,6 +572,7 @@ public final class PracticeStore {
         } else {
             try db.execute(sql: "INSERT INTO client_group_outbox (standing_id) VALUES (?)", arguments: [slot.id])
         }
+        try PracticeStandingRootSync.enqueue(slot, in: db)
     }
 
     @discardableResult
@@ -622,7 +645,7 @@ public final class PracticeStore {
         let asOf = now()
         return try db.read { db in
             let records = try ClientScheduleRecords(in: db, zone: timeZone)
-            return try Self.currentBookings(db).filter { appointment in
+            return try Self.currentBookings(db, states: bookingStates(in: db)).filter { appointment in
                 appointment.time.end > asOf && records.absences.values.contains { absence in
                     appointment.participantIDs.contains { id in absence.absence.overlaps(clientID: id, time: appointment.time) }
                 }
@@ -637,7 +660,7 @@ public final class PracticeStore {
     }
 
     public func withdrawTrainerBlock(id: UUID) throws {
-        try db.write { try TrainerBlockRecords.withdraw(id: id, in: $0) }
+        _ = try db.write { try TrainerBlockRecords.withdraw(id: id, in: $0) }
     }
 
     public func trainerBlocks() throws -> [TrainerBlock] {
@@ -655,7 +678,7 @@ public final class PracticeStore {
         let asOf = now()
         return try db.read { db in
             let hours = try PracticeDataRecords.hours(in: db)
-            return try Self.currentBookings(db).filter {
+            return try Self.currentBookings(db, states: bookingStates(in: db)).filter {
                 $0.time.end > asOf && !hours.allows($0.time)
             }
         }
@@ -664,7 +687,7 @@ public final class PracticeStore {
     public func appointmentsNeedingClientActivityReview() throws -> [Appointment] {
         let asOf = now()
         return try db.read { db in
-            try Self.currentBookings(db).filter { appointment in
+            try Self.currentBookings(db, states: bookingStates(in: db)).filter { appointment in
                 guard appointment.time.end > asOf else { return false }
                 for id in appointment.participantIDs {
                     let participant = id == appointment.client.id ? appointment.client : try Self.client(withID: id, in: db)
@@ -815,6 +838,7 @@ public final class PracticeStore {
             }
             let group = try clientGroup(groupID, in: db)
             guard group.revisionID == expectedRevisionID else { throw ClientGroupError.groupChanged }
+            try GroupRecords.requireSettledRoster(groupID, in: db)
             guard let client = group.members.first else { throw ClientGroupError.memberUnavailable }
             return try createDatedBooking(Appointment(id: id, client: client, time: time, group: group.roster), in: db)
         }
@@ -827,36 +851,53 @@ public final class PracticeStore {
         return appointment
     }
 
-    func standingSlots(in db: Database, for clientID: UUID? = nil) throws -> [StandingSlot] {
+    func standingSlots(in db: Database, for clientID: UUID? = nil, includingInactive: Bool = false) throws -> [StandingSlot] {
         let active = try GroupRecords.groups(in: db)
         let historical = try GroupRecords.disbandedGroups(in: db)
         let groups = Dictionary(uniqueKeysWithValues: (active + historical).map { ($0.id, $0) })
+        let work = try PracticeStandingCommandProjection(zone: timeZone, in: db)
+        let holds = Dictionary(uniqueKeysWithValues: work.conflicts.map { ($0.id, $0.firstHeldDate) })
+        let omitted = try work.suppressedJSON
+        let aliases = includingInactive ? "{}" : try work.aliasesJSON
         return try Row.fetchAll(db, sql: """
+            WITH suppressed(id) AS (SELECT value FROM json_each(?)),
+                 aliases(alias, canonical) AS (SELECT key, value FROM json_each(?)), inactive(effect_id) AS (
+                SELECT operation.effect_id FROM standing_edit_operation operation
+                WHERE NOT operation.enabled AND \(PracticeStandingCommandProjection.normalizedID("operation.id")) NOT IN suppressed
+                  AND NOT EXISTS(SELECT 1 FROM standing_edit_operation next
+                      WHERE next.predecessor_id = operation.id AND \(PracticeStandingCommandProjection.normalizedID("next.id")) NOT IN suppressed)
+            )
             SELECT slot.*, client.name, client.active_from, client.inactive_from, client.details, client.has_profile_conflict,
                    COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date,
                    edit.series_id, edit.first_cycle_index, root.first_date AS series_first_date,
                    root.recurrence AS series_recurrence,
                    (SELECT MIN(deletion.effective_date) FROM standing_series_deletion deletion
                     WHERE deletion.series_id = COALESCE(edit.series_id, slot.id)
-                      AND deletion.id NOT IN (SELECT effect_id FROM inactive_standing_effect)) AS deleted_on,
+                      AND deletion.id NOT IN inactive
+                      AND \(PracticeStandingCommandProjection.normalizedID("deletion.id")) NOT IN suppressed) AS deleted_on,
                    (SELECT MIN(ending.effective_date) FROM standing_slot_end ending
-                    WHERE ending.standing_id = slot.id
+                    WHERE (ending.standing_id = slot.id OR EXISTS (SELECT 1 FROM aliases
+                        WHERE alias = \(PracticeStandingCommandProjection.normalizedID("ending.standing_id"))
+                          AND canonical = \(PracticeStandingCommandProjection.normalizedID("slot.id"))))
                       AND COALESCE(ending.revision_id, ending.id)
-                          NOT IN (SELECT effect_id FROM inactive_standing_effect)) AS ends_before
+                          NOT IN inactive
+                      AND \(PracticeStandingCommandProjection.normalizedID("COALESCE(ending.revision_id, ending.id)")) NOT IN suppressed) AS ends_before
             FROM standing_slot slot
             JOIN current_client client ON client.client_id = slot.client_id
             LEFT JOIN client_group_schedule_handover handover ON handover.standing_id = slot.id
             LEFT JOIN client_group_revision revision ON revision.id = handover.revision_id
             LEFT JOIN standing_slot_revision edit ON edit.replacement_id = slot.id
             LEFT JOIN standing_slot root ON root.id = edit.series_id
-            WHERE slot.id NOT IN (SELECT effect_id FROM inactive_standing_effect)
+            WHERE (? OR slot.id NOT IN inactive)
               AND (? IS NULL OR (slot.group_id IS NULL AND handover.standing_id IS NULL AND slot.client_id = ?) OR EXISTS (
                 SELECT 1 FROM client_group_member member
                 WHERE member.group_id = COALESCE(slot.group_id, revision.group_id) AND member.client_id = ?
               ))
             ORDER BY slot.first_date, slot.minute_of_day, slot.id
-            """, arguments: [clientID, clientID, clientID]).map { row in
-                let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: row["minute_of_day"],
+            """, arguments: [omitted, aliases, includingInactive, clientID, clientID, clientID]).map { row in
+                let id: UUID = row["id"]
+                let mergedMinute = includingInactive ? nil : work.mergedClockMinutes[id]
+                let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: mergedMinute ?? row["minute_of_day"],
                                                zone: timeZone, duration: row["duration"])
                 let groupID: UUID? = row["owner_group_id"]
                 let seriesID: UUID? = row["series_id"]
@@ -872,9 +913,13 @@ public final class PracticeStore {
                                                    firstCycleIndex: row["first_cycle_index"])
                     }
                 }
-                return try StandingSlot(id: row["id"], client: PracticeDataRecords.client(row), firstTime: time,
+                let hiddenAlias = !includingInactive && work.slotAliases[id] != nil
+                let suppressedDate = work.suppressedEffects.contains(id) || hiddenAlias ? time.civilDate : nil
+                let mergedEnd = includingInactive ? nil : work.mergedEndDates[id]
+                let earliest = [row["ends_before"] as String?, holds[seriesID ?? id], suppressedDate, mergedEnd].compactMap { $0 }.min()
+                return try StandingSlot(id: id, client: PracticeDataRecords.client(row), firstTime: time,
                                     group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"],
-                                    endsBefore: row["ends_before"], series: series, deletedOn: row["deleted_on"],
+                                    endsBefore: earliest, series: series, deletedOn: row["deleted_on"],
                                     recurrence: recurrence)
             }
     }

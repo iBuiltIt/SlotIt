@@ -13,6 +13,7 @@ struct PlannedAttendeeConflictReview: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var snapshot: Snapshot?
     @State private var selected: UUID?
+    @State private var selectedField: PlannedAttendeeFieldConflict.Field?
     @State private var resolutionID = UUID()
     @State private var attempt = 0
     @State private var checking = false
@@ -26,6 +27,7 @@ struct PlannedAttendeeConflictReview: View {
         let roster: GroupRoster
         let time: AppointmentTime?
         let heads: [PlannedAttendeeRevision]
+        let fields: [PlannedAttendeeFieldConflict]
         let activeRecurring: [PlannedDropIn]
         let allRecurring: [UUID: DropInPerson]
         let names: [UUID: String]
@@ -34,6 +36,7 @@ struct PlannedAttendeeConflictReview: View {
         let recurringUnavailable: Bool
 
         var isDisputed: Bool {
+            if !fields.isEmpty { return true }
             guard let first = heads.first else { return false }
             return heads.dropFirst().contains {
                 $0.away != first.away || $0.dropIns != first.dropIns || $0.removedRecurring != first.removedRecurring
@@ -63,10 +66,10 @@ struct PlannedAttendeeConflictReview: View {
             .navigationTitle("Review Attendee Plans")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(snapshot?.isDisputed == true ? "Skip for Now" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Use Selected Plan") { confirming = true }
+                    Button(selectedField == nil ? "Use Selected Plan" : "Save Choice") { confirming = true }
                         .disabled(selected == nil || !canAct)
                         .accessibilityIdentifier("use-attendee-conflict-choice")
                 }
@@ -77,9 +80,9 @@ struct PlannedAttendeeConflictReview: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload(message: message) }
         }
-        .alert("Use the selected attendee plan?", isPresented: $confirming) {
+        .alert(selectedField == nil ? "Use the selected attendee plan?" : "Keep this attendee change?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
-            Button("Save Plan", action: save)
+            Button(selectedField == nil ? "Save Plan" : "Save Choice", action: save)
         } message: {
             Text("This sets the planned roster and payer choices. Saved attendance and charges stay as recorded.")
         }
@@ -106,28 +109,80 @@ struct PlannedAttendeeConflictReview: View {
                 }
             }
             let guests = guestLabels(snapshot)
-            ForEach(Array(snapshot.heads.enumerated()), id: \.element.id) { index, head in
-                Section {
-                    Button {
-                        if selected != head.id { resolutionID = UUID() }
-                        selected = head.id
-                    } label: {
-                        Label(selected == head.id ? "Selected" : "Choose This Plan",
-                              systemImage: selected == head.id ? "checkmark.circle.fill" : "circle")
-                    }
-                    .accessibilityAddTraits(selected == head.id ? .isSelected : [])
-                    .accessibilityHint("Selects attendee plan \(index + 1)")
-                    .disabled(!canAct)
-                    ForEach(rows(head, snapshot: snapshot, guests: guests)) { row in
-                        LabeledContent(row.name, value: row.effect)
-                    }
-                } header: {
-                    Text("Plan \(index + 1)")
-                }
+            if snapshot.fields.isEmpty {
+                versionChoices(snapshot, guests: guests)
+            } else {
+                fieldChoices(snapshot, guests: guests)
             }
             Text("Attendance is reviewed separately after the visit.").foregroundStyle(.secondary)
         } else {
             ContentUnavailableView("No attendee plan conflict to review", systemImage: "person.2")
+        }
+    }
+
+    private func versionChoices(_ snapshot: Snapshot, guests: [UUID: String]) -> some View {
+        ForEach(Array(snapshot.heads.enumerated()), id: \.element.id) { index, head in
+            Section {
+                Button {
+                    if selected != head.id { resolutionID = UUID() }
+                    selected = head.id
+                    selectedField = nil
+                } label: {
+                    Label(selected == head.id ? "Selected" : "Choose This Plan",
+                          systemImage: selected == head.id ? "checkmark.circle.fill" : "circle")
+                }
+                .accessibilityAddTraits(selected == head.id ? .isSelected : [])
+                .accessibilityHint("Selects attendee plan \(index + 1)")
+                .disabled(!canAct)
+                ForEach(rows(head, snapshot: snapshot, guests: guests)) { row in
+                    LabeledContent(row.name, value: row.effect)
+                }
+            } header: {
+                Text("Plan \(index + 1)")
+            }
+        }
+    }
+
+    private func fieldChoices(_ snapshot: Snapshot, guests: [UUID: String]) -> some View {
+        ForEach(snapshot.fields) { field in
+            Section(title(field.id, snapshot: snapshot, guests: guests)) {
+                ForEach(field.options) { option in
+                    let active = selectedField == field.id && selected == option.id
+                    Button {
+                        if !active { resolutionID = UUID() }
+                        selected = option.id
+                        selectedField = field.id
+                    } label: {
+                        Label(label(option.value, field: field.id, snapshot: snapshot, guests: guests),
+                              systemImage: active ? "checkmark.circle.fill" : "circle")
+                    }
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .disabled(!canAct)
+                }
+            }
+        }
+    }
+
+    private func title(_ field: PlannedAttendeeFieldConflict.Field, snapshot: Snapshot, guests: [UUID: String]) -> String {
+        switch field {
+        case .away(.client(let id)): snapshot.names[id] ?? "Client availability"
+        case .away(.guest(let id)): guests[id] ?? "Guest availability"
+        case .dropIn(let id): guests[id].map { "\($0) drop-in" } ?? "Drop-in"
+        case .removedRecurring(let id): snapshot.allRecurring[id].map { name(for: $0, id: id, snapshot: snapshot, guests: guests) }
+            ?? "Recurring drop-in"
+        }
+    }
+
+    private func label(_ value: PlannedAttendeeFieldConflict.Value, field: PlannedAttendeeFieldConflict.Field,
+                       snapshot: Snapshot, guests: [UUID: String]) -> String {
+        switch (field, value) {
+        case (.away, .flag(let away)): return away ? "Away" : "Expected"
+        case (.removedRecurring, .flag(let removed)): return removed ? "Remove from this visit" : "Expect at this visit"
+        case (.dropIn, .dropIn(let attendee?)):
+            let name = name(for: attendee.person, id: attendee.id, snapshot: snapshot, guests: guests)
+            let payer = attendee.usesOwnSessions ? "Uses own sessions" : snapshot.usualPayer.map { "\($0) usually pays" } ?? "Usual payer"
+            return "\(name) · \(payer)"
+        default: return "Remove this drop-in"
         }
     }
 
@@ -204,6 +259,7 @@ struct PlannedAttendeeConflictReview: View {
             guard !Task.isCancelled, count == attempt else { return }
             if loaded != snapshot {
                 selected = nil
+                selectedField = nil
                 confirming = false
             }
             snapshot = loaded
@@ -223,9 +279,14 @@ struct PlannedAttendeeConflictReview: View {
         defer { saving = false }
         do {
             guard try Self.read(target, store: store) == snapshot else { throw PracticeRevisionConflict.headsChanged }
-            try store.resolvePlannedAttendees(target.id, choosing: selected, observedHeads: Set(snapshot.heads.map(\.id)),
-                                               id: resolutionID)
+            if let field = snapshot.fields.first(where: { $0.id == selectedField }) {
+                try store.resolvePlannedAttendeeField(field, for: target.id, keeping: selected, id: resolutionID)
+            } else {
+                try store.resolvePlannedAttendees(target.id, choosing: selected, observedHeads: Set(snapshot.heads.map(\.id)),
+                                                   id: resolutionID)
+            }
             self.selected = nil
+            self.selectedField = nil
             onResolved()
             reload(message: "Attendee plan saved on this device.")
         } catch {
@@ -239,6 +300,7 @@ struct PlannedAttendeeConflictReview: View {
 
     private nonisolated static func read(_ target: PlannedAttendeesTarget, store: PracticeStore) throws -> Snapshot {
         let heads = try store.plannedAttendeeHeads(for: target.id)
+        let fields = try store.plannedAttendeeFieldConflicts(for: target.id)
         let roster: GroupRoster
         let time: AppointmentTime?
         let series: UUID?
@@ -278,7 +340,11 @@ struct PlannedAttendeeConflictReview: View {
             if case .client(let id) = plan.schedule.person { return id }
             return nil
         }
-        let planned = heads.flatMap(\.dropIns).map(\.attendeeID) + heads.flatMap(\.away)
+        let alternativeAttendees = fields.flatMap(\.options).compactMap { option -> PlannedAttendeeID? in
+            if case .dropIn(let attendee) = option.value { return attendee?.attendeeID }
+            return nil
+        }
+        let planned = heads.flatMap(\.dropIns).map(\.attendeeID) + heads.flatMap(\.away) + alternativeAttendees
         let relevantClients = Set(roster.members.map(\.id) + planned.compactMap { attendee -> UUID? in
             if case .client(let id) = attendee { return id }
             return nil
@@ -298,7 +364,7 @@ struct PlannedAttendeeConflictReview: View {
         } else {
             payer = names[host.id] ?? host.name
         }
-        return Snapshot(roster: roster, time: time, heads: heads, activeRecurring: active,
+        return Snapshot(roster: roster, time: time, heads: heads, fields: fields, activeRecurring: active,
                         allRecurring: Dictionary(uniqueKeysWithValues: showRecurring.map { ($0.id, $0.schedule.person) }),
                         names: names, noCharge: noCharge, usualPayer: payer, recurringUnavailable: recurring == nil)
     }

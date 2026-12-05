@@ -249,7 +249,6 @@ enum PracticeDirectPrepaidChoiceSync {
 
     private static func requireActive(_ binding: PracticeSyncBinding, in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        guard binding.account.environment == .development else { throw PracticeSyncError.wrongAccount }
     }
 
     fileprivate static func hasChoice(for review: BoundDirectPrepaidConflictReview, in db: Database) throws -> Bool {

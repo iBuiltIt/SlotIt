@@ -30,7 +30,7 @@ import Testing
         try store.setPracticeHours(weekday: 4, windows: [])
         try store.setWeeklyAvailability(new, for: fixture.client.id)
         try store.setPracticeHours(weekday: 4, windows: [])
-        let entries = try store.pendingWeeklyScheduleSyncOperations(for: fixture.binding)
+        let entries = try fixture.pending(store)
         #expect(entries.count == 2)
         let availability = try #require(entries.first { $0.operation.recordType == PracticeWeeklyScheduleSyncRevision.availabilityType })
         let hours = try #require(entries.first { $0.operation.recordType == PracticeWeeklyScheduleSyncRevision.hoursType })
@@ -40,12 +40,14 @@ import Testing
 
         let stale = fixture.bindingForGeneration(2)
         #expect(throws: PracticeSyncError.headChanged) {
-            try store.acknowledgeWeeklyScheduleSyncOperations([availability.address, stale.address(for: hours.operation.id)],
-                                                               for: fixture.binding)
+            let wrongGeneration = PracticeSyncStoredOperation(operation: hours.operation,
+                address: stale.address(for: hours.operation.id), isBaseline: false)
+            try store.acknowledgeVerifiedPracticeSyncOperations([availability, wrongGeneration],
+                                                               for: fixture.binding, includesSessionNotes: false)
         }
-        #expect(try store.pendingWeeklyScheduleSyncOperations(for: fixture.binding) == entries)
-        try store.acknowledgeWeeklyScheduleSyncOperations([availability.address, availability.address], for: fixture.binding)
-        #expect(try store.pendingWeeklyScheduleSyncOperations(for: fixture.binding) == [hours])
+        #expect(try fixture.pending(store) == entries)
+        try store.acknowledgeVerifiedPracticeSyncOperations([availability, availability], for: fixture.binding, includesSessionNotes: false)
+        #expect(try fixture.pending(store) == [hours])
         #expect(try Fixture.variants(availability, in: store) == [availability])
     }
 
@@ -58,11 +60,11 @@ import Testing
         let revised = try WeeklyAvailability(weekday: 6, window: 600..<1260, preference: nil)
         try author.setWeeklyAvailability(original, for: late.client.id)
         try author.setWeeklyAvailability(revised, for: late.client.id)
-        #expect(try author.pendingWeeklyScheduleSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try fixture.pending(author).isEmpty)
         try author.acknowledgeProfileSyncOperations([profile.address], for: fixture.binding)
         try author.setPracticeHours(weekday: 3, windows: [510..<1050])
         try author.setPracticeHours(weekday: 3, windows: [600..<930])
-        let pending = try author.pendingWeeklyScheduleSyncOperations(for: fixture.binding)
+        let pending = try fixture.pending(author)
         let availability = pending.filter { $0.operation.recordType == PracticeWeeklyScheduleSyncRevision.availabilityType }
         let hours = pending.filter { $0.operation.recordType == PracticeWeeklyScheduleSyncRevision.hoursType }
         let availabilityRoot = try #require(availability.first)
@@ -79,22 +81,22 @@ import Testing
         let url = directory.appending(path: "schedule.sqlite")
         do {
             let receiver = try fixture.peer(at: url)
-            try receiver.applyReceivedWeeklyScheduleSyncOperations([exact, hoursChild, exact], for: fixture.binding)
+            try receiver.applyReceivedPracticeSyncOperations([exact, hoursChild, exact], for: fixture.binding)
             #expect(try receiver.practiceHours().windows(on: 3) == [480..<1320])
             #expect(try Fixture.variants(exact, in: receiver) == [exact])
         }
         let receiver = try PracticeStore(url: url, now: Fixture.now)
-        try receiver.applyReceivedWeeklyScheduleSyncOperations([availabilityRoot, hoursRoot], for: fixture.binding)
+        try receiver.applyReceivedPracticeSyncOperations([availabilityRoot, hoursRoot], for: fixture.binding)
         #expect(try receiver.practiceHours().windows(on: 3) == [600..<930])
         #expect(try receiver.weeklyAvailability(for: late.client.id).isEmpty)
         try receiver.applyReceivedProfileSyncOperations([profile], for: fixture.binding)
-        try receiver.applyReceivedWeeklyScheduleSyncOperations([], for: fixture.binding)
+        try receiver.applyReceivedPracticeSyncOperations([], for: fixture.binding)
         #expect(try receiver.weeklyAvailability(for: late.client.id) == [revised])
         #expect(try Fixture.variants(exact, in: receiver) == [exact])
         #expect(try Fixture.intentIDs(in: receiver).isEmpty)
     }
 
-    @Test func competingWeekdaysStayStagedWhileIndependentEditsStillApply() throws {
+    @Test func competingWeekdaysRemainReviewableAfterAcknowledgmentWhileIndependentEditsApply() throws {
         let fixture = try Fixture()
         let left = try fixture.peer()
         let right = try fixture.peer()
@@ -108,11 +110,11 @@ import Testing
         try third.setWeeklyAvailability(independent, for: fixture.client.id)
         try left.setPracticeHours(weekday: 4, windows: [])
         try right.setPracticeHours(weekday: 4, windows: [480..<900])
-        let first = try left.pendingWeeklyScheduleSyncOperations(for: fixture.binding)
-        let second = try right.pendingWeeklyScheduleSyncOperations(for: fixture.binding)
-        let extra = try third.pendingWeeklyScheduleSyncOperations(for: fixture.binding)
-        try receiver.applyReceivedWeeklyScheduleSyncOperations(second + extra + first, for: fixture.binding)
-        #expect(try receiver.weeklyScheduleSyncConflictSubjects(for: fixture.binding) == [
+        let first = try fixture.pending(left)
+        let second = try fixture.pending(right)
+        let extra = try fixture.pending(third)
+        try receiver.applyReceivedPracticeSyncOperations(second + extra + first, for: fixture.binding)
+        #expect(try Set(receiver.weeklyScheduleConflicts().map(\.id.subject)) == [
             .clientAvailability(clientID: fixture.client.id, weekday: 4), .practiceHours(weekday: 4),
         ])
         #expect(try receiver.weeklyAvailability(for: fixture.client.id) == [fixture.availability, independent])
@@ -120,16 +122,16 @@ import Testing
         #expect(try receiver.appointments() == [fixture.appointment])
         for entry in first + second { #expect(try Fixture.variants(entry, in: receiver) == [entry]) }
 
-        try left.applyReceivedWeeklyScheduleSyncOperations(second, for: fixture.binding)
-        try left.acknowledgeWeeklyScheduleSyncOperations(first.map(\.address), for: fixture.binding)
-        #expect(try left.pendingWeeklyScheduleSyncOperations(for: fixture.binding).isEmpty)
-        #expect(try Fixture.intentIDs(in: left).count == 2)
-        #expect(try left.weeklyAvailability(for: fixture.client.id) == [a])
+        try left.applyReceivedPracticeSyncOperations(second, for: fixture.binding)
+        try left.acknowledgeVerifiedPracticeSyncOperations(first, for: fixture.binding, includesSessionNotes: false)
+        #expect(try fixture.pending(left).isEmpty)
+        #expect(try Fixture.intentIDs(in: left).isEmpty)
+        #expect(try left.weeklyAvailability(for: fixture.client.id) == [fixture.availability])
         #expect(throws: PracticeWeeklyScheduleSyncError.conflictingRevisions) {
             try left.setPracticeHours(weekday: 4, windows: [540..<1260])
         }
         try left.setPracticeHours(weekday: 5, windows: [540..<1260])
-        #expect(try left.pendingWeeklyScheduleSyncOperations(for: fixture.binding).count == 1)
+        #expect(try fixture.pending(left).count == 1)
     }
 
     @Test func aDateExceptionCannotBecomeAnAvailabilityPredecessor() throws {
@@ -140,12 +142,12 @@ import Testing
         let forged = try PracticeWeeklyScheduleSyncRevision(id: UUID(), predecessorID: event.id,
             value: .availability(clientID: fixture.client.id, checked)).entry(binding: fixture.binding)
         #expect(throws: PracticeSyncImportError.unsupportedPayload) {
-            try store.applyReceivedWeeklyScheduleSyncOperations([forged], for: fixture.binding)
+            try store.applyReceivedPracticeSyncOperations([forged], for: fixture.binding)
         }
         #expect(try Fixture.variants(forged, in: store).isEmpty)
         #expect(try store.weeklyAvailability(for: fixture.client.id) == [fixture.availability])
         #expect(try store.clientAbsences(for: fixture.client.id) == [event])
-        #expect(try store.pendingWeeklyScheduleSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try fixture.pending(store).isEmpty)
     }
 
     @Test func legacyPendingAvailabilityCannotBeRetargetedByAnIncomingEcho() throws {
@@ -159,11 +161,11 @@ import Testing
             try db.execute(sql: "INSERT INTO client_schedule_outbox VALUES (?)", arguments: [legacy.id])
         }
         let echo = try legacy.entry(binding: fixture.binding)
-        try store.applyReceivedWeeklyScheduleSyncOperations([echo], for: fixture.binding)
-        try store.acknowledgeWeeklyScheduleSyncOperations([echo.address], for: fixture.binding)
+        try store.applyReceivedPracticeSyncOperations([echo], for: fixture.binding)
+        try store.acknowledgeVerifiedPracticeSyncOperations([echo], for: fixture.binding, includesSessionNotes: false)
         try store.setWeeklyAvailability(try WeeklyAvailability(weekday: 4, window: 570..<1050, preference: nil), for: fixture.client.id)
         #expect(try Fixture.intentIDs(in: store).count == 2)
-        #expect(try store.pendingWeeklyScheduleSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try fixture.pending(store).isEmpty)
         #expect(try Fixture.variants(echo, in: store) == [echo])
     }
 }
@@ -207,6 +209,11 @@ private struct Fixture {
         else { store = try PracticeStore(inMemoryWith: .gmt, now: Self.now) }
         try store.importInitialSyncBaseline(contents, for: binding)
         return store
+    }
+
+    func pending(_ store: PracticeStore) throws -> [PracticeSyncStoredOperation] {
+        try store.pendingPracticeSyncOperations(for: binding, includesClientProfiles: false)
+            .filter { PracticeWeeklyScheduleSyncRevision.recordTypes.contains($0.operation.recordType) }
     }
 
     func bindingForGeneration(_ number: Int) -> PracticeSyncBinding {

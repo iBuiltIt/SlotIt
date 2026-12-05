@@ -132,15 +132,8 @@ public final class DevelopmentPracticeSyncSession {
 
     /// The store must already contain the exact accepted binding. An offline
     /// access value opens the local copy without starting CloudKit operations.
-    public func start(store: PracticeStore, binding: PracticeSyncBinding, access request: DevelopmentPracticeSyncAccess,
-                      includesClientProfiles: Bool = false, includesDatedAbsences: Bool = false,
-                      includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
-                      includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
-                      includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
-                      includesMovedVisitComparisons: Bool = false,
-                      includesSequentialNoShowClear: Bool = false,
-                      includesScopedRecurringPlanRoots: Bool = false,
-                      includesSessionPricing: Bool = false) async throws {
+    public func start(store: PracticeStore, binding: PracticeSyncBinding,
+                      access request: DevelopmentPracticeSyncAccess) async throws {
         try beginCommand()
         defer { isBusy = false }
         let current = try verify(request)
@@ -150,15 +143,7 @@ public final class DevelopmentPracticeSyncSession {
         if let previous = detachEngine() { await previous.disconnect() }
         _ = try verify(request)
 
-        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: includesClientProfiles,
-            includesDatedAbsences: includesDatedAbsences, includesDatedBlackouts: includesDatedBlackouts,
-            includesSessionNotes: includesSessionNotes, includesSessionAttention: includesSessionAttention,
-            includesRecurringStopChoices: includesRecurringStopChoices, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
-            includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
-            includesMovedVisitComparisons: includesMovedVisitComparisons,
-            includesSequentialNoShowClear: includesSequentialNoShowClear,
-            includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
-            includesSessionPricing: includesSessionPricing,
+        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding,
             observedWriteAccess: { [weak self] observation in self?.recordWriteAccess(observation) },
             projectedAfterAcknowledgment: { [weak self] count in
                 guard let self, let engineID = self.engineID else { return }
@@ -166,7 +151,7 @@ public final class DevelopmentPracticeSyncSession {
             }) { [weak self] in
             self?.mayUseStore(for: request.id) == true
         }
-        let pending = try await adapter.pendingOperations(for: binding).count
+        let pending = try adapter.localPendingCount(for: binding)
         _ = try verify(request)
         self.binding = binding
         self.adapter = adapter
@@ -195,12 +180,7 @@ public final class DevelopmentPracticeSyncSession {
 
     /// Verify replacement again after retiring the old engine. The caller
     /// reopens the committed SQLite workspace before reconnecting a writer.
-    public func adoptRequiredReplacement(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess,
-                                         includesFirstSoloPrepaidAttendance: Bool = false,
-                                         includesMovedVisitComparisons: Bool = false,
-                                         includesSequentialNoShowClear: Bool = false,
-                                         includesScopedRecurringPlanRoots: Bool = false,
-                                         includesSessionPricing: Bool = false)
+    public func adoptRequiredReplacement(in store: PracticeStore, access request: DevelopmentPracticeSyncAccess)
         async throws -> PracticeSyncBinding {
         try beginCommand()
         defer { isBusy = false }
@@ -222,12 +202,7 @@ public final class DevelopmentPracticeSyncSession {
                 replacementRequired = fence.replacementBinding
             }
         }
-        try store.adoptVerifiedReplacement(download, from: source, authenticatedHead: head, includesSoloAttendanceChoices: true,
-                                           includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
-                                           allowsNoShowOnConcurrentStandaloneMove: includesMovedVisitComparisons,
-                                           includesSequentialNoShowClear: includesSequentialNoShowClear,
-                                           includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
-                                           includesSessionPricing: includesSessionPricing)
+        try store.installSyncedPracticeReplacement(download, from: source, authenticatedHead: head)
         return download.binding
     }
 
@@ -394,7 +369,7 @@ public final class DevelopmentPracticeSyncSession {
         guard let access, let binding, let adapter else { return }
         _ = try verify(access)
         refreshHeldChanges()
-        let pending = try await adapter.pendingOperations(for: binding).count
+        let pending = try adapter.localPendingCount(for: binding)
         _ = try verify(access)
         pendingCount = pending
         try await engine?.localChangesCommitted()
@@ -569,10 +544,8 @@ public final class DevelopmentPracticeSyncSession {
         switch event {
         case .status(.accountChanged): lockAccount()
         case .status(let status):
-            switch status {
-            case .pending(let count): pendingCount = count
-            case .caughtUp, .idle: pendingCount = 0
-            default: break
+            if let binding, let count = try? adapter?.localPendingCount(for: binding) {
+                pendingCount = count
             }
             refreshHeldChanges()
             show(status)

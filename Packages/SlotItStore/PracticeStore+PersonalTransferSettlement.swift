@@ -13,10 +13,12 @@ public struct PersonalTransferConflictReview: Equatable, Sendable {
         public let evidence: PersonalTransferSettlement.Claim
         public let clientID: UUID
         public let decision: AttendanceDecision
+        let currentBookingHeads: Set<UUID>
     }
 
     public let purchaseID: UUID
     public let claims: [Claim]
+    public let comparedChoiceIDs: Set<UUID>
 }
 
 public struct BoundPersonalTransferConflictReview: Equatable, Sendable {
@@ -55,22 +57,21 @@ extension PracticeStore {
             let entries = try LedgerRecords.entries(in: db)
             // Credit projection can suspend one charge. Its saved attendance
             // heads still identify the transfer behind the contested visit.
-            let outcomes = LedgerProjection.outcomes(entries)
+            let outcomes = transferClaimOutcomes(entries)
             guard let outcome = outcomes[visitID], !outcome.needsResolution, !outcome.hasPendingOperations,
                   outcome.headIDs.count == 1, let attendanceID = outcome.headIDs.first,
                   let transferID = outcome.decision?.packagePayment?.purchaseID,
-                  let transfer = entries.first(where: { $0.id == transferID }),
-                  case .packageCreditMove(let move) = transfer.fact, move.sourceGroupID == nil,
-                  move.allocations.count == 1, let allocation = move.allocations.first, allocation.value == 1
+                  let funding = entries.first(where: { $0.id == transferID }),
+                  let purchaseID = transferSourcePurchase(for: funding)
             else { return nil }
 
             let snapshot = try ledgerSnapshot(db, entries: entries)
             do {
-                let review = try personalTransferConflict(purchaseID: allocation.key, snapshot: snapshot,
+                let review = try personalTransferConflict(purchaseID: purchaseID, snapshot: snapshot,
                                                           recordedOutcomes: outcomes, in: db)
                 guard let selected = review.claims.first(where: { $0.evidence.visitID == visitID }),
                       selected.evidence.transferID == transferID, selected.evidence.attendanceID == attendanceID,
-                      expectedBookingHeads == nil || expectedBookingHeads == selected.evidence.bookingHeads
+                      expectedBookingHeads == nil || expectedBookingHeads == selected.currentBookingHeads
                 else { return nil }
                 if let binding {
                     try requireUndisputedPersonalTransferReview(review, in: db)
@@ -83,7 +84,7 @@ extension PracticeStore {
         }
     }
 
-    /// Compares two recorded direct transfers and their booked solo attendance.
+    /// Compares two paid solo claims to one original receipt.
     public func reviewPersonalTransferConflict(purchaseID: UUID) throws -> PersonalTransferConflictReview {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db, entries: LedgerRecords.entries(in: db))
@@ -114,7 +115,7 @@ extension PracticeStore {
                   let released = review.claims.first(where: { $0.evidence.visitID != visitID })
             else { throw PersonalTransferSettlementError.invalidChoice }
             let settlement = PersonalTransferSettlement(purchaseID: review.purchaseID, kept: kept.evidence,
-                                                        released: released.evidence, id: id)
+                released: released.evidence, id: id, comparedChoices: review.comparedChoiceIDs)
             if binding != nil {
                 guard try !PracticeBookingSync.isQuarantined(id, in: db),
                       try !PracticeBookingSync.isQuarantined(settlement.releaseID, in: db)
@@ -166,10 +167,11 @@ extension PracticeStore {
     }
 
     private func requireUndisputedPersonalTransferReview(_ review: PersonalTransferConflictReview, in db: Database) throws {
-        var ids: Set<UUID> = [review.purchaseID]
+        var ids = review.comparedChoiceIDs.union([review.purchaseID])
         for claim in review.claims {
             let evidence = claim.evidence
             ids.formUnion(evidence.bookingHeads)
+            ids.formUnion(claim.currentBookingHeads)
             ids.insert(evidence.transferID)
             ids.insert(evidence.attendanceID)
             ids.formUnion(try BookingRecords.operations(in: db, appointmentID: evidence.visitID).map(\.id))
@@ -180,6 +182,10 @@ extension PracticeStore {
 
     private func requireNoPendingPersonalTransferEvidence(_ review: PersonalTransferConflictReview, binding: PracticeSyncBinding,
                                                           in db: Database) throws {
+        if let direct = review.claims.first(where: { $0.evidence.transferID == review.purchaseID }) {
+            guard try Self.hasOrdinaryTransferContestClaim(direct.evidence.attendanceID, for: binding, in: db)
+            else { throw PersonalTransferSettlementError.unsupportedConflict }
+        }
         let visits = Set(review.claims.map(\.evidence.visitID))
         let pendingBookings = try PracticeBookingSync.stagedOperations(for: binding, in: db)
         let heldBookings = try PracticeBookingSync.heldOperations(in: db)
@@ -201,6 +207,24 @@ extension PracticeStore {
         guard !hasRival else { throw PersonalTransferSettlementError.reviewChanged }
     }
 
+    static func hasOrdinaryTransferContestClaim(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        guard var record = try PracticeLedgerSyncWire.stored(id, in: db), try !PracticeBookingSync.isQuarantined(id, in: db)
+        else { return false }
+        let receipts = try PracticeBookingSync.variants(for: id, in: db)
+        if receipts.isEmpty {
+            return try PracticeDirectPrepaidBaselineMembership.confirmsOrdinaryPaidClaim(record, for: binding, in: db)
+        }
+        record.recordType = PracticeLedgerSyncWire.ordinaryRecordType
+        return receipts == [PracticeLedgerSyncWire.envelope(record, for: binding)]
+    }
+
+    private func transferSourcePurchase(for funding: LedgerEntry) -> UUID? {
+        if PracticeLedgerSyncWire.isPersonalPurchase(funding) { return funding.id }
+        guard case .packageCreditMove(let move) = funding.fact, move.sourceGroupID == nil, move.allocations.count == 1,
+              let allocation = move.allocations.first, allocation.value == 1 else { return nil }
+        return allocation.key
+    }
+
     private func personalTransferConflict(purchaseID: UUID, snapshot: LedgerSnapshot, recordedOutcomes: [UUID: OutcomeState]? = nil,
                                           in db: Database) throws -> PersonalTransferConflictReview {
         guard let root = snapshot.byID[purchaseID], PracticeLedgerSyncWire.isPersonalPurchase(root),
@@ -213,49 +237,87 @@ extension PracticeStore {
             return (entry.id, move)
         }
         let branches = moves.filter { $0.move.allocations[purchaseID] != nil }
-        guard branches.count == 2, Set(branches.map { $0.move.recipientID }).count == 2
+        guard (1...2).contains(branches.count), Set(branches.map { $0.move.recipientID }).count == branches.count
         else { throw PersonalTransferSettlementError.unsupportedConflict }
         let transferIDs = Set(branches.map(\.id))
         guard !moves.contains(where: { !transferIDs.isDisjoint(with: $0.move.allocations.keys) })
         else { throw PersonalTransferSettlementError.unsupportedConflict }
 
         let funding = transferIDs.union([purchaseID])
+        let choices = PersonalTransferSettlement.currentChoices(snapshot.entries).filter { $0.choice.purchaseID == purchaseID }
+        guard choices.isEmpty || Set(choices.map(\.choice.kept.attendanceID)).count > 1
+        else { throw PersonalTransferSettlementError.unsupportedConflict }
         let paid = snapshot.entries.compactMap { entry -> (id: UUID, outcome: OutcomeOperation)? in
             guard case .outcome(let outcome) = entry.fact,
                   let credit = outcome.decision?.packagePayment?.purchaseID, funding.contains(credit) else { return nil }
             return (entry.id, outcome)
         }
         let visitIDs = Set(paid.map { $0.outcome.appointmentID })
+        let claimedFunding = branches.count == 1 ? funding : transferIDs
         guard paid.count == 2, visitIDs.count == 2,
-              Set(paid.compactMap { $0.outcome.decision?.packagePayment?.purchaseID }) == transferIDs,
-              !snapshot.entries.contains(where: { isOutsidePersonalTransferSettlement($0, purchaseID: purchaseID,
-                                                                                      funding: funding, visits: visitIDs) })
+              Set(paid.compactMap { $0.outcome.decision?.packagePayment?.purchaseID }) == claimedFunding,
+              !snapshot.entries.contains(where: { isOutsidePersonalTransferSettlement($0, funding: funding, visits: visitIDs) })
         else { throw PersonalTransferSettlementError.unsupportedConflict }
 
         let bookings = try bookingStates(in: db)
-        let outcomes = recordedOutcomes ?? LedgerProjection.outcomes(snapshot.entries)
+        let outcomes = recordedOutcomes ?? transferClaimOutcomes(snapshot.entries)
         let claims = try paid.map { id, operation -> PersonalTransferConflictReview.Claim in
             let visitID = operation.appointmentID
             guard let transferID = operation.decision?.packagePayment?.purchaseID,
                   let current = outcomes[visitID], current.headIDs == [id], !current.needsResolution, !current.hasPendingOperations,
-                  let booking = bookings.first(where: { $0.id == visitID }), booking.canEdit, booking.group == nil,
-                  booking.overlappingBookingIDs.isEmpty, booking.time == current.decision?.scheduled
+                  let booking = bookings.first(where: { $0.id == visitID }), booking.group == nil,
+                  booking.overlappingBookingIDs.isEmpty, supportsIndependentTransferReview(booking),
+                  let paidHeads = try paidBookingHeads(for: operation, booking: booking, in: db)
             else { throw PersonalTransferSettlementError.unsupportedConflict }
             let evidence = PersonalTransferSettlement.Claim(transferID: transferID, visitID: visitID,
-                bookingHeads: booking.headIDs.union(booking.confirmationIDs), attendanceID: id)
+                bookingHeads: paidHeads, attendanceID: id)
             guard let charged = PersonalTransferSettlement.chargedVisit(evidence, purchaseID: purchaseID, purchase: purchase,
                                                                       in: snapshot.byID), charged.clientID == booking.clientID
             else { throw PersonalTransferSettlementError.unsupportedConflict }
-            return .init(evidence: evidence, clientID: charged.clientID, decision: charged.decision)
+            return .init(evidence: evidence, clientID: charged.clientID, decision: charged.decision,
+                         currentBookingHeads: booking.headIDs.union(booking.confirmationIDs))
         }
-        return .init(purchaseID: purchaseID, claims: claims.sorted { $0.evidence.visitID.uuidString < $1.evidence.visitID.uuidString })
+        return .init(purchaseID: purchaseID, claims: claims.sorted { $0.evidence.visitID.uuidString < $1.evidence.visitID.uuidString },
+                     comparedChoiceIDs: Set(choices.map(\.entry.id)))
     }
 
-    private func isOutsidePersonalTransferSettlement(_ entry: LedgerEntry, purchaseID: UUID,
-                                                     funding: Set<UUID>, visits: Set<UUID>) -> Bool {
+    private func supportsIndependentTransferReview(_ booking: BookingState) -> Bool {
+        booking.canEdit || (booking.phase == .conflict && booking.heads.allSatisfy {
+            $0.kind == .move || $0.kind == .resolve
+        })
+    }
+
+    private func paidBookingHeads(for operation: OutcomeOperation, booking: BookingState, in db: Database) throws -> Set<UUID>? {
+        guard let paidHeads = operation.observedBookingHeads else {
+            guard booking.canEdit, booking.time == operation.decision?.scheduled else { return nil }
+            return booking.headIDs.union(booking.confirmationIDs)
+        }
+        let history = try BookingRecords.operations(in: db, appointmentID: booking.id)
+        let byID = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
+        var observed: [BookingOperation] = []
+        var visited: Set<UUID> = []
+        var pending = Array(paidHeads)
+        while let id = pending.popLast() {
+            guard visited.insert(id).inserted else { continue }
+            guard let operation = byID[id] else { return nil }
+            observed.append(operation)
+            pending.append(contentsOf: operation.predecessors)
+        }
+        guard let scheduled = BookingSchedule.project(observed).first, scheduled.canEdit,
+              scheduled.headIDs == paidHeads, scheduled.clientID == booking.clientID, scheduled.group == nil,
+              scheduled.time == operation.decision?.scheduled else { return nil }
+        return paidHeads
+    }
+
+    private func transferClaimOutcomes(_ entries: [LedgerEntry]) -> [UUID: OutcomeState] {
+        LedgerProjection.outcomes(entries.filter {
+            guard case .outcome(let operation) = $0.fact else { return false }
+            return operation.personalTransferSettlementID == nil
+        })
+    }
+
+    private func isOutsidePersonalTransferSettlement(_ entry: LedgerEntry, funding: Set<UUID>, visits: Set<UUID>) -> Bool {
         switch entry.fact {
-        case .settlePersonalTransfer(let settlement):
-            return settlement.purchaseID == purchaseID
         case .groupAttendance(let attendance):
             if visits.contains(attendance.appointmentID) { return true }
             guard let decision = attendance.decision else { return false }
@@ -273,10 +335,12 @@ extension PracticeStore {
         let unpaidVisit = settlement.released.visitID
         let contest = Set([settlement.kept.transferID, settlement.released.transferID])
         let unrelated = before.credits.applied.subtracting(contest)
+        let keepsTransfer = settlement.kept.transferID != settlement.purchaseID
+        let applied = keepsTransfer ? unrelated.union([settlement.kept.transferID]) : unrelated
         let visits = Set([paidVisit, unpaidVisit])
         guard case .outcome(let release) = released.fact,
-              after.credits.applied == unrelated.union([settlement.kept.transferID]),
-              after.credits.reserved[settlement.purchaseID] == 1,
+              after.credits.applied == applied,
+              after.credits.reserved[settlement.purchaseID, default: 0] == (keepsTransfer ? 1 : 0),
               let credit = after.credits.records[settlement.kept.transferID],
               after.remainingSoloSessions(in: credit) == 0,
               after.outcomes[paidVisit]?.decision == kept.decision,

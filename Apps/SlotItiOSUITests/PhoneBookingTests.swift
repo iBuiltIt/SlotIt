@@ -159,8 +159,9 @@ final class PhoneBookingTests: XCTestCase {
         let purchaseCount = app.textFields["purchase-session-count"]
         XCTAssertTrue(purchaseCount.waitForExistence(timeout: 8))
         let previousCount = try XCTUnwrap(purchaseCount.value as? String)
-        purchaseCount.tap()
+        purchaseCount.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
         purchaseCount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previousCount.count) + "3")
+        XCTAssertEqual(purchaseCount.value as? String, "3", app.debugDescription)
         XCTAssertTrue(savePurchase.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
         savePurchase.tap()
         XCTAssertTrue(savePurchase.waitForNonExistence(timeout: 8))

@@ -194,7 +194,12 @@ for a new outcome after validation.
 
 If a concurrent move wins against a cancellation, or the owner reinstates a cancelled booking, keep the booking active and its slot occupied. Display the prior outcome and any applied charge beside it, with **Review cancellation outcome**. Schedule resolution and reinstatement leave those ledger facts intact. Apply this rule to charged and zero-charge cancellations.
 
-On the Mac, the owner explicitly chooses **Clear outcome and reverse charge** and sees the net change before committing. That correction supersedes the cancellation in the outcome projection, keeps its audit history, and returns any units exactly once. Attendance becomes eligible after the correction settles and the active booking meets normal attendance validation. Until then, exclude it from individual attendance entry and bulk reconciliation on both devices. On iPhone show the existing charge and that correction is available on Mac.
+On either device the owner can explicitly clear the cancellation outcome and
+see the net session change before committing. That correction supersedes
+the cancellation in the outcome projection, keeps its audit history, and
+returns any units exactly once. Attendance becomes eligible after the
+correction settles and the active booking passes normal attendance checks.
+Until then, keep individual attendance entry and bulk reconciliation blocked.
 
 Group corrections by the outcome decision they supersede, including any equivalent duplicate records. Identical concurrent corrections apply once. Incompatible corrections leave the previously settled outcome and its balance contribution in effect, with neither new correction applied until an explicit ledger resolution covers all competing heads. A subsequent attendance is a new causal outcome and consumes only its own authorized charge. A correction dispute continues to block new attendance entry until settled.
 
@@ -208,6 +213,13 @@ on either device. Hold another attendance entry while the review is open.
 Keeping the outcome settles the reviewed changes. Clearing it follows the
 ordinary correction and reversal rules, after which the moved visit can
 record attendance when eligible. A new relevant edit requires review again.
+For a recorded group outcome, keeping attendance retains the booked roster,
+the original billed duration and each payer’s exact receipt. A later
+presence correction with the same payment terms uses that original charge.
+Clearing the outcome returns the sessions charged for it. A move authored
+after an exact Clear keeps attendance cleared. A move that missed it reopens
+the comparison so the owner can confirm the cleared outcome at the new time.
+An already collected upgrade payment stays in the payment history.
 
 ## 4. Proposed production data model
 
@@ -888,8 +900,16 @@ pricing plan, duration, people, count, price per session, or discount and
 review the new total. Start with the saved terms and calculate the total in
 the purchase’s recorded currency and tax setting. Apply the correction to
 the same purchase and keep enough matching sessions for recorded charges
-and transfers. Record the correction as a new ledger operation. Competing
-corrections keep the last agreed terms and mark the purchase for review.
+and transfers. Record the correction as a new ledger operation. Compatible
+edits merge. **Review Purchase Conflict** shows the competing saved values.
+If a fixed discount exceeds the subtotal after combining corrections,
+the choices keep the exact quoted package or the exact discount. Keep an
+independent receipt date in both choices and when the review opens.
+When both date and purchase terms are disputed, choose either one first.
+An incompatible subtotal stays with the purchase terms choice, and the
+other choice remains open. If a deletion competes with an edit, keep the prior
+receipt and its credit until the owner chooses. A receipt that supports an
+applied charge or transfer can only be corrected within those uses.
 
 A solo package use records how many places attendance required, including
 a guest with no separate fee. A receipt correction must still cover that
@@ -984,6 +1004,15 @@ member-based label. Booked visits and attendance history use the saved roster
 and label. Each group has its own owner selection. Each prepaid balance
 belongs to the person who owns the sessions, across all their memberships.
 
+If an offline archive and ownership transfer make the same client ineligible
+to own a group, let either device review the two changes. **Keep Transfer**
+reverses only the disputed archive from its effective date. **Keep Archive**
+requires an eligible owner for each affected group. When Undo or Redo
+reopens an archive dispute, the ownership decision observes the revision
+that reopened the archive. Hold a new default-payer charge for an affected
+visit until eligibility is settled. Booked rosters, recorded payers,
+purchases and debits retain their existing history.
+
 The booking form and Day view card show how many of the group owner’s
 unused sessions match the appointment length and cover the roster size.
 The count includes packages for larger groups. Booked cards use the saved
@@ -1023,6 +1052,12 @@ schedule from the former member’s card.
 
 Save the cancellations, schedule cutoffs, and final membership revision
 in one transaction, with a fresh review if any of those details changes.
+Keep the group open for review when a purchase, credit correction,
+competing assignment, or returned debit leaves group sessions to assign.
+Show the balance in **Review Group Conflict**. Assignments save on their own.
+Save **Keep Disband** explicitly once the balance reaches zero. **Keep Group**
+keeps the roster and its unassigned sessions, along with the unaffected
+bookings, payment history, and any separate disputes.
 
 #### Mac solo package purchases and sales tax
 
@@ -1206,6 +1241,29 @@ on the visit and in the payer’s purchase history without adding a session
 to the balance. For **No Charge for Drop-in**, record the selected named
 drop-ins and number of guests at no charge for this visit. Keep all
 attendance and any separate personal charges.
+
+When two devices record different payment actions against the same paid
+overage, offer both recorded choices in attendance review. Keep the original
+prepaid debits during review and hold one session from each full-size receipt
+that an application would use. Keep every **Buy & Apply** receipt and its
+collected payment, including when both devices bought a package.
+
+Keeping either application uses one session from its exact receipt and
+returns the original smaller session. Keeping **Waive Overage**, **Upgrade**
+or **No Charge for Drop-in** keeps the smaller session in use. Release any
+held session the chosen action leaves unused. Keeping **Upgrade** records
+its saved price difference once. **Waive Overage** preserves billed headcount,
+and **No Charge for Drop-in** records the selected complimentary places and
+closes the overage. Separate personal charges stay in place. If the devices
+make opposite choices on the same review, offer both recorded choices again.
+
+The same review covers **Buy & Apply**, **Upgrade**, and **No Charge for
+Drop-in** when offered against the same initially unpaid visit. Keep the group
+payment open and any separate prepaid attendee’s debit in place during review.
+Hold one session from each referenced receipt, including the older receipt used
+by an upgrade or complimentary decision. Hold that session once when both
+choices reference the same receipt. Use one session from the chosen receipt and
+release any other held session. Keep all recorded purchases and their payments.
 
 In the native acceptance case, open the same unpaid visit from Calendar
 and the recorded payer’s Session Log. Cancel a purchase and check that

@@ -38,6 +38,11 @@ enum LedgerRecords {
             if !typed {
                 try PracticeLedgerSyncOutbox.enroll(entry, payload: payload, standalonePurchase: standalonePurchase, in: db)
             }
+            if case .groupAttendance(let attendance) = entry.fact,
+               try GroupDisbandCredit.releasedGroup(for: attendance,
+                   lookup: { try PracticeLedgerSyncWire.stored($0, in: db)?.entry }) != nil {
+                try GroupDisbandProjection.reconcileRosters(in: db)
+            }
         }
     }
 }

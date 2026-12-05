@@ -20,7 +20,7 @@ enum PracticeBookingWireEvidence {
     }
 
     static func retain(_ operation: PracticeSyncOperation, in db: Database) throws {
-        guard operation.recordType == PracticeBookingSyncWire.recordType else {
+        guard PracticeBookingSyncWire.recordTypes.contains(operation.recordType) else {
             throw PracticeSyncImportError.unsupportedStream(operation.recordType)
         }
         if let prior = try installedPayload(for: operation.id, in: db) {
@@ -39,8 +39,8 @@ enum PracticeBookingWireEvidence {
             SELECT received.envelope FROM practice_sync_received received
             JOIN appointment_op booking ON booking.id = received.op_id
             WHERE received.quarantined = 0
-              AND json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
-            """, arguments: [PracticeBookingSyncWire.recordType])
+              AND json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') IN (?, ?)
+            """, arguments: [PracticeBookingSyncWire.recordType, PracticeBookingSyncWire.groupRecordType])
         let decoder = JSONDecoder()
         for bytes in receipts {
             let operation = try decoder.decode(PracticeSyncStoredOperation.self, from: bytes).operation
@@ -67,8 +67,9 @@ enum PracticeBookingWireEvidence {
         guard !payloads.isEmpty else { return }
         let bookings = try Dictionary(uniqueKeysWithValues: BookingRecords.operations(in: db).map { ($0.id, $0) })
         for (id, payload) in payloads {
-            let operation = PracticeSyncOperation(id: id, recordType: PracticeBookingSyncWire.recordType, payloadJSON: payload)
-            guard try PracticeBookingSyncWire.booking(operation) == bookings[id] else {
+            guard let booking = bookings[id] else { throw PracticeSyncImportError.unsupportedPayload }
+            let operation = PracticeSyncOperation(id: id, recordType: PracticeBookingSyncWire.type(for: booking), payloadJSON: payload)
+            guard try PracticeBookingSyncWire.booking(operation) == booking else {
                 throw PracticeSyncImportError.unsupportedPayload
             }
         }

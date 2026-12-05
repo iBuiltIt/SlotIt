@@ -28,21 +28,22 @@ package enum AttendanceMoveCausality {
 
     package static func unreviewedMovesForClear(in booking: BookingState, history: [BookingOperation],
                                                 outcomes: [UUID: OutcomeOperation], clearID: UUID,
-                                                reviewedBookingHeads: Set<UUID>) -> Set<UUID> {
+                                                reviewedBookingHeads: Set<UUID>, alsoObservedClearIDs: Set<UUID> = []) -> Set<UUID> {
         let bookings = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
         guard let reviewedAncestry = ancestry(of: reviewedBookingHeads, in: bookings.mapValues(\.predecessors)) else {
             return []
         }
         let outcomeParents = outcomes.mapValues(\.predecessors)
+        let clears = alsoObservedClearIDs.union([clearID])
         return Set(activeMoves(from: booking.headIDs, in: bookings).filter { move in
             guard !reviewedAncestry.contains(move.id) else { return false }
             // A move that proves it observed this Clear is sequential. A
             // newly relevant move without that evidence requires review.
-            return move.observedOutcomeHeads.flatMap { ancestry(of: $0, in: outcomeParents)?.contains(clearID) } != true
+            return move.observedOutcomeHeads.flatMap { ancestry(of: $0, in: outcomeParents)?.isDisjoint(with: clears) } != false
         }.map(\.id))
     }
 
-    private static func activeMoves(from heads: Set<UUID>, in bookings: [UUID: BookingOperation]) -> [BookingOperation] {
+    package static func activeMoves(from heads: Set<UUID>, in bookings: [UUID: BookingOperation]) -> [BookingOperation] {
         // Follow the chosen branch of a booking resolution. Discarded move
         // branches do not explain the active schedule.
         var active = Array(heads)

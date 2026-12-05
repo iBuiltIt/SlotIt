@@ -264,10 +264,19 @@ public struct TrainerBlock: Identifiable, Equatable, Sendable {
     }
 
     public func occurrence(on day: Date) -> Occurrence? {
+        makeOccurrence(on: day, isSkipped: false)
+    }
+
+    public func skippedOccurrence(on day: Date) -> Occurrence? {
+        guard recurrence != nil else { return nil }
+        return makeOccurrence(on: day, isSkipped: true)
+    }
+
+    private func makeOccurrence(on day: Date, isSkipped: Bool) -> Occurrence? {
         let calendar = calendar
         let date = AppointmentTime.dayKey(day, in: calendar)
         guard date >= civilDate, details.lastDate.map({ date <= $0 }) ?? true,
-              details.endsBefore.map({ date < $0 }) ?? true, !details.skippedDates.contains(date)
+              details.endsBefore.map({ date < $0 }) ?? true, details.skippedDates.contains(date) == isSkipped
         else { return nil }
         if date == civilDate { return Occurrence(block: self, civilDate: date, interval: interval) }
         let first = interval.lowerBound

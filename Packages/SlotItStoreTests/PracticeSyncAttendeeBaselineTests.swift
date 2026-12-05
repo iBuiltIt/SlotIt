@@ -101,11 +101,11 @@ import Testing
         let left = UUID(), right = UUID(), resolution = UUID()
         try store.db.write { db in
             try db.execute(sql: """
-                INSERT INTO planned_attendees_revision
+                INSERT INTO planned_attendees_revision (id, visit_id, predecessor_id, away, drop_ins, removed_recurring)
                 SELECT ?, visit_id, id, away, NULL, NULL FROM planned_attendees_revision WHERE id = ?
                 """, arguments: [left, root])
             try db.execute(sql: """
-                INSERT INTO planned_attendees_revision
+                INSERT INTO planned_attendees_revision (id, visit_id, predecessor_id, away, drop_ins, removed_recurring)
                 SELECT ?, visit_id, id, ?, drop_ins, NULL FROM planned_attendees_revision WHERE id = ?
                 """, arguments: [right, try JSONEncoder().encode([fixture.named.attendeeID]), root])
         }

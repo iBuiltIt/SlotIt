@@ -809,6 +809,7 @@ enum VisitAttendance: String {
     case needsPayment = "Needs Payment"
     case attendeeNeedsPayment = "Attendee needs payment"
     case overage = "Overage"
+    case paymentConflict = "Payment needs review"
 
     var hasPaymentIssue: Bool {
         self == .needsPayment || self == .attendeeNeedsPayment || self == .overage
@@ -832,7 +833,9 @@ enum VisitAttendance: String {
     }
 
     init?(groupReview: GroupAttendanceReview) {
-        if groupReview.needsReview {
+        if groupReview.requiresPaymentChoice {
+            self = .paymentConflict
+        } else if groupReview.needsReview {
             self = .needsReview
         } else if let decision = groupReview.decision {
             if case .open = decision.overage { self = .overage }
@@ -866,7 +869,7 @@ private struct CalendarAttendance: Sendable {
 final class CalendarPractice {
     let store: PracticeStore
     let reader: PracticeReader
-    let hours: PracticeHours
+    private(set) var hours: PracticeHours
     private(set) var clients: [Client]
     private var clientIdentityDetails: [UUID: String]
     private(set) var clientReferences: [UUID: [ClientReference]]
@@ -909,6 +912,13 @@ final class CalendarPractice {
     static func openDevelopmentAdoption(_ opened: MacDevelopmentPracticeAdoption.Opened) async throws -> CalendarPractice {
         let snapshot = try await opened.reader.read { try $0.workspaceSnapshot() }
         return CalendarPractice(store: opened.store, reader: opened.reader, snapshot: snapshot)
+    }
+
+    func refreshDevelopmentSchedulesAndGroups() async {
+        guard let current = try? await reader.read({ store in
+            try (store.practiceHours(), store.clientGroups(), store.disbandedClientGroups())
+        }), !Task.isCancelled else { return }
+        (hours, groups, disbandedGroups) = current
     }
 
     func refreshDevelopmentClientProfiles() async {
@@ -1078,6 +1088,21 @@ final class CalendarPractice {
         disbandedGroups = disbandedGroups.map { $0.id == saved.id ? saved : $0 }
         updateStandingGroup(saved)
         refreshPackageBalances()
+    }
+
+    func refreshGroupAfterMetadataReview(_ id: UUID) {
+        invalidateSessionEdits(for: [.group(id)])
+        if let current = try? store.clientGroups() { groups = current }
+        if let past = try? store.disbandedClientGroups() { disbandedGroups = past }
+        refreshAfterSessionBookingEdit()
+        refreshPackageBalances()
+    }
+
+    private func refreshGroupsAfterLedgerChange() {
+        guard let active = try? store.clientGroups(), let past = try? store.disbandedClientGroups(),
+              groups != active || disbandedGroups != past else { return }
+        (groups, disbandedGroups) = (active, past)
+        refreshAfterSessionBookingEdit()
     }
 
     private func updateStandingGroup(_ group: ClientGroup) {
@@ -1358,6 +1383,7 @@ final class CalendarPractice {
             rememberPurchaseChange("Purchase", id: id,
                                    before: GroupPurchaseVersion(purchase: nil, headIDs: []),
                                    after: GroupPurchaseVersion(purchase: purchase, headIDs: [id]))
+            if case .group = account { refreshGroupsAfterLedgerChange() }
             refreshPackageBalances()
         }
         return result
@@ -1367,13 +1393,21 @@ final class CalendarPractice {
         let saved = try store.revisePackagePurchase(id: id, to: purchase, ifCurrent: expected)
         if expected.purchase != saved.purchase {
             rememberPurchaseChange(purchase == nil ? "Delete Purchase" : "Edit Purchase", id: id, before: expected, after: saved)
+            refreshGroupsAfterLedgerChange()
         }
+        refreshPackageBalances()
+    }
+
+    func refreshAfterPurchaseConflict(_ id: UUID) {
+        invalidateSessionEdits(for: [.purchase(id)])
+        refreshGroupsAfterLedgerChange()
         refreshPackageBalances()
     }
 
     private func rememberPurchaseChange(_ title: String, id: UUID, before: GroupPurchaseVersion, after: GroupPurchaseVersion) {
         registerSessionEdit(title, resource: .purchase(id), before: before, after: after) { practice, target, current in
             let saved = try practice.store.revisePackagePurchase(id: id, to: target.purchase, ifCurrent: current)
+            practice.refreshGroupsAfterLedgerChange()
             practice.refreshPackageBalances()
             return saved
         }
@@ -1500,6 +1534,12 @@ final class CalendarPractice {
         visitPlanningChanged()
     }
 
+    func restoreSkippedBlackout(_ occurrence: TrainerBlock.Occurrence) throws {
+        try store.restoreSkippedBlackout(occurrence)
+        trainerBlocks = try store.trainerBlocks()
+        visitPlanningChanged()
+    }
+
     private func removeBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>, fromBlackout: Bool) throws {
         try store.cancelUnrecordedBooking(appointment, expectedRevisionIDs: expectedRevisionIDs,
                                           reason: fromBlackout ? "Time blocked" : "Removed from calendar",
@@ -1614,8 +1654,8 @@ final class CalendarPractice {
     func recordPricingEdit(before: SessionPricingSnapshot, after: SessionPricingSnapshot) {
         registerSessionEdit("Edit Pricing", resource: .pricing, before: before, after: after) { practice, desired, expected in
             do {
-                let saved = try practice.store.restoreSessionPricing(desired, ifCurrent: expected,
-                    sessionPricingSyncBinding: practice.pricingSyncBinding?())
+                _ = try practice.pricingSyncBinding?()
+                let saved = try practice.store.restoreSessionPricing(desired, ifCurrent: expected, originalEdit: (before, after))
                 practice.pricingSettingsRevision += 1
                 return saved
             } catch SessionPricingError.settingsChanged {
@@ -1673,6 +1713,7 @@ final class CalendarPractice {
                 sharedAttendanceIDs.remove(session.id)
                 if !legacySoloAttendanceIDs.contains(session.id) { visitAttendance.removeValue(forKey: session.id) }
             }
+            refreshGroupsAfterLedgerChange()
             refreshPackageBalances()
         }
         return result
@@ -1680,11 +1721,13 @@ final class CalendarPractice {
 
     func saveGroupOverages(_ preview: GroupOveragePreview) throws {
         try store.saveGroupOverages(preview)
+        refreshGroupsAfterLedgerChange()
         refreshPackageBalances()
     }
 
     func saveDropInPayment(_ choice: VisitDropInPayment.Choice, from review: VisitDropInPayment, id: UUID) throws {
         try store.saveDropInPayment(choice, from: review, id: id)
+        refreshGroupsAfterLedgerChange()
         refreshPackageBalances()
     }
 
@@ -1909,6 +1952,7 @@ func saveMessage(_ error: Error) -> String {
         switch blackout {
         case .changed: return "The affected visits or blackout changed. Review the current schedule before saving."
         case .startsBeforeSelectedDate: return "Choose the selected blackout date or a later first date."
+        case .conflictingChanges: return "Open Review Schedule Changes to settle this blackout before editing it."
         }
     }
     return switch error as? ScheduleError {

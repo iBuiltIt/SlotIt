@@ -19,22 +19,68 @@ and one iPhone on the same Apple ID. Keep supported conflicts resolvable on
 either device. Use a sequential handoff with one offline device for signed
 conflict checks.
 
-The owner requires [one sync mechanism for every saved practice record](Phase-B-design.md#complete-practice-sync-coverage),
-with independent changes merged automatically and disputed fields or domain
-effects resolvable from either device. The next task is to complete the full
-[record inventory and migration](ios-development-plan.md#next-task-for-shared-conflict-resolution).
-The [signed name-and-phone walkthrough](#signed-name-and-phone-walkthrough)
-and adapter batches verified the first implementation, including same-build
-backup and restore. Full coverage is open. Use batch tests and matching
-development builds with isolated fake data. Legacy history, older backups,
-and mixed-version sync are release compatibility work.
+### Shared practice sync
 
-Completion includes the prepaid transfer, spend, and restore trial. The
-local receiver verifies the exact transfer and holds competing claims.
-Ordinary delivery, spending the received credit, and verifying both balances
-after restore are still due. The signed recurring guest and older-build
-upgrade check is complete. Spoken VoiceOver and the iOS 17 runtime check
-remain open.
+The owner gave Go on December 4 for [one sync mechanism for every saved practice record](Phase-B-design.md#complete-practice-sync-coverage).
+Compatible changes merge automatically. Either device can choose between
+competing values or effects. The [acceptance matrix](sync-acceptance-matrix.md)
+records commands, evidence and open cases. The [batch procedure](ios-development-plan.md#next-task-for-shared-conflict-resolution)
+uses ordinary saves and the app adapter with fake CloudKit in isolated
+practices. Connected saves run without per-operation launch arguments.
+
+- The December 4 whole-package regression passed 940 tests in 118 suites.
+  The integrated checkpoint passed 90 compatible tests in 35 suites and
+  140 conflict tests in 48 suites.
+  The transfer coverage includes both directions and different package
+  durations and headcounts. When a moved visit also competed for prepaid
+  credit, either review could be saved first and the other stayed open.
+  The booking hold and exact single debit survived.
+- A later 1,009-test package snapshot found one failing test for opposite
+  Upgrade and No Charge choices. The shared payment review fix passed
+  those cases in the targeted and combined batches. The adapter passed
+  every distinct pairing of the five offered actions on a paid overage
+  and the three offered actions on initially unpaid attendance. Two
+  Buy & Apply receipts survive either choice, with one debit and a later
+  visit using the other receipt.
+- Both development targets compiled the calendar, attendance, purchase,
+  billing, assignment and payment reviews. On the iPhone Simulator,
+  purchase Undo and Redo removed and reinstated the same receipt from
+  History and Needs Attention. Purchase deletion and spending and returning
+  one prepaid session also passed. The correction check preserved the
+  receipt ID, showed the transfer in both purchase histories, and rejected
+  deletion after a transfer spent part of that receipt.
+- The [signed transfer, spend and restore walkthrough](#signed-transfer-spend-and-restore)
+  passed on matching development builds. The restored Mac and iPhone each
+  showed one session for Avery Example and zero for Robin Example. Robin’s
+  visit had one exact debit funded by the transfer, both pending inventories
+  were empty, and a further note reached the restored practice.
+
+### Current conflict rules and open acceptance
+
+- **Keep Transfer** reverses the disputed archive from its effective date.
+  **Keep Client Archived** asks for eligible replacements for affected
+  groups. Both choices preserve recorded payers and debits. Group owner
+  Undo and Redo, pending recovery and late delivery passed.
+- **Keep Disband** requires all unassigned sessions to be assigned first.
+  The choice waits for the exact assignment decision and other required
+  records. A midday Disband competing with an offline standing change
+  keeps its original cancellation and confirmed paid visit. Either peer can
+  select the other standing time without reviving an upcoming group proposal.
+- Either peer can keep the other’s exact claim to unspent group credit.
+  The owner’s decision is pending when both peers already assigned and
+  spent the same last session. The visits and payment history are recorded.
+  The decision is whether the visit set aside becomes attended with payment
+  due or requires replacement credit before settlement. An onward-transfer
+  case also preserves both original assignments and both downstream
+  transfers in recovery, with the competing assignment choices unavailable.
+- Calendar, attendance and ledger cases remain open in the matrix. It also
+  tracks native authoring for classified cancellations and refunds, which
+  the store can already save. Signed checks are representative. Legacy
+  history, older backups and mixed-version sync are release compatibility
+  work.
+
+The signed recurring guest and older-build upgrade check passed. Spoken
+VoiceOver and the iOS 17 runtime check remain open.
 
 The signed fake recovery drill and first paid handoff passed. In the sample
 practice, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
@@ -1781,3 +1827,22 @@ The iPhone saved 604-555-0102. The Mac received it through **Sync Now** and
 both cards returned to ordinary editing. The verified Mac backup and
 iPhone store had the same profile revisions and phone choice, with empty
 profile outboxes.
+
+### Signed transfer, spend and restore
+
+On December 4, matching Mac and iPhone 13 development builds opened one
+fresh fake practice in a private development zone. On Mac, Avery Example
+bought two 60-minute sessions and transferred one to Robin Example through
+**Transfer Sessions**. The iPhone received the credit, saved Robin’s
+December 4 8 a.m. Pacific visit and recorded **Attended**. The preview
+showed that attendance would use one session. The Mac received the debit.
+
+The Mac verified its backup and restored it as a new generation. The iPhone
+opened the restored generation. Both client balances matched at one for
+Avery and zero for Robin. The restored Mac Session Log showed one deducted
+session. A subsequent Mac note reached the same iPhone visit.
+
+The Mac backups before and after restore and the restored iPhone ledger
+have the same operation IDs and payloads. The two-session purchase funded
+one transfer, and one attendance entry used that transfer as its prepaid
+receipt. The restored Mac backup and iPhone store have empty pending queues.

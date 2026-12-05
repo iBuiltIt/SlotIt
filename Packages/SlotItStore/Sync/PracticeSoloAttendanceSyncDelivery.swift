@@ -128,8 +128,9 @@ enum PracticeSoloAttendanceSyncDelivery {
     static func receivedAttendanceIDs(for binding: PracticeSyncBinding, in db: Database) throws -> [UUID: Set<UUID>] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT envelope, quarantined FROM practice_sync_received
-            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?)
-            """, arguments: [PracticeLedgerSyncWire.recordType, PracticeSoloAttendanceSyncWire.recordType])
+            WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?, ?)
+            """, arguments: [PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.ordinaryRecordType,
+                              PracticeSoloAttendanceSyncWire.recordType])
         var result: [UUID: Set<UUID>] = [:]
         for row in rows {
             let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: row.decode(forColumn: "envelope"))

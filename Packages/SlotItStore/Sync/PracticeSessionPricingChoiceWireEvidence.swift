@@ -32,9 +32,8 @@ enum PracticeSessionPricingChoiceWireEvidence {
     static func portableOperations(in db: Database) throws -> [PracticeSyncOperation] {
         do {
             var choices = try installed(in: db)
-            if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
-               binding.account.environment == .development {
-                for current in try PracticeSessionPricingChoiceSync.acknowledgedChoices(for: binding, in: db) {
+            if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db) {
+                for current in try PracticeSessionPricingChoiceSync.portableChoices(for: binding, in: db) {
                     if let prior = choices[current.id], prior.operation != current.operation {
                         throw PracticeBackupError.pricingChangesHeld
                     }
@@ -58,6 +57,17 @@ enum PracticeSessionPricingChoiceWireEvidence {
         } catch is PracticeSyncImportError {
             throw PracticeBackupError.damaged
         }
+    }
+
+    static func operation(for id: UUID, in db: Database) throws -> PracticeSyncOperation? {
+        let types = [(table, PracticeSessionPricingChoiceSync.recordType),
+                     (frontierTable, PracticeSessionPricingChoiceSync.frontierRecordType)]
+        for (table, type) in types {
+            if let payload = try String.fetchOne(db, sql: "SELECT payload_json FROM \(table) WHERE ledger_op_id = ?", arguments: [id]) {
+                return PracticeSyncOperation(id: id, recordType: type, payloadJSON: payload)
+            }
+        }
+        return nil
     }
 
     private static func installed(in db: Database) throws -> [UUID: PracticeSessionPricingChoiceSync.Record] {
@@ -87,8 +97,7 @@ enum PracticeSessionPricingChoiceWireEvidence {
         })
         let ids = Set(byID.keys)
         guard parents.values.allSatisfy({ $0.isSubset(of: ids) }),
-              let ordered = try? PracticeLedgerSyncReplay.order(parents), ordered.count == ids.count,
-              LedgerProjection.billingHeads(pricing).count == 1
+              let ordered = try? PracticeLedgerSyncReplay.order(parents), ordered.count == ids.count
         else { throw PracticeBackupError.damaged }
 
         // A typed choice parent has exact bytes only after its own evidence is verified.

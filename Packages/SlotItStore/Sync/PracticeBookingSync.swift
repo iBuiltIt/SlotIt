@@ -56,8 +56,7 @@ enum PracticeBookingSync {
     }
 
     static func enqueue(_ operation: BookingOperation, in db: Database) throws {
-        guard operation.group == nil,
-              let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
+        guard let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
               let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: data).acceptedBinding
         else { return }
         try requireBinding(binding, in: db)
@@ -67,13 +66,17 @@ enum PracticeBookingSync {
         try remember(entry, asQuarantined: false, in: db)
     }
 
-    // A witnessed move and its pending descendants stay in the ordinary
-    // outbox until their recorded attendance can reach this generation.
+    // Keep a move and its descendants queued until any attendance Clear it
+    // witnessed is verified in this generation. Recorded attendance still
+    // holds the movement branch for review.
     private static let heldAttendanceWitnessBranches = """
         attendance_witness_moves(id) AS (
             SELECT context.booking_op_id FROM \(AttendanceMoveRecords.contextTable) context
             JOIN appointment_outbox pending_move ON pending_move.op_id = context.booking_op_id
             WHERE json_array_length(CAST(context.outcome_heads AS TEXT)) > 0
+              AND \(PracticeStandingCommandProjection.normalizedID("context.booking_op_id")) NOT IN (
+                  SELECT lower(replace(value, '-', '')) FROM json_each(?)
+              )
         ),
         attendance_witness_branch(id) AS (
             SELECT id FROM attendance_witness_moves
@@ -83,14 +86,63 @@ enum PracticeBookingSync {
         )
         """
 
+    private static func movesWithVerifiedAttendanceClear(for binding: PracticeSyncBinding, in db: Database) throws -> String {
+        let envelopes = try Data.fetchAll(db, sql: """
+            SELECT pending.envelope FROM practice_sync_booking_outbox pending
+            JOIN \(AttendanceMoveRecords.contextTable) context ON context.booking_op_id = pending.op_id
+            WHERE json_array_length(CAST(context.outcome_heads AS TEXT)) > 0
+            """)
+        guard !envelopes.isEmpty else { return "[]" }
+        let baseline = try PracticeAttentionBaselineMembership.read(for: binding, in: db)
+        var ready: Set<UUID> = []
+        for bytes in envelopes {
+            let receipt = try decode(bytes)
+            try requireAddress(receipt, for: binding)
+            let move = try PracticeBookingSyncWire.booking(receipt)
+            guard let heads = move.observedOutcomeHeads, !heads.isEmpty else { continue }
+            let confirmed = try heads.allSatisfy { id in
+                guard let entry = try PracticeLedgerSyncWire.stored(id, in: db)?.entry,
+                      try !isQuarantined(id, in: db),
+                      try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
+                                        arguments: [id]) == false else { return false }
+                if case .groupAttendance = entry.fact {
+                    guard AttendanceMoveRecords.matchesSharedClear(entry, appointmentID: move.appointmentID, group: move.group,
+                                                                   clientID: move.clientID)
+                    else { return false }
+                } else {
+                    guard move.group == nil, !move.observesSharedAttendanceClear, entry.clientID == move.clientID, case .outcome(let clear) = entry.fact,
+                          clear.appointmentID == move.appointmentID, clear.decision == nil, !clear.predecessors.isEmpty
+                    else { return false }
+                }
+                return try baseline?.ledger.contains(id) == true || PracticeLedgerSyncWire.hasOrdinaryReceipt(id, for: binding, in: db)
+            }
+            if confirmed { ready.insert(move.id) }
+        }
+        return try String(decoding: AttendanceMoveRecords.encode(ready), as: UTF8.self)
+    }
+
+    static func requirePortableAttendanceWitnessMoves(in db: Database) throws {
+        let envelopes = try Data.fetchAll(db, sql: """
+            SELECT envelope FROM practice_sync_received received
+            WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') IN (?, ?)
+              AND (received.quarantined OR NOT EXISTS(SELECT 1 FROM appointment_op WHERE id = received.op_id))
+            """, arguments: [PracticeBookingSyncWire.groupRecordType, PracticeBookingSyncWire.recordType])
+        let hasHeldWitnessMove = try envelopes.contains { data in
+            let move = try PracticeBookingSyncWire.booking(decode(data))
+            return move.observesSharedAttendanceClear || (move.group != nil && move.observedOutcomeHeads?.isEmpty == false)
+        }
+        if hasHeldWitnessMove { throw PracticeBackupError.attendanceChangesHeld }
+    }
+
     static func localHeldAttendanceMoveCount(for binding: PracticeSyncBinding, in db: Database) throws -> Int {
         let state = try PracticeBookingSyncEngineState.read(for: binding, in: db)
         guard (state?["replay_block"] as Data?) == nil, try !areWritesPaused(in: db) else { return 0 }
+        let verifiedClearMoves = try movesWithVerifiedAttendanceClear(for: binding, in: db)
         let envelopes = try Data.fetchAll(db, sql: """
             WITH RECURSIVE \(heldAttendanceWitnessBranches)
             SELECT pending.envelope FROM practice_sync_booking_outbox pending
             JOIN attendance_witness_moves move ON pending.op_id = move.id
-            """)
+            """, arguments: [verifiedClearMoves])
         for bytes in envelopes { try requireAddress(decode(bytes), for: binding) }
         return envelopes.count
     }
@@ -98,6 +150,7 @@ enum PracticeBookingSync {
     static func pending(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
         try requireBinding(binding, in: db)
         guard try !PracticeInitiatingReplacementHoldRecords.isHeld(in: db) else { return [] }
+        let verifiedClearMoves = try movesWithVerifiedAttendanceClear(for: binding, in: db)
         let data = try Data.fetchAll(db, sql: """
             WITH RECURSIVE \(heldAttendanceWitnessBranches), quarantined(id) AS (
                 SELECT op_id FROM practice_sync_received WHERE quarantined
@@ -116,10 +169,23 @@ enum PracticeBookingSync {
                 SELECT 1 FROM client_profile_op profile JOIN practice_data_outbox pending_profile ON pending_profile.client_op_id = profile.id
                 WHERE profile.client_id = visit.client_id AND profile.predecessor_id IS NULL
             ) AND NOT EXISTS (
-                SELECT 1 FROM personal_standing_slot_outbox pending_slot WHERE pending_slot.standing_id = visit.standing_id
+                SELECT 1 FROM standing_sync_command_outbox pending_command
+                JOIN standing_sync_command command ON command.id = pending_command.op_id
+                JOIN json_each(command.payload, '$.bookings') linked
+                WHERE lower(replace(json_extract(linked.value, '$.id'), '-', '')) = \(PracticeStandingCommandProjection.normalizedID("visit.id"))
+            ) AND NOT EXISTS (
+                SELECT 1 FROM (
+                    SELECT standing_id FROM personal_standing_slot_outbox
+                    UNION SELECT standing_id FROM client_group_outbox WHERE standing_id IS NOT NULL
+                ) pending_slot
+                WHERE pending_slot.standing_id = visit.standing_id AND NOT EXISTS (
+                    SELECT 1 FROM practice_sync_received enrolled WHERE enrolled.op_id = pending_slot.standing_id
+                      AND NOT enrolled.quarantined
+                      AND json_extract(CAST(enrolled.envelope AS TEXT), '$.operation.recordType') = ?
+                )
             )
             ORDER BY visit.created_at, visit.id
-            """)
+            """, arguments: [verifiedClearMoves, PracticeStandingRootSync.recordType])
         return try data.map { data in
             let entry = try decode(data)
             try requireAddress(entry, for: binding)
@@ -139,6 +205,23 @@ enum PracticeBookingSync {
                 try db.execute(sql: "DELETE FROM appointment_outbox WHERE op_id = ?", arguments: [id])
             }
         }
+    }
+
+    static func acknowledgeExact(_ confirmed: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                 in db: Database) throws -> Set<UUID> {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        var acknowledged: Set<UUID> = []
+        for entry in confirmed {
+            try requireAddress(entry, for: binding)
+            let id = entry.operation.id
+            guard let local = try pendingEntry(id, in: db) else { continue }
+            guard local == entry else { throw PracticeSyncError.operationIdentityCollision }
+            if try !isQuarantined(id, in: db) {
+                try db.execute(sql: "DELETE FROM appointment_outbox WHERE op_id = ?", arguments: [id])
+                acknowledged.insert(id)
+            }
+        }
+        return acknowledged
     }
 
     static func pendingEntry(_ id: UUID, in db: Database) throws -> PracticeSyncStoredOperation? {
@@ -198,10 +281,10 @@ enum PracticeBookingSync {
         let envelopes = try Data.fetchAll(db, sql: """
             SELECT envelope FROM practice_sync_received received
             WHERE quarantined = 0
-              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
+              AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?)
               AND NOT EXISTS(SELECT 1 FROM appointment_op visit WHERE visit.id = received.op_id)
             ORDER BY op_id
-            """, arguments: [PracticeBookingSyncWire.recordType])
+            """, arguments: [PracticeBookingSyncWire.recordType, PracticeBookingSyncWire.groupRecordType])
         return try envelopes.map { data in
             let entry = try decode(data)
             try requireAddress(entry, for: binding)
@@ -211,7 +294,9 @@ enum PracticeBookingSync {
 
     static func readyOperations(_ candidates: [BookingOperation], after materialized: [BookingOperation],
                                 in db: Database) throws -> [BookingOperation] {
-        var remaining = try candidates.filter { try hasAttendanceWitnesses(for: $0, in: db) }
+        var remaining = try candidates.filter {
+            try hasAttendanceWitnesses(for: $0, in: db) && hasScheduleDependencies(for: $0, in: db)
+        }
         guard !remaining.isEmpty else { return [] }
         // A descendant can arrive before the blocked move itself. Keep
         // missing booking ancestors in the journal as well, rather than
@@ -232,10 +317,29 @@ enum PracticeBookingSync {
     private static func hasAttendanceWitnesses(for operation: BookingOperation, in db: Database) throws -> Bool {
         guard let heads = operation.observedOutcomeHeads else { return true }
         return try heads.allSatisfy { id in
-            guard try !isQuarantined(id, in: db), let entry = try PracticeLedgerSyncWire.stored(id, in: db)?.entry,
-                  entry.clientID == operation.clientID, case .outcome(let outcome) = entry.fact else { return false }
-            return outcome.appointmentID == operation.appointmentID
+            guard try !isQuarantined(id, in: db), let entry = try PracticeLedgerSyncWire.stored(id, in: db)?.entry
+            else { return false }
+            switch entry.fact {
+            case .groupAttendance:
+                guard AttendanceMoveRecords.matchesSharedClear(entry, appointmentID: operation.appointmentID, group: operation.group,
+                                                               clientID: operation.clientID)
+                else { throw PracticeSyncImportError.unsupportedPayload }
+                return true
+            case .outcome(let outcome) where operation.group == nil && !operation.observesSharedAttendanceClear && entry.clientID == operation.clientID:
+                return outcome.appointmentID == operation.appointmentID
+            default:
+                if operation.group != nil || operation.observesSharedAttendanceClear { throw PracticeSyncImportError.unsupportedPayload }
+                return false
+            }
         }
+    }
+
+    private static func hasScheduleDependencies(for operation: BookingOperation, in db: Database) throws -> Bool {
+        if let roster = operation.group, try !GroupRecords.hasRecordedRoster(roster, in: db) { return false }
+        guard let standingID = operation.standingSlotID else { return true }
+        return try !isQuarantined(standingID, in: db) && Bool.fetchOne(db, sql: """
+            SELECT EXISTS(SELECT 1 FROM standing_slot WHERE id = ?)
+            """, arguments: [standingID]) == true
     }
 
     private static func encode(_ entry: PracticeSyncStoredOperation) throws -> Data {
@@ -292,7 +396,7 @@ extension PracticeStore {
         var confirmed: [PracticeSyncRecordAddress] = []
         for operation in operations {
             try PracticeBookingSync.requireAddress(operation, for: binding)
-            guard operation.operation.recordType == PracticeBookingSyncWire.recordType else {
+            guard PracticeBookingSyncWire.recordTypes.contains(operation.operation.recordType) else {
                 throw PracticeSyncImportError.unsupportedStream(operation.operation.recordType)
             }
             let variants = try PracticeBookingSync.variants(for: operation.operation.id, in: db)
@@ -323,7 +427,8 @@ extension PracticeStore {
             guard local.address == remote.address else { throw PracticeSyncError.headChanged }
             let id = local.operation.id
             let exactLocal = try PracticeBookingSync.variants(for: id, in: db).contains(local) ||
-                (local.operation.recordType == PracticeRecurringAttendeeWire.stopType &&
+                ([PracticeRecurringAttendeeWire.planType, PracticeRecurringAttendeeWire.stopType]
+                    .contains(local.operation.recordType) &&
                  PracticeRecurringAttendeeOutbox.enrolled(id, for: binding, in: db) == local)
             guard exactLocal else { throw PracticeSyncError.headChanged }
             try PracticeBookingSync.quarantine(local, and: remote, for: binding, in: db)

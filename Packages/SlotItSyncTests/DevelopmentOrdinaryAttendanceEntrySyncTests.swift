@@ -1,0 +1,78 @@
+import Foundation
+import GRDB
+import SlotItDomain
+@testable import SlotItStore
+import Testing
+
+@MainActor
+struct DevelopmentOrdinaryAttendanceEntrySyncTests {
+    enum FirstOutcome: CaseIterable, Sendable {
+        case noShow, noCharge, prepaid
+    }
+
+    @Test(arguments: FirstOutcome.allCases, [false, true])
+    func firstAttendanceUsesTheOrdinaryQueue(outcome: FirstOutcome, authorFirst: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let author = authorFirst ? fixture.first : fixture.second
+        let receiver = authorFirst ? fixture.second : fixture.first
+        if outcome == .noCharge {
+            let id = try fixture.edit(author) { $0.noCharge = true }
+            #expect(try await fixture.upload(author).map(\.operation.id) == [id])
+            try await fixture.fetch([id], on: receiver)
+        }
+        let visit = try author.store.book(clientID: fixture.clientID,
+            at: .init(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60))
+        let created = try #require(try await fixture.upload(author).first)
+        try await fixture.fetch([created.operation.id], on: receiver)
+        let input = AttendanceInput(outcome == .noShow ? .noShow : .attended)
+        let preview = try #require(try author.store.previewAttendance(input, appointmentID: visit.id).proposed)
+        #expect(preview.packagePayment == (outcome == .prepaid ? .prepaid(fixture.purchaseID) : nil))
+        if outcome == .noCharge { #expect(preview.noCharge == true) }
+        let id = UUID()
+        if authorFirst {
+            #expect(try author.store.recordAttendance(input, for: visit, id: id) == preview)
+            #expect(try author.store.recordAttendance(input, for: visit, id: id) == preview)
+        } else {
+            try author.store.recordAttendance(input, appointmentID: visit.id, expectedBookingHeads: [created.operation.id],
+                                              expectedDecision: preview, id: id)
+            try author.store.recordAttendance(input, appointmentID: visit.id, expectedBookingHeads: [created.operation.id],
+                                              expectedDecision: preview, id: id)
+        }
+        let pending = try await fixture.pending(author)
+        let receipt = try #require(pending.first)
+        #expect(pending.map(\.operation.id) == [id])
+        #expect(receipt.operation.recordType == (outcome == .prepaid
+            ? PracticeLedgerSyncWire.ordinaryRecordType : PracticeLedgerSyncWire.recordType))
+        #expect(try author.store.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try ordinaryQueue(in: author.store, binding: fixture.binding) == pending)
+        let fact = LedgerEntry.Fact.outcome(.init(appointmentID: visit.id, decision: preview, predecessors: [],
+                                                 observedBookingHeads: [created.operation.id]))
+        #expect(try PracticeLedgerSyncWire.decode(receipt).entry.fact == fact)
+        let remaining: Decimal = outcome == .prepaid ? 1 : 2
+        let pendingBackup = try fixture.restoreLocal(from: author.store, expectedRemainingSessions: remaining)
+        let rawPending = try await pendingBackup.db.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM ledger_outbox") }
+        #expect(rawPending == [id])
+        #expect(try pendingBackup.ledgerHistory().first { $0.id == id }?.fact == fact)
+        #expect(try await fixture.upload(author, acknowledge: false) == pending)
+        try await fixture.fetch([id, id], on: receiver)
+        #expect(try await fixture.upload(author) == pending)
+        #expect(try receiver.store.attendanceReview(appointmentID: visit.id).decision == preview)
+        try fixture.checkRetained(pending, on: receiver)
+        try await fixture.checkCaughtUp()
+
+        let recovered = try await fixture.restore(from: receiver.store, expectedRemainingSessions: remaining)
+        let cleared = UUID()
+        try recovered.second.store.correctAttendance(appointmentID: visit.id, expectedHeads: [id], replacement: nil,
+            note: "Cleared the recorded attendance", expectedBookingHeads: [created.operation.id], id: cleared)
+        #expect(try await recovered.upload(recovered.second).map(\.operation.id) == [cleared])
+        try await recovered.fetch([cleared], on: recovered.first)
+        let final = try recovered.first.store.attendanceReview(appointmentID: visit.id)
+        #expect(final.decision == nil && final.headIDs == [cleared] && !final.hasPendingOutcome)
+        #expect(try recovered.first.store.soloPackages(clientID: fixture.clientID).balances[DevelopmentProfileCloudFixture.package] == 2)
+        try await recovered.checkCaughtUp()
+    }
+
+    private func ordinaryQueue(in store: PracticeStore, binding: PracticeSyncBinding) throws -> [PracticeSyncStoredOperation] {
+        try store.db.read { try PracticeLedgerSyncOutbox.pendingOrdinary(for: binding, in: store, db: $0) }
+    }
+}

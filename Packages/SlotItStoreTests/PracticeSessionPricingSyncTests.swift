@@ -11,6 +11,8 @@ import Testing
         let binding = fixture.binding
         let price = fixture.pricing(cents: 8_800)
         let id = try source.saveSessionPricing(price, expectedRevisionID: nil)
+        // Recreate a revision from before ordinary pricing saves enrolled automatically.
+        try await source.db.write { try $0.execute(sql: "DELETE FROM practice_sync_received WHERE op_id = ?", arguments: [id]) }
         let reviewed = try source.previewPendingSessionPricingRevision(id, for: binding)
         #expect(try source.pendingSessionPricingSyncOperations(for: binding).isEmpty)
 
@@ -63,18 +65,18 @@ import Testing
                 """)
         }
         #expect(throws: DatabaseError.self) {
-            try source.editSessionPricing(price, expectedRevisionID: nil, sessionPricingSyncBinding: binding)
+            try source.editSessionPricing(price, expectedRevisionID: nil)
         }
         #expect(try source.sessionPricing().revisionID == nil)
         #expect(try source.clientProfile(id: fixture.client.id) == original)
         #expect(try source.pendingSessionPricingSyncOperations(for: binding).isEmpty)
         try source.db.write { try $0.execute(sql: "DROP TRIGGER reject_price_assignment") }
 
-        let pair = try source.editSessionPricing(price, expectedRevisionID: nil, sessionPricingSyncBinding: binding)
+        let pair = try source.editSessionPricing(price, expectedRevisionID: nil)
         let root = try #require(try source.pendingSessionPricingSyncOperations(for: binding).first)
         #expect(root.operation.id == pair.after.revisionID)
         #expect(try source.pendingProfileSyncOperations(for: binding).count == 1)
-        let undone = try source.restoreSessionPricing(pair.before, ifCurrent: pair.after, sessionPricingSyncBinding: binding)
+        let undone = try source.restoreSessionPricing(pair.before, ifCurrent: pair.after)
         #expect(try source.pendingSessionPricingSyncOperations(for: binding) == [root])
         try source.acknowledgeVerifiedPracticeSyncOperations([root], for: binding, includesSessionNotes: false,
                                                              includesSessionPricing: true)
@@ -106,7 +108,7 @@ import Testing
         #expect(try peer.sessionPricing().revisionID == nil)
         #expect(try peer.db.read { try PracticeSessionPricingSync.hasHeldReceipts(for: binding, in: $0) })
         #expect(throws: AttendanceError.billingTermsNeedReview) {
-            try peer.editSessionPricing(fixture.pricing(cents: 9_000), expectedRevisionID: nil, sessionPricingSyncBinding: binding)
+            try peer.editSessionPricing(fixture.pricing(cents: 9_000), expectedRevisionID: nil)
         }
         #expect(try peer.pendingSessionPricingSyncOperations(for: binding).isEmpty)
         #expect(try peer.applyReceivedSessionPricingSyncOperations([root, receivedChild], for: binding) == 2)
@@ -214,7 +216,7 @@ import Testing
 
         func save(_ settings: SessionPricing, after revision: UUID?, in store: PracticeStore) throws
             -> PracticeSyncStoredOperation {
-            let saved = try store.editSessionPricing(settings, expectedRevisionID: revision, sessionPricingSyncBinding: binding)
+            let saved = try store.editSessionPricing(settings, expectedRevisionID: revision)
             let id = try #require(saved.after.revisionID)
             return entry(try store.previewPendingSessionPricingRevision(id, for: binding))
         }

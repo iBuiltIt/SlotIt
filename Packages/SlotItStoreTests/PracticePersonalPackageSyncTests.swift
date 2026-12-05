@@ -246,7 +246,7 @@ import Testing
         #expect(try fixture.variants(good.operation.id, in: fixture.peer).isEmpty)
     }
 
-    @Test func aCompoundPaymentWithTheSamePersonalShapeStaysLocal() throws {
+    @Test func aCompoundPaymentRequiresItsApplicationEvenWithAPersonalReceiptShape() throws {
         let fixture = try Fixture()
         let owner = try fixture.source.addClient(name: "Avery Example")
         let member = try fixture.source.addClient(name: "Robin Example")
@@ -272,20 +272,21 @@ import Testing
         })
         try fixture.source.acknowledgeProfileSyncOperations([profile.address], for: fixture.binding)
         #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).isEmpty)
-        #expect(try fixture.variants(purchaseID, in: fixture.source).isEmpty)
-
-        let raw = try #require(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).first {
-            $0.operation.id == purchaseID
-        })
-        #expect(raw.operation.recordType == PracticeLedgerSyncWire.recordType)
+        let receipt = try #require(try fixture.variants(purchaseID, in: fixture.source).first)
+        #expect(receipt.operation.recordType == PracticeLedgerSyncWire.ordinaryRecordType)
+        #expect(compound.paymentApplicationID == request)
+        let mislabeled = fixture.withPayload(receipt.operation.payloadJSON, on: receipt,
+                                              recordType: PracticeLedgerSyncWire.personalPurchaseRecordType)
+        #expect(throws: PracticeSyncImportError.unsupportedPayload) { try PracticeLedgerSyncWire.decode(mislabeled) }
         try fixture.peer.applyReceivedProfileSyncOperations([profile], for: fixture.binding)
-        try fixture.peer.applyReceivedLegacyLedgerSyncOperations([raw], for: fixture.binding)
-        #expect(try fixture.variants(purchaseID, in: fixture.peer) == [raw])
+        try fixture.peer.applyReceivedLegacyLedgerSyncOperations([receipt], for: fixture.binding)
+        #expect(try fixture.variants(purchaseID, in: fixture.peer) == [receipt])
         #expect(try fixture.peer.soloPackages(clientID: owner.id).balances.isEmpty)
     }
 
-    @Test func receiptCorrectionsAndCreditMovesStayLocal() throws {
+    @Test func receiptCorrectionsAndCreditMovesWaitForTheirPrerequisites() throws {
         let fixture = try Fixture()
+        let priorPending = try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding)
         let first = try fixture.purchase()
         let second = try fixture.purchase()
         let standalone = try fixture.source.pendingLedgerSyncOperations(for: fixture.binding)
@@ -297,24 +298,29 @@ import Testing
         _ = try fixture.source.revisePackagePurchase(id: first, to: nil, ifCurrent: original, operationID: correction)
         try fixture.source.movePackageCredit(from: .personal(fixture.client.id), to: recipient.id, package: fixture.package,
                                              sessions: 1, expectedBalance: 4, id: transfer)
-        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).isEmpty)
+        #expect(Set(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).map(\.operation.id)) == [first, second, correction])
         try fixture.source.acknowledgeLedgerSyncReceipts(standalone, for: fixture.binding)
         let profiles = try fixture.source.pendingProfileSyncOperations(for: fixture.binding)
         try fixture.peer.applyReceivedProfileSyncOperations(profiles, for: fixture.binding)
-        let raw = try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding)
-        #expect(Set(raw.map(\.operation.id)).isSuperset(of: [first, second, correction, transfer]))
-        let held = raw.filter { [correction, transfer].contains($0.operation.id) }
-        #expect(held.count == 2)
+        try fixture.source.acknowledgeProfileSyncOperations(profiles.map(\.address), for: fixture.binding)
+        let held = try fixture.source.pendingLedgerSyncOperations(for: fixture.binding)
+        #expect(Set(held.map(\.operation.id)) == [correction, transfer])
         try fixture.peer.applyReceivedLegacyLedgerSyncOperations(held, for: fixture.binding)
         #expect(try fixture.peer.soloPackages(clientID: fixture.client.id).balances.isEmpty)
         #expect(try fixture.peer.soloPackages(clientID: recipient.id).balances.isEmpty)
         for raw in held {
             #expect(try fixture.variants(raw.operation.id, in: fixture.peer) == [raw])
         }
+        try fixture.peer.applyReceivedLegacyLedgerSyncOperations(standalone, for: fixture.binding)
+        #expect(try fixture.peer.soloPackages(clientID: fixture.client.id).balances == [fixture.package: 3])
+        #expect(try fixture.peer.soloPackages(clientID: recipient.id).balances == [fixture.package: 1])
+        try fixture.source.acknowledgeLedgerSyncReceipts(held, for: fixture.binding)
+        #expect(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding) == priorPending)
     }
 
-    @Test func groupAllocationHoldsAPersonalReceiptBeforeDelivery() throws {
+    @Test func groupAllocationWaitsForTheBookingBeforeDelivery() throws {
         let fixture = try Fixture()
+        let priorPendingIDs = Set(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).map(\.operation.id))
         let owner = try fixture.source.addClient(name: "Avery Example")
         let member = try fixture.source.addClient(name: "Robin Example")
         let group = try fixture.source.createClientGroup(memberIDs: [owner.id, member.id],
@@ -332,12 +338,14 @@ import Testing
         let visit = try fixture.source.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
         let attendance = try fixture.source.groupAttendanceSession(for: visit)
         let proposed = try fixture.source.previewGroupAttendance([owner.id, member.id], guestCount: 1, in: attendance)
-        _ = try fixture.source.saveGroupAttendance(proposed, in: attendance)
+        let attendanceID = UUID()
+        _ = try fixture.source.saveGroupAttendance(proposed, in: attendance, id: attendanceID)
         #expect(try fixture.source.groupAttendanceReviews()[visit.id]?.decision?.purchaseID == purchaseID)
         #expect(try fixture.source.soloPackages(clientID: owner.id).balances == [quote.package: 3])
-        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding) == [receipt])
         try fixture.source.acknowledgeLedgerSyncReceipts([receipt], for: fixture.binding)
-        #expect(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).contains { $0.operation.id == purchaseID })
+        #expect(Set(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).map(\.operation.id)) ==
+                priorPendingIDs.union([attendanceID]))
     }
 
     @Test func groupAndGroupBuyerReceiptsCannotUseTheStandaloneMarker() throws {
@@ -354,15 +362,16 @@ import Testing
             let quote = try #require(offer.quote(.init(duration: 90, people: 2), sessions: 4, date: fixture.date))
             let id = UUID()
             #expect(try fixture.source.recordPackagePurchase(quote, for: account, id: id) == .recorded)
-            let raw = try #require(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).first { $0.operation.id == id })
-            let mislabeled = fixture.withPayload(raw.operation.payloadJSON, on: raw, recordType: PracticeLedgerSyncWire.personalPurchaseRecordType)
+            let ordinary = try fixture.pending(id)
+            #expect(ordinary.operation.recordType == PracticeLedgerSyncWire.ordinaryRecordType)
+            let mislabeled = fixture.withPayload(ordinary.operation.payloadJSON, on: ordinary, recordType: PracticeLedgerSyncWire.personalPurchaseRecordType)
             #expect(throws: PracticeSyncImportError.unsupportedPayload) {
                 try fixture.peer.applyReceivedLegacyLedgerSyncOperations([mislabeled], for: fixture.binding)
             }
-            try fixture.peer.applyReceivedLegacyLedgerSyncOperations([raw], for: fixture.binding)
-            #expect(try fixture.variants(id, in: fixture.peer) == [raw])
+            try fixture.peer.applyReceivedLegacyLedgerSyncOperations([ordinary], for: fixture.binding)
+            #expect(try fixture.variants(id, in: fixture.peer) == [ordinary])
         }
-        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).count == 2)
         #expect(try fixture.peer.ledgerHistory().map(\.id) == [fixture.priorPricing])
     }
 

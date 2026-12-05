@@ -191,54 +191,83 @@ Compare IDs, balances, and open issues on both apps after convergence.
 Complete the migration for every saved practice record in the
 [complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage).
 The [verified name-and-phone slice](status.md#signed-name-and-phone-walkthrough)
-is the starting implementation. Track progress by record family and keep
-the migration open until the whole inventory meets the contract.
+is the starting implementation. Track each normal app command, operation and editable field in the
+[acceptance matrix](sync-acceptance-matrix.md). Keep the migration open until
+the whole inventory meets the contract.
 
-- **Inventory every record and write path.** Cross-check the schema,
-  normal save actions on both platforms, backup inventory, and outboxes.
-  List each record family and operation, including creation, editing,
-  clearing, cancellation or withdrawal, and resolution where applicable.
-  List the editable fields and semantic conflicts across records. Track
-  outbound, inbound, review, and recovery coverage per entry. Account for
-  any saved draft, reference, attachment, template, or other practice data
-  found by the audit. Document which records are derived views or
-  device-private state and surface any uncertain boundary to the owner.
+- **Make the inventory an acceptance matrix.** Cross-check both apps'
+  normal commands, the store schema and write methods, the backup
+  inventory, and every pending queue. Give each save, Undo, and Redo
+  command an entry. Account for every operation and every
+  `LedgerEntry.Fact` variant individually, including those still waiting
+  for live delivery. Include solo and group booking
+  variants, Lock Time and Unlock Time, series and occurrence changes,
+  planned and recurring attendees, hours and availability, absences and
+  all blackout variants, payment review, and group disband. List actual
+  editable values for each entry. Replace the profile's `other` bucket
+  with the real profile fields, including archive periods and references.
+  List pricing fields and individual weekday windows as well. Track each
+  entry from normal save through send, acknowledgement, application,
+  review where applicable, and recovery. A product outbox row or baseline
+  record alone leaves that entry open. Inventory all saved practice data.
+  Record derived views, unfinished local editor drafts, and device file
+  grants as their own categories. Reference labels and web URLs are saved
+  practice data and belong in the matrix.
 - **Use one sync path.** Route the full inventory through the shared
   save-and-queue, send, receive, replay, acknowledgement, and recovery
-  paths. Remove trial restrictions as each operation becomes supported in
-  the normal app workflow. Reuse the same change comparison and review
-  lifecycle across record types. Each type supplies its meaningful fields,
-  validation, and supported choices. A missing prerequisite waits and
-  resumes through the same path.
+  paths. Consolidate existing alternate pending and apply routes, including
+  weekly schedules and personal transfers, into the shared lifecycle. A
+  new operation supplies a typed payload, its fields, dependencies, and
+  domain validation. It uses the existing shared pending and receive entry
+  points, exact acknowledgement path, and sync outbox. Normal operation
+  coverage must work with trial arguments absent and without per-operation
+  enablement parameters or development-environment gates. Use the isolated
+  development container for verification. A missing prerequisite waits and
+  resumes through the shared path.
 - **Use one conflict review flow on both apps.** Compare each edit with
   what its author observed. Automatically keep compatible edits. Show the
   item, disputed field or effect, and choices when different values collide
   or their combination violates a domain constraint. Save only the decision
   being reviewed, preserve independent work and other disputes, and sync
   the result. **Skip for now** keeps the review and any hold in place.
-- **Batch compatible edits.** Use two account- and generation-bound stores
-  and the app adapter with fake CloudKit transport. Drive ordinary writes,
-  exchange operations in both orders, and verify exact values, history,
-  IDs, and empty eligible outboxes. For every record family, cover ordinary
-  delivery and all applicable editable fields and operations. Include
-  independent edits to the same record, such as a move plus a drop-in.
-  Check equal edits, explicit clears, missing parents and prerequisites,
-  replay after a lost acknowledgement, duplicate delivery, and a further
-  save after a merge. Reuse parameterized tests across equivalent fields.
-- **Batch conflicts and resolutions.** Assert the exact conflict list on
-  both peers, including subjects, fields or effects, options, and holds.
-  Cover unequal edits to the same field and conflicting effects across
-  records. Resolve from either peer, including choices from opposite
-  branches. Verify independent values, other unresolved fields, exact
-  history, balances, and queues after convergence. Cover a third edit,
-  equal and unequal concurrent decisions, stale Save, and Skip. Export and
-  restore open and settled reviews on the same build, then save and sync
-  another edit.
+- **Batch compatible edits.** Use the acceptance matrix to drive the normal
+  save methods that the Mac and iPhone screens call. Exercise two account-
+  and generation-bound stores through the app adapter with fake CloudKit
+  transport and normal sync settings. Assert that each save emits the exact
+  expected operation envelope or linked set for a compound save. Exchange
+  edits in both orders. Verify exact values, history, and IDs, including
+  independent edits to the same record such as a move plus a drop-in.
+  After exact acknowledgement, assert that both business pending rows and
+  sync envelopes for the tested operations are cleared wherever both
+  still exist. Inspect all tracked pending work so a filtered queue can't
+  hide a gap. Cover equal edits, explicit clears, late prerequisites,
+  lost acknowledgement, duplicate delivery, and a further save after a
+  merge. Reuse parameterized cases across equivalent fields.
+- **Batch conflicts and resolutions.** Use the matrix and product rules to
+  define expected subjects, fields or effects, options, holds, and counts
+  independently of the current comparison code. Assert the exact list on
+  both peers. Resolve from either peer. In separate runs, save the value
+  authored on the other peer from each device and verify that both peers
+  converge on that choice. Verify preserved independent values and
+  unresolved fields. Include one visit with both a schedule and
+  a prepaid dispute. Settle each first in separate runs, verify that the
+  other stays open, and reject a new booking into a visible hold. Check
+  exact histories, balances, and queues after convergence. Cover a third
+  edit, equal and unequal concurrent decisions, stale Save, and Skip.
+- **Check recovery in both batches.** Round-trip every matrix entry in a
+  same-build backup, including an operation saved locally and still
+  pending acknowledgement. Verify the restored IDs, effects, pending
+  intent, and any open or settled review. Exchange a further edit with the
+  other peer through the supported recovery and connection path. Include an
+  automated personal transfer on one peer, spending it on the other, and
+  restoring and comparing both balances, the transfer, and one debit.
 - **Finish on matching development builds with isolated fake practices.**
   Use representative signed Mac–iPhone walkthroughs through the normal
-  screens for changed behavior. Reuse existing signed evidence where the
-  path is unchanged. Include transfer on one device, spending the credit
-  on the other, and verifying both balances and one debit after restore.
+  screens for changed behavior. Reuse existing signed evidence for the
+  exact operations and normal paths it covers. A gated subset trial is
+  partial evidence. Run one signed transfer walkthrough that spends the
+  credit on the other device and verifies both balances and one debit
+  after restore.
   The competing claim for the last session also needs a shared review that
   can be settled on either device. Defer older backups, mixed-version sync,
   and legacy migration to release compatibility work.

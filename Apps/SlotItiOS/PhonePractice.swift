@@ -137,13 +137,7 @@ final class PhonePractice {
                              workspaceSelection: PhonePracticeWorkspaceSelection? = nil,
                              developmentLocation: DevelopmentLocation? = nil,
                              downloadedBinding: PracticeSyncBinding? = nil,
-                             download: PracticeSyncDownload? = nil,
-                             includesSoloAttendanceChoices: Bool = false,
-                             includesFirstSoloPrepaidAttendance: Bool = false,
-                             allowsNoShowOnConcurrentStandaloneMove: Bool = false,
-                             includesSequentialNoShowClear: Bool = false,
-                             includesScopedRecurringPlanRoots: Bool = false,
-                             includesSessionPricing: Bool = false) throws -> PhonePractice {
+                             download: PracticeSyncDownload? = nil) throws -> PhonePractice {
         let files = FileManager.default
         let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: protection)
@@ -156,12 +150,7 @@ final class PhonePractice {
         if let binding = downloadedBinding {
             let state = try store.syncInitializationStore.initializationState(for: binding.account)
             if state.acceptedBinding == nil, let download {
-                try store.importInitialSyncDownload(download, includesSoloAttendanceChoices: includesSoloAttendanceChoices,
-                    includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
-                    allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove,
-                    includesSequentialNoShowClear: includesSequentialNoShowClear,
-                    includesScopedRecurringPlanRoots: includesScopedRecurringPlanRoots,
-                    includesSessionPricing: includesSessionPricing)
+                try store.installSyncedPractice(download)
             } else if state.acceptedBinding != binding {
                 throw PracticeSyncError.headChanged
             }
@@ -228,12 +217,7 @@ final class PhonePractice {
         _ = try developmentDatabaseExists(in: directory)
         return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
                         developmentLocation: downloadLocation(original: binding, setupWorkspace: setupWorkspace),
-                        downloadedBinding: binding, download: download, includesSoloAttendanceChoices: true,
-                        includesFirstSoloPrepaidAttendance: DevelopmentSyncHost.includesFirstSoloPrepaidAttendance,
-                        allowsNoShowOnConcurrentStandaloneMove: DevelopmentSyncHost.includesMovedVisitComparisons,
-                        includesSequentialNoShowClear: DevelopmentSyncHost.includesSequentialNoShowClear,
-                        includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots,
-                        includesSessionPricing: DevelopmentSyncHost.includesSessionPricing)
+                        downloadedBinding: binding, download: download)
     }
 
     static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample,

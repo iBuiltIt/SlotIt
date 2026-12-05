@@ -9,9 +9,12 @@ public struct PackageCreditMove: Equatable, Codable, Sendable {
     public let allocations: [UUID: Int]
     public let sourceName: String
     public let recipientName: String
+    private let observedPurchaseRevisions: [UUID: Set<UUID>]?
+    private let observedAssignmentDecisions: [UUID: Set<UUID>]?
 
     package init(sourceID: UUID, sourceGroupID: UUID?, recipientID: UUID, date: String,
-                 package: GroupPackage, allocations: [UUID: Int], sourceName: String, recipientName: String) {
+                 package: GroupPackage, allocations: [UUID: Int], sourceName: String, recipientName: String,
+                 purchaseRevisions: [UUID: Set<UUID>] = [:], assignmentDecisions: [UUID: Set<UUID>] = [:]) {
         self.sourceID = sourceID
         self.sourceGroupID = sourceGroupID
         self.recipientID = recipientID
@@ -20,14 +23,23 @@ public struct PackageCreditMove: Equatable, Codable, Sendable {
         self.allocations = allocations
         self.sourceName = sourceName
         self.recipientName = recipientName
+        observedPurchaseRevisions = purchaseRevisions.isEmpty ? nil : purchaseRevisions
+        observedAssignmentDecisions = assignmentDecisions.isEmpty ? nil : assignmentDecisions
     }
 
     public var sessions: Int { allocations.values.reduce(0, +) }
 
+    package var purchaseRevisions: [UUID: Set<UUID>] { observedPurchaseRevisions ?? [:] }
+    package var assignmentDecisions: [UUID: Set<UUID>] { observedAssignmentDecisions ?? [:] }
+
     package var isValid: Bool {
         guard sourceID != recipientID, sourceGroupID == nil || sourceGroupID == sourceID,
               (1...1440).contains(package.duration), package.people > 0, !allocations.isEmpty,
-              !sourceName.isEmpty, !recipientName.isEmpty else { return false }
+              !sourceName.isEmpty, !recipientName.isEmpty,
+              purchaseRevisions.allSatisfy({ id, heads in allocations[id] != nil && !heads.isEmpty && !heads.contains(id) }),
+              assignmentDecisions.isEmpty || sourceGroupID != nil,
+              assignmentDecisions.allSatisfy({ id, heads in allocations[id] != nil && !heads.isEmpty && !heads.contains(id) })
+        else { return false }
         let limit = GroupPackagePurchase.sessionCounts.upperBound
         var remaining = limit
         for count in allocations.values {
@@ -57,8 +69,9 @@ package struct PackageCreditProjection {
     package private(set) var reserved: [UUID: Int] = [:]
     package private(set) var applied: Set<UUID> = []
 
-    package init(entries: [LedgerEntry], purchases: [UUID: GroupPurchaseRecord], excluding: Set<UUID>) {
+    package init(entries: [LedgerEntry], purchases: [UUID: GroupPurchaseRecord], excluding: Set<UUID>, held: [UUID: Int] = [:]) {
         records = purchases
+        reserved = held
         var pending = entries.filter {
             if case .packageCreditMove = $0.fact { return !excluding.contains($0.id) }
             return false

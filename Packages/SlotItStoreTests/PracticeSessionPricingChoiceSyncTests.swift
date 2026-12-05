@@ -117,8 +117,15 @@ import Testing
         let saved = try author.resolveSessionPricingConflict(keeping: chosen.operation.id, expectedHeads: fixture.heads, for: binding)
         let receipt = try #require(try author.pendingSessionPricingChoiceSyncOperations(for: binding).first)
         #expect(saved.settings == expected)
-        #expect(throws: PracticeBackupError.pricingChangesHeld) { try author.prepareBackupExport() }
-        #expect(throws: PracticeBackupError.pricingChangesHeld) { try author.captureInitialSyncSource() }
+        let pendingFile = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).slotitbackup")
+        defer { try? FileManager.default.removeItem(at: pendingFile) }
+        #expect(try author.exportBackup(to: pendingFile).pending == 1)
+        #expect(try author.captureInitialSyncSource().baseline.operations.contains { $0.id == saved.revisionID })
+        let pendingRestore = try PracticeStore(inMemoryWith: .gmt, now: Date.init)
+        try pendingRestore.restoreBackup(pendingRestore.previewRestore(from: pendingFile))
+        #expect(try pendingRestore.sessionPricing().revisionID == saved.revisionID)
+        #expect(try pendingRestore.sessionPricing().settings == expected)
+        #expect(try pendingRestore.prepareBackupExport().summary.pending == 1)
         try author.acknowledgeSessionPricingChoiceSyncOperations([receipt], for: binding)
         _ = try author.prepareBackupExport()
 
@@ -131,7 +138,7 @@ import Testing
         #expect(try copy.sessionPricing().revisionID == saved.revisionID)
 
         let next = keepLeft ? fixture.rightSettings : fixture.leftSettings
-        let (_, latest) = try copy.editSessionPricing(next, expectedRevisionID: saved.revisionID, sessionPricingSyncBinding: binding)
+        let (_, latest) = try copy.editSessionPricing(next, expectedRevisionID: saved.revisionID)
         let linearReceipt = try #require(try copy.pendingSessionPricingSyncOperations(for: binding).first)
         try copy.acknowledgeSessionPricingSyncOperations([linearReceipt], for: binding)
         let source = try copy.captureInitialSyncSource()
@@ -236,7 +243,7 @@ import Testing
             let base = try peer.sessionPricing().revisionID
             let price = SessionPricing(durations: [60], plans: fixture.leftSettings.plans,
                                        defaultPlanID: fixture.leftSettings.defaultPlanID, taxBasisPoints: tax)
-            _ = try peer.editSessionPricing(price, expectedRevisionID: base, sessionPricingSyncBinding: binding)
+            _ = try peer.editSessionPricing(price, expectedRevisionID: base)
             return try #require(try peer.pendingSessionPricingSyncOperations(for: binding).first)
         }
         try author.applyReceivedSessionPricingSyncOperations(branches, for: binding)
@@ -246,7 +253,7 @@ import Testing
         let v2 = try #require(try author.pendingSessionPricingChoiceSyncOperations(for: binding).first)
         #expect(v2.operation.recordType == PracticeSessionPricingChoiceSync.frontierRecordType)
         #expect(finalChoice.settings == first.settings)
-        #expect(throws: PracticeBackupError.pricingChangesHeld) { try author.prepareBackupExport() }
+        #expect(try author.prepareBackupExport().summary.pending == 1)
         try author.acknowledgeSessionPricingChoiceSyncOperations([v2], for: binding)
 
         let copy = try fixture.newCopy()
@@ -255,8 +262,7 @@ import Testing
                                                      for: binding, includesSessionPricing: true)
         #expect(try copy.sessionPricing().revisionID == v2.operation.id)
         #expect(try copy.sessionPricing().settings == first.settings)
-        let (_, latest) = try copy.editSessionPricing(fixture.rightSettings, expectedRevisionID: finalChoice.revisionID,
-                                                        sessionPricingSyncBinding: binding)
+        let (_, latest) = try copy.editSessionPricing(fixture.rightSettings, expectedRevisionID: finalChoice.revisionID)
         let successor = try #require(try copy.pendingSessionPricingSyncOperations(for: binding).first)
         try copy.acknowledgeSessionPricingSyncOperations([successor], for: binding)
         let baseline = try copy.captureInitialSyncSource().baseline
@@ -384,8 +390,8 @@ import Testing
             peer = try PracticeStore(inMemoryWith: .gmt, now: { Date(timeIntervalSince1970: 1_796_320_000) })
             try author.importInitialSyncDownload(download)
             try peer.importInitialSyncDownload(download)
-            _ = try author.editSessionPricing(leftSettings, expectedRevisionID: root, sessionPricingSyncBinding: binding)
-            _ = try peer.editSessionPricing(rightSettings, expectedRevisionID: root, sessionPricingSyncBinding: binding)
+            _ = try author.editSessionPricing(leftSettings, expectedRevisionID: root)
+            _ = try peer.editSessionPricing(rightSettings, expectedRevisionID: root)
             left = try #require(try author.pendingSessionPricingSyncOperations(for: binding).first)
             right = try #require(try peer.pendingSessionPricingSyncOperations(for: binding).first)
         }

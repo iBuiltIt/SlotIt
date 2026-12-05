@@ -57,7 +57,7 @@ import Testing
         let creates = try store.pendingBookingSyncOperations(for: fixture.source)
         try store.acknowledgeVerifiedPracticeSyncOperations(creates, for: fixture.source, includesSessionNotes: false)
         let id = UUID()
-        try store.recordAttendance(.init(.noShow), appointmentID: visit.id, id: id)
+        try store.recordAttendance(.init(.noShow), appointmentID: visit.id, soloAttendanceTrialBinding: fixture.source, id: id)
         #expect(try store.pendingTypedSoloAttendanceSyncOperations(for: fixture.source).map(\.operation.id) == [id])
 
         let replacement = try fixture.adopt(after: fixture.source)

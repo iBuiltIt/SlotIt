@@ -34,8 +34,7 @@ import Testing
         let snooze = try #require(pending.first)
         let wake = try #require(pending.last)
         #expect(pending.count == 2)
-        #expect(try store.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding).isEmpty)
-        try store.acknowledgeExactOrdinarySessionAttentionSyncOperations(pending, for: fixture.binding)
+        #expect(try store.pendingOrdinarySessionAttentionSyncOperations(for: fixture.binding) == pending)
         #expect(try Fixture.intents(in: store) == [snooze.operation.id, wake.operation.id])
         let encoded = try PracticeSessionAttentionSyncWire.decode(snooze, zone: .gmt)
         #expect(encoded.wakeDate == date.civilDate)
@@ -51,6 +50,8 @@ import Testing
         try store.acknowledgeSessionAttentionSyncOperations([snooze.address, snooze.address], for: fixture.binding)
         #expect(try store.pendingSessionAttentionSyncOperations(for: fixture.binding) == [wake])
         #expect(try Fixture.variants(snooze, in: store) == [snooze])
+        try store.acknowledgeExactOrdinarySessionAttentionSyncOperations([wake], for: fixture.binding)
+        #expect(try Fixture.intents(in: store).isEmpty)
     }
 
     @Test func ordinarySnoozeAndWakeWaitForTheBookingAndOnlyClearOnExactReceipts() throws {

@@ -3,7 +3,7 @@ import GRDB
 import SlotItDomain
 
 enum TrainerBlockRecords {
-    enum Operation {
+    enum Operation: Equatable {
         case add(TrainerBlock)
         case withdraw(UUID)
     }
@@ -34,13 +34,21 @@ enum TrainerBlockRecords {
     }
 
     static func active(in db: Database, zone: TimeZone) throws -> [TrainerBlock] {
-        try Row.fetchAll(db, sql: """
+        try projection(in: db, zone: zone).active
+    }
+
+    static func projection(in db: Database, zone: TimeZone) throws -> PracticeBlackoutCommandProjection {
+        let candidates = try Row.fetchAll(db, sql: """
             SELECT creation.* FROM trainer_block_op creation
             WHERE creation.withdraws_id IS NULL AND NOT EXISTS (
-                SELECT 1 FROM trainer_block_op withdrawal WHERE withdrawal.withdraws_id = creation.id
+                SELECT 1 FROM trainer_block_op withdrawal
+                LEFT JOIN trainer_block_op command ON command.id = withdrawal.blackout_command_id
+                WHERE withdrawal.withdraws_id = creation.id
+                  AND COALESCE(json_extract(command.blackout_command, '$.kind'), '') != 'choose'
             )
             ORDER BY creation.civil_date, creation.start_minute, creation.end_minute, creation.id
             """).map { try block($0, zone: zone) }
+        return try PracticeBlackoutCommandProjection(blocks: candidates, zone: zone, in: db)
     }
 
     static func contains(id: UUID, in db: Database) throws -> Bool {
@@ -80,7 +88,8 @@ enum TrainerBlockRecords {
             """, arguments: [block.id, block.civilDate, block.localMinutes.lowerBound, block.localMinutes.upperBound, details])
     }
 
-    static func withdraw(id: UUID, enrollForSync: Bool = true, in db: Database) throws {
+    @discardableResult
+    static func withdraw(id: UUID, enrollForSync: Bool = true, in db: Database) throws -> UUID? {
         let opID = UUID()
         try db.execute(sql: """
             INSERT INTO trainer_block_op (id, withdraws_id)
@@ -89,17 +98,21 @@ enum TrainerBlockRecords {
                 SELECT 1 FROM trainer_block_op withdrawal WHERE withdrawal.withdraws_id = creation.id
             )
             """, arguments: [opID, id])
-        if db.changesCount > 0 {
-            try enqueue(opID, in: db)
-            if enrollForSync, let target = try Row.fetchOne(db, sql: "SELECT details FROM trainer_block_op WHERE id = ?", arguments: [id]),
-               try PracticeBlackoutSyncWire.isStandalone(details(target)) {
-                try PracticeBlackoutSync.enroll(.withdraw(id), id: opID, in: db)
-            }
+        guard db.changesCount > 0 else { return nil }
+        try enqueue(opID, in: db)
+        if enrollForSync {
+            try PracticeBlackoutSync.enroll(.withdraw(id), id: opID, in: db)
         }
+        return opID
     }
 
     static func insertWithdrawal(_ id: UUID, target: UUID, in db: Database) throws {
         try db.execute(sql: "INSERT INTO trainer_block_op (id, withdraws_id) VALUES (?, ?)", arguments: [id, target])
+    }
+
+    static func appendChoice(_ id: UUID, target: UUID, in db: Database) throws {
+        try insertWithdrawal(id, target: target, in: db)
+        try enqueue(id, in: db)
     }
 
     static func storedOperation(_ id: UUID, zone: TimeZone, in db: Database) throws -> Operation? {

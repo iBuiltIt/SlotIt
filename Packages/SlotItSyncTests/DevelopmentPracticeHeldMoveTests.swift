@@ -21,7 +21,18 @@ struct DevelopmentPracticeHeldMoveTests {
 
         #expect(try adapter.localHeldAttendanceMoveCount(for: fixture.binding) == 2)
         let eligible = try await adapter.pendingOperations(for: fixture.binding)
-        #expect(eligible.map(\.operation.id) == [ordinaryMove.id])
+        let eligibleBookings = eligible.filter { PracticeBookingSyncWire.recordTypes.contains($0.operation.recordType) }
+        let eligibleLedger = eligible.filter { PracticeLedgerSyncWire.ordinaryRecordTypes.contains($0.operation.recordType) }
+        #expect(eligible.count == 3)
+        #expect(eligibleBookings.map(\.operation.id) == [ordinaryMove.id])
+        let eligibleVisits = try eligibleLedger.map { receipt -> UUID in
+            let entry = try PracticeLedgerSyncWire.decode(receipt).entry
+            guard case .outcome(let outcome) = entry.fact, outcome.decision?.kind == .noShow else {
+                throw PracticeSyncImportError.unsupportedPayload
+            }
+            return outcome.appointmentID
+        }
+        #expect(Set(eligibleVisits) == [fixture.first.id, fixture.second.id])
         #expect(!eligible.contains(first) && !eligible.contains(second))
 
         let peer = try fixture.peer()
@@ -31,6 +42,11 @@ struct DevelopmentPracticeHeldMoveTests {
         #expect(try await peer.db.read { try PracticeBookingSync.variants(for: second.operation.id, in: $0) } == [second])
         #expect(try peerAdapter.localHeldAttendanceMoveCount(for: fixture.binding) == 0)
         #expect(try await peerAdapter.pendingOperations(for: fixture.binding).isEmpty)
+        try await peerAdapter.applyReceivedOperations(eligible, for: fixture.binding)
+        let moved = try peer.bookingStates()
+        #expect(moved.first { $0.id == fixture.first.id }?.time?.civilDate == "2026-12-10")
+        #expect(moved.first { $0.id == fixture.second.id }?.time?.civilDate == "2026-12-11")
+        #expect(moved.first { $0.id == fixture.unrelated.id }?.time?.civilDate == "2026-12-12")
     }
 
     @Test func hidesTheCountUnderRestoreReplayAndAccountFencesAndRefreshesOnReconnect() async throws {

@@ -82,7 +82,7 @@ import Testing
         try fixture.deliver(create, to: peer)
         try fixture.source.acknowledgeVerifiedPracticeSyncOperations([create], for: fixture.binding, includesSessionNotes: false)
 
-        let entry = try fixture.record(.noShow, for: visit)
+        let entry = try fixture.record(.noShow, for: visit, scoped: true)
         let receipt = try fixture.receipt(entry, create: create)
         let moved = try fixture.source.move(appointmentID: visit.id, to: Fixture.time("2026-12-10"))
         let move = try #require(try fixture.source.bookingHistory(appointmentID: visit.id).first { $0.kind == .move })
@@ -337,9 +337,9 @@ import Testing
             try peer.applyReceivedPracticeSyncOperations([receipt], for: binding)
         }
 
-        func record(_ kind: AttendanceKind, for visit: Appointment) throws -> LedgerEntry {
+        func record(_ kind: AttendanceKind, for visit: Appointment, scoped: Bool = false) throws -> LedgerEntry {
             let id = UUID()
-            try source.recordAttendance(.init(kind), appointmentID: visit.id, id: id)
+            try source.recordAttendance(.init(kind), appointmentID: visit.id, soloAttendanceTrialBinding: scoped ? binding : nil, id: id)
             return try #require(try source.ledgerHistory().first { $0.id == id })
         }
 

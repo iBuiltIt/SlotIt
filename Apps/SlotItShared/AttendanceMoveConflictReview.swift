@@ -4,7 +4,11 @@ import SwiftUI
 
 struct AttendanceMoveTrialAccess: Sendable {
     let isAvailable: @MainActor @Sendable () -> Bool
+    let includesScopedReview: Bool
     let keepOutcome: @MainActor @Sendable (AttendanceMoveReview, UUID) throws -> Void
+    let clearOutcome: @MainActor @Sendable (AttendanceMoveReview, UUID) throws -> Void
+    let settleGroupOutcome: @MainActor @Sendable (GroupAttendanceMoveReview, Bool, UUID) throws -> Void
+    let settleTerminalClear: @MainActor @Sendable (TerminalAttendanceClearReview, UUID) throws -> Void
 }
 
 private struct AttendanceMoveTrialAccessKey: EnvironmentKey {
@@ -31,11 +35,35 @@ struct AttendanceMoveConflictReview: View {
     @State private var state = LoadState.checking
     @State private var message: String?
     @State private var attempt = 0
-    @State private var saveID = UUID()
+    @State private var keepID = UUID()
+    @State private var clearID = UUID()
+    @State private var confirmingClear = false
 
     private enum LoadState {
         case checking, noReview, failed
-        case compared(AttendanceMoveReview)
+        case compared(Comparison)
+    }
+
+    private enum Comparison: Sendable {
+        case solo(AttendanceMoveReview, canClear: Bool)
+        case group(GroupAttendanceMoveReview)
+        case terminalClear(TerminalAttendanceClearReview)
+
+        var canClear: Bool {
+            switch self {
+            case .solo(_, let clear): clear
+            case .group(let review): !review.attendanceAlreadyCleared
+            case .terminalClear: false
+            }
+        }
+
+        var keepTitle: String {
+            switch self {
+            case .terminalClear: "Keep Attendance Cleared"
+            case .group(let review) where review.attendanceAlreadyCleared: "Keep Attendance Cleared"
+            default: "Keep Outcome"
+            }
+        }
     }
 
     var body: some View {
@@ -55,6 +83,19 @@ struct AttendanceMoveConflictReview: View {
         .task(id: attempt) { await load() }
         .onChange(of: available) { reload() }
         .onChange(of: dataRevision) { reload() }
+        .confirmationDialog("Clear attendance?", isPresented: $confirmingClear, titleVisibility: .visible) {
+            Button("Clear Attendance", role: .destructive) { save(keepingAttendance: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if case .compared(.solo(let review, _)) = state, review.recordedAttendance.quarterUnits > 0 {
+                Text("The recorded session charge returns to the original balance.")
+            } else if case .compared(.group(let review)) = state {
+                let decision = review.recordedDecision
+                if decision.purchaseID != nil || decision.attendeePayments.values.contains(where: { $0.purchaseID != nil }) {
+                    Text("The prepaid sessions return to the balances that paid for the visit.")
+                }
+            }
+        }
     }
 
     private func details(available: Bool) -> some View {
@@ -78,7 +119,11 @@ struct AttendanceMoveConflictReview: View {
                     Button("Try Again") { reload() }
                 case .compared(let review):
                     Text(appointment.displayName).font(.headline)
-                    comparison(review)
+                    switch review {
+                    case .solo(let solo, _): comparison(solo)
+                    case .group(let group): groupComparison(group)
+                    case .terminalClear(let terminal): terminalComparison(terminal)
+                    }
                 }
             } else {
                 Text("Reopen the development practice to review this visit.")
@@ -114,6 +159,31 @@ struct AttendanceMoveConflictReview: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func groupComparison(_ review: GroupAttendanceMoveReview) -> some View {
+        let outcome = review.recordedDecision
+        let count = (outcome.purchaseID == nil ? 0 : 1) + outcome.attendeePayments.values.filter { $0.purchaseID != nil }.count
+        return VStack(alignment: .leading, spacing: 16) {
+            detail("New booked time", timeLabel(review.bookingTime))
+            detail("Scheduled when recorded", timeLabel(review.recordedTime))
+            if review.attendanceAlreadyCleared {
+                detail("Recorded outcome", "Attendance cleared")
+            } else {
+                detail("Recorded attendance", outcome.headcount == 1 ? "1 person" : "\(outcome.headcount) people")
+                if count > 0 {
+                    detail("Sessions charged", "\(count)")
+                }
+                if let quote = outcome.upgrade?.quote {
+                    detail("Upgrade payment", quote.currency.amount(quote.charge)
+                        .formatted(.currency(code: quote.currency.code).locale(locale)))
+                } else if case .open = outcome.overage {
+                    detail("Payment", "Additional payment due")
+                } else if outcome.needsPayment || !outcome.attendeesNeedingPayment.isEmpty {
+                    detail("Payment", "Payment due")
+                }
+            }
+        }
+    }
+
     private func timeLabel(_ time: AppointmentTime) -> String {
         let dateTime = Date.FormatStyle(locale: locale, timeZone: time.zone)
             .weekday(.wide).month(.wide).day().year().hour().minute().timeZone(.specificName(.short))
@@ -124,9 +194,27 @@ struct AttendanceMoveConflictReview: View {
         return "\(time.start.formatted(dateTime)) – \(endLabel)"
     }
 
+    private func terminalComparison(_ review: TerminalAttendanceClearReview) -> some View {
+        let clearedTimes = review.clears.values.map(\.reviewedBookingTime).sorted { $0.start < $1.start }
+        return VStack(alignment: .leading, spacing: 16) {
+            detail("New booked time", timeLabel(review.bookingTime))
+            detail("Attendance cleared for", clearedTimes.map(timeLabel).formatted(.list(type: .and)))
+        }
+    }
+
     private func actions(available: Bool) -> some View {
         let compared: Bool
-        if case .compared = state { compared = true } else { compared = false }
+        let canClear: Bool
+        let keepTitle: String
+        if case .compared(let review) = state {
+            compared = true
+            canClear = review.canClear
+            keepTitle = review.keepTitle
+        } else {
+            compared = false
+            canClear = false
+            keepTitle = "Keep Outcome"
+        }
         return HStack(spacing: 12) {
             Button {
                 dismiss()
@@ -140,12 +228,18 @@ struct AttendanceMoveConflictReview: View {
             .buttonStyle(.bordered)
             .keyboardShortcut(.cancelAction)
             .accessibilityIdentifier("close-attendance-move")
-            Button { keep() } label: {
-                Text(dynamicType.isAccessibilitySize ? "Keep" : "Keep Outcome")
+            if canClear {
+                Button("Clear Attendance…", role: .destructive) { confirmingClear = true }
+                    .buttonStyle(.bordered)
+                    .disabled(!available)
+                    .accessibilityIdentifier("clear-attendance-move")
+            }
+            Button { save(keepingAttendance: true) } label: {
+                Text(dynamicType.isAccessibilitySize ? "Keep" : keepTitle)
             }
             .buttonStyle(.borderedProminent)
             .disabled(!available || !compared)
-            .accessibilityLabel("Keep Outcome")
+            .accessibilityLabel(keepTitle)
             .accessibilityIdentifier("keep-attendance-move")
         }
         .frame(maxWidth: .infinity)
@@ -154,7 +248,8 @@ struct AttendanceMoveConflictReview: View {
     private func reload(message: String? = nil) {
         self.message = message
         state = .checking
-        saveID = UUID()
+        keepID = UUID()
+        clearID = UUID()
         attempt += 1
     }
 
@@ -162,10 +257,19 @@ struct AttendanceMoveConflictReview: View {
         guard access.isAvailable() else { return }
         let id = appointment.id
         let currentAttempt = attempt
+        let includesScopedReview = access.includesScopedReview
         do {
-            let review = try await reader.read { try $0.attendanceMoveReview(appointmentID: id) }
+            let result = try await reader.read { store -> Comparison? in
+                if let group = try store.groupAttendanceMoveReview(appointmentID: id) { return .group(group) }
+                if let terminal = try store.terminalAttendanceClearReview(appointmentID: id), terminal.canSettle {
+                    return .terminalClear(terminal)
+                }
+                guard let review = try store.attendanceMoveReview(appointmentID: id) else { return nil }
+                let canClear = try store.canSettleAttendanceAfterMove(review)
+                return canClear || includesScopedReview ? .solo(review, canClear: canClear) : nil
+            }
             guard !Task.isCancelled, currentAttempt == attempt, access.isAvailable() else { return }
-            state = review.map(LoadState.compared) ?? .noReview
+            state = result.map(LoadState.compared) ?? .noReview
         } catch ScheduleError.appointmentUnavailable, AttendanceError.appointmentNotEligible {
             guard !Task.isCancelled, currentAttempt == attempt, access.isAvailable() else { return }
             state = .noReview
@@ -175,27 +279,41 @@ struct AttendanceMoveConflictReview: View {
         }
     }
 
-    private func keep() {
-        guard access.isAvailable(), case .compared(let review) = state else { return }
+    private func save(keepingAttendance: Bool) {
+        guard access.isAvailable(), case .compared(let review) = state,
+              keepingAttendance || review.canClear else { return }
         do {
-            try access.keepOutcome(review, saveID)
+            switch review {
+            case .group(let group):
+                try access.settleGroupOutcome(group, keepingAttendance && !group.attendanceAlreadyCleared,
+                                              keepingAttendance ? keepID : clearID)
+            case .solo(let solo, _):
+                if keepingAttendance { try access.keepOutcome(solo, keepID) }
+                else { try access.clearOutcome(solo, clearID) }
+            case .terminalClear(let terminal):
+                try access.settleTerminalClear(terminal, keepID)
+            }
             onKept()
             dismiss()
         } catch AttendanceError.outcomeChanged {
-            reload(message: "The visit or outcome changed. Review the latest details before keeping it.")
+            reload(message: "The visit or outcome changed. Review the latest details before saving.")
         } catch ScheduleError.appointmentUnavailable, AttendanceError.appointmentNotEligible {
             reload(message: "The visit changed. Review the latest details.")
         } catch PracticeSyncError.headChanged {
-            reload(message: "Let this visit sync and check the latest details before keeping the outcome.")
+            reload(message: "Let this visit sync and check the latest details before saving.")
         } catch {
-            message = "Couldn’t keep this outcome. Try again."
+            message = "Couldn’t save this choice. Try again."
         }
     }
 
-    nonisolated static func affectedVisits(_ ids: Set<UUID>, in store: PracticeStore) throws -> Set<UUID> {
+    nonisolated static func affectedVisits(_ ids: Set<UUID>, includesScopedReview: Bool,
+                                          in store: PracticeStore) throws -> Set<UUID> {
         try ids.filter { id in
             do {
-                return try store.attendanceMoveReview(appointmentID: id) != nil
+                if try store.groupAttendanceMoveReview(appointmentID: id) != nil { return true }
+                if try store.terminalAttendanceClearReview(appointmentID: id)?.canSettle == true { return true }
+                guard let review = try store.attendanceMoveReview(appointmentID: id) else { return false }
+                return try includesScopedReview || store.canSettleAttendanceAfterMove(review)
             } catch ScheduleError.appointmentUnavailable, AttendanceError.appointmentNotEligible {
                 return false
             }

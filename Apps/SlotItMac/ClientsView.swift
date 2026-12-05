@@ -1532,7 +1532,7 @@ private struct PurchaseHistoryRow: Identifiable {
             } else {
                 direction = "Transfer to \(move.recipientName)"
             }
-            activity = applied ? direction : "Needs review · \(direction)"
+            activity = entry.transferWasReleased ? "Released · \(direction)" : applied ? direction : "Needs review · \(direction)"
             sessions = move.sessions
             package = move.package
         case .sessionCharge(let visit, let chargePackage, let payment, let needsReview):
@@ -1556,23 +1556,48 @@ private struct PurchaseReceiptView: View {
     let buyerName: String
     @Environment(\.dismiss) private var dismiss
     @State private var edit: GroupPurchaseEditRequest?
+    @State private var purchaseConflict: PackagePurchaseConflictReview?
+    @State private var showingReview = false
+    @State private var current: GroupPurchaseVersion?
     @State private var error: String?
     @State private var deletion = PurchaseDeletion()
 
     var body: some View {
-        if let edit {
-            GroupPurchaseEditor(practice: practice, edit: edit)
-        } else {
-            receipt.saveError($error)
-                .modifier(PurchaseDeletionAlerts(practice: practice, deletion: $deletion) { dismiss() })
+        Group {
+            if let edit {
+                GroupPurchaseEditor(practice: practice, edit: edit)
+            } else if let current, current.purchase == nil {
+                ContentUnavailableView {
+                    Label("This purchase was removed", systemImage: "receipt")
+                } actions: {
+                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+                .frame(minWidth: 400, minHeight: 200)
+            } else {
+                receipt(current?.purchase ?? purchase)
+                    .modifier(PurchaseDeletionAlerts(practice: practice, deletion: $deletion) { dismiss() })
+            }
+        }
+        .task(id: practice.packageBalanceRevision) { reload() }
+        .saveError($error)
+        .sheet(isPresented: $showingReview, onDismiss: reload) {
+            if let purchaseConflict {
+                PackagePurchaseConflictSheet(store: practice.store, review: purchaseConflict, revision: practice.packageBalanceRevision) {
+                    practice.refreshAfterPurchaseConflict(purchaseID)
+                    if let current = try? practice.store.packagePurchaseVersion(id: purchaseID) { self.current = current }
+                }
+            }
         }
     }
 
-    private var receipt: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private func receipt(_ purchase: GroupPackagePurchase) -> some View {
+        let zone = practice.store.timeZone
+        let shownDate = (try? AppointmentTime(civilDate: purchase.date, minuteOfDay: 720, zone: zone, duration: 1))?.start
+            .formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: zone)) ?? date
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Purchase Details").font(.headline).accessibilityAddTraits(.isHeader)
-                Text(date).foregroundStyle(.secondary)
+                Text(shownDate).foregroundStyle(.secondary)
             }
             PackageDetailRow(label: "Pricing plan", value: purchase.planName)
             Divider()
@@ -1580,14 +1605,23 @@ private struct PurchaseReceiptView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Delete Purchase…", role: .destructive) {
-                    deletion.prepare(id: purchaseID, showing: purchase, date: date, in: practice)
-                }
-                Button("Edit Purchase…") {
-                    do {
-                        edit = try GroupPurchaseEditRequest(id: purchaseID, buyerName: buyerName, practice: practice)
-                    } catch {
-                        self.error = "SlotIt couldn’t open this purchase. Try again."
+                if purchaseConflict != nil {
+                    Button("Review Purchase Conflict…") { showingReview = true }
+                } else {
+                    Button("Delete Purchase…", role: .destructive) {
+                        deletion.prepare(id: purchaseID, showing: purchase, date: shownDate, in: practice)
+                    }
+                    Button("Edit Purchase…") {
+                        do {
+                            if let conflict = try practice.store.reviewPackagePurchaseConflict(id: purchaseID) {
+                                purchaseConflict = conflict
+                                showingReview = true
+                            } else {
+                                edit = try GroupPurchaseEditRequest(id: purchaseID, buyerName: buyerName, practice: practice)
+                            }
+                        } catch {
+                            self.error = "SlotIt couldn’t open this purchase. Try again."
+                        }
                     }
                 }
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -1595,6 +1629,16 @@ private struct PurchaseReceiptView: View {
         }
         .padding(20)
         .frame(width: 400)
+    }
+
+    private func reload() {
+        guard !showingReview else { return }
+        do {
+            current = try practice.store.packagePurchaseVersion(id: purchaseID)
+            purchaseConflict = try practice.store.reviewPackagePurchaseConflict(id: purchaseID)
+        } catch {
+            self.error = "SlotIt couldn’t open this purchase. Try again."
+        }
     }
 }
 
@@ -1612,7 +1656,9 @@ private struct PurchaseDeletion {
     @MainActor mutating func prepare(id: UUID, showing purchase: GroupPackagePurchase, date: String, in practice: CalendarPractice) {
         do {
             let version = try practice.store.packagePurchaseVersion(id: id)
-            guard version.purchase == purchase else { throw GroupPurchaseEditError.changed }
+            guard version.purchase == purchase, try practice.store.reviewPackagePurchaseConflict(id: id) == nil else {
+                throw GroupPurchaseEditError.changed
+            }
             confirmation = Confirmation(id: id, version: version, purchase: purchase, date: date)
         } catch {
             self.error = Self.message(for: error)

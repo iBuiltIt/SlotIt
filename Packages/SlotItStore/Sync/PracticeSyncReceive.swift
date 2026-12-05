@@ -21,11 +21,19 @@ extension PracticeStore {
                   (state?["replay_block"] as Data?) == nil,
                   try !PracticeInitiatingReplacementHoldRecords.isHeld(in: db) else { return [] }
             let profiles = includesClientProfiles ? try PracticeProfileSyncOutbox.pending(for: binding, in: db) : []
-            let pricing = includesSessionPricing && binding.account.environment == .development
+            let pricing = includesSessionPricing
                 ? try PracticeSessionPricingSync.pending(for: binding, in: db) : []
-            let pricingChoices = includesSessionPricing && binding.account.environment == .development
+            let pricingChoices = includesSessionPricing
                 ? try PracticeSessionPricingChoiceSync.pending(for: binding, in: db) : []
             let bookings = try PracticeBookingSync.pending(for: binding, in: db)
+            let weekly = try PracticeWeeklyScheduleSyncOutbox.pending(for: binding, in: db)
+            let groups = try PracticeGroupSync.pending(for: binding, in: db)
+            let ownerChoices = try PracticeGroupOwnerEligibilitySync.pending(for: binding, in: db)
+            let standing = try PracticeStandingRootSync.pending(for: binding, zone: timeZone, in: db)
+            let standingCommands = try PracticeStandingCommandSync.pending(for: binding, zone: timeZone, in: db)
+            let planned = try PracticePlannedAttendeeSync.pending(for: binding, in: db)
+            let recurringPlans = try PracticeRecurringAttendeeOutbox.pendingPlans(for: binding, zone: timeZone, in: db)
+            let recurringEdits = try PracticeRecurringAttendeeChanges.pending(for: binding, in: db)
             let absences = includesDatedAbsences ? try PracticeClientAbsenceSync.pending(for: binding, zone: timeZone, in: db) : []
             let blackouts = includesDatedBlackouts ? try PracticeBlackoutSync.pending(for: binding, zone: timeZone, in: db) : []
             let notes = includesSessionNotes ? try PracticeSessionNoteSyncOutbox.pendingIncludingResolutions(for: binding, in: db) : []
@@ -35,10 +43,10 @@ extension PracticeStore {
                 ? try PracticeRecurringFirstStopDelivery.pending(for: binding, zone: timeZone, in: db) : []
             let recurringChoices = includesRecurringStopChoices
                 ? try PracticeRecurringStopChoiceDelivery.pending(for: binding, zone: timeZone, in: db) : []
-            let scopedRecurringPlans = includesScopedRecurringPlanRoots && binding.account.environment == .development
+            let scopedRecurringPlans = includesScopedRecurringPlanRoots
                 ? try PracticeRecurringScopedPlanRootDelivery.pending(for: binding, in: self, db: db) : []
-            let usesSoloAttendance = includesSoloAttendanceChoices && binding.account.environment == .development
-            let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
+            let usesSoloAttendance = includesSoloAttendanceChoices
+            let usesPaidAttendance = includesFirstSoloPrepaidAttendance
             let usesMixedConflict = usesSoloAttendance && usesPaidAttendance
             let soloAttendance = usesSoloAttendance ? try PracticeSoloAttendanceTypedOutbox.pending(for: binding,
                 includesMixedConflict: usesMixedConflict,
@@ -48,8 +56,8 @@ extension PracticeStore {
                 ? try PracticeAttendanceMoveKeepSync.pending(for: binding, in: db) : []
             let noShowClears = usesSoloAttendance && includesSequentialNoShowClear
                 ? try PracticeSoloAttendanceClearDelivery.pending(for: binding, in: self, db: db) : []
-            let purchases = usesPaidAttendance
-                ? try PracticeLedgerSyncOutbox.pending(for: binding, personalPurchasesOnly: true, in: self, db: db) : []
+            let ledgerEntries = usesPaidAttendance
+                ? try PracticeLedgerSyncOutbox.pendingOrdinary(for: binding, in: self, db: db) : []
             let prepaid = usesPaidAttendance
                 ? try PracticeSoloPrepaidAttendanceSyncOutbox.pending(for: binding,
                     includesMixedConflict: usesMixedConflict, in: self, db: db) : []
@@ -57,8 +65,13 @@ extension PracticeStore {
                 ? try PracticeSoloMixedAttendanceChoiceDelivery.pending(for: binding, in: self, db: db) : []
             let directChoices = usesPaidAttendance
                 ? try PracticeDirectPrepaidChoiceSync.pending(for: binding, in: self, db: db) : []
-            return pricing + pricingChoices + profiles + bookings + absences + blackouts + notes + attention + scopedRecurringPlans + recurringStops + recurringChoices
-                + soloAttendance + soloChoices + movedVisitChoices + noShowClears + purchases + prepaid + mixedChoices + directChoices
+            let queues: [[PracticeSyncStoredOperation]] = [
+                pricing, pricingChoices, profiles, bookings, absences, blackouts, notes, attention,
+                scopedRecurringPlans, recurringStops, recurringChoices, groups, ownerChoices, standing,
+                standingCommands, weekly, planned, recurringPlans, recurringEdits, soloAttendance,
+                soloChoices, movedVisitChoices, noShowClears, ledgerEntries, prepaid, mixedChoices, directChoices,
+            ]
+            return queues.flatMap { $0 }
         }
     }
 
@@ -91,29 +104,45 @@ extension PracticeStore {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
             for entry in confirmed { try PracticeBookingSync.requireAddress(entry, for: binding) }
-            let bookings = confirmed.filter { $0.operation.recordType == PracticeBookingSyncWire.recordType }
-            let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
+            let bookings = confirmed.filter { PracticeBookingSyncWire.recordTypes.contains($0.operation.recordType) }
+            let usesPaidAttendance = includesFirstSoloPrepaidAttendance
             let usesMixedConflict = usesPaidAttendance && includesSoloAttendanceChoices
             let usesMovedVisitChoices = includesSoloAttendanceChoices && allowsNoShowOnConcurrentStandaloneMove
-                && binding.account.environment == .development
             let usesNoShowClear = includesSoloAttendanceChoices && includesSequentialNoShowClear
-                && binding.account.environment == .development
-            let usesScopedRecurringPlans = includesScopedRecurringPlanRoots && binding.account.environment == .development
-            var acknowledgedBookings: Set<UUID> = []
-            if (replaysStagedSoloAttendance || usesPaidAttendance || usesScopedRecurringPlans), binding.account.environment == .development,
+            let usesScopedRecurringPlans = includesScopedRecurringPlanRoots
+            let verifiedBookings = try PracticeBookingSync.acknowledgeExact(bookings, for: binding, in: db)
+            let acknowledgedBookings: Set<UUID>
+            if (replaysStagedSoloAttendance || usesPaidAttendance || usesScopedRecurringPlans),
                try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
-                for receipt in bookings {
-                    let id = receipt.operation.id
-                    guard let local = try PracticeBookingSync.pendingEntry(id, in: db) else { continue }
-                    guard local == receipt else { throw PracticeSyncError.operationIdentityCollision }
-                    if try !PracticeBookingSync.isQuarantined(id, in: db) { acknowledgedBookings.insert(id) }
+                acknowledgedBookings = verifiedBookings
+            } else {
+                acknowledgedBookings = []
+            }
+            let profiles = confirmed.filter { $0.operation.recordType == PracticeProfileSyncWire.recordType }
+            for receipt in profiles {
+                if let local = try PracticeProfileSyncOutbox.entry(for: receipt.operation.id, in: db), local != receipt {
+                    throw PracticeSyncError.operationIdentityCollision
                 }
             }
-            try PracticeBookingSync.acknowledge(bookings.map(\.address), for: binding, in: db)
-            let profiles = confirmed.filter { $0.operation.recordType == PracticeProfileSyncWire.recordType }
             try PracticeProfileSyncOutbox.acknowledge(profiles.map(\.address), for: binding, in: db)
+            let weekly = confirmed.filter { PracticeWeeklyScheduleSyncRevision.recordTypes.contains($0.operation.recordType) }
+            try PracticeWeeklyScheduleSyncOutbox.acknowledgeExact(weekly, for: binding, in: db)
+            let groups = confirmed.filter { $0.operation.recordType == PracticeGroupSync.recordType }
+            try PracticeGroupSync.acknowledge(groups, for: binding, in: db)
+            let ownerChoices = confirmed.filter { $0.operation.recordType == PracticeGroupOwnerEligibilitySync.recordType }
+            try PracticeGroupOwnerEligibilitySync.acknowledgeExact(ownerChoices, for: binding, in: db)
+            let standing = confirmed.filter { $0.operation.recordType == PracticeStandingRootSync.recordType }
+            try PracticeStandingRootSync.acknowledgeExact(standing, for: binding, in: db)
+            let standingCommands = confirmed.filter { $0.operation.recordType == PracticeStandingCommandSync.recordType }
+            try PracticeStandingCommandSync.acknowledgeExact(standingCommands, for: binding, zone: timeZone, in: db)
+            let plans = confirmed.filter { $0.operation.recordType == PracticeRecurringAttendeeWire.planType }
+            try PracticeRecurringAttendeeOutbox.acknowledgePlans(plans, for: binding, zone: timeZone, in: db)
+            let recurringEdits = confirmed.filter { PracticeRecurringAttendeeChanges.Kind(rawValue: $0.operation.recordType) != nil }
+            try PracticeRecurringAttendeeChanges.acknowledge(recurringEdits, for: binding, in: db)
+            let planned = confirmed.filter { $0.operation.recordType == PracticePlannedAttendeeSync.recordType }
+            try PracticePlannedAttendeeSync.acknowledge(planned, for: binding, in: db)
             var pricingProjected = 0
-            if includesSessionPricing, binding.account.environment == .development {
+            if includesSessionPricing {
                 let pricing = confirmed.filter { $0.operation.recordType == PracticeSessionPricingSync.recordType }
                 let choices = confirmed.filter { PracticeSessionPricingChoiceSync.recordTypes.contains($0.operation.recordType) }
                 if !pricing.isEmpty || !choices.isEmpty {
@@ -130,7 +159,7 @@ extension PracticeStore {
                 try PracticeClientAbsenceSync.acknowledgeExact(absences, for: binding, zone: timeZone, in: db)
             }
             if includesDatedBlackouts {
-                let blackouts = confirmed.filter { $0.operation.recordType == PracticeBlackoutSyncWire.recordType }
+                let blackouts = confirmed.filter { PracticeBlackoutSyncWire.recordTypes.contains($0.operation.recordType) }
                 if !blackouts.isEmpty { try PracticeBlackoutSync.acknowledgeExact(blackouts, for: binding, zone: timeZone, in: db) }
             }
             if includesSessionNotes {
@@ -159,13 +188,13 @@ extension PracticeStore {
             }
             let zeroAttendance = confirmed.filter { $0.operation.recordType == PracticeSoloAttendanceSyncWire.recordType }
             var acknowledgedNoShows = 0
-            if includesSoloAttendanceChoices, binding.account.environment == .development {
+            if includesSoloAttendanceChoices {
                 if !zeroAttendance.isEmpty {
                     acknowledgedNoShows = try PracticeSoloAttendanceTypedOutbox.acknowledge(zeroAttendance, for: binding,
                         includesMixedConflict: usesMixedConflict,
                         allowsNoShowOnConcurrentStandaloneMove: allowsNoShowOnConcurrentStandaloneMove, in: self, db: db)
                 }
-                let choices = confirmed.filter { $0.operation.recordType == PracticeLedgerSyncWire.recordType }
+                let choices = try confirmed.filter(PracticeSoloAttendanceConflictSync.isSettlementReceipt)
                 try PracticeSoloAttendanceConflictSync.acknowledgeSettlements(choices, for: binding, in: self, db: db)
             }
             if usesMovedVisitChoices {
@@ -178,11 +207,13 @@ extension PracticeStore {
             }
             let noShowActionChanges = usesNoShowClear ? acknowledgedNoShows : 0
             let prepaid = confirmed.filter { $0.operation.recordType == PracticeSoloPrepaidAttendanceSyncWire.recordType }
-            let purchases = usesPaidAttendance
-                ? confirmed.filter { $0.operation.recordType == PracticeLedgerSyncWire.personalPurchaseRecordType } : []
+            let ledgerEntries = usesPaidAttendance
+                ? confirmed.filter { PracticeLedgerSyncWire.ordinaryRecordTypes.contains($0.operation.recordType) } : []
             var acknowledgedPaid = 0
+            var ledgerProjected = 0
             if usesPaidAttendance {
-                try PracticeLedgerSyncOutbox.acknowledge(purchases, for: binding, personalPurchasesOnly: true, in: self, db: db)
+                try PracticeLedgerSyncOutbox.acknowledgeOrdinary(ledgerEntries, for: binding, in: self, db: db)
+                ledgerProjected = try applyReadyOrdinaryLedger(for: binding, in: db)
                 if !prepaid.isEmpty {
                     acknowledgedPaid = try PracticeSoloPrepaidAttendanceSyncOutbox.acknowledge(prepaid, for: binding,
                         includesMixedConflict: usesMixedConflict, in: self, db: db)
@@ -198,9 +229,9 @@ extension PracticeStore {
                     try PracticeSoloMixedAttendanceChoiceDelivery.acknowledge(choices, for: binding, in: self, db: db)
                 }
             }
-            let acknowledgedPurchase = try !purchases.isEmpty && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
-            if acknowledgedBookings.isEmpty && !acknowledgedPurchase {
-                var projected = pricingProjected
+            let acknowledgedLedger = try !ledgerEntries.isEmpty && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+            if acknowledgedBookings.isEmpty && !acknowledgedLedger {
+                var projected = pricingProjected + ledgerProjected
                 if usesMixedConflict, !zeroAttendance.isEmpty || !prepaid.isEmpty {
                     projected += try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
                 }
@@ -213,9 +244,10 @@ extension PracticeStore {
                 if usesNoShowClear, !zeroAttendance.isEmpty {
                     projected += try PracticeSoloAttendanceClearSyncInbox.applyReadyOrdinary(for: binding, in: self, db: db)
                 }
+                if usesPaidAttendance { projected += try applyReadyOrdinaryLedger(for: binding, in: db) }
                 return projected + acknowledgedPaid + noShowActionChanges
             }
-            var projected = pricingProjected
+            var projected = pricingProjected + ledgerProjected
             if usesMixedConflict {
                 projected += try PracticeSoloMixedAttendanceConflictSync.applyReady(for: binding, in: self, db: db)
             }
@@ -242,6 +274,7 @@ extension PracticeStore {
             if usesScopedRecurringPlans {
                 projected += try applyReadyScopedRecurringPlans(for: binding, in: db)
             }
+            if usesPaidAttendance { projected += try applyReadyOrdinaryLedger(for: binding, in: db) }
             let bookingActionChanges = usesPaidAttendance || includesSoloAttendanceChoices || usesScopedRecurringPlans
                 ? acknowledgedBookings.count : 0
             return projected + acknowledgedPaid + bookingActionChanges + noShowActionChanges
@@ -265,17 +298,15 @@ extension PracticeStore {
             for operation in operations { try PracticeBookingSync.requireAddress(operation, for: binding) }
             do {
                 try db.inSavepoint {
-                    let retriesBlockedPaidReplay = try includesFirstSoloPrepaidAttendance && binding.account.environment == .development
+                    let retriesBlockedPaidReplay = try includesFirstSoloPrepaidAttendance
                         && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
-                    let retriesBlockedPricing = try includesSessionPricing && binding.account.environment == .development
+                    let retriesBlockedPricing = try includesSessionPricing
                         && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
                     let retriesBlockedMovedAttendance = try includesSoloAttendanceChoices && allowsNoShowOnConcurrentStandaloneMove
-                        && binding.account.environment == .development
                         && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
                     let retriesBlockedClear = try includesSoloAttendanceChoices && includesSequentialNoShowClear
-                        && binding.account.environment == .development
                         && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
-                    let retriesBlockedRecurringPlan = try includesScopedRecurringPlanRoots && binding.account.environment == .development
+                    let retriesBlockedRecurringPlan = try includesScopedRecurringPlanRoots
                         && PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) != nil
                     try applyReceivedPracticeSyncOperations(operations, for: binding,
                         includesSoloAttendanceChoices: includesSoloAttendanceChoices,
@@ -301,6 +332,7 @@ extension PracticeStore {
                             _ = try PracticeSoloMixedAttendanceChoiceDelivery.applyReady(for: binding, in: self, db: db)
                         }
                         _ = try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db)
+                        _ = try applyReadyOrdinaryLedger(for: binding, in: db)
                     }
                     if retriesBlockedMovedAttendance || retriesBlockedClear,
                        try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil {
@@ -337,22 +369,29 @@ extension PracticeStore {
                                              includesSessionPricing: Bool = false,
                                              in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        let usesSoloAttendance = includesSoloAttendanceChoices && binding.account.environment == .development
-        let usesPaidAttendance = includesFirstSoloPrepaidAttendance && binding.account.environment == .development
-        let usesSessionPricing = includesSessionPricing && binding.account.environment == .development
+        let usesSoloAttendance = includesSoloAttendanceChoices
+        let usesPaidAttendance = includesFirstSoloPrepaidAttendance
+        let usesSessionPricing = includesSessionPricing
         var pricing: [PracticeSyncStoredOperation] = []
         var pricingChoices: [PracticeSyncStoredOperation] = []
         var profiles: [PracticeSyncStoredOperation] = []
         var bookings: [PracticeSyncStoredOperation] = []
+        var weekly: [PracticeSyncStoredOperation] = []
+        var groups: [PracticeSyncStoredOperation] = []
+        var ownerChoices: [PracticeSyncStoredOperation] = []
+        var standing: [PracticeSyncStoredOperation] = []
+        var standingCommands: [PracticeSyncStoredOperation] = []
         var absences: [PracticeSyncStoredOperation] = []
         var blackouts: [PracticeSyncStoredOperation] = []
         var notes: [PracticeSyncStoredOperation] = []
         var attention: [PracticeSyncStoredOperation] = []
+        var planned: [PracticeSyncStoredOperation] = []
         var recurringAttendees: [PracticeSyncStoredOperation] = []
+        var recurringEdits: [PracticeSyncStoredOperation] = []
         var scopedRecurringPlans: [PracticeSyncStoredOperation] = []
         var soloAttendance: [PracticeSyncStoredOperation] = []
         var prepaidAttendance: [PracticeSyncStoredOperation] = []
-        var purchases: [PracticeSyncStoredOperation] = []
+        var ledgerEntries: [PracticeSyncStoredOperation] = []
         var mixedChoices: [PracticeSyncStoredOperation] = []
         var directChoices: [PracticeSyncStoredOperation] = []
         var movedVisitChoices: [PracticeSyncStoredOperation] = []
@@ -360,7 +399,7 @@ extension PracticeStore {
         let usesMixedConflict = usesSoloAttendance && usesPaidAttendance
         let usesMovedVisitChoices = usesSoloAttendance && allowsNoShowOnConcurrentStandaloneMove
         let usesNoShowClear = usesSoloAttendance && includesSequentialNoShowClear
-        let usesScopedRecurringPlans = includesScopedRecurringPlanRoots && binding.account.environment == .development
+        let usesScopedRecurringPlans = includesScopedRecurringPlanRoots
         for entry in operations {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             switch entry.operation.recordType {
@@ -368,22 +407,36 @@ extension PracticeStore {
             case PracticeSessionPricingSync.recordType where usesSessionPricing: pricing.append(entry)
             case let type where usesSessionPricing && PracticeSessionPricingChoiceSync.recordTypes.contains(type):
                 pricingChoices.append(entry)
-            case PracticeBookingSyncWire.recordType: bookings.append(entry)
+            case let type where PracticeBookingSyncWire.recordTypes.contains(type): bookings.append(entry)
+            case PracticeGroupSync.recordType: groups.append(entry)
+            case PracticeGroupOwnerEligibilitySync.recordType: ownerChoices.append(entry)
+            case PracticeStandingRootSync.recordType: standing.append(entry)
+            case PracticeStandingCommandSync.recordType: standingCommands.append(entry)
+            case let type where PracticeWeeklyScheduleSyncRevision.recordTypes.contains(type): weekly.append(entry)
             case PracticeClientAbsenceSyncWire.recordType: absences.append(entry)
-            case PracticeBlackoutSyncWire.recordType: blackouts.append(entry)
+            case let type where PracticeBlackoutSyncWire.recordTypes.contains(type): blackouts.append(entry)
             case PracticeSessionNoteSyncWire.recordType, PracticeSessionNoteResolutionRecords.recordType: notes.append(entry)
             case PracticeSessionAttentionSyncWire.recordType: attention.append(entry)
+            case PracticePlannedAttendeeSync.recordType: planned.append(entry)
             case PracticeRecurringAttendeeWire.planType, PracticeRecurringAttendeeWire.stopType,
                  PracticeRecurringStopChoices.recordType:
                 recurringAttendees.append(entry)
+            case let type where PracticeRecurringAttendeeChanges.Kind(rawValue: type) != nil:
+                recurringEdits.append(entry)
             case PracticeRecurringScopedPlanRootWire.recordType where usesScopedRecurringPlans:
                 scopedRecurringPlans.append(entry)
             case PracticeSoloAttendanceSyncWire.recordType where usesSoloAttendance:
                 soloAttendance.append(entry)
             case PracticeSoloPrepaidAttendanceSyncWire.recordType where usesPaidAttendance:
                 prepaidAttendance.append(entry)
-            case PracticeLedgerSyncWire.personalPurchaseRecordType where usesPaidAttendance:
-                purchases.append(entry)
+            case let type where usesPaidAttendance && PracticeLedgerSyncWire.ordinaryRecordTypes.contains(type):
+                if try PracticeLedgerSyncWire.isOrdinaryReceipt(entry) {
+                    ledgerEntries.append(entry)
+                } else if usesSoloAttendance, try PracticeSoloAttendanceConflictSync.isSettlementReceipt(entry) {
+                    soloAttendance.append(entry)
+                } else {
+                    throw PracticeSyncImportError.unsupportedStream(entry.operation.recordType)
+                }
             case PracticeSoloMixedAttendanceChoiceDelivery.recordType where usesMixedConflict:
                 mixedChoices.append(entry)
             case PracticeDirectPrepaidChoiceSync.recordType where usesPaidAttendance:
@@ -417,10 +470,13 @@ extension PracticeStore {
                 for: binding, zone: timeZone, in: db)
         }
         try PracticeRecurringAttendeeReplay.remember(recurringAttendees, for: binding, zone: timeZone, in: db)
+        try PracticeRecurringAttendeeChanges.remember(recurringEdits, for: binding, zone: timeZone, in: db)
+        try PracticePlannedAttendeeSync.remember(planned, for: binding, in: db)
+        try PracticeGroupOwnerEligibilitySync.remember(ownerChoices, for: binding, zone: timeZone, in: db)
         if usesSoloAttendance { try PracticeSoloAttendanceConflictSync.remember(soloAttendance, for: binding, in: db) }
         if !noShowClears.isEmpty { try PracticeSoloAttendanceClearSyncInbox.remember(noShowClears, for: binding, in: db) }
         if usesPaidAttendance {
-            try PracticeLedgerSyncReplay.remember(purchases, for: binding, in: db)
+            try PracticeLedgerSyncReplay.remember(ledgerEntries, for: binding, in: db)
             try PracticeSoloPrepaidAttendanceSyncInbox.remember(prepaidAttendance, for: binding, in: db)
         }
         if usesMixedConflict { try PracticeSoloMixedAttendanceChoiceDelivery.remember(mixedChoices, for: binding, in: db) }
@@ -432,8 +488,24 @@ extension PracticeStore {
             _ = try applyReadySessionPricing(for: binding, in: db)
         }
         try applyReceivedProfileSyncOperations(profiles, for: binding, defersMissingPricingPlans: true, in: db)
-        if usesPaidAttendance { try applyReadyStandalonePersonalPurchases(for: binding, in: db) }
+        try PracticeWeeklyScheduleSyncInbox.apply(weekly, for: binding, in: db)
+        try PracticeGroupSync.remember(groups, for: binding, zone: timeZone, in: db)
+        try PracticeStandingRootSync.remember(standing, for: binding, zone: timeZone, in: db)
+        try PracticeStandingCommandSync.remember(standingCommands, for: binding, zone: timeZone, in: db)
+        try PracticeStandingRootSync.applyReady(for: binding, zone: timeZone, in: db)
         try applyStagedBookingSyncOperations(for: binding, in: db)
+        while true {
+            let groupsApplied = try PracticeGroupSync.applyReady(for: binding, in: self, db: db)
+            if groupsApplied > 0 {
+                try applyReceivedProfileSyncOperations([], for: binding, defersMissingPricingPlans: true, in: db)
+            }
+            try PracticeStandingRootSync.applyReady(for: binding, zone: timeZone, in: db)
+            let commandsApplied = try PracticeStandingCommandSync.applyReady(for: binding, in: self, db: db)
+            let ownerChoicesApplied = try PracticeGroupOwnerEligibilitySync.applyReady(for: binding, zone: timeZone, in: db)
+            try applyStagedBookingSyncOperations(for: binding, in: db)
+            guard groupsApplied + commandsApplied + ownerChoicesApplied > 0 else { break }
+        }
+        if usesPaidAttendance { try applyReadyLedgerAndGroups(for: binding, in: db) }
         // The unchanged-booking proof needs the exact ordinary creation and
         // confirmation that its local pending write reached this generation.
         if usesSoloAttendance || usesPaidAttendance || usesScopedRecurringPlans {
@@ -441,6 +513,8 @@ extension PracticeStore {
         }
         let addedScopedRoots = usesScopedRecurringPlans ? try applyReadyScopedRecurringPlans(for: binding, in: db) : 0
         if addedScopedRoots == 0 { try PracticeRecurringAttendeeReplay.applyReady(for: binding, zone: timeZone, in: db) }
+        try PracticeRecurringAttendeeChanges.applyReady(for: binding, zone: timeZone, in: db)
+        try PracticePlannedAttendeeSync.applyReady(for: binding, in: self, db: db)
         try PracticeClientAbsenceSync.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeBlackoutSync.applyReady(for: binding, zone: timeZone, in: db)
         try PracticeSessionNoteSyncInbox.applyReady(for: binding, in: db)
@@ -457,9 +531,30 @@ extension PracticeStore {
         if usesPaidAttendance { _ = try PracticeDirectPrepaidChoiceSync.applyReady(for: binding, in: self, db: db) }
         if usesMovedVisitChoices { _ = try PracticeAttendanceMoveKeepSync.applyReady(for: binding, in: self, db: db) }
         if usesNoShowClear { _ = try PracticeSoloAttendanceClearSyncInbox.applyReadyOrdinary(for: binding, in: self, db: db) }
+        if usesPaidAttendance { try applyReadyLedgerAndGroups(for: binding, in: db) }
         try PracticeSessionAttentionSyncInbox.applyReady(for: binding, in: self, db: db)
         if !usesSoloAttendance && !usesPaidAttendance && !usesScopedRecurringPlans {
             try PracticeBookingSync.acknowledge(confirmed, for: binding, in: db)
+        }
+    }
+
+    private func applyReadyOrdinaryLedger(for binding: PracticeSyncBinding, in db: Database) throws -> Int {
+        var projected = 0
+        while true {
+            let advanced = try applyReadyLedgerOperations(for: binding, in: db)
+            guard advanced > 0 else { return projected }
+            projected += advanced
+            // A received outcome can release a move, which can release another ledger edit.
+            try applyStagedBookingSyncOperations(for: binding, in: db)
+        }
+    }
+
+    private func applyReadyLedgerAndGroups(for binding: PracticeSyncBinding, in db: Database) throws {
+        while try applyReadyOrdinaryLedger(for: binding, in: db) > 0 {
+            guard try PracticeGroupSync.applyReady(for: binding, in: self, db: db) > 0 else { return }
+            try applyReceivedProfileSyncOperations([], for: binding, defersMissingPricingPlans: true, in: db)
+            _ = try PracticeGroupOwnerEligibilitySync.applyReady(for: binding, zone: timeZone, in: db)
+            try applyStagedBookingSyncOperations(for: binding, in: db)
         }
     }
 
@@ -485,26 +580,50 @@ extension PracticeStore {
                                                    protectsLedger: Bool, in db: Database) throws {
         let id = entry.operation.id
         var types = try String.fetchAll(db, sql: """
-            SELECT ? WHERE EXISTS(SELECT 1 FROM appointment_op WHERE id = ?)
+            SELECT CASE WHEN group_roster IS NULL THEN ? ELSE ? END FROM appointment_op WHERE id = ?
             UNION ALL
             SELECT ? WHERE EXISTS(SELECT 1 FROM client_profile_op WHERE id = ?)
             UNION ALL
             SELECT ? WHERE EXISTS(SELECT 1 FROM session_attention_op WHERE id = ?)
             UNION ALL
-            SELECT ? WHERE EXISTS(SELECT 1 FROM trainer_block_op WHERE id = ?)
+            SELECT CASE WHEN blackout_command IS NULL THEN ? ELSE ? END FROM trainer_block_op WHERE id = ?
             UNION ALL
             SELECT ? WHERE EXISTS(SELECT 1 FROM scheduled_drop_in WHERE id = ?)
             UNION ALL
             SELECT ? WHERE EXISTS(SELECT 1 FROM scheduled_drop_in_stop WHERE id = ?)
             UNION ALL
             SELECT ? WHERE EXISTS(SELECT 1 FROM scheduled_drop_in_stop_choice WHERE id = ?)
-            """, arguments: [PracticeBookingSyncWire.recordType, id, PracticeProfileSyncWire.recordType, id,
-                              PracticeSessionAttentionSyncWire.recordType, id, PracticeBlackoutSyncWire.recordType, id,
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM client_group_revision WHERE id = ?)
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM standing_slot WHERE id = ?)
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM \(PracticeStandingCommandSync.table) WHERE id = ?)
+            UNION ALL
+            SELECT ? WHERE EXISTS(SELECT 1 FROM planned_attendees_revision WHERE id = ?)
+            """, arguments: [PracticeBookingSyncWire.recordType, PracticeBookingSyncWire.groupRecordType, id,
+                              PracticeProfileSyncWire.recordType, id,
+                              PracticeSessionAttentionSyncWire.recordType, id, PracticeBlackoutSyncWire.recordType,
+                              PracticeBlackoutSyncWire.commandType, id,
                               PracticeRecurringAttendeeWire.planType, id, PracticeRecurringAttendeeWire.stopType, id,
-                              PracticeRecurringStopChoices.recordType, id])
+                              PracticeRecurringStopChoices.recordType, id, PracticeGroupSync.recordType, id,
+                              PracticeStandingRootSync.recordType, id, PracticeStandingCommandSync.recordType, id,
+                              PracticePlannedAttendeeSync.recordType, id])
         if let stored = try ClientScheduleRecords.storedOperation(id, in: db) {
             let absence = PracticeClientAbsenceSyncWire(clientID: stored.clientID, change: stored.change)
             types.append(absence == nil ? PracticeWeeklyScheduleSyncRevision.availabilityType : PracticeClientAbsenceSyncWire.recordType)
+        }
+        for kind in PracticeRecurringAttendeeChanges.Kind.allCases {
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(kind.table) WHERE id = ?)", arguments: [id]) == true {
+                types.append(kind.rawValue)
+            }
+        }
+        if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(PracticeGroupOwnerEligibilitySync.table) WHERE id = ?)",
+                             arguments: [id]) == true {
+            types.append(PracticeGroupOwnerEligibilitySync.recordType)
+        }
+        if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM practice_hours_op WHERE id = ?)", arguments: [id]) == true {
+            types.append(PracticeWeeklyScheduleSyncRevision.hoursType)
         }
         if let noteType = try PracticeSessionNoteSyncInbox.materializedRecordType(for: id, in: db) {
             types.append(noteType)
@@ -538,8 +657,8 @@ extension PracticeStore {
                     payload = try? PracticeSessionPricingSync.decode(receipt).payload
                 case let type where PracticeSessionPricingChoiceSync.recordTypes.contains(type):
                     payload = try? PracticeSessionPricingChoiceSync.decode(receipt).payload
-                case PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.personalPurchaseRecordType,
-                     PracticeLedgerSyncWire.personalPurchaseRevisionType:
+                case PracticeLedgerSyncWire.recordType, PracticeLedgerSyncWire.ordinaryRecordType,
+                     PracticeLedgerSyncWire.personalPurchaseRecordType, PracticeLedgerSyncWire.personalPurchaseRevisionType:
                     payload = try? PracticeLedgerSyncWire.decode(receipt).payload
                 default: return nil
                 }

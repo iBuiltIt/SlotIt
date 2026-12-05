@@ -13,15 +13,17 @@ struct PracticeProfileSyncWire: Codable {
     let otherParents: [UUID]
     let detailsJSON: String
     let choice: ClientProfileChoiceEvidence?
+    let ownerArchiveWitness: GroupOwnerArchiveWitness?
 
     init(clientID: UUID, name: String, predecessor: UUID?, otherParents: [UUID], detailsJSON: String,
-         choice: ClientProfileChoiceEvidence? = nil) {
+         choice: ClientProfileChoiceEvidence? = nil, ownerArchiveWitness: GroupOwnerArchiveWitness? = nil) {
         self.clientID = clientID
         self.name = name
         self.predecessor = predecessor
         self.otherParents = otherParents
         self.detailsJSON = detailsJSON
         self.choice = choice
+        self.ownerArchiveWitness = ownerArchiveWitness
     }
 
     var parents: [UUID] { (predecessor.map { [$0] } ?? []) + otherParents }
@@ -54,6 +56,10 @@ struct PracticeProfileSyncWire: Codable {
               let details = try? JSONDecoder().decode(ClientDetails.self, from: Data(wire.detailsJSON.utf8))
         else { throw PracticeSyncImportError.unsupportedPayload }
         try details.validate(in: zone)
+        if let witness = wire.ownerArchiveWitness {
+            guard wire.predecessor != nil, details.archivePeriods?.contains(.init(archivedFrom: witness.civilDate)) == true,
+                  Set(witness.groups.map(\.id)).count == witness.groups.count else { throw PracticeSyncImportError.unsupportedPayload }
+        }
         return Revision(id: operation.id, wire: wire, details: details)
     }
 
@@ -67,6 +73,9 @@ struct PracticeProfileSyncWire: Codable {
             """, arguments: [id]).sorted { $0.uuidString < $1.uuidString }
         return Self(clientID: row["client_id"], name: row["name"], predecessor: row["predecessor_id"],
                     otherParents: otherParents, detailsJSON: detailsJSON,
-                    choice: try ClientProfileConflictRecords.evidence(for: id, in: db))
+                    choice: try ClientProfileConflictRecords.evidence(for: id, in: db),
+                    ownerArchiveWitness: try (row["owner_archive_witness"] as Data?).map {
+                        try JSONDecoder().decode(GroupOwnerArchiveWitness.self, from: $0)
+                    })
     }
 }

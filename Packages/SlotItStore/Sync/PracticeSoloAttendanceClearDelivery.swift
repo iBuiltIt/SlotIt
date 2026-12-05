@@ -117,7 +117,7 @@ enum PracticeSoloAttendanceClearDelivery {
 
     static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         try PracticeBookingSync.requireBinding(binding, in: db)
-        guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+        guard try !PracticeBookingSync.areWritesPaused(in: db),
               try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return [] }
         let envelopes = try Data.fetchAll(db, sql: """
             SELECT clear.envelope FROM \(table) clear JOIN ledger_outbox pending ON clear.op_id = pending.op_id
@@ -164,8 +164,7 @@ enum PracticeSoloAttendanceClearDelivery {
     }
 
     static func blocksUnsupportedSuccessor(_ heads: Set<UUID>, in db: Database) throws -> Bool {
-        guard !heads.isEmpty, let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
-              binding.account.environment == .development else { return false }
+        guard !heads.isEmpty, try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db) != nil else { return false }
         return try heads.contains { id in
             try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table) WHERE op_id = ?)", arguments: [id]) == true
         }
@@ -180,7 +179,7 @@ enum PracticeSoloAttendanceClearDelivery {
     private static func acknowledgedNoShow(_ id: UUID, visit: UUID, for binding: PracticeSyncBinding,
                                            in store: PracticeStore, db: Database) throws -> NoShow? {
         let variants = try PracticeBookingSync.variants(for: id, in: db)
-        guard binding.account.environment == .development, variants.count == 1, let first = variants.first,
+        guard variants.count == 1, let first = variants.first,
               first.operation.recordType == PracticeSoloAttendanceSyncWire.recordType,
               try !PracticeBookingSync.isQuarantined(id, in: db),
               try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)", arguments: [id]) == true

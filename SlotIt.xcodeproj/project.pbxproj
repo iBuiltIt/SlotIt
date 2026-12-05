@@ -38,7 +38,15 @@
 		DD0000000000000000000221 /* BookingOverlapActionReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000221 /* BookingOverlapActionReview.swift */; };
 		DD0000000000000000000231 /* BookingOverlapActionReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000221 /* BookingOverlapActionReview.swift */; };
 		DD0000000000000000000222 /* ClientProfileConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000222 /* ClientProfileConflictReview.swift */; };
+		DD0000000000000000000399 /* ScheduleConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000399 /* ScheduleConflictReview.swift */; };
 		DD0000000000000000000232 /* ClientProfileConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000222 /* ClientProfileConflictReview.swift */; };
+		DD0000000000000000000400 /* ScheduleConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000399 /* ScheduleConflictReview.swift */; };
+		DD0000000000000000000401 /* GroupMetadataConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000401 /* GroupMetadataConflictReview.swift */; };
+		DD0000000000000000000402 /* GroupMetadataConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000401 /* GroupMetadataConflictReview.swift */; };
+		DD0000000000000000000941 /* PackagePurchaseConflictSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000940 /* PackagePurchaseConflictSheet.swift */; };
+		DD0000000000000000000942 /* PackagePurchaseConflictSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000940 /* PackagePurchaseConflictSheet.swift */; };
+		DD00000000000000000009A1 /* GroupPaymentChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000009A0 /* GroupPaymentChoice.swift */; };
+		DD00000000000000000009A2 /* GroupPaymentChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000009A0 /* GroupPaymentChoice.swift */; };
 		DD0000000000000000000223 /* PlannedAttendeeConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */; };
 		DD0000000000000000000233 /* PlannedAttendeeConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */; };
 		DD0000000000000000000224 /* SoloAttendanceConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */; };
@@ -46,6 +54,10 @@
 		DD0000000000000000000234 /* SoloAttendanceConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */; };
 		DD0000000000000000000380 /* SessionPricingConflictComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000380 /* SessionPricingConflictComparison.swift */; };
 		DD0000000000000000000381 /* SessionPricingConflictComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000380 /* SessionPricingConflictComparison.swift */; };
+		DD0000000000000000000930 /* BillingPolicyConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000930 /* BillingPolicyConflictReview.swift */; };
+		DD0000000000000000000931 /* BillingPolicyConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000930 /* BillingPolicyConflictReview.swift */; };
+		DD0000000000000000000932 /* GroupCreditAssignmentReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000932 /* GroupCreditAssignmentReview.swift */; };
+		DD0000000000000000000933 /* GroupCreditAssignmentReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000932 /* GroupCreditAssignmentReview.swift */; };
 		DD0000000000000000000297 /* AttendanceMoveConflictReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000296 /* AttendanceMoveConflictReview.swift */; };
 		DD0000000000000000000217 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000217 /* Assets.xcassets */; };
 		DD0000000000000000000216 /* PhonePracticeWorkspaceSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000216 /* PhonePracticeWorkspaceSelection.swift */; };
@@ -160,9 +172,15 @@
 		AA0000000000000000000220 /* BookingConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BookingConflictReview.swift; path = Apps/SlotItShared/BookingConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000221 /* BookingOverlapActionReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BookingOverlapActionReview.swift; path = Apps/SlotItShared/BookingOverlapActionReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000222 /* ClientProfileConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClientProfileConflictReview.swift; path = Apps/SlotItShared/ClientProfileConflictReview.swift; sourceTree = SOURCE_ROOT; };
+		AA0000000000000000000399 /* ScheduleConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ScheduleConflictReview.swift; path = Apps/SlotItShared/ScheduleConflictReview.swift; sourceTree = SOURCE_ROOT; };
+		AA0000000000000000000401 /* GroupMetadataConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GroupMetadataConflictReview.swift; path = Apps/SlotItShared/GroupMetadataConflictReview.swift; sourceTree = SOURCE_ROOT; };
+		AA0000000000000000000940 /* PackagePurchaseConflictSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PackagePurchaseConflictSheet.swift; path = Apps/SlotItShared/PackagePurchaseConflictSheet.swift; sourceTree = SOURCE_ROOT; };
+		AA00000000000000000009A0 /* GroupPaymentChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GroupPaymentChoice.swift; path = Apps/SlotItShared/GroupPaymentChoice.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlannedAttendeeConflictReview.swift; path = Apps/SlotItShared/PlannedAttendeeConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SoloAttendanceConflictReview.swift; path = Apps/SlotItShared/SoloAttendanceConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000380 /* SessionPricingConflictComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionPricingConflictComparison.swift; path = Apps/SlotItShared/SessionPricingConflictComparison.swift; sourceTree = SOURCE_ROOT; };
+		AA0000000000000000000930 /* BillingPolicyConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BillingPolicyConflictReview.swift; path = Apps/SlotItShared/BillingPolicyConflictReview.swift; sourceTree = SOURCE_ROOT; };
+		AA0000000000000000000932 /* GroupCreditAssignmentReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GroupCreditAssignmentReview.swift; path = Apps/SlotItShared/GroupCreditAssignmentReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000296 /* AttendanceMoveConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AttendanceMoveConflictReview.swift; path = Apps/SlotItShared/AttendanceMoveConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000217 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA0000000000000000000216 /* PhonePracticeWorkspaceSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePracticeWorkspaceSelection.swift; sourceTree = "<group>"; };
@@ -387,9 +405,15 @@
 				AA0000000000000000000252 /* RefundConflictReview.swift */,
 				AA0000000000000000000224 /* SoloAttendanceConflictReview.swift */,
 				AA0000000000000000000380 /* SessionPricingConflictComparison.swift */,
+				AA0000000000000000000930 /* BillingPolicyConflictReview.swift */,
+				AA0000000000000000000932 /* GroupCreditAssignmentReview.swift */,
 				AA0000000000000000000296 /* AttendanceMoveConflictReview.swift */,
 				AA0000000000000000000223 /* PlannedAttendeeConflictReview.swift */,
 				AA0000000000000000000222 /* ClientProfileConflictReview.swift */,
+				AA0000000000000000000399 /* ScheduleConflictReview.swift */,
+				AA0000000000000000000401 /* GroupMetadataConflictReview.swift */,
+				AA0000000000000000000940 /* PackagePurchaseConflictSheet.swift */,
+				AA00000000000000000009A0 /* GroupPaymentChoice.swift */,
 				AA0000000000000000000221 /* BookingOverlapActionReview.swift */,
 				AA0000000000000000000220 /* BookingConflictReview.swift */,
 				BB0000000000000000000002 /* Products */,
@@ -589,9 +613,15 @@
 				DD0000000000000000000240 /* PhoneAttendeeRosterState.swift in Sources */,
 				DD0000000000000000000224 /* SoloAttendanceConflictReview.swift in Sources */,
 				DD0000000000000000000380 /* SessionPricingConflictComparison.swift in Sources */,
+				DD0000000000000000000930 /* BillingPolicyConflictReview.swift in Sources */,
+				DD0000000000000000000932 /* GroupCreditAssignmentReview.swift in Sources */,
 				DD0000000000000000000296 /* AttendanceMoveConflictReview.swift in Sources */,
 				DD0000000000000000000223 /* PlannedAttendeeConflictReview.swift in Sources */,
 				DD0000000000000000000222 /* ClientProfileConflictReview.swift in Sources */,
+				DD0000000000000000000399 /* ScheduleConflictReview.swift in Sources */,
+				DD0000000000000000000401 /* GroupMetadataConflictReview.swift in Sources */,
+				DD0000000000000000000941 /* PackagePurchaseConflictSheet.swift in Sources */,
+				DD00000000000000000009A1 /* GroupPaymentChoice.swift in Sources */,
 				DD0000000000000000000221 /* BookingOverlapActionReview.swift in Sources */,
 				DD0000000000000000000220 /* BookingConflictReview.swift in Sources */,
 				DD0000000000000000000216 /* PhonePracticeWorkspaceSelection.swift in Sources */,
@@ -644,9 +674,15 @@
 				DD0000000000000000000254 /* MacPracticeReplacementPreview.swift in Sources */,
 				DD0000000000000000000234 /* SoloAttendanceConflictReview.swift in Sources */,
 				DD0000000000000000000381 /* SessionPricingConflictComparison.swift in Sources */,
+				DD0000000000000000000931 /* BillingPolicyConflictReview.swift in Sources */,
+				DD0000000000000000000933 /* GroupCreditAssignmentReview.swift in Sources */,
 				DD0000000000000000000297 /* AttendanceMoveConflictReview.swift in Sources */,
 				DD0000000000000000000233 /* PlannedAttendeeConflictReview.swift in Sources */,
 				DD0000000000000000000232 /* ClientProfileConflictReview.swift in Sources */,
+				DD0000000000000000000400 /* ScheduleConflictReview.swift in Sources */,
+				DD0000000000000000000402 /* GroupMetadataConflictReview.swift in Sources */,
+				DD0000000000000000000942 /* PackagePurchaseConflictSheet.swift in Sources */,
+				DD00000000000000000009A2 /* GroupPaymentChoice.swift in Sources */,
 				DD0000000000000000000231 /* BookingOverlapActionReview.swift in Sources */,
 				DD0000000000000000000230 /* BookingConflictReview.swift in Sources */,
 				DD00000000000000000001C0 /* DevelopmentSyncHost.swift in Sources */,

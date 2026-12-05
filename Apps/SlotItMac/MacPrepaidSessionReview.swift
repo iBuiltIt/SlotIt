@@ -57,12 +57,10 @@ struct MacPrepaidReviewTrial: Sendable {
             current.map { .local(workspaceID: $0.workspaceID, scenario: $0.scenario) }
     }
 
-    static func comparison(for appointment: Appointment, access: PrepaidSessionReviewAccess,
+    static func comparison(for visitID: UUID, access: PrepaidSessionReviewAccess,
                            in store: PracticeStore) throws -> Comparison? {
-        guard appointment.group == nil,
-              let booking = try store.bookingStates().first(where: { $0.id == appointment.id }),
-              booking.time == appointment.time, booking.clientID == appointment.client.id,
-              let review = try access.review(appointment.id, booking.headIDs.union(booking.confirmationIDs), store)
+        guard let booking = try store.bookingStates().first(where: { $0.id == visitID }),
+              let candidate = PrepaidSessionReviewAccess.Candidate(booking), let review = try access.review(candidate, in: store)
         else { return nil }
         let names = Dictionary(uniqueKeysWithValues: try store.clients().map { ($0.id, $0.name) })
         let visits = review.claims.compactMap { claim in
@@ -76,11 +74,12 @@ struct MacPrepaidReviewTrial: Sendable {
 }
 
 struct MacPrepaidSessionReview: View {
-    let appointment: Appointment
+    let visitID: UUID
     let access: PrepaidSessionReviewAccess
     let store: PracticeStore
     let reader: PracticeReader
-    let dataRevision: Int
+    let ledgerRevision: Int
+    let planningRevision: Int
     let onSaved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -126,7 +125,7 @@ struct MacPrepaidSessionReview: View {
         .frame(minWidth: 500, minHeight: 360)
         .privacySensitive()
         .task(id: loadID) { await load() }
-        .onChange(of: dataRevision) { reload() }
+        .onChange(of: [ledgerRevision, planningRevision]) { reload() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload() }
         }
@@ -148,6 +147,9 @@ struct MacPrepaidSessionReview: View {
                         Text("Actual visit · \(label)").foregroundStyle(.secondary)
                     }
                     Text(paymentPreview(for: visit.id)).foregroundStyle(.secondary)
+                    if let effect = comparison?.boundReview.transferEffect(keeping: visit.id) {
+                        Text(effect).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -173,8 +175,8 @@ struct MacPrepaidSessionReview: View {
     private func load() async {
         let requested = loadID
         do {
-            let value = try await reader.read { [appointment, access] store in
-                try MacPrepaidReviewTrial.comparison(for: appointment, access: access, in: store)
+            let value = try await reader.read { [visitID, access] store in
+                try MacPrepaidReviewTrial.comparison(for: visitID, access: access, in: store)
             }
             guard !Task.isCancelled, loadID == requested else { return }
             if comparison != value {

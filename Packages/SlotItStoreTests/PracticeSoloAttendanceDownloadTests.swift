@@ -69,7 +69,7 @@ import Testing
             let creation = try #require(try author.pendingBookingSyncOperations(for: binding).first)
             booking = creation
             try author.applyReceivedBookingSyncOperations([creation], for: binding)
-            try author.recordAttendance(.init(.attended), appointmentID: visit.id)
+            try author.recordAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
             outcome = try #require(try author.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
         }
 

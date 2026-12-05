@@ -2,26 +2,112 @@ import Foundation
 
 public enum LedgerProjection {
     package static func packagePurchase(_ original: GroupPurchaseRecord, revisions: [UUID: GroupPurchaseRevision],
+                                        includeSettledOptions: Bool = false,
                                         preservesCredit: (GroupPackagePurchase?, GroupPackagePurchase?) -> Bool)
-        -> GroupPurchaseVersion {
+        -> (version: GroupPurchaseVersion, options: [PackagePurchaseConflictReview.Option]) {
         let parents = revisions.mapValues(\.predecessors)
         let graph = LedgerAncestry(parents.merging([original.id: []]) { first, _ in first })
         let pending = graph.ready.count != parents.count + 1
-        func project(_ ids: Set<UUID>) -> GroupPurchaseVersion {
+        let scoped = Set(revisions.compactMap { $0.value.keptScope == nil ? nil : $0.key })
+        let distinctDates = Set(revisions.values.compactMap { $0.purchase?.date })
+        let correctionFields = scoped.isEmpty && distinctDates.count < 2 ? nil :
+            PurchaseCorrectionProjection(original: original, revisions: revisions, ancestry: graph)
+        typealias Projection = (authored: GroupPackagePurchase?, version: GroupPurchaseVersion,
+                                fields: PurchaseCorrectionProjection.Comparison?)
+        var projected: [Set<UUID>: Projection] = [:]
+        func project(_ ids: Set<UUID>) -> Projection {
+            if let cached = projected[ids] { return cached }
             let heads = graph.heads(in: ids)
-            if heads == [original.id] {
-                return GroupPurchaseVersion(purchase: original.purchase, headIDs: heads, needsReview: pending)
+            guard !heads.isEmpty, heads != [original.id] else {
+                return (original.purchase, .init(purchase: original.purchase, headIDs: heads, needsReview: pending), nil)
             }
-            let common = graph.commonAncestors(of: heads)
-            let prior = project(common).purchase
-            let choices = heads.compactMap { revisions[$0] }
-            guard let first = choices.first, choices.allSatisfy({ $0.purchase == first.purchase }),
-                  preservesCredit(prior, first.purchase) else {
-                return GroupPurchaseVersion(purchase: prior, headIDs: heads, needsReview: true)
+            let prior = project(graph.commonAncestors(of: heads))
+            let current = heads.compactMap { revisions[$0] }
+            let choice: PurchaseCorrectionProjection.Comparison?
+            // A partial choice keeps the other field's original writers available
+            // even after that choice becomes the only receipt revision head.
+            if current.allSatisfy({ $0.purchase != nil }), let fields = correctionFields?.compare(heads),
+               fields.hasDateAndTermsDisputes || !scoped.isDisjoint(with: ids) {
+                choice = fields
+            } else {
+                choice = nil
             }
-            return GroupPurchaseVersion(purchase: first.purchase, headIDs: heads, needsReview: pending)
+            let merge = choice.map { (purchase: Optional($0.purchase), conflict: !$0.disputes.isEmpty) }
+                ?? mergePurchaseCorrections(current, relativeTo: prior.authored)
+            let permitted = preservesCredit(prior.version.purchase, merge.purchase)
+            let version = GroupPurchaseVersion(purchase: permitted ? merge.purchase : prior.version.purchase,
+                headIDs: heads, needsReview: pending || merge.conflict || !permitted)
+            let result: Projection = (merge.purchase, version, choice)
+            projected[ids] = result
+            return result
         }
-        return project(graph.ready)
+        let projectedCurrent = project(graph.ready)
+        let current = projectedCurrent.version
+        guard !pending, current.needsReview || includeSettledOptions else { return (current, []) }
+        if let fields = projectedCurrent.fields, !fields.disputes.isEmpty, let correctionFields {
+            return (current, correctionFields.options(for: fields) { preservesCredit(current.purchase, $0) })
+        }
+        let options = packagePurchaseOptions(revisions, graph: graph, current: current, original: original,
+            prior: project(graph.commonAncestors(of: current.headIDs)).authored, preservesCredit: preservesCredit)
+        return (current, options)
+    }
+
+    private static func mergePurchaseCorrections(_ revisions: [GroupPurchaseRevision], relativeTo prior: GroupPackagePurchase?)
+        -> (purchase: GroupPackagePurchase?, conflict: Bool) {
+        let active = revisions.compactMap(\.purchase)
+        guard let first = active.first else { return (nil, false) }
+        let hasDeletion = active.count != revisions.count
+        // Keep the earlier receipt and its available credit until the owner
+        // chooses whether that receipt still exists.
+        if hasDeletion { return (prior, true) }
+        if active.allSatisfy({ $0 == first }) { return (first, false) }
+        guard let prior else { return (nil, true) }
+        let combined = prior.mergingCorrections(active, selected: nil, explicitChoices: explicitlyKeptPurchases(revisions))
+        return (combined.purchase ?? prior, combined.needsReview)
+    }
+
+    private static func explicitlyKeptPurchases(_ revisions: [GroupPurchaseRevision]) -> [GroupPackagePurchase] {
+        revisions.filter { $0.keptRevisionID != nil }.compactMap(\.purchase)
+    }
+
+    private static func packagePurchaseOptions(_ revisions: [UUID: GroupPurchaseRevision], graph: LedgerAncestry,
+                                               current: GroupPurchaseVersion, original: GroupPurchaseRecord,
+                                               prior: GroupPackagePurchase?,
+                                               preservesCredit: (GroupPackagePurchase?, GroupPackagePurchase?) -> Bool)
+        -> [PackagePurchaseConflictReview.Option] {
+        let heads = current.headIDs.sorted { $0.uuidString < $1.uuidString }
+        let active = heads.compactMap { revisions[$0]?.purchase }
+        let explicit = explicitlyKeptPurchases(heads.compactMap { revisions[$0] })
+        let hasDeletion = active.count != heads.count
+        var options: [PackagePurchaseConflictReview.Option] = []
+        func add(_ id: UUID, _ purchase: GroupPackagePurchase?, valid: Bool = true) {
+            guard !options.contains(where: { $0.purchase == purchase }) else { return }
+            options.append(.init(id: id, purchase: purchase,
+                                 canKeep: valid && preservesCredit(current.purchase, purchase)))
+        }
+        for id in heads {
+            guard let revision = revisions[id] else { continue }
+            guard let selected = revision.purchase else {
+                add(id, nil)
+                continue
+            }
+            guard let prior else {
+                add(id, selected)
+                continue
+            }
+            let combined = prior.mergingCorrections(active, selected: selected, explicitChoices: explicit)
+            // A date-only edit is retained in both price alternatives. It does not
+            // become a third price choice at the previous price.
+            if hasDeletion || combined.selectedConflict || !combined.needsReview {
+                add(id, combined.purchase ?? selected, valid: combined.purchase != nil)
+            }
+        }
+        if options.count <= 1, let prior {
+            let baseHeads = graph.heads(in: graph.commonAncestors(of: current.headIDs))
+            let id = baseHeads.min { $0.uuidString < $1.uuidString } ?? original.id
+            add(id, prior)
+        }
+        return options
     }
 
     public static func outcomes(_ entries: [LedgerEntry]) -> [UUID: OutcomeState] {

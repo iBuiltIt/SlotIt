@@ -6,6 +6,8 @@ struct PhoneSoloAttendanceEditor: View {
     let practice: PhonePractice
     let appointment: Appointment
     var trialAccess: SoloAttendanceTrialAccess? = nil
+    var allowsOrdinaryNoShow = false
+    var writesEnabled: () -> Bool = { true }
     let didSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -21,6 +23,8 @@ struct PhoneSoloAttendanceEditor: View {
     @State private var saving = false
     @State private var error: String?
     @State private var showingSaveError = false
+    @State private var hasBillingConflict = false
+    @State private var showingBillingReview = false
 
     enum Outcome: String, Hashable {
         case attended = "Attended"
@@ -36,6 +40,7 @@ struct PhoneSoloAttendanceEditor: View {
 
         var choices: [Outcome] {
             if let trialChoices { return trialChoices }
+            if review.hasActiveCancellation { return [.clear] }
             return switch review.decision?.kind {
             case nil: [.attended, .noShow]
             case .attended: [.clear]
@@ -63,7 +68,10 @@ struct PhoneSoloAttendanceEditor: View {
     }
 
     private var accessIsAvailable: Bool { trialAccess?.isAvailable() ?? true }
-    private var title: String { session?.review.decision == nil ? "Record Attendance" : "Edit Attendance" }
+    private var title: String {
+        if session?.review.hasActiveCancellation == true { return "Review Cancellation Outcome" }
+        return session?.review.decision == nil ? "Record Attendance" : "Edit Attendance"
+    }
     private var wrapsTrialTitle: Bool { trialAccess != nil && dynamicType.isAccessibilitySize }
 
     private struct Setup: Equatable {
@@ -108,6 +116,11 @@ struct PhoneSoloAttendanceEditor: View {
             previewChoice = nil
             error = nil
             showingSaveError = false
+            showingBillingReview = false
+        }
+        .sheet(isPresented: $showingBillingReview, onDismiss: reloadAfterBilling) {
+            BillingPolicyConflictReview(store: practice.store, reader: practice.reader, client: appointment.client, visit: appointment,
+                                        writesEnabled: { writesEnabled() && accessIsAvailable }, onResolved: didSave)
         }
         .alert("Couldn’t save attendance", isPresented: $showingSaveError) {
             Button("OK", role: .cancel) {}
@@ -134,7 +147,9 @@ struct PhoneSoloAttendanceEditor: View {
         if let error {
             Section {
                 Text(error).foregroundStyle(.red)
-                if session == nil && !stale {
+                if hasBillingConflict {
+                    Button("Review Billing Conflict…") { showingBillingReview = true }
+                } else if session == nil && !stale {
                     Button("Try Again") { setupRetry += 1 }
                 } else if preview == nil && !stale {
                     Button("Try Again") { Task { await loadPreview(request) } }
@@ -161,7 +176,11 @@ struct PhoneSoloAttendanceEditor: View {
             }
         } footer: {
             if let previous = session.review.decision {
-                Text(previous.kind == .attended ? "Recorded as attended" : "Recorded as no-show")
+                if previous.kind.isCancellation {
+                    Text("Cancellation recorded")
+                } else {
+                    Text(previous.kind == .attended ? "Recorded as attended" : "Recorded as no-show")
+                }
             }
         }
     }
@@ -170,7 +189,8 @@ struct PhoneSoloAttendanceEditor: View {
         Picker("Outcome", selection: $choice) {
             Text("Choose an outcome").tag(nil as Outcome?)
             ForEach(session.choices, id: \.self) { outcome in
-                Text(trialAccess?.includesFirstSoloPrepaidAttendance == false && outcome == .attended ? "Attended (No Charge)" : outcome.rawValue)
+                Text(session.review.hasActiveCancellation ? "Clear cancellation outcome" :
+                    (trialAccess?.includesFirstSoloPrepaidAttendance == false && outcome == .attended ? "Attended (No Charge)" : outcome.rawValue))
                     .tag(Optional(outcome))
             }
         }
@@ -180,9 +200,11 @@ struct PhoneSoloAttendanceEditor: View {
     private func prepare() async {
         guard accessIsAvailable else { return }
         error = nil
+        hasBillingConflict = false
         let appointment = appointment
         let binding = trialAccess?.binding
         let includesPaid = trialAccess?.includesFirstSoloPrepaidAttendance == true
+        let allowsOrdinaryNoShow = allowsOrdinaryNoShow
         do {
             try trialAccess?.verify()
             let initial = try await practice.reader.read { store in
@@ -191,13 +213,14 @@ struct PhoneSoloAttendanceEditor: View {
                       booking.time == appointment.time, booking.canEdit, booking.overlappingBookingIDs.isEmpty
                 else { throw AttendanceError.appointmentNotEligible }
                 let review = try store.attendanceReview(appointmentID: appointment.id)
-                guard !review.hasLedgerConflict, !review.hasPendingOutcome, !review.hasActiveCancellation
+                guard !review.hasLedgerConflict, !review.hasPendingOutcome
                 else { throw AttendanceError.outcomeNeedsReview }
                 if let binding {
                     let choices = SoloAttendanceTrialAccess.recordChoices(for: appointment.id, in: store, binding: binding,
-                        includesFirstSoloPrepaidAttendance: includesPaid)
+                        includesFirstSoloPrepaidAttendance: includesPaid, allowsOrdinaryNoShow: allowsOrdinaryNoShow)
                     guard review.headIDs.isEmpty, !choices.isEmpty else { throw AttendanceError.appointmentNotEligible }
-                    return Session(bookingHeads: booking.headIDs, review: review, allowsNoShowCharge: false,
+                    let allowsCharge = allowsOrdinaryNoShow && (try? store.practiceBilling().permitsCharge(for: .noShow)) == true
+                    return Session(bookingHeads: booking.headIDs, review: review, allowsNoShowCharge: allowsCharge,
                                    trialChoices: choices.map { $0 == .attended ? .attended : .noShow })
                 }
                 if review.decision == nil {
@@ -216,7 +239,7 @@ struct PhoneSoloAttendanceEditor: View {
         } catch {
             guard !Task.isCancelled, accessIsAvailable else { return }
             stale = requiresReopening(error)
-            self.error = attendanceMessage(error)
+            presentError(error)
         }
     }
 
@@ -228,12 +251,14 @@ struct PhoneSoloAttendanceEditor: View {
         }
         guard !stale else { return }
         error = nil
+        hasBillingConflict = false
         preview = nil
         previewChoice = nil
         operationID = UUID()
         let appointmentID = appointment.id
         let binding = trialAccess?.binding
         let includesPaid = trialAccess?.includesFirstSoloPrepaidAttendance == true
+        let allowsOrdinaryNoShow = allowsOrdinaryNoShow
         do {
             let change = try await practice.reader.read { store in
                 if session.review.decision != nil {
@@ -242,14 +267,14 @@ struct PhoneSoloAttendanceEditor: View {
                 }
                 guard let input = request.input else { throw AttendanceError.invalidEntry }
                 return try store.previewAttendance(input, appointmentID: appointmentID, soloAttendanceTrialBinding: binding,
-                                                   includesFirstSoloPrepaidAttendance: includesPaid)
+                    includesFirstSoloPrepaidAttendance: includesPaid, allowsOrdinaryNoShow: allowsOrdinaryNoShow)
             }
             guard !Task.isCancelled, accessIsAvailable, request == self.request else { return }
             preview = change
             previewChoice = request
         } catch {
             guard !Task.isCancelled, accessIsAvailable, request == self.request else { return }
-            self.error = attendanceMessage(error)
+            presentError(error)
             stale = requiresReopening(error)
         }
     }
@@ -270,7 +295,11 @@ struct PhoneSoloAttendanceEditor: View {
         do {
             try trialAccess?.verify()
             if session.review.decision != nil {
-                let note = request.choice == .clear ? "Cleared attendance" : "Changed attendance to attended"
+                let note = if session.review.hasActiveCancellation {
+                    "Cleared the cancellation outcome"
+                } else {
+                    request.choice == .clear ? "Cleared attendance" : "Changed attendance to attended"
+                }
                 try practice.store.correctAttendance(appointmentID: appointment.id, expectedHeads: session.review.headIDs,
                     replacement: request.input, note: note, expectedBookingHeads: session.bookingHeads,
                     expectedImpact: preview, id: operationID)
@@ -278,7 +307,8 @@ struct PhoneSoloAttendanceEditor: View {
                 try practice.store.recordAttendance(input, appointmentID: appointment.id,
                     expectedBookingHeads: session.bookingHeads, expectedDecision: decision,
                     soloAttendanceTrialBinding: trialAccess?.binding,
-                    includesFirstSoloPrepaidAttendance: trialAccess?.includesFirstSoloPrepaidAttendance == true, id: operationID)
+                    includesFirstSoloPrepaidAttendance: trialAccess?.includesFirstSoloPrepaidAttendance == true,
+                    allowsOrdinaryNoShow: allowsOrdinaryNoShow, id: operationID)
             } else {
                 throw AttendanceError.invalidEntry
             }
@@ -287,9 +317,24 @@ struct PhoneSoloAttendanceEditor: View {
         } catch {
             saving = false
             stale = requiresReopening(error)
-            self.error = attendanceMessage(error)
-            showingSaveError = true
+            presentError(error)
+            showingSaveError = !hasBillingConflict
         }
+    }
+
+    private func presentError(_ error: Error) {
+        let store = practice.store
+        hasBillingConflict = error as? AttendanceError == .billingTermsNeedReview &&
+            ((try? store.billingPolicyFieldReviews().isEmpty) == false ||
+             (try? store.billingPolicyFieldReviews(clientID: appointment.client.id).isEmpty) == false)
+        self.error = attendanceMessage(error)
+    }
+
+    private func reloadAfterBilling() {
+        choice = nil
+        preview = nil
+        previewChoice = nil
+        setupRetry += 1
     }
 
     private func requiresReopening(_ error: Error) -> Bool {

@@ -70,11 +70,7 @@ struct PracticeSessionAttentionSyncDependencies {
             }
             guard try PracticeBookingSync.hasReadyBooking(for: visit, in: db) else { return false }
         case .proposed(let time):
-            let matching = try store.standingSlots(in: db).filter { slot in
-                let occurrence = slot.visit(on: time.start, includingEnded: true)
-                return occurrence?.id == visit && occurrence?.time == time
-            }
-            guard try matching.contains(where: { slot in
+            guard try standingSlots(at: time, in: store, db: db).contains(where: { slot in
                 if try Self.isHeld(slot.id, outbox: "personal_standing_slot_outbox", key: "standing_id", forSend: forSend, db: db) ||
                     Self.isHeld(slot.id, outbox: "standing_slot_revision_outbox", forSend: forSend, db: db) {
                     return false
@@ -108,37 +104,74 @@ struct PracticeSessionAttentionSyncDependencies {
         return true
     }
 
-    /// Other markers can refer to standing or ledger facts with no ordinary
-    /// receive path. A local row alone is also insufficient proof of a booking.
-    func hasOrdinaryDeliveryEvidence(for kind: SessionAttention.Kind, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
-        guard kind == .needsAttendance, case .booked = anchor, attendanceHeads.isEmpty else { return false }
-        let hasReadyClient = try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(
-                SELECT 1 FROM appointment_op booking JOIN client_profile_op profile ON profile.client_id = booking.client_id
-                WHERE booking.appointment_id = ? AND booking.kind = 'create' AND profile.predecessor_id IS NULL
-                  AND NOT EXISTS(SELECT 1 FROM practice_data_outbox WHERE client_op_id = profile.id)
-                  AND NOT EXISTS(SELECT 1 FROM practice_sync_received WHERE op_id = profile.id AND quarantined)
-            )
-            """, arguments: [visit])
-        guard hasReadyClient == true else { return false }
-
-        let history = try Row.fetchAll(db, sql: """
-            SELECT id, group_roster IS NULL AND standing_id IS NULL AS standalone
-            FROM appointment_op WHERE appointment_id = ?
-            """, arguments: [visit])
-        for row in history {
-            let id: UUID = try row.decode(forColumn: "id")
-            let standalone: Bool = try row.decode(forColumn: "standalone")
-            guard standalone, try !Self.isHeld(id, outbox: "appointment_outbox", forSend: true, db: db)
+    /// Locally replayed records can exist without evidence that this generation can deliver them.
+    func hasOrdinaryDeliveryEvidence(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Bool {
+        let baseline = try PracticeAttentionBaselineMembership.read(for: binding, in: db)
+        switch anchor {
+        case .booked(let heads):
+            guard try Self.hasBookingRoot(visit, binding: binding, baseline: baseline, in: db),
+                  try heads.allSatisfy({ try Self.hasBookingReceipt($0, visit: visit, binding: binding, baseline: baseline, in: db) })
             else { return false }
-            let receipts = try PracticeBookingSync.variants(for: id, in: db)
-            guard receipts.count == 1, let receipt = receipts.first,
-                  receipt.operation.recordType == PracticeBookingSyncWire.recordType else { return false }
-            try PracticeBookingSync.requireAddress(receipt, for: binding)
-            let booking = try PracticeBookingSyncWire.booking(receipt)
-            guard booking.appointmentID == visit, booking.standingSlotID == nil else { return false }
+        case .proposed(let time):
+            guard try standingSlots(at: time, in: store, db: db).contains(where: { slot in
+                if baseline?.standing.contains(slot.id) == true { return true }
+                if let receipt = try Self.receipt(slot.id, for: binding, in: db),
+                   receipt.operation.recordType == PracticeStandingRootSync.recordType { return true }
+                return try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS(
+                        SELECT 1 FROM \(PracticeStandingCommandSync.table) command
+                        WHERE json_extract(command.payload, '$.replacement.id') = ?
+                          AND NOT EXISTS(SELECT 1 FROM \(PracticeStandingCommandSync.outbox) pending WHERE pending.op_id = command.id)
+                          AND NOT EXISTS(SELECT 1 FROM practice_sync_received received WHERE received.op_id = command.id AND received.quarantined)
+                    )
+                    """, arguments: [slot.id.uuidString]) == true
+            }) else { return false }
+        }
+        guard try overlappingVisits.allSatisfy({ try Self.hasBookingRoot($0, binding: binding, baseline: baseline, in: db) })
+        else { return false }
+        for head in attendanceHeads where baseline?.ledger.contains(head) != true {
+            guard let receipt = try Self.receipt(head, for: binding, in: db) else { return false }
+            switch receipt.operation.recordType {
+            case PracticeSoloAttendanceSyncWire.recordType, PracticeSoloAttendanceClearSyncWire.recordType,
+                 PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeSoloMixedAttendanceChoiceDelivery.recordType,
+                 PracticeDirectPrepaidChoiceSync.recordType, PracticeAttendanceMoveKeepSync.recordType:
+                continue
+            default:
+                if try PracticeLedgerSyncWire.isOrdinaryReceipt(receipt) { continue }
+                return false
+            }
         }
         return true
+    }
+
+    private func standingSlots(at time: AppointmentTime, in store: PracticeStore, db: Database) throws -> [StandingSlot] {
+        try store.standingSlots(in: db).filter { slot in
+            let occurrence = slot.visit(on: time.start, includingEnded: true)
+            return occurrence?.id == visit && occurrence?.time == time
+        }
+    }
+
+    private static func hasBookingRoot(_ visit: UUID, binding: PracticeSyncBinding,
+                                       baseline: PracticeAttentionBaselineMembership?, in db: Database) throws -> Bool {
+        guard let id = try UUID.fetchOne(db, sql: "SELECT id FROM appointment_op WHERE appointment_id = ? AND kind = 'create'",
+                                        arguments: [visit]),
+              try !isHeld(id, outbox: "appointment_outbox", forSend: true, db: db) else { return false }
+        return try hasBookingReceipt(id, visit: visit, binding: binding, baseline: baseline, in: db)
+    }
+
+    private static func hasBookingReceipt(_ id: UUID, visit: UUID, binding: PracticeSyncBinding,
+                                          baseline: PracticeAttentionBaselineMembership?, in db: Database) throws -> Bool {
+        if baseline?.bookings.contains(id) == true { return true }
+        guard let receipt = try receipt(id, for: binding, in: db),
+              PracticeBookingSyncWire.recordTypes.contains(receipt.operation.recordType) else { return false }
+        return try PracticeBookingSyncWire.booking(receipt).appointmentID == visit
+    }
+
+    private static func receipt(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws -> PracticeSyncStoredOperation? {
+        let receipts = try PracticeBookingSync.variants(for: id, in: db)
+        guard receipts.count == 1, let receipt = receipts.first else { return nil }
+        try PracticeBookingSync.requireAddress(receipt, for: binding)
+        return receipt
     }
 
     private static func ids(_ text: String) throws -> [UUID] {
@@ -154,5 +187,42 @@ struct PracticeSessionAttentionSyncDependencies {
         if try PracticeBookingSync.isQuarantined(id, in: db) { return true }
         guard forSend else { return false }
         return try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(outbox) WHERE \(key) = ?)", arguments: [id]) == true
+    }
+}
+
+/// Exact immutable dependency IDs from this generation's verified baseline.
+struct PracticeAttentionBaselineMembership: Codable {
+    static let migration = "verified-attention-baseline-membership"
+
+    private let binding: PracticeSyncBinding
+    let bookings: Set<UUID>
+    let standing: Set<UUID>
+    let ledger: Set<UUID>
+
+    static func migrate(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE practice_sync_state ADD COLUMN attention_baseline_membership BLOB")
+    }
+
+    static func record(_ baseline: PracticeSyncBaseline, for binding: PracticeSyncBinding, in db: Database) throws {
+        try PracticeBookingSync.requireBinding(binding, in: db)
+        guard baseline.digest == binding.generation.baselineDigest,
+              baseline.operations.count == binding.generation.baselineCount else { throw PracticeSyncError.invalidBaseline }
+        let bookingTypes: Set<String> = ["visit-v1", PracticeBookingWireEvidence.baselineRecordType]
+        let ledgerTypes: Set<String> = ["ledger-v1", AttendanceSequentialClearRecords.baselineRecordType,
+            PracticeSoloPrepaidAttendanceWireEvidence.baselineRecordType, PracticeSoloMixedAttendanceChoiceWireEvidence.baselineRecordType,
+            PracticeDirectPrepaidChoiceWireEvidence.baselineRecordType, PracticeAttendanceMoveKeepWireEvidence.baselineRecordType]
+        let proof = Self(binding: binding,
+                         bookings: Set(baseline.operations.filter { bookingTypes.contains($0.recordType) }.map(\.id)),
+                         standing: Set(baseline.operations.filter { $0.recordType == "standing-slot-v1" }.map(\.id)),
+                         ledger: Set(baseline.operations.filter { ledgerTypes.contains($0.recordType) }.map(\.id)))
+        try db.execute(sql: "UPDATE practice_sync_state SET attention_baseline_membership = ? WHERE id = 1",
+                       arguments: [try JSONEncoder().encode(proof)])
+    }
+
+    static func read(for binding: PracticeSyncBinding, in db: Database) throws -> Self? {
+        guard let bytes = try Data.fetchOne(db, sql: "SELECT attention_baseline_membership FROM practice_sync_state WHERE id = 1")
+        else { return nil }
+        let proof = try JSONDecoder().decode(Self.self, from: bytes)
+        return proof.binding == binding ? proof : nil
     }
 }

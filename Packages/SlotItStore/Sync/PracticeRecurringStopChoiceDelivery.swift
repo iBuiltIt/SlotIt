@@ -129,12 +129,12 @@ enum PracticeRecurringStopChoiceDelivery {
     }
 
     static func hasKnownVisiblePlan(_ planID: UUID, for binding: PracticeSyncBinding, baseline: PracticeRecurringBaselineMembership?,
-                                    zone: TimeZone, in db: Database) throws -> Bool {
+                                    zone: TimeZone, includesStopHistory: Bool = false, in db: Database) throws -> Bool {
         guard try Bool.fetchOne(db, sql: """
-            SELECT NOT EXISTS(SELECT 1 FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = 'stop')
+            SELECT (? OR NOT EXISTS(SELECT 1 FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = 'stop'))
                 AND COALESCE((SELECT visible FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = 'plan'
                               ORDER BY rowid DESC LIMIT 1), 1)
-            """, arguments: [planID, planID]) == true,
+            """, arguments: [includesStopHistory, planID, planID]) == true,
               let plan = try PracticeRecurringAttendeeWire.Plan.installed(planID, in: db),
               try PracticeRecurringAttendeeReplay.planIsReady(plan, in: db)
         else { return false }

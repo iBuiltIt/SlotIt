@@ -132,7 +132,7 @@ enum PracticeSoloAttendanceClearSyncInbox {
     }
 
     static func applyReadyOrdinary(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
-        guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+        guard try !PracticeBookingSync.areWritesPaused(in: db),
               try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return 0 }
         return try applyReady(for: binding, in: store, db: db, ordinaryNoShowOnly: true).values.filter { $0 == .applied }.count
     }

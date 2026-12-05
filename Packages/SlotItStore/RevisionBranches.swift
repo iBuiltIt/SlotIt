@@ -169,13 +169,14 @@ extension PracticeStore {
     public func resolveClientProfile(_ clientID: UUID, choosing chosen: UUID, observedHeads: Set<UUID>, id: UUID = UUID()) throws {
         try db.write { db in
             if let saved = try PracticeProfileSyncWire.storedRevision(id, in: db) {
-                guard saved.clientID == clientID, saved.choice?.chosen == chosen, saved.choice?.scope == .other,
+                guard saved.clientID == clientID, saved.choice?.chosen == chosen, saved.choice?.scope.requiresFieldReview == false,
                       Set(saved.parents) == observedHeads else { throw PracticeRevisionConflict.headsChanged }
                 return
             }
-            let choice = try ClientProfileConflictRecords.otherChoice(for: clientID, choosing: chosen,
-                                                                       observing: observedHeads, in: db)
-            try ClientProfileConflictRecords.appendChoice(choice, for: clientID, observing: observedHeads, id: id, in: db)
+            let choice = try ClientProfileConflictRecords.singleChoice(for: clientID, choosing: chosen,
+                                                                      observing: observedHeads, in: db)
+            try ClientProfileConflictRecords.appendChoice(choice, for: clientID, observing: observedHeads,
+                                                          id: id, zone: timeZone, in: db)
             try validateResolvedProfileOwner(clientID, in: db)
         }
     }
@@ -189,7 +190,16 @@ extension PracticeStore {
 
     public func resolvePlannedAttendees(_ visitID: UUID, choosing chosen: UUID, observedHeads: Set<UUID>, id: UUID = UUID()) throws {
         try db.write { db in
-            _ = try RevisionStream.attendees.resolve(visitID, choosing: chosen, observed: observedHeads, id: id, in: db)
+            try PlannedAttendeeRecords.resolve(visitID, choosing: chosen, observed: observedHeads, id: id, in: db)
         }
+    }
+
+    public func plannedAttendeeFieldConflicts(for visitID: UUID) throws -> [PlannedAttendeeFieldConflict] {
+        try db.read { try PlannedAttendeeRecords.fieldConflicts(for: visitID, in: $0) }
+    }
+
+    public func resolvePlannedAttendeeField(_ field: PlannedAttendeeFieldConflict, for visitID: UUID,
+                                            keeping choice: UUID, id: UUID = UUID()) throws {
+        try db.write { try PlannedAttendeeRecords.resolveField(field, visitID: visitID, keeping: choice, id: id, in: $0) }
     }
 }

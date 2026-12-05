@@ -12,6 +12,7 @@ public struct PracticeSyncLocalStore: PracticeSyncInitializationStore {
         "appointment_outbox", "client_schedule_outbox", "practice_data_outbox", "ledger_outbox",
         "personal_standing_slot_outbox", "standing_slot_end_outbox", "standing_slot_revision_outbox",
         "standing_series_deletion_outbox", "standing_edit_outbox", "trainer_block_outbox",
+        PracticeStandingCommandSync.outbox, PracticeGroupOwnerEligibilitySync.outbox,
         "session_attention_outbox", "session_note_outbox", "client_group_outbox",
         "scheduled_drop_in_outbox", "scheduled_drop_in_stop_outbox", "scheduled_drop_in_skip_outbox",
         "scheduled_drop_in_revision_outbox", "scheduled_drop_in_history_outbox", "planned_attendees_outbox",
@@ -150,6 +151,10 @@ public struct PracticeSyncLocalStore: PracticeSyncInitializationStore {
             try PracticeSoloAttendanceClearDelivery.markVerifiedBaseline(in: db)
             try PracticeRecurringBaselineMembership.record(journal.baseline, for: binding, in: db)
             try PracticeDirectPrepaidBaselineMembership.record(journal.baseline, for: binding, in: db)
+            try PracticeAttentionBaselineMembership.record(journal.baseline, for: binding, in: db)
+            guard let identifier = try String.fetchOne(db, sql: "SELECT time_zone FROM practice"), let zone = TimeZone(identifier: identifier)
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            try PracticePortableVisitReviews.reattach(for: binding, zone: zone, in: db)
         }
     }
 

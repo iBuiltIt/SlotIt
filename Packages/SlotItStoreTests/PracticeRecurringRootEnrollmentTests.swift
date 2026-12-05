@@ -33,8 +33,13 @@ import Testing
         #expect(try fixture.enrolled(draft.id) == planEnvelope)
         #expect(try fixture.enrolled(stop.id) == stopEnvelope)
         #expect(try fixture.received(draft.id).isEmpty && fixture.received(stop.id).isEmpty)
-        #expect(try store.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
-                                                        includesRecurringStopChoices: true).isEmpty)
+        let pending = try store.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+                                                             includesRecurringStopChoices: true)
+        let planned = pending.filter { $0.operation.recordType == PracticePlannedAttendeeSync.recordType }
+        #expect(pending.count == 3)
+        #expect(Set(planned.map(\.operation.id)) == [creation, end])
+        #expect(pending.contains(planEnvelope))
+        #expect(!pending.contains(stopEnvelope))
         #expect(try store.bookingHistory(appointmentID: visit.id).isEmpty)
 
         try store.applyReceivedPracticeSyncOperations([stopEnvelope, planEnvelope], for: fixture.binding)

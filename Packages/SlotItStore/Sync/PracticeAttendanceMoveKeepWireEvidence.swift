@@ -41,8 +41,7 @@ enum PracticeAttendanceMoveKeepWireEvidence {
         do {
             var byID = Dictionary(uniqueKeysWithValues: try storedRows(in: db).map { ($0.keep.id, $0) })
             var bookingPayloads: [UUID: String] = [:]
-            if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
-               binding.account.environment == .development {
+            if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db) {
                 let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
                 guard !blocked.contains(where: { $0.operation.recordType == PracticeAttendanceMoveKeepSync.recordType })
                 else { throw PracticeBackupError.attendanceChangesHeld }

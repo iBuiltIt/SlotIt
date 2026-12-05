@@ -148,13 +148,12 @@ The reducer derives an absolute interval only when it needs to test overlap, usi
 
 ### Client profile merge
 
-Name and phone track changes independently in the immutable profile revision
-history. Display name and the structured name components form one value.
-Each field compares the edit to the value its revision observed. A revision
-that changes only the name does not overwrite an unseen phone edit. Equal
-concurrent changes settle to one value. Clearing the phone is a saved
-change. A later ordinary edit from a merged profile observes every current
-revision, including revisions whose effects agree.
+Each editable profile field tracks changes independently in the immutable
+revision history. A name composed by the editor follows its first and last
+names. Contact fields, the two address lines, city and postal code can
+merge independently. Equal concurrent changes settle to one value, and a
+clear is a saved change. A later ordinary edit from a merged profile
+observes every current revision, including revisions whose effects agree.
 
 Different concurrent values for the same field require a choice on either
 device. The choice records the field, the selected revision and the reviewed
@@ -163,15 +162,131 @@ before committing the choice and its sync intent. New competing work can
 reopen the field. Equal concurrent choices settle to one value.
 Different choices require review again.
 
-Other profile details still compete as a unit. Keep the archive,
-group-owner and pricing checks. The profile display and history remain
-available during review. Ordinary profile writes, scheduling and payment
-retain their existing conflict checks.
+References use stable IDs. A label edit can merge with a URL edit. Removing
+a reference while another device changes it requires a choice. File grants
+stay on their device. Start and inactive dates merge when they form a
+valid range. A combination that violates that range requires a choice
+between the reviewed date pairs. Competing revisions to one archive
+history also require a choice. Keep the group-owner and pricing checks.
+The profile display and history remain available during review. Ordinary
+profile writes, scheduling and payment retain their existing conflict checks.
+A saved assignment can refer to a retired plan proved by the pricing
+history. The profile shows the plan as unavailable until the owner assigns
+another. A plan ID the receiver has never seen waits for its pricing receipt.
 
 A verified backup from the same build keeps the source revisions and the
 field choices. Restoring rebuilds the same merged profile or open review.
 Old profile histories, earlier backup versions and mixed-version sync
 belong to the release compatibility checks.
+
+### Session pricing merge
+
+Pricing saves, Undo and Redo record the observed revisions and enroll the
+new billing revision in the accepted generation as part of the local save.
+Undo and Redo use the original saved edit and its observed pricing history.
+A reversal applies the original fields to current pricing when the effects
+remain compatible. Independent peer changes survive and an overlapping
+edit keeps the checked history from overwriting the newer effect.
+Independent values merge. A rate belongs to its plan ID, session length,
+headcount and currency. A change that would combine a rate with the wrong
+currency or invalid session dimensions requires review of those terms as one
+choice. A choice between two currencies includes the differences in priced
+plan membership, the saved amounts and any default assignment that depends on
+the selected plans. Names of shared plans, unrelated unpriced plan changes and
+independent tax edits retain their own history. A plain deletion can be
+reviewed at the plan while an independent currency change survives either
+decision. When one device removes a session length or lowers the maximum
+headcount while the other adds or edits a rate in that dimension, the choice
+covers the dimension and its affected rates. Rates that require several
+disputed dimensions keep those dimensions together. Dimensions with
+separate affected rates keep separate choices. The choice covers rates
+observed during review, and a rate added on another branch participates in
+the next merge. Independent prices, plan names and tax changes keep their
+own history. Removing a plan while another device edits it requires a
+choice about that plan. If the other device makes the removed plan the
+default, the same choice covers its membership and the default. Independent
+changes to other plans still merge. Two one-band threshold moves from the
+same earlier table merge when both preserve band
+order and use distinct thresholds. Crossed moves and moves to the same
+threshold require a choice about the affected bands. Moving a threshold
+while another device changes its saved rate keeps the old and new band in
+the same choice. New thresholds in different original bands merge when no
+rate edit overlaps a split it did not observe. Two different splits of the
+same band require one choice about that range. When both devices add the
+same threshold, differing rates for the new band have their own choice.
+An overlapping rate edit stays with the split it affects. Removing a band
+changes the range of the rate that replaces it. Nonadjacent removals merge
+when their ranges and concurrent rate edits are independent. Adjacent
+removals, or a removal and an unobserved edit to either affected rate,
+require one choice about that range. A save can split and remove several
+bands. When both devices start with the same table, independent original
+ranges merge and identical new boundaries coalesce. Review retains the
+exact effects in overlapping ranges and preserves unaffected bands and
+other pricing terms. Distinct contested ranges keep separate decisions.
+Saving a choice in one range preserves the original alternatives in the
+others, including when another device chooses a different range offline.
+
+A pricing choice carries the reviewed heads, the chosen field or effect,
+and the source revision. Replay verifies the resulting settings against that
+history. The next choice can remain open after an earlier one is saved.
+Same-build backup and restore carry the original revisions, open disputes
+and exact choice proof, including a locally committed choice waiting for
+acknowledgement.
+
+### Group name and session length
+
+Group revisions retain the observed predecessors. Independent changes to
+the name and default session length merge. A choice about one field keeps
+the other field and its outstanding choices. Clearing a name selects the
+members’ names for future display. A dated booking keeps the roster and
+name it recorded. A same-build backup keeps the original group branches,
+their membership history and any pending metadata choice.
+Concurrent revisions with the same ordered membership keep both receipts
+and converge to one roster. A backup accepts membership provenance from
+either equivalent branch when that membership continues to a current head.
+Two sibling additions from the same group revision can merge when they
+preserve the base roster, owner and defaults, add distinct clients in
+authored order, and fit the capacity of the same recorded pricing revision.
+The combined group revision names both authored parents. It keeps their
+individual orders and appends the two lists in parent ID order, so either
+peer derives the same bookable roster and backup history.
+A recorded group payer remains authoritative for payment corrections. A
+new group charge for an active group can use its current owner as the
+default payer only when that client is active on the visit date.
+
+A disband revision carries the empty roster, each repeat cutoff and each
+visit cancellation, including the booking heads and reviewed confirmations.
+Receive waits for their dependencies and applies all effects in one
+transaction. The revision also names the group’s earlier credit assignments
+and the exact assignment decisions it depends on. A conflicting assignment
+keeps the group open while the decision is outstanding. Equivalent decisions
+cover the same assignment effect. Replay still waits for the exact receipt
+the disband names. The disband revision owns delivery of its booking and
+schedule effects. A backup verifies each linked effect and prerequisite
+against its immutable record.
+
+### Blackout occurrences and withdrawals
+
+Removing a dated blackout and restoring a skipped occurrence use the same
+command history as blackout edits. A restore names one skipped date and
+keeps the series and its other skips. Independent skips and restores merge
+when the resulting schedule still includes the selected occurrences. A
+concurrent removal and edit, or a restore that competes with a cutoff
+removing that date, retains both effects for review on either device.
+Restoring a blackout over a committed visit brings the visit back to
+blackout review with its booking history and billing unchanged.
+
+### Weekly hours
+
+Weekly hours revisions save the weekday’s full list of windows. Two
+revisions based on the same observed schedule can merge changes to
+different windows when positive overlap matches each edited interval
+to exactly one original interval. Different edits to the same window
+and neighboring edits that would overlap stay in the weekday review.
+Each choice keeps the weekday’s independent changes. Complete moves,
+splits and other edits that cannot be matched keep their authored
+whole-day choices. Client availability and preferred times retain
+their own reviews.
 
 ### Local store
 
@@ -197,6 +312,11 @@ GRDB is MIT licensed (copyright notice on the current `LICENSE` in `groue/GRDB.s
 There is no maintained "GRDB CloudKit" framework in this design. Do not adopt a row-mirroring library whose default is per-field last write. Point-Free's SQLiteData work, as described in the January 2026 three-way-merge pull request, is field-level merge with custom per-field policy still ahead of it. That default is the failure mode this ADR is avoiding. It is not a fifth option to build on.
 
 ### Sync adapter
+
+Mac and iPhone use the same operation lifecycle and verified practice
+install and replacement entry points. Account and generation authenticate
+receipts and route retries. The CloudKit environment selects the signed
+transport scope. Operation types share the same store paths across scopes.
 
 `CKSyncEngine` (CloudKit, available iOS 17+ and macOS 14+, current class reference reviewed 2026-11-07) pushes and pulls a database the app chooses. The app still does the following:
 

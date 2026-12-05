@@ -146,17 +146,20 @@ import Testing
             try store.saveScheduledDropIn(edit)
         }
         let before = try #require(store.scheduledDropInPlans(for: fixture.plan.schedule.seriesID).first)
-        let ended = try store.endScheduledDropIn(before)
+        _ = try store.endScheduledDropIn(before)
         let exact = try #require(try store.db.read {
             try PracticeRecurringAttendeeOutbox.enrolled(fixture.firstStopID, for: fixture.binding, in: $0)
         })
         switch hold {
         case .hidden:
             try store.db.write {
-                try ScheduledDropIns.appendHistory(scheduleID: fixture.plan.id, subject: "plan".databaseValue, visible: false, in: $0)
+                try ScheduledDropIns.appendHistory(scheduleID: fixture.plan.id, subject: "plan".databaseValue,
+                                                   visible: false, zone: .gmt, in: $0)
             }
         case .legacyOverride:
-            _ = try store.restoreScheduledDropIn(before, ifCurrent: ended)
+            try store.db.write {
+                try ScheduledDropIns.appendHistory(scheduleID: fixture.plan.id, subject: "stop".databaseValue, zone: .gmt, in: $0)
+            }
         case .pendingRevision:
             break
         case .quarantine:

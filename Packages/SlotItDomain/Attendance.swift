@@ -196,10 +196,34 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     public let refundContext: RefundContext?
     public let personalTransferSettlementID: UUID?
     package let directPrepaidSettlementID: UUID?
+    package let ordinaryDirectPrepaidRelease: Bool?
     public let observedBookingHeads: Set<UUID>?
     // The local Clear has separate required portable coverage. This current
     // format is deliberately ineligible for ordinary ledger replay.
     package let reviewedMoveClear: ReviewedMoveClear?
+    // Ordinary paid moves carry the complete comparison in the outcome record.
+    package let reviewedPaidMove: ReviewedPaidMove?
+    package let terminalClearChoice: TerminalClearChoice?
+
+    package struct TerminalClearChoice: Equatable, Codable, Sendable {
+        package let clearIDs: [UUID]
+        package let comparison: ReviewedMoveClear
+
+        package init(clearIDs: Set<UUID>, comparison: ReviewedMoveClear) {
+            self.clearIDs = clearIDs.sorted { $0.uuidString < $1.uuidString }
+            self.comparison = comparison
+        }
+    }
+
+    package struct ReviewedPaidMove: Equatable, Codable, Sendable {
+        package let keepsAttendance: Bool
+        package let comparison: ReviewedMoveClear
+
+        package init(keepsAttendance: Bool, comparison: ReviewedMoveClear) {
+            self.keepsAttendance = keepsAttendance
+            self.comparison = comparison
+        }
+    }
 
     package struct ReviewedMoveClear: Equatable, Codable, Sendable {
         package let bookingHeads: [UUID]
@@ -237,7 +261,9 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     package init(appointmentID: UUID, decision: AttendanceDecision?, predecessors: Set<UUID>,
                  note: String?, chosenOperationID: UUID? = nil, refundContext: RefundContext? = nil,
                  personalTransferSettlementID: UUID? = nil, observedBookingHeads: Set<UUID>? = nil,
-                 reviewedMoveClear: ReviewedMoveClear?, directPrepaidSettlementID: UUID? = nil) {
+                 reviewedMoveClear: ReviewedMoveClear?, directPrepaidSettlementID: UUID? = nil,
+                 reviewedPaidMove: ReviewedPaidMove? = nil, ordinaryDirectPrepaidRelease: Bool? = nil,
+                 terminalClearChoice: TerminalClearChoice? = nil) {
         self.appointmentID = appointmentID
         self.decision = decision
         self.predecessors = predecessors
@@ -246,8 +272,11 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
         self.chosenOperationID = chosenOperationID
         self.personalTransferSettlementID = personalTransferSettlementID
         self.directPrepaidSettlementID = directPrepaidSettlementID
+        self.ordinaryDirectPrepaidRelease = ordinaryDirectPrepaidRelease
         self.observedBookingHeads = observedBookingHeads
         self.reviewedMoveClear = reviewedMoveClear
+        self.reviewedPaidMove = reviewedPaidMove
+        self.terminalClearChoice = terminalClearChoice
     }
 }
 
@@ -339,10 +368,15 @@ public enum BillingChange: Equatable, Codable, Sendable {
 public struct BillingRevision: Equatable, Codable, Sendable {
     public let change: BillingChange
     public let predecessors: Set<UUID>
+    public let pricingSelection: SessionPricingFieldSelection?
+    public let policySelection: BillingPolicySelection?
 
-    public init(change: BillingChange, predecessors: Set<UUID> = []) {
+    public init(change: BillingChange, predecessors: Set<UUID> = [], pricingSelection: SessionPricingFieldSelection? = nil,
+                policySelection: BillingPolicySelection? = nil) {
         self.change = change
         self.predecessors = predecessors
+        self.pricingSelection = pricingSelection
+        self.policySelection = policySelection
     }
 }
 
@@ -359,18 +393,30 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
         case resolveRefunds(RefundResolution)
         case settlePersonalTransfer(PersonalTransferSettlement)
         case settleDirectPrepaid(DirectPrepaidSettlement)
+        case resolveGroupCreditAssignment(GroupCreditAssignmentDecision)
     }
 
     public let id: UUID
     public let clientID: UUID?
     public let recordedAt: Date
     public let fact: Fact
+    public let paymentApplicationID: UUID?
 
-    public init(id: UUID = UUID(), clientID: UUID?, recordedAt: Date, fact: Fact) {
+    public init(id: UUID = UUID(), clientID: UUID?, recordedAt: Date, fact: Fact, paymentApplicationID: UUID? = nil) {
         self.id = id
         self.clientID = clientID
         self.recordedAt = recordedAt
         self.fact = fact
+        self.paymentApplicationID = paymentApplicationID
+    }
+
+    package func matchesPaymentApplication(_ entry: LedgerEntry) -> Bool {
+        guard paymentApplicationID == entry.id, recordedAt == entry.recordedAt, entry.clientID == nil,
+              case .groupPurchase(let purchase) = fact, case .groupAttendance(let operation) = entry.fact,
+              operation.dropInPaymentResolution == .purchase, let decision = operation.decision
+        else { return false }
+        return decision.purchaseID == id && decision.payerID == clientID &&
+            operation.scheduled.duration == purchase.package.duration && decision.billedHeadcount == purchase.package.people
     }
 }
 

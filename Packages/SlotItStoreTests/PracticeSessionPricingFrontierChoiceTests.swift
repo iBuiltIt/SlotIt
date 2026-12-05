@@ -26,7 +26,7 @@ import Testing
         #expect(try PracticeSessionPricingChoiceSync.decode(frontier).heads == heads)
 
         let revised = fixture.pricing(cents: 11_000)
-        let next = try author.editSessionPricing(revised, expectedRevisionID: id, sessionPricingSyncBinding: binding).after
+        let next = try author.editSessionPricing(revised, expectedRevisionID: id).after
         #expect(try author.pendingSessionPricingSyncOperations(for: binding).isEmpty)
         try author.acknowledgeSessionPricingChoiceSyncOperations([frontier], for: binding)
         let linear = try #require(try author.pendingSessionPricingSyncOperations(for: binding).first)
@@ -68,7 +68,7 @@ import Testing
         let previous = fixture.originalHeads
         let additional = try fixture.newCopy()
         let thirdPricing = fixture.pricing(cents: 12_000)
-        _ = try additional.editSessionPricing(thirdPricing, expectedRevisionID: fixture.root, sessionPricingSyncBinding: binding)
+        _ = try additional.editSessionPricing(thirdPricing, expectedRevisionID: fixture.root)
         let third = try #require(try additional.pendingSessionPricingSyncOperations(for: binding).first)
         try fixture.mac.applyReceivedSessionPricingSyncOperations([third], for: binding)
 
@@ -151,8 +151,8 @@ import Testing
             let leftSettings = SessionPricing(durations: [60], plans: [plan, alternate], defaultPlanID: alternate.id)
             let rightSettings = equalOriginalPricing ? leftSettings :
                 SessionPricing(durations: [60], plans: [alternate, plan], defaultPlanID: plan.id)
-            _ = try mac.editSessionPricing(leftSettings, expectedRevisionID: root, sessionPricingSyncBinding: binding)
-            _ = try phone.editSessionPricing(rightSettings, expectedRevisionID: root, sessionPricingSyncBinding: binding)
+            _ = try mac.editSessionPricing(leftSettings, expectedRevisionID: root)
+            _ = try phone.editSessionPricing(rightSettings, expectedRevisionID: root)
             left = try #require(try mac.pendingSessionPricingSyncOperations(for: binding).first)
             right = try #require(try phone.pendingSessionPricingSyncOperations(for: binding).first)
         }

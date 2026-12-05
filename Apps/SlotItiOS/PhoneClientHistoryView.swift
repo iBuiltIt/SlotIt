@@ -67,6 +67,7 @@ struct PhoneClientHistoryView: View {
     private struct ReviewAvailability: Sendable {
         var attendeePlans: Set<UUID> = []
         var attendance: Set<UUID> = []
+        var groupPayments: Set<UUID> = []
     }
 
     private struct ReviewRequest: Identifiable, Sendable {
@@ -80,6 +81,7 @@ struct PhoneClientHistoryView: View {
 
     private enum VisitReview: Identifiable, Sendable {
         case payment(Appointment)
+        case groupPayment(Appointment)
         case booking(UUID)
         case attendeePlan(PlannedAttendeesTarget)
         case attendance(UUID)
@@ -87,6 +89,7 @@ struct PhoneClientHistoryView: View {
         var id: String {
             switch self {
             case .payment(let visit): "payment-\(visit.id)"
+            case .groupPayment(let visit): "group-payment-\(visit.id)"
             case .booking(let id): "booking-\(id)"
             case .attendeePlan(let target): "roster-\(target.id)"
             case .attendance(let id): "attendance-\(id)"
@@ -276,9 +279,10 @@ struct PhoneClientHistoryView: View {
                 if reviewAvailability.attendance.contains(visit.id) {
                     reviewButton("Review Attendance Conflict", kind: .attendance, visit: visit)
                 }
-                if booking.canEdit, booking.overlappingBookingIDs.isEmpty, let time = booking.time,
-                   time.end <= now, visit.outcome == .attended,
-                   visit.issues.contains(.needsPayment) || visit.issues.contains(.overage) {
+                let ordinaryPayment = visit.outcome == .attended &&
+                    (visit.issues.contains(.needsPayment) || visit.issues.contains(.overage))
+                if booking.canEdit, booking.overlappingBookingIDs.isEmpty, let time = booking.time, time.end <= now,
+                   reviewAvailability.groupPayments.contains(visit.id) || ordinaryPayment {
                     reviewButton("Review Payment", kind: .payment, visit: visit)
                 }
             }
@@ -308,6 +312,8 @@ struct PhoneClientHistoryView: View {
         switch review {
         case .payment(let appointment):
             PhonePaymentReview(practice: practice, appointment: appointment, onPurchaseEdit: onPurchaseEdit, didSave: reviewSaved)
+        case .groupPayment(let appointment):
+            PhoneGroupAttendanceEditor(practice: practice, target: .booking(appointment), didSave: reviewSaved)
         case .booking(let id):
             BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: id, onResolved: reviewSaved)
         case .attendeePlan(let target):
@@ -352,8 +358,12 @@ struct PhoneClientHistoryView: View {
         if case .booking(let expected) = visit.source, booking != expected { return nil }
         switch selected.kind {
         case .payment:
-            guard let booking, let appointment = try currentAppointment(for: booking, in: store),
-                  try store.reviewVisitPayment(for: appointment).contains(where: { $0.status == .needsPayment || $0.status == .overage })
+            guard let booking, let appointment = try currentAppointment(for: booking, in: store) else { return nil }
+            if visit.issues.contains(.attendanceReview),
+               try store.groupAttendanceReviews()[visit.id]?.requiresPaymentChoice == true {
+                return .groupPayment(appointment)
+            }
+            guard try store.reviewVisitPayment(for: appointment).contains(where: { $0.status == .needsPayment || $0.status == .overage })
             else { return nil }
             return .payment(appointment)
         case .booking:
@@ -514,8 +524,12 @@ struct PhoneClientHistoryView: View {
                           review.hasLedgerConflict || review.hasPendingOutcome else { return nil }
                     return visit.id
                 }
+                let reviewIDs = Set(visits.filter { $0.issues.contains(.attendanceReview) }.map(\.id))
+                let paymentIDs = try reviewIDs.isEmpty ? [] : store.groupAttendanceReviews().compactMap { id, review in
+                    reviewIDs.contains(id) && review.requiresPaymentChoice ? id : nil
+                }
                 return (visits, try store.sessionBalance(for: clientID),
-                        ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts)))
+                        ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts), groupPayments: Set(paymentIDs)))
             }
             guard !Task.isCancelled, request == self.request else { return }
             self.visits = visits

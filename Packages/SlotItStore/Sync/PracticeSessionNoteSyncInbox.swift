@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SlotItDomain
 
 enum PracticeSessionNoteSyncInbox {
     private struct Candidate {
@@ -101,7 +102,18 @@ enum PracticeSessionNoteSyncInbox {
         for (visit, candidates) in state.waiting where !state.quarantined.contains(visit) {
             guard try PracticeBookingSync.hasReadyBooking(for: visit, in: db) else { continue }
             try apply(candidates, after: state.heads[visit], in: state.revisions, binding: binding, in: db)
+            try mergeEqualHeads(for: visit, binding: binding, in: db)
         }
+    }
+
+    private static func mergeEqualHeads(for visit: UUID, binding: PracticeSyncBinding, in db: Database) throws {
+        let review = try PracticeSessionNoteConflictReader(visitID: visit, binding: binding).read(in: db)
+        guard case .choices(let choices) = review.status, let first = choices.first,
+              choices.allSatisfy({ $0.text == first.text }) else { return }
+        let heads = choices.map(\.revisionID)
+        let identity = ScheduleIdentity.version5(namespace: visit, name: "equal-note-heads:" + heads.map(\.uuidString).joined(separator: ":"))
+        _ = try PracticeStore.resolveSessionNoteConflict(for: visit, keeping: first.revisionID, expectedHeads: Set(heads),
+                                                         binding: binding, id: identity, in: db)
     }
 
     private static func apply(_ candidates: [Candidate], after head: UUID?,

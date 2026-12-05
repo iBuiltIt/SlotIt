@@ -27,26 +27,36 @@ import Testing
         let enabled = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: true,
                                                    includesRecurringStopChoices: true, observedWriteAccess: { _ in },
                                                    hasAccess: { true })
-        let endDatesOnly = DevelopmentPracticeSyncStore(store: store, binding: binding, includesRecurringStopChoices: true,
+        let endDatesOnly = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: false, includesRecurringStopChoices: true,
                                                         observedWriteAccess: { _ in }, hasAccess: { true })
-        #expect(try await defaults.pendingOperations(for: binding) == [profile])
-        #expect(try await endDatesOnly.pendingOperations(for: binding) == [firstStop, exact])
-        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact])
+        let ordinary = try await defaults.pendingOperations(for: binding)
+        let plan = try #require(ordinary.first(where: { $0.operation.id == localPlan.id }))
+        #expect(plan.operation.recordType == PracticeRecurringAttendeeWire.planType)
+        #expect(ordinary == [profile, plan])
+        #expect(try await endDatesOnly.pendingOperations(for: binding) == [firstStop, exact, plan])
+        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact, plan])
         #expect(exact.operation.id == ready.id && exact.operation.recordType == PracticeRecurringStopChoices.recordType)
         #expect(firstStop.operation.recordType == PracticeRecurringAttendeeWire.stopType)
 
         try await defaults.acknowledgeOperations([firstStop, exact], for: binding)
         try store.acknowledgePracticeSyncOperations([firstStop.address, exact.address], for: binding)
-        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact])
+        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact, plan])
 
         let unequal = fixture.unequalReceipt(exact)
         await #expect(throws: PracticeSyncError.operationIdentityCollision) {
-            try await enabled.acknowledgeOperations([profile, firstStop, unequal], for: binding)
+            try await enabled.acknowledgeOperations([plan, profile, firstStop, unequal], for: binding)
         }
-        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact])
+        #expect(try await enabled.pendingOperations(for: binding) == [profile, firstStop, exact, plan])
         #expect(try await store.db.read { try PracticeBookingSync.variants(for: firstStop.operation.id, in: $0).isEmpty })
-        try await enabled.acknowledgeOperations([profile, firstStop, exact], for: binding)
-        try await enabled.acknowledgeOperations([profile, firstStop, exact], for: binding)
+        try await enabled.acknowledgeOperations([profile, firstStop, exact, plan], for: binding)
+        try await enabled.acknowledgeOperations([profile, firstStop, exact, plan], for: binding)
+        let stopAfterPlan = try await enabled.pendingOperations(for: binding)
+        #expect(stopAfterPlan.map(\.operation.recordType) == [PracticeRecurringAttendeeWire.stopType])
+        let stop = try #require(stopAfterPlan.first)
+        let effectiveDate = try #require(localStop.schedule.stoppedBefore)
+        #expect(try PracticeRecurringAttendeeWire.decode(stop, in: store.timeZone) ==
+            .stop(.init(planID: localPlan.id, effectiveDate: effectiveDate)))
+        try await enabled.acknowledgeOperations(stopAfterPlan, for: binding)
         #expect(try await enabled.pendingOperations(for: binding).isEmpty)
         #expect(try await store.db.read { try PracticeBookingSync.variants(for: firstStop.operation.id, in: $0) } == [firstStop])
         #expect(try store.pendingRecurringStopChoiceSyncOperations(for: binding).isEmpty)
@@ -58,7 +68,7 @@ import Testing
         let store = fixture.store
         let binding = fixture.binding
         _ = try fixture.prepareChoice()
-        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesRecurringStopChoices: true,
+        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: false, includesRecurringStopChoices: true,
                                                    observedWriteAccess: { _ in }, hasAccess: { true })
         let exact = try #require(try await adapter.pendingOperations(for: binding).first)
         let target = PracticeSyncGeneration(number: 2, zone: .init(ownerName: binding.account.userRecordName),
@@ -86,7 +96,7 @@ import Testing
         let store = fixture.store
         let binding = fixture.binding
         let local = try fixture.prepareFirstStop()
-        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesRecurringStopChoices: true,
+        let adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: false, includesRecurringStopChoices: true,
                                                    observedWriteAccess: { _ in }, hasAccess: { true })
         #expect(try await adapter.pendingOperations(for: binding) == [local])
         #expect(try await store.db.read { try PracticeBookingSync.variants(for: local.operation.id, in: $0).isEmpty })

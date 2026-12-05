@@ -6,7 +6,7 @@ extension PracticeStore {
     public func canReviewUnchangedSoloAttendance(appointmentID: UUID, for binding: PracticeSyncBinding) throws -> Bool {
         try db.read { db in
             try PracticeBookingSync.requireBinding(binding, in: db)
-            guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+            guard try !PracticeBookingSync.areWritesPaused(in: db),
                   try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
                   let booking = try bookingStates(in: db).first(where: { $0.id == appointmentID })
             else { return false }
@@ -17,8 +17,7 @@ extension PracticeStore {
 
     func requireSoloAttendanceTrialBinding(_ binding: PracticeSyncBinding, in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        guard binding.account.environment == .development,
-              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
         else { throw PracticeSyncError.headChanged }
     }
 
@@ -308,7 +307,7 @@ enum PracticeSoloAttendanceConflictSync {
                                                 entries: [LedgerEntry], for binding: PracticeSyncBinding,
                                                 in db: Database) throws -> Bool {
         let visit = record.appointmentID
-        guard binding.account.environment == .development, record.decision.kind == .noShow,
+        guard record.decision.kind == .noShow,
               let booking, booking.heads.count == 1, let move = booking.heads.first,
               move.kind == .move, move.observedOutcomeHeads == [],
               try PracticeSoloAttendanceSyncInbox.hasReadyBooking(for: record, state: booking, binding: binding,
@@ -405,7 +404,7 @@ enum PracticeSoloAttendanceConflictSync {
     static func holdsOrdinaryCorrection(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
         if try PracticeSoloPrepaidAttendanceSyncInbox.holdsOrdinaryCorrection(for: visit, heads: heads, in: db) { return true }
         guard heads.count == 1, let head = heads.first,
-              let binding = try acceptedBinding(in: db), binding.account.environment == .development
+              let binding = try acceptedBinding(in: db)
         else { return false }
         if let first = try materializedFirstWitness(head, for: binding, in: db) {
             return first.record.appointmentID == visit
@@ -524,7 +523,7 @@ enum PracticeSoloAttendanceConflictSync {
                   Set(history.map(\.id)) == Set(roots.filter(\.installed).map(\.id))
             else { continue }
             if try hasSequentialClear(for: visit, binding: binding, in: db) {
-                guard allowsSequentialNoShowClear, binding.account.environment == .development,
+                guard allowsSequentialNoShowClear,
                       choices.isEmpty, roots.count == 1, let noShow = roots.first,
                       let booking = states[visit], try store.isEligibleSoloAttendanceTrialBooking(booking, binding: binding, in: db),
                       try PracticeSoloAttendanceClearSyncInbox.matchesOrdinaryParent(noShow, for: binding, in: db),

@@ -131,7 +131,7 @@ import Testing
         #expect(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).count == 3)
     }
 
-    @Test func paidAndStandingOutcomesStayInTheLocalLedgerQueue() throws {
+    @Test func paidAndStandingOutcomesUseTheOrdinaryLedgerQueue() throws {
         let fixture = try Fixture(noCharge: false, includeStanding: true)
         let visit = try fixture.book()
         _ = try fixture.source.recordPurchase(.init(date: Fixture.date, sessions: 4, amount: 32_000), clientID: fixture.client.id)
@@ -142,10 +142,20 @@ import Testing
         let standing = UUID()
         _ = try fixture.source.recordStandingAttendance(.init(.noShow), for: proposal, id: standing)
         try fixture.confirmBookings()
-        let receipts = try [fixture.legacyIntent(paid), fixture.legacyIntent(standing)]
+        let reconstructed = try [fixture.legacyIntent(paid), fixture.legacyIntent(standing)]
         #expect(try fixture.source.pendingSoloAttendanceSyncOperations(for: fixture.binding).isEmpty)
-        try fixture.source.acknowledgeExactSoloAttendanceSyncOperations(receipts, for: fixture.binding)
-        #expect(try [fixture.legacyIntent(paid), fixture.legacyIntent(standing)] == receipts)
+        #expect(throws: PracticeSyncError.operationIdentityCollision) {
+            try fixture.source.acknowledgeExactSoloAttendanceSyncOperations(reconstructed, for: fixture.binding)
+        }
+        let exact = try fixture.source.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
+                                                                    includesFirstSoloPrepaidAttendance: true)
+        #expect(Set(exact.map(\.operation.id)).isSuperset(of: [paid, standing]))
+        try fixture.peer.applyReceivedPracticeSyncOperations(exact, for: fixture.binding, includesFirstSoloPrepaidAttendance: true)
+        #expect(try fixture.peer.attendanceReview(appointmentID: visit.id).decision?.kind == .attended)
+        #expect(try fixture.peer.attendanceReview(appointmentID: proposal.id).decision?.kind == .noShow)
+        try fixture.source.acknowledgeVerifiedPracticeSyncOperations(exact, for: fixture.binding, includesSessionNotes: false,
+                                                                    includesFirstSoloPrepaidAttendance: true)
+        #expect(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).isEmpty)
     }
 
     @Test func anUnprovenBookingAndAQuarantinedOutcomeKeepTheirIntents() throws {

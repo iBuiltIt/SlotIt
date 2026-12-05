@@ -13,12 +13,21 @@ struct GroupMembersView: View {
     let groupID: UUID
     let openPerson: (UUID) -> Void
 
+    @State private var metadataReview: GroupMetadataReview?
+    @State private var showingMetadataReview = false
+
     var body: some View {
         if let group = practice.groups.first(where: { $0.id == groupID }) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(group.roster.name)
-                    .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    .padding(22)
+                HStack {
+                    Text(group.roster.name)
+                        .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if metadataReview != nil {
+                        Button("Review Group Conflict…") { showingMetadataReview = true }
+                    }
+                }
+                .padding(22)
                 Divider()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -40,9 +49,23 @@ struct GroupMembersView: View {
                     .padding(.top, 8)
                 }
             }
+            .task(id: group.revisionID) { await reloadReview() }
+            .onChange(of: practice.packageBalanceRevision) { Task { await reloadReview() } }
+            .sheet(isPresented: $showingMetadataReview) {
+                if let metadataReview {
+                    MacGroupMetadataReview(practice: practice, group: group, review: metadataReview) {
+                        Task { await reloadReview() }
+                    }
+                }
+            }
         } else {
             ContentUnavailableView("Group unavailable", systemImage: "person.2")
         }
+    }
+
+    private func reloadReview() async {
+        let result = try? await practice.reader.read { try $0.reviewGroupMetadata(for: groupID) }
+        if !Task.isCancelled { metadataReview = result }
     }
 }
 
@@ -53,7 +76,9 @@ struct PastGroupView: View {
     let openHistory: () -> Void
 
     var body: some View {
-        if let group = practice.disbandedGroups.first(where: { $0.id == groupID }),
+        if practice.groups.contains(where: { $0.id == groupID }) {
+            GroupMembersView(practice: practice, groupID: groupID, openPerson: openPerson)
+        } else if let group = practice.disbandedGroups.first(where: { $0.id == groupID }),
            let member = group.members.first {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {

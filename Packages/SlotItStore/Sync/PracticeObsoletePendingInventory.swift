@@ -76,7 +76,7 @@ enum PracticeObsoletePendingInventory {
                 let bytes: Data = row["envelope"]
                 let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
                 guard entry.operation.id == id else { throw PracticeSyncImportError.unsupportedPayload }
-                if let type = stream.recordType, entry.operation.recordType != type {
+                if let types = stream.recordTypes, !types.contains(entry.operation.recordType) {
                     throw PracticeSyncImportError.unsupportedPayload
                 }
                 try PracticeBookingSync.requireAddress(entry, for: source)
@@ -198,10 +198,10 @@ enum PracticeObsoletePendingInventory {
             }
         }
 
-        var recordType: String? {
+        var recordTypes: Set<String>? {
             switch self {
-            case .booking: PracticeBookingSyncWire.recordType
-            case .profile: PracticeProfileSyncWire.recordType
+            case .booking: PracticeBookingSyncWire.recordTypes
+            case .profile: [PracticeProfileSyncWire.recordType]
             case .other: nil
             }
         }

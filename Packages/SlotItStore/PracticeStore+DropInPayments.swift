@@ -37,8 +37,8 @@ extension PracticeStore {
 
         let required = GroupPackage(duration: session.appointment.time.duration, people: decision.billedHeadcount)
         let used = decision.purchaseID.flatMap { snapshot.credits.records[$0] }
-        let payer = decision.payerID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID } ??
-            (decision.needsPayment ? group.ownerID : nil)
+        let payer = try decision.payerID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID } ??
+            (decision.needsPayment ? defaultGroupPayer(group, on: session.appointment.time.civilDate, in: db)?.id : nil)
         guard payer != nil || used != nil else { return nil }
         let account = payer.map(PackagePurchaseAccount.personal) ?? .group(group.id)
         let client: Client?
@@ -106,7 +106,8 @@ extension PracticeStore {
                       purchase == current.offer.quote(current.required, sessions: purchase.sessions, date: purchase.date,
                                                       planID: current.pricingPlanID, overrides: purchase.overrides),
                       dependencies[purchaseID] == nil else { throw VisitDropInPaymentError.reviewChanged }
-                let entry = LedgerEntry(id: purchaseID, clientID: clientID, recordedAt: date, fact: .groupPurchase(purchase))
+                let entry = LedgerEntry(id: purchaseID, clientID: clientID, recordedAt: date, fact: .groupPurchase(purchase),
+                                        paymentApplicationID: id)
                 try validateLedgerEntry(entry, in: db)
                 try LedgerRecords.append(entry, in: db)
                 dependencies[purchaseID] = entry

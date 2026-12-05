@@ -150,10 +150,10 @@ import Testing
         let senderHistory = try fixture.peer.sessionLog(for: fixture.buyer.id).first { $0.id == .transaction(transferID) }
         let recipientHistory = try fixture.peer.sessionLog(for: fixture.recipient.id).first { $0.id == .transaction(transferID) }
         #expect(senderHistory != nil && senderHistory == recipientHistory)
-        #expect(try fixture.peer.pendingLedgerSyncOperations(for: fixture.binding).isEmpty)
+        #expect(try fixture.peer.pendingLedgerSyncOperations(for: fixture.binding).map(\.operation.id) == [transferID])
     }
 
-    @Test func aLocalOnlyTransferCanHoldCreditAddedByAPendingCorrection() throws {
+    @Test func aTransferWaitsForTheCorrectionThatFundedIt() throws {
         let fixture = try Fixture()
         let purchase = try fixture.recordPurchase()
         let root = purchase.operation.id
@@ -163,13 +163,20 @@ import Testing
         let increased = try fixture.corrected(sessions: 6)
         _ = try fixture.source.revisePackagePurchase(id: root, to: increased, ifCurrent: original, operationID: id)
         let revision = try fixture.pending(id, in: fixture.source)
+        let transferID = UUID()
         try fixture.source.movePackageCredit(from: .personal(fixture.buyer.id), to: fixture.recipient.id, package: fixture.package,
-                                             sessions: 6, expectedBalance: 6)
+                                             sessions: 6, expectedBalance: 6, id: transferID)
         #expect(try fixture.source.soloPackages(clientID: fixture.buyer.id).balances == [fixture.package: 0])
         #expect(try fixture.source.soloPackages(clientID: fixture.recipient.id).balances == [fixture.package: 6])
-        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).isEmpty)
+        let transfer = try fixture.pending(transferID, in: fixture.source)
+        #expect(Set(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding).map(\.operation.id)) == [id, transferID])
+        try fixture.peer.applyReceivedLegacyLedgerSyncOperations([purchase, transfer], for: fixture.binding)
+        #expect(try fixture.peer.soloPackages(clientID: fixture.buyer.id).balances == [fixture.package: 4])
+        #expect(try fixture.peer.ledgerHistory().allSatisfy { $0.id != transferID })
+        try fixture.peer.applyReceivedLegacyLedgerSyncOperations([revision], for: fixture.binding)
+        #expect(try fixture.peer.soloPackages(clientID: fixture.recipient.id).balances == [fixture.package: 6])
         try fixture.source.acknowledgeLedgerSyncReceipts([revision], for: fixture.binding)
-        #expect(try fixture.source.previewPendingLedgerSyncOperations(for: fixture.binding).contains { $0.operation.id == id })
+        #expect(try fixture.source.pendingLedgerSyncOperations(for: fixture.binding) == [transfer])
         #expect(try fixture.variants(id, in: fixture.source) == [revision])
     }
 

@@ -194,6 +194,125 @@ public struct GroupPackagePurchase: Equatable, Codable, Sendable {
                     overrides: correctedOverrides, sharedGroupID: sharedGroupID)
     }
 
+    package func withReceiptDate(_ date: String) -> Self? {
+        Self(groupID: groupID, date: date, package: package, sessions: sessions, planID: planID, planName: planName,
+             sessionPrice: sessionPrice, discountBasisPoints: discountBasisPoints, taxBasisPoints: taxBasisPoints,
+             taxIncludedInPrice: taxIncludedInPrice, currency: currency, overrides: overrides, sharedGroupID: sharedGroupID)
+    }
+
+    package enum CorrectionField: CaseIterable, Hashable {
+        case date, price, discount, quantity
+    }
+
+    package enum CorrectionValue: Equatable {
+        case date(String)
+        case price(PriceTerms)
+        case discount(DiscountTerms)
+        case quantity(Int)
+    }
+
+    package struct PriceTerms: Equatable {
+        let package: GroupPackage
+        let planID: UUID
+        let planName: String
+        let unitPrice: Int
+        let override: Int?
+
+        init(_ purchase: GroupPackagePurchase) {
+            package = purchase.package
+            planID = purchase.planID
+            planName = purchase.planName
+            unitPrice = purchase.sessionPrice
+            override = purchase.overrides.sessionPrice
+        }
+    }
+
+    package enum DiscountTerms: Equatable {
+        case plan(Int)
+        case override(PackageDiscountOverride)
+
+        init(_ purchase: GroupPackagePurchase) {
+            self = purchase.overrides.discount.map(Self.override) ?? .plan(purchase.discountBasisPoints)
+        }
+
+        var override: PackageDiscountOverride? {
+            if case .override(let value) = self { value } else { nil }
+        }
+
+        var basisPoints: Int {
+            if case .plan(let rate) = self { rate } else { 0 }
+        }
+    }
+
+    package var correctionValues: [CorrectionField: CorrectionValue] {
+        [.date: .date(date), .price: .price(.init(self)), .discount: .discount(.init(self)), .quantity: .quantity(sessions)]
+    }
+
+    package func applyingCorrectionValues(_ values: [CorrectionField: CorrectionValue]) -> Self? {
+        guard case .date(let date) = values[.date], case .price(let price) = values[.price],
+              case .discount(let discount) = values[.discount], case .quantity(let quantity) = values[.quantity]
+        else { return nil }
+        return Self(groupID: groupID, date: date, package: price.package, sessions: quantity,
+                    planID: price.planID, planName: price.planName, sessionPrice: price.unitPrice,
+                    discountBasisPoints: discount.basisPoints, taxBasisPoints: taxBasisPoints,
+                    taxIncludedInPrice: taxIncludedInPrice, currency: currency,
+                    overrides: .init(sessionPrice: price.override, discount: discount.override), sharedGroupID: sharedGroupID)
+    }
+
+    package func resolvingFixedDiscount(in values: [CorrectionField: CorrectionValue], choosing selected: Self) -> Self? {
+        guard case .discount(.override(.amount)) = values[.discount], case .price(let price) = values[.price],
+              selected.sessionPrice != sessionPrice || selected.sessions != sessions ||
+                DiscountTerms(selected) != DiscountTerms(self) else { return nil }
+        // Keep the exact quote with its shape, plan and unit amount when
+        // selecting a fixed discount requires a different subtotal.
+        var corrected = values
+        let authored = selected.correctionValues
+        corrected[.discount] = authored[.discount]
+        if price.unitPrice != selected.sessionPrice { corrected[.price] = authored[.price] }
+        if let receipt = applyingCorrectionValues(corrected) { return receipt }
+        corrected[.quantity] = authored[.quantity]
+        return applyingCorrectionValues(corrected)
+    }
+
+    package func mergingCorrections(_ versions: [Self], selected: Self?, explicitChoices: [Self])
+        -> (purchase: Self?, needsReview: Bool, selectedConflict: Bool) {
+        var needsReview = false
+        var selectedConflict = false
+        func field<Value: Equatable>(_ value: (Self) -> Value) -> Value {
+            let base = value(self)
+            let deliberate = explicitChoices.map(value)
+            let conflictingDecisions = deliberate.first.map { first in deliberate.contains { $0 != first } } ?? false
+            let changed = versions.map(value).filter { $0 != base }
+            let first = changed.first ?? base
+            guard changed.allSatisfy({ $0 == first }), !conflictingDecisions else {
+                needsReview = true
+                if let selected {
+                    let chosen = value(selected)
+                    if chosen != base || conflictingDecisions { selectedConflict = true }
+                    return chosen
+                }
+                return base
+            }
+            return first
+        }
+
+        // A package or plan change comes with its unit price. Merge that quoted unit as
+        // a whole, but recompute the totals from separately edited quantity and discount.
+        let price = field(PriceTerms.init)
+        let discount = field(DiscountTerms.init)
+        let date = field { $0.date }
+        let sessions = field { $0.sessions }
+        let values: [CorrectionField: CorrectionValue] = [.date: .date(date), .price: .price(price),
+                                                           .discount: .discount(discount), .quantity: .quantity(sessions)]
+        let merged = applyingCorrectionValues(values)
+        if merged == nil, case .override(.amount) = discount {
+            guard let selected else { return (withReceiptDate(date), true, false) }
+            let compatible = resolvingFixedDiscount(in: values, choosing: selected)
+            return (compatible, true, compatible != nil || selectedConflict)
+        }
+        return (merged, needsReview || merged == nil, selectedConflict)
+    }
+
     package func hasSameAccountAndTax(as original: Self) -> Bool {
         groupID == original.groupID && sharedGroupID == original.sharedGroupID && currency == original.currency &&
             taxBasisPoints == original.taxBasisPoints && taxIncludedInPrice == original.taxIncludedInPrice
@@ -218,11 +337,46 @@ public struct GroupPurchaseRevision: Equatable, Codable, Sendable {
     public let purchaseID: UUID
     public let predecessors: Set<UUID>
     public let purchase: GroupPackagePurchase?
+    public let keptRevisionID: UUID?
+    public let keptScope: PackagePurchaseConflictReview.Scope?
 
-    public init(purchaseID: UUID, predecessors: Set<UUID>, purchase: GroupPackagePurchase?) {
+    public init(purchaseID: UUID, predecessors: Set<UUID>, purchase: GroupPackagePurchase?, keptRevisionID: UUID? = nil,
+                keptScope: PackagePurchaseConflictReview.Scope? = nil) {
         self.purchaseID = purchaseID
         self.predecessors = predecessors
         self.purchase = purchase
+        self.keptRevisionID = keptRevisionID
+        self.keptScope = keptScope
+    }
+}
+
+public struct PackagePurchaseConflictReview: Equatable, Sendable {
+    public enum Scope: String, CaseIterable, Codable, Hashable, Sendable {
+        case receipt, date, terms
+    }
+
+    public struct Option: Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public let purchase: GroupPackagePurchase?
+        public let canKeep: Bool
+        public let scope: Scope
+
+        package init(id: UUID, purchase: GroupPackagePurchase?, canKeep: Bool, scope: Scope = .receipt) {
+            self.id = id
+            self.purchase = purchase
+            self.canKeep = canKeep
+            self.scope = scope
+        }
+    }
+
+    public let purchaseID: UUID
+    public let options: [Option]
+    package let current: GroupPurchaseVersion
+
+    package init(purchaseID: UUID, options: [Option], current: GroupPurchaseVersion) {
+        self.purchaseID = purchaseID
+        self.options = options
+        self.current = current
     }
 }
 

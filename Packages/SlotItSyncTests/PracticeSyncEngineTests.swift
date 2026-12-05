@@ -182,11 +182,11 @@ import Testing
         try store.importInitialSyncBaseline(contents, for: accepted)
         let absence = try store.saveClientAbsence(clientID: client.id, firstDate: "2026-12-08", lastDate: "2026-12-09")
         let blackout = try store.saveTrainerBlock(civilDate: "2026-12-10", localMinutes: 750..<810)
-        let disabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, observedWriteAccess: { _ in }, hasAccess: { true })
-        let absencesOnly = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesDatedAbsences: true,
+        let disabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesClientProfiles: false, observedWriteAccess: { _ in }, hasAccess: { true })
+        let absencesOnly = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesClientProfiles: false, includesDatedAbsences: true,
                                                        observedWriteAccess: { _ in }, hasAccess: { true })
         var hasAccess = true
-        let enabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesDatedAbsences: true,
+        let enabled = DevelopmentPracticeSyncStore(store: store, binding: accepted, includesClientProfiles: false, includesDatedAbsences: true,
                                                   includesDatedBlackouts: true,
                                                   observedWriteAccess: { _ in }, hasAccess: { hasAccess })
         #expect(try await disabled.pendingOperations(for: accepted).isEmpty)
@@ -235,10 +235,10 @@ import Testing
             let next = try AppointmentTime(civilDate: "2026-12-03", minuteOfDay: 660, zone: .gmt, duration: 60)
             visits.append(try author.book(clientID: client.id, at: next).id)
         }
-        let disabled = DevelopmentPracticeSyncStore(store: author, binding: binding, observedWriteAccess: { _ in }, hasAccess: { true })
-        let sender = DevelopmentPracticeSyncStore(store: author, binding: binding, includesFirstSoloPrepaidAttendance: true,
+        let disabled = DevelopmentPracticeSyncStore(store: author, binding: binding, includesClientProfiles: false, observedWriteAccess: { _ in }, hasAccess: { true })
+        let sender = DevelopmentPracticeSyncStore(store: author, binding: binding, includesClientProfiles: false, includesFirstSoloPrepaidAttendance: true,
                                                observedWriteAccess: { _ in }, hasAccess: { true })
-        let receiver = DevelopmentPracticeSyncStore(store: peer, binding: binding, includesFirstSoloPrepaidAttendance: true,
+        let receiver = DevelopmentPracticeSyncStore(store: peer, binding: binding, includesClientProfiles: false, includesFirstSoloPrepaidAttendance: true,
                                                  observedWriteAccess: { _ in }, hasAccess: { true })
         let creates = try await sender.pendingOperations(for: binding)
         #expect(creates.count == visits.count)

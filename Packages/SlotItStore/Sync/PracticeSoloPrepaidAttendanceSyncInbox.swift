@@ -9,9 +9,6 @@ extension PracticeStore {
                                                                for binding: PracticeSyncBinding) throws -> Int {
         try db.write { db in
             try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            guard binding.account.environment == .development else {
-                throw PracticeSyncImportError.unsupportedStream(PracticeSoloPrepaidAttendanceSyncWire.recordType)
-            }
             guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else {
                 throw PracticeSyncError.headChanged
             }

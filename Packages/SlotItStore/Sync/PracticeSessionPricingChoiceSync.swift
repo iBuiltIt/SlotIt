@@ -4,20 +4,28 @@ import GRDB
 import SlotItDomain
 
 extension PracticeStore {
-    public func canResolveSessionPricingConflict(expectedHeads: Set<UUID>, for binding: PracticeSyncBinding) throws -> Bool {
+    public func canResolveSessionPricingConflict(expectedHeads: Set<UUID>, for binding: PracticeSyncBinding,
+                                                 field: SessionPricingField? = nil) throws -> Bool {
         try db.read { db in
             try PracticeSessionPricingSync.requireEditable(binding, in: db)
-            let heads = try ledgerSnapshot(db).billingHeads(for: .sessionPricing)
-            guard expectedHeads.count > 1, Set(heads.map(\.id)) == expectedHeads,
-                  let originals = try PracticeSessionPricingChoiceSync.originals(expectedHeads, for: binding, in: db)
+            let snapshot = try ledgerSnapshot(db)
+            let heads = snapshot.billingHeads(for: .sessionPricing)
+            guard !expectedHeads.isEmpty, Set(heads.map(\.id)) == expectedHeads,
+                  let originals = try PracticeSessionPricingChoiceSync.originals(expectedHeads, for: binding,
+                                                                                  includingPending: field != nil, in: db)
             else { return false }
+            if let field {
+                let projection = try PracticeSessionPricingSync.projection(for: expectedHeads, in: snapshot.byID)
+                return projection?.fieldOptions(for: expectedHeads)?[field] != nil
+            }
             return PracticeSessionPricingChoiceSync.choiceType(for: originals) != nil
         }
     }
 
     @discardableResult
     public func resolveSessionPricingConflict(keeping: UUID, expectedHeads: Set<UUID>,
-                                              for binding: PracticeSyncBinding, id: UUID = UUID()) throws -> SessionPricingSnapshot {
+                                              for binding: PracticeSyncBinding, field: SessionPricingField? = nil,
+                                              id: UUID = UUID()) throws -> SessionPricingSnapshot {
         try db.write { db in
             try PracticeSessionPricingSync.requireEditable(binding, in: db)
             let known = try PracticeBookingSync.variants(for: id, in: db)
@@ -28,9 +36,10 @@ extension PracticeStore {
                 else { throw PracticeSyncError.operationIdentityCollision }
                 try PracticeBookingSync.requireAddress(receipt, for: binding)
                 let saved = try PracticeSessionPricingChoiceSync.decode(receipt)
-                guard saved.keeping == keeping, saved.heads == expectedHeads,
+                guard saved.keeping == keeping, saved.heads == expectedHeads, saved.selection?.field == field,
                       try PracticeLedgerSyncWire.stored(id, in: db)?.payload == saved.payload,
-                      try PracticeSessionPricingChoiceSync.matchesOriginals(saved, for: binding, in: db)
+                      try PracticeSessionPricingChoiceSync.matchesOriginals(saved, for: binding,
+                                                                             includingPending: field != nil, in: db)
                 else { throw PracticeSyncError.operationIdentityCollision }
                 return SessionPricingSnapshot(settings: saved.settings, revisionID: id)
             }
@@ -38,20 +47,37 @@ extension PracticeStore {
             else { throw PracticeSyncError.operationIdentityCollision }
             let snapshot = try ledgerSnapshot(db)
             let heads = snapshot.billingHeads(for: .sessionPricing)
-            guard expectedHeads.count > 1, expectedHeads.contains(keeping), Set(heads.map(\.id)) == expectedHeads
+            guard !expectedHeads.isEmpty, Set(heads.map(\.id)) == expectedHeads
             else { throw SessionPricingError.settingsChanged }
-            guard let originals = try PracticeSessionPricingChoiceSync.originals(expectedHeads, for: binding, in: db),
-                  let selected = originals[keeping], let type = PracticeSessionPricingChoiceSync.choiceType(for: originals)
+            guard let originals = try PracticeSessionPricingChoiceSync.originals(expectedHeads, for: binding,
+                                                                                  includingPending: field != nil, in: db)
             else { throw AttendanceError.billingTermsNeedReview }
+            let selection = field.map { SessionPricingFieldSelection(field: $0, source: keeping) }
+            let settings: SessionPricing
+            let type: String
+            if let selection {
+                let projection = try PracticeSessionPricingSync.projection(for: expectedHeads, in: snapshot.byID)
+                guard let resolved = projection?.settings(for: expectedHeads, choosing: selection)
+                else { throw SessionPricingError.settingsChanged }
+                settings = resolved
+                type = PracticeSessionPricingChoiceSync.frontierRecordType
+            } else {
+                guard expectedHeads.contains(keeping), let selected = originals[keeping],
+                      let wholeType = PracticeSessionPricingChoiceSync.choiceType(for: originals)
+                else { throw SessionPricingError.settingsChanged }
+                settings = selected.settings
+                type = wholeType
+            }
 
             let entry = LedgerEntry(id: id, clientID: nil, recordedAt: now(),
-                fact: .billing(BillingRevision(change: .sessionPricing(selected.settings), predecessors: expectedHeads)))
+                fact: .billing(BillingRevision(change: .sessionPricing(settings), predecessors: expectedHeads,
+                                               pricingSelection: selection)))
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: snapshot.byID)
             try LedgerRecords.append(entry, in: db)
             try PracticeSessionPricingChoiceSync.enroll(id, keeping: keeping, originals: originals,
                                                         recordType: type, for: binding, in: db)
-            return SessionPricingSnapshot(settings: selected.settings, revisionID: id)
+            return SessionPricingSnapshot(settings: settings, revisionID: id)
         }
     }
 
@@ -108,6 +134,7 @@ enum PracticeSessionPricingChoiceSync {
         let ledger: PracticeLedgerSyncWire.Record
         let settings: SessionPricing
         let keeping: UUID
+        let selection: SessionPricingFieldSelection?
         fileprivate let originals: [HeadWitness]
 
         var id: UUID { ledger.id }
@@ -139,7 +166,7 @@ enum PracticeSessionPricingChoiceSync {
             ledgerPayload = proof.ledgerPayload
         case frontierRecordType:
             guard let proof = try? JSONDecoder().decode(FrontierPayload.self, from: bytes), proof.version == 2,
-                  proof.originals.count > 1,
+                  !proof.originals.isEmpty,
                   proof.originals.allSatisfy({ $0.recordType == PracticeSessionPricingSync.recordType || recordTypes.contains($0.recordType) })
             else { throw PracticeSyncImportError.unsupportedPayload }
             originals = proof.originals
@@ -149,8 +176,7 @@ enum PracticeSessionPricingChoiceSync {
             throw PracticeSyncImportError.unsupportedStream(operation.recordType)
         }
         guard zip(originals, originals.dropFirst()).allSatisfy({ $0.0.id.uuidString < $0.1.id.uuidString }),
-              originals.allSatisfy({ $0.digest.count == SHA256.Digest.byteCount && $0.id != operation.id }),
-              originals.contains(where: { $0.id == keeping })
+              originals.allSatisfy({ $0.digest.count == SHA256.Digest.byteCount && $0.id != operation.id })
         else { throw PracticeSyncImportError.unsupportedPayload }
 
         let ledger = try PracticeLedgerSyncWire.record(id: operation.id, payload: ledgerPayload)
@@ -158,7 +184,15 @@ enum PracticeSessionPricingChoiceSync {
               case .sessionPricing(let settings) = revision.change, (try? settings.validate()) != nil,
               revision.predecessors == Set(originals.map(\.id))
         else { throw PracticeSyncImportError.unsupportedPayload }
-        return Record(operation: operation, ledger: ledger, settings: settings, keeping: keeping, originals: originals)
+        if let selection = revision.pricingSelection {
+            guard operation.recordType == frontierRecordType, selection.source == keeping, selection.source != operation.id
+            else { throw PracticeSyncImportError.unsupportedPayload }
+        } else {
+            guard originals.count > 1, originals.contains(where: { $0.id == keeping })
+            else { throw PracticeSyncImportError.unsupportedPayload }
+        }
+        return Record(operation: operation, ledger: ledger, settings: settings, keeping: keeping,
+                      selection: revision.pricingSelection, originals: originals)
     }
 
     fileprivate static func choiceType(for originals: [UUID: Original]) -> String? {
@@ -169,27 +203,44 @@ enum PracticeSessionPricingChoiceSync {
         return originals.values.contains(where: { $0.settings != first.settings }) ? recordType : frontierRecordType
     }
 
-    fileprivate static func originals(_ heads: Set<UUID>, for binding: PracticeSyncBinding, in db: Database)
+    fileprivate static func originals(_ heads: Set<UUID>, for binding: PracticeSyncBinding, includingPending: Bool = false,
+                                      in db: Database)
         throws -> [UUID: Original]? {
         var result: [UUID: Original] = [:]
         for id in heads {
             let variants = try PracticeBookingSync.variants(for: id, in: db)
-            guard variants.count == 1, let receipt = variants.first,
-                  let ledger = try PracticeLedgerSyncWire.stored(id, in: db),
-                  try !isPending(id, in: db), try !PracticeBookingSync.isQuarantined(id, in: db)
+            guard variants.count <= 1, let ledger = try PracticeLedgerSyncWire.stored(id, in: db),
+                  try !PracticeBookingSync.isQuarantined(id, in: db)
             else { return nil }
-            try PracticeBookingSync.requireAddress(receipt, for: binding)
-            let type = receipt.operation.recordType
+            let pending = try isPending(id, in: db)
+            let operation: PracticeSyncOperation
+            if let receipt = variants.first {
+                guard !pending || includingPending else { return nil }
+                try PracticeBookingSync.requireAddress(receipt, for: binding)
+                operation = receipt.operation
+            } else {
+                // A verified baseline has the original ledger bytes and choice proof.
+                guard !pending else { return nil }
+                if let archived = try PracticeSessionPricingChoiceWireEvidence.operation(for: id, in: db) {
+                    operation = archived
+                } else {
+                    var ordinary = ledger
+                    ordinary.recordType = PracticeSessionPricingSync.recordType
+                    operation = PracticeLedgerSyncWire.envelope(ordinary, for: binding).operation
+                }
+            }
+            let type = operation.recordType
             if type == PracticeSessionPricingSync.recordType {
+                let receipt = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
                 let original = try PracticeSessionPricingSync.decode(receipt)
-                guard original.predecessors.count <= 1, original.payload == ledger.payload,
+                guard original.payload == ledger.payload,
                       case .billing(let revision) = ledger.entry.fact, case .sessionPricing(let settings) = revision.change
                 else { return nil }
-                result[id] = Original(witness: witness(receipt.operation), settings: settings)
+                result[id] = Original(witness: witness(operation), settings: settings)
             } else if recordTypes.contains(type) {
-                let original = try decode(receipt)
+                let original = try decode(operation)
                 guard original.payload == ledger.payload else { return nil }
-                result[id] = Original(witness: witness(receipt.operation), settings: original.settings)
+                result[id] = Original(witness: witness(operation), settings: original.settings)
             } else {
                 return nil
             }
@@ -197,9 +248,12 @@ enum PracticeSessionPricingChoiceSync {
         return result
     }
 
-    fileprivate static func matchesOriginals(_ choice: Record, for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
-        guard let parents = try originals(choice.heads, for: binding, in: db) else { return false }
-        return matches(choice, originals: parents)
+    fileprivate static func matchesOriginals(_ choice: Record, for binding: PracticeSyncBinding, includingPending: Bool = false,
+                                             in db: Database) throws -> Bool {
+        guard let parents = try originals(choice.heads, for: binding, includingPending: includingPending, in: db)
+        else { return false }
+        if let selection = choice.selection, try PracticeBookingSync.isQuarantined(selection.source, in: db) { return false }
+        return try matches(choice, originals: parents, in: db)
     }
 
     static func matchesHistoricalOriginals(_ choice: Record, choicesByID: [UUID: Record] = [:], in db: Database) throws -> Bool {
@@ -209,7 +263,7 @@ enum PracticeSessionPricingChoiceSync {
             guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db) else { return false }
             if original.recordType == PracticeSessionPricingSync.recordType {
                 guard ledger.entry.clientID == nil, case .billing(let revision) = ledger.entry.fact,
-                      revision.predecessors.count <= 1, case .sessionPricing(let settings) = revision.change,
+                      revision.pricingSelection == nil, case .sessionPricing(let settings) = revision.change,
                       (try? settings.validate()) != nil else { return false }
                 let proof = HeadWitness(id: id, recordType: original.recordType, digest: Data(SHA256.hash(data: ledger.payload)))
                 parents[id] = Original(witness: proof, settings: settings)
@@ -218,7 +272,7 @@ enum PracticeSessionPricingChoiceSync {
                 parents[id] = Original(witness: witness(archived.operation), settings: archived.settings)
             }
         }
-        return matches(choice, originals: parents)
+        return try matches(choice, originals: parents, in: db)
     }
 
     private static func witness(_ operation: PracticeSyncOperation) -> HeadWitness {
@@ -226,11 +280,18 @@ enum PracticeSessionPricingChoiceSync {
                     digest: Data(SHA256.hash(data: Data(operation.payloadJSON.utf8))))
     }
 
-    private static func matches(_ choice: Record, originals parents: [UUID: Original]) -> Bool {
+    private static func matches(_ choice: Record, originals parents: [UUID: Original], in db: Database) throws -> Bool {
+        guard choice.originals.allSatisfy({ parents[$0.id]?.witness == $0 }) else { return false }
+        if let selection = choice.selection {
+            let entries = try LedgerRecords.entries(in: db)
+            let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+            let projection = try PracticeSessionPricingSync.projection(for: choice.heads, in: byID)
+            return projection?.settings(for: choice.heads, choosing: selection) == choice.settings
+        }
         guard let selected = parents[choice.keeping], selected.settings == choice.settings,
               choiceType(for: parents) == choice.operation.recordType
         else { return false }
-        return choice.originals.allSatisfy { parents[$0.id]?.witness == $0 }
+        return true
     }
 
     fileprivate static func enroll(_ id: UUID, keeping: UUID, originals: [UUID: Original],
@@ -248,12 +309,14 @@ enum PracticeSessionPricingChoiceSync {
         }
         let operation = PracticeSyncOperation(id: id, recordType: type, payloadJSON: String(decoding: payload, as: UTF8.self))
         let receipt = PracticeSyncStoredOperation(operation: operation, address: binding.address(for: id), isBaseline: false)
-        guard try matchesOriginals(decode(receipt), for: binding, in: db) else { throw PracticeSyncError.sourceChanged }
+        let choice = try decode(receipt)
+        guard try matchesOriginals(choice, for: binding, includingPending: choice.selection != nil, in: db)
+        else { throw PracticeSyncError.sourceChanged }
         try PracticeBookingSync.remember(receipt, asQuarantined: false, in: db)
     }
 
     static func remember(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
-        try PracticeSessionPricingSync.requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         for receipt in receipts {
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             let record = try decode(receipt)
@@ -270,7 +333,7 @@ enum PracticeSessionPricingChoiceSync {
 
     @discardableResult
     static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
-        try PracticeSessionPricingSync.requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return 0 }
         var applied = 0
         var waiting = try journal(for: binding, in: db).filter { !$0.installed && !$0.quarantined }
@@ -312,7 +375,7 @@ enum PracticeSessionPricingChoiceSync {
     }
 
     static func pending(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
-        try PracticeSessionPricingSync.requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return [] }
         return try journal(for: binding, in: db).compactMap { item in
             guard item.installed, !item.quarantined, try isPending(item.record.id, in: db),
@@ -336,16 +399,17 @@ enum PracticeSessionPricingChoiceSync {
 
     static func hasHeldReceipts(for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
         try journal(for: binding, in: db).contains {
-            try !$0.installed || $0.quarantined || !matchesOriginals($0.record, for: binding, in: db)
+            try !$0.installed || $0.quarantined || !matchesOriginals($0.record, for: binding,
+                                                                      includingPending: true, in: db)
         }
     }
 
-    static func acknowledgedChoices(for binding: PracticeSyncBinding, in db: Database) throws -> [Record] {
+    static func portableChoices(for binding: PracticeSyncBinding, in db: Database) throws -> [Record] {
         try journal(for: binding, in: db).map { item in
             let choice = item.record
-            guard item.installed, !item.quarantined, try !isPending(choice.id, in: db),
+            guard item.installed, !item.quarantined,
                   try PracticeBookingSync.variants(for: choice.id, in: db) == [item.receipt],
-                  try matchesOriginals(choice, for: binding, in: db)
+                  try matchesOriginals(choice, for: binding, includingPending: true, in: db)
             else { throw PracticeBackupError.pricingChangesHeld }
             return choice
         }

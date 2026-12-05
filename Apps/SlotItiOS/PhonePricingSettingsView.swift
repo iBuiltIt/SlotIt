@@ -343,8 +343,7 @@ struct PhonePricingSettingsView: View {
             let next = try draft.settings(locale: draftLocale)
             let binding = syncAccess?.binding()
             guard syncAccess == nil || binding != nil else { return }
-            let (before, after) = try practice.store.editSessionPricing(next, expectedRevisionID: revisionID,
-                                                                        sessionPricingSyncBinding: binding)
+            let (before, after) = try practice.store.editSessionPricing(next, expectedRevisionID: revisionID)
             let saved = PhonePricingDraft(after.settings, locale: draftLocale)
             draft = saved
             baseline = saved

@@ -1,36 +1,21 @@
 import Foundation
 import GRDB
+import SlotItDomain
 
 enum PracticeWeeklyScheduleSyncInbox {
-    private struct StagedHistory {
-        var waiting: [PracticeWeeklyScheduleSyncSubject: [PracticeWeeklyScheduleSyncRevision]] = [:]
-        var quarantined: Set<PracticeWeeklyScheduleSyncSubject> = []
-
-        func conflicts(against history: PracticeWeeklyScheduleSyncHistory) -> Set<PracticeWeeklyScheduleSyncSubject> {
-            var result = quarantined
-            for (subject, revisions) in waiting {
-                let ready = Self.ready(revisions, against: history)
-                if ready.count > 1 || ready.contains(where: { $0.predecessorID != history.heads[subject] }) {
-                    result.insert(subject)
-                }
-            }
-            return result
-        }
-
-        static func ready(_ revisions: [PracticeWeeklyScheduleSyncRevision], against history: PracticeWeeklyScheduleSyncHistory)
-            -> [PracticeWeeklyScheduleSyncRevision] {
-            revisions.filter { $0.predecessorID.map { history.revisions[$0] != nil } != false }
-        }
-    }
-
-    static func conflictedSubjects(for binding: PracticeSyncBinding, in db: Database) throws -> Set<PracticeWeeklyScheduleSyncSubject> {
-        let staged = try load(for: binding, in: db)
-        guard !staged.waiting.isEmpty else { return staged.quarantined }
-        return try staged.conflicts(against: PracticeWeeklyScheduleSyncHistory(in: db))
+    private struct StagedRevision {
+        let operation: PracticeSyncOperation
+        let revision: PracticeWeeklyScheduleSyncRevision
     }
 
     static func apply(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
-        var history = try PracticeWeeklyScheduleSyncHistory(in: db)
+        try remember(entries, for: binding, in: db)
+        try applyReady(for: binding, in: db)
+    }
+
+    static func remember(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding, in db: Database) throws {
+        guard !entries.isEmpty else { return }
+        let history = try PracticeWeeklyScheduleSyncHistory(in: db)
         for entry in entries {
             try PracticeBookingSync.requireAddress(entry, for: binding)
             let revision = try PracticeWeeklyScheduleSyncRevision.decode(entry)
@@ -39,28 +24,44 @@ enum PracticeWeeklyScheduleSyncInbox {
             if variants.contains(entry) { continue }
             if let rival = variants.first {
                 try PracticeBookingSync.quarantine(rival, and: entry, for: binding, in: db)
-            } else if let stored = try history.revisions[id]?.entry(binding: binding), stored != entry {
-                try PracticeBookingSync.quarantine(stored, and: entry, for: binding, in: db)
-            } else {
-                guard !history.exceptions.contains(id) else { throw PracticeSyncError.operationIdentityCollision }
-                try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
+                continue
             }
-        }
 
-        let staged = try load(for: binding, in: db)
-        try validateAncestry(staged, against: history)
-        for (subject, revisions) in staged.waiting where !staged.quarantined.contains(subject) {
-            guard try isSubjectReady(subject, forSend: false, in: db) else { continue }
-            var waiting = revisions
-            while !waiting.isEmpty {
-                let ready = StagedHistory.ready(waiting, against: history)
-                // Both storage projections use local arrival order. Insert
-                // only an unambiguous continuation of the preceding revision.
-                guard ready.count == 1, let next = ready.first, next.predecessorID == history.heads[subject] else { break }
-                try next.insert(in: db)
-                history.add(next)
-                waiting.removeAll { $0.id == next.id }
+            if let stored = history.revisions[id] {
+                let exact = try history.exactWire[id] ?? stored.entry(binding: binding).operation
+                if exact != entry.operation {
+                    let installed = PracticeSyncStoredOperation(operation: exact, address: entry.address, isBaseline: false)
+                    try PracticeBookingSync.quarantine(installed, and: entry, for: binding, in: db)
+                    continue
+                }
+            } else if history.exceptions.contains(id) {
+                throw PracticeSyncError.operationIdentityCollision
             }
+            try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
+        }
+    }
+
+    static func applyReady(for binding: PracticeSyncBinding, in db: Database) throws {
+        let staged = try journaled(for: binding, quarantined: false, in: db)
+        guard !staged.isEmpty else { return }
+        var history = try PracticeWeeklyScheduleSyncHistory(in: db)
+        try validateAncestry(staged, against: history)
+        let quarantined = try Set(journaled(for: binding, quarantined: true, in: db).map(\.revision.id))
+        var waiting = staged
+        while !waiting.isEmpty {
+            var blocked: [StagedRevision] = []
+            for item in waiting {
+                let revision = item.revision
+                guard revision.predecessors.allSatisfy({ history.revisions[$0] != nil && !quarantined.contains($0) }),
+                      try isSubjectReady(revision.subject, forSend: false, in: db) else {
+                    blocked.append(item)
+                    continue
+                }
+                try revision.insert(keeping: item.operation.payloadJSON, in: db)
+                try history.add(revision, exact: item.operation)
+            }
+            guard blocked.count < waiting.count else { return }
+            waiting = blocked
         }
     }
 
@@ -75,66 +76,92 @@ enum PracticeWeeklyScheduleSyncInbox {
             """, arguments: [client, forSend]) == true
     }
 
-    private static func load(for binding: PracticeSyncBinding, in db: Database) throws -> StagedHistory {
+    private static func journaled(for binding: PracticeSyncBinding, quarantined: Bool, in db: Database) throws -> [StagedRevision] {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT envelope, quarantined FROM practice_sync_received received
+            SELECT op_id, envelope FROM practice_sync_received received
             WHERE json_extract(CAST(envelope AS TEXT), '$.operation.recordType') IN (?, ?)
-              AND (quarantined = 1 OR (
+              AND quarantined = ? AND (? OR (
                   NOT EXISTS(SELECT 1 FROM client_schedule_op WHERE id = received.op_id)
                   AND NOT EXISTS(SELECT 1 FROM practice_hours_op WHERE id = received.op_id)
               ))
-            """, arguments: [PracticeWeeklyScheduleSyncRevision.availabilityType, PracticeWeeklyScheduleSyncRevision.hoursType])
-        var staged = StagedHistory()
-        for row in rows {
+            ORDER BY op_id
+            """, arguments: [PracticeWeeklyScheduleSyncRevision.availabilityType, PracticeWeeklyScheduleSyncRevision.hoursType,
+                             quarantined, quarantined])
+        return try rows.map { row in
+            let id: UUID = try row.decode(forColumn: "op_id")
             let bytes: Data = try row.decode(forColumn: "envelope")
-            let quarantined: Bool = try row.decode(forColumn: "quarantined")
             let entry = try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
             try PracticeBookingSync.requireAddress(entry, for: binding, allowBaseline: quarantined)
-            if quarantined {
-                if let revision = try? PracticeWeeklyScheduleSyncRevision.decode(entry) { staged.quarantined.insert(revision.subject) }
-            } else {
-                let revision = try PracticeWeeklyScheduleSyncRevision.decode(entry)
-                staged.waiting[revision.subject, default: []].append(revision)
-            }
+            guard entry.operation.id == id else { throw PracticeSyncImportError.unsupportedPayload }
+            return try StagedRevision(operation: entry.operation, revision: PracticeWeeklyScheduleSyncRevision.decode(entry))
         }
-        return staged
     }
 
-    private static func validateAncestry(_ staged: StagedHistory, against history: PracticeWeeklyScheduleSyncHistory) throws {
-        var pending: [UUID: PracticeWeeklyScheduleSyncRevision] = [:]
-        for revision in staged.waiting.values.joined() {
-            guard pending.updateValue(revision, forKey: revision.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
+    private static func validateAncestry(_ staged: [StagedRevision], against history: PracticeWeeklyScheduleSyncHistory) throws {
+        var revisions: [UUID: PracticeWeeklyScheduleSyncRevision] = [:]
+        for item in staged {
+            let revision = item.revision
+            guard revisions.updateValue(revision, forKey: revision.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
         }
-        var checked: Set<UUID> = []
-        for revision in pending.values {
-            var seen: Set<UUID> = []
-            var current: PracticeWeeklyScheduleSyncRevision? = revision
-            while let node = current, !checked.contains(node.id) {
-                guard seen.insert(node.id).inserted else { throw PracticeSyncImportError.unsupportedPayload }
-                guard let parent = node.predecessorID else { break }
-                guard !history.exceptions.contains(parent) else { throw PracticeSyncImportError.unsupportedPayload }
-                let previous = history.revisions[parent] ?? pending[parent]
-                guard previous.map({ $0.subject == revision.subject }) != false else { throw PracticeSyncImportError.unsupportedPayload }
-                current = pending[parent]
+        for revision in revisions.values {
+            for parent in revision.predecessors {
+                guard !history.exceptions.contains(parent),
+                      (history.revisions[parent] ?? revisions[parent]).map({ $0.subject == revision.subject }) != false else {
+                    throw PracticeSyncImportError.unsupportedPayload
+                }
             }
-            checked.formUnion(seen)
+        }
+        // Remove leaves from the subgraph of staged operations. A nonempty
+        // remainder with no removable nodes contains a cycle.
+        var remaining = Set(revisions.keys)
+        while !remaining.isEmpty {
+            let ready = remaining.filter { revisions[$0]?.predecessors.isDisjoint(with: remaining) == true }
+            guard !ready.isEmpty else { throw PracticeSyncImportError.unsupportedPayload }
+            remaining.subtract(ready)
         }
     }
 }
 
 extension PracticeStore {
-    public func applyReceivedWeeklyScheduleSyncOperations(_ operations: [PracticeSyncStoredOperation],
-                                                           for binding: PracticeSyncBinding) throws {
-        try db.write { db in
-            try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            try PracticeWeeklyScheduleSyncInbox.apply(operations, for: binding, in: db)
+    public func weeklyScheduleConflicts() throws -> [PracticeWeeklyScheduleConflict] {
+        try db.read { db in
+            let history = try PracticeWeeklyScheduleSyncHistory(in: db)
+            return history.subjects.flatMap { history.conflicts(for: $0) }.sorted {
+                String(describing: $0.id) < String(describing: $1.id)
+            }
         }
     }
 
-    public func weeklyScheduleSyncConflictSubjects(for binding: PracticeSyncBinding) throws -> Set<PracticeWeeklyScheduleSyncSubject> {
-        try db.read { db in
-            try PracticeBookingSync.requireBinding(binding, in: db)
-            return try PracticeWeeklyScheduleSyncInbox.conflictedSubjects(for: binding, in: db)
+    @discardableResult
+    public func resolveWeeklyScheduleConflict(_ conflict: PracticeWeeklyScheduleConflict, keeping revisionID: UUID) throws -> UUID {
+        try db.write { db in
+            let binding = try PracticeWeeklyScheduleSyncOutbox.acceptedBinding(in: db)
+            if let binding { try PracticeBookingSync.requireActiveBinding(binding, in: db) }
+            let history = try PracticeWeeklyScheduleSyncHistory(in: db)
+            let subject = conflict.id.subject
+            guard history.conflicts(for: subject).contains(conflict),
+                  let option = conflict.options.first(where: { $0.revisions.contains(revisionID) }) else {
+                throw PracticeWeeklyScheduleSyncError.conflictChanged
+            }
+            let value: PracticeWeeklyScheduleValue
+            switch subject {
+            case .practiceHours(let weekday):
+                value = .hours(weekday: weekday, windows: option.windows)
+            case .clientAvailability(let client, let weekday):
+                guard let selected = history.revisions[revisionID]?.value,
+                    case .availability(_, let selectedAvailability) = selected else {
+                    throw PracticeWeeklyScheduleSyncError.conflictChanged
+                }
+                let available = try history.availability(for: subject)
+                let window = conflict.id.field == .availabilityWindow ? selectedAvailability.window
+                    : (available?.window ?? selectedAvailability.window)
+                let preference = conflict.id.field == .preferredWindow ? selectedAvailability.preference : available?.preference
+                value = try .availability(clientID: client, .init(weekday: weekday, window: window, preference: preference))
+            }
+            let revision = PracticeWeeklyScheduleSyncRevision(id: UUID(), predecessors: conflict.observedRevisions,
+                                                              value: value, writing: [conflict.id.field])
+            try PracticeWeeklyScheduleSyncOutbox.save(revision, for: binding, in: db)
+            return revision.id
         }
     }
 }

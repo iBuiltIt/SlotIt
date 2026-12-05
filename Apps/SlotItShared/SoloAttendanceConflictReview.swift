@@ -18,7 +18,7 @@ struct SoloAttendanceTrialAccess: Sendable {
 
     static func actions(for ids: Set<UUID>, in store: PracticeStore,
                         binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool,
-                        includesSequentialNoShowClear: Bool) -> [UUID: Action] {
+                        includesSequentialNoShowClear: Bool, includesRecording: Bool) -> [UUID: Action] {
         var actions: [UUID: Action] = [:]
         for id in ids {
             guard let review = try? store.attendanceReview(appointmentID: id) else { continue }
@@ -35,7 +35,7 @@ struct SoloAttendanceTrialAccess: Sendable {
             guard (try? store.canReviewUnchangedSoloAttendance(appointmentID: id, for: binding)) == true else { continue }
             if review.hasLedgerConflict {
                 actions[id] = .review
-            } else {
+            } else if includesRecording {
                 let choices = recordChoices(for: id, in: store, binding: binding,
                                             includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)
                 if !choices.isEmpty { actions[id] = .record(choices) }
@@ -45,10 +45,11 @@ struct SoloAttendanceTrialAccess: Sendable {
     }
 
     static func recordChoices(for id: UUID, in store: PracticeStore, binding: PracticeSyncBinding,
-                              includesFirstSoloPrepaidAttendance: Bool) -> [AttendanceKind] {
+                              includesFirstSoloPrepaidAttendance: Bool, allowsOrdinaryNoShow: Bool = false) -> [AttendanceKind] {
         [AttendanceKind.attended, .noShow].filter {
             (try? store.previewAttendance(AttendanceInput($0), appointmentID: id,
-                soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance)) != nil
+                soloAttendanceTrialBinding: binding, includesFirstSoloPrepaidAttendance: includesFirstSoloPrepaidAttendance,
+                allowsOrdinaryNoShow: allowsOrdinaryNoShow)) != nil
         }
     }
 }
@@ -89,10 +90,14 @@ extension View {
 
 enum SoloAttendanceTrial: Sendable {
     case ordinary
+    case connected(SoloAttendanceTrialAccess?)
     case scoped(SoloAttendanceTrialAccess?)
 
     var access: SoloAttendanceTrialAccess? {
-        if case .scoped(let access) = self { access } else { nil }
+        switch self {
+        case .ordinary: nil
+        case .connected(let access), .scoped(let access): access
+        }
     }
 
     var isScoped: Bool {
@@ -112,13 +117,38 @@ extension EnvironmentValues {
 }
 
 #if DEBUG
+extension PracticePrepaidReviewVerification.Review {
+    func transferEffect(keeping visitID: UUID) -> String? {
+        guard case .transfer(let review) = self,
+              let direct = review.review.claims.first(where: { $0.evidence.transferID == review.review.purchaseID })
+        else { return nil }
+        return direct.evidence.visitID == visitID ? "Releases the transfer" : "Keeps the transfer"
+    }
+}
+
 struct PrepaidSessionReviewAccess: Sendable {
     typealias Review = PracticePrepaidReviewVerification.Review
+
+    struct Candidate: Sendable {
+        let visitID: UUID
+        let bookingHeads: Set<UUID>
+
+        init?(_ booking: BookingState) {
+            guard booking.group == nil, booking.overlappingBookingIDs.isEmpty,
+                  booking.canEdit || booking.phase == .conflict else { return nil }
+            visitID = booking.id
+            bookingHeads = booking.headIDs.union(booking.confirmationIDs)
+        }
+    }
 
     let review: @Sendable (UUID, Set<UUID>, PracticeStore) throws -> Review?
     let isAvailable: @MainActor @Sendable () -> Bool
     let save: @MainActor @Sendable (Review, UUID, UUID, PracticeStore) throws -> Void
     let didCommit: @MainActor @Sendable () -> Void
+
+    func review(_ candidate: Candidate, in store: PracticeStore) throws -> Review? {
+        try review(candidate.visitID, candidate.bookingHeads, store)
+    }
 
     static func local(workspaceID: UUID, scenario: PracticePrepaidReviewVerification.Scenario,
                       expectedBinding: PracticeSyncBinding? = nil) -> Self {
@@ -137,13 +167,26 @@ struct PrepaidSessionReviewAccess: Sendable {
     static func connected(_ attendance: SoloAttendanceTrialAccess) -> Self? {
         guard attendance.includesFirstSoloPrepaidAttendance else { return nil }
         return Self(review: { visit, heads, store in
-            try store.reviewTypedDirectPrepaidConflict(for: visit, expectedBookingHeads: heads,
-                                                       binding: attendance.binding).map(Review.direct)
+            if let transfer = try store.reviewPersonalTransferConflict(for: visit, expectedBookingHeads: heads,
+                                                                       binding: attendance.binding) {
+                return .transfer(transfer)
+            }
+            if let ordinary = try store.reviewOrdinaryDirectPrepaidConflict(for: visit, expectedBookingHeads: heads,
+                                                                           binding: attendance.binding) {
+                return .direct(ordinary)
+            }
+            return try store.reviewTypedDirectPrepaidConflict(for: visit, expectedBookingHeads: heads,
+                                                              binding: attendance.binding).map(Review.direct)
         }, isAvailable: attendance.isAvailable, save: { review, visit, id, store in
             try attendance.verify()
-            guard case .direct(let bound) = review, bound.binding == attendance.binding
-            else { throw PracticeSyncError.wrongAccount }
-            _ = try store.settleTypedDirectPrepaidConflict(bound, keeping: visit, id: id)
+            switch review {
+            case .transfer(let bound):
+                guard bound.binding == attendance.binding else { throw PracticeSyncError.wrongAccount }
+                _ = try store.settlePersonalTransferConflict(bound, keeping: visit, id: id)
+            case .direct(let bound):
+                guard bound.binding == attendance.binding else { throw PracticeSyncError.wrongAccount }
+                _ = try store.settleSyncableDirectPrepaidConflict(bound, keeping: visit, id: id)
+            }
         }, didCommit: attendance.didCommit)
     }
 }
@@ -153,16 +196,18 @@ struct PrepaidSessionReviewAccess: Sendable {
 extension DevelopmentSyncHost {
     func soloAttendanceTrial(in store: PracticeStore, foreground: @escaping @MainActor @Sendable () -> Bool) -> SoloAttendanceTrial {
         guard Self.includesSoloAttendanceChoices else { return .ordinary }
-        guard let access, let binding = cachedBinding else { return .scoped(nil) }
+        let restricted = ProcessInfo.processInfo.arguments.contains("--sync-development-solo-attendance")
+        guard let access, let binding = cachedBinding else { return restricted ? .scoped(nil) : .connected(nil) }
         let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
             guard let self, let store, foreground(), self.access != nil, self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
-        return .scoped(SoloAttendanceTrialAccess(binding: binding, includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
+        let review = SoloAttendanceTrialAccess(binding: binding, includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
             includesSequentialNoShowClear: Self.includesSequentialNoShowClear, isAvailable: isAvailable, verify: { [weak self] in
             guard let self, isAvailable() else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
-        }, didCommit: { [weak self] in self?.localEditCommitted() }))
+        }, didCommit: { [weak self] in self?.localEditCommitted() })
+        return restricted ? .scoped(review) : .connected(review)
     }
 }
 #endif
@@ -210,10 +255,15 @@ struct SoloAttendanceConflictReview: View {
     }
 
     private struct Choice: Equatable, Identifiable, Sendable {
+        enum Funding: Equatable, Sendable {
+            case receipt(GroupPackagePurchase)
+            case transfer(PackageCreditMove)
+        }
+
         let id: UUID
         let payer: String
         let operation: OutcomeOperation
-        let receipt: GroupPackagePurchase?
+        let funding: Funding?
         let recordedAt: Date
     }
 
@@ -394,8 +444,8 @@ struct SoloAttendanceConflictReview: View {
             if let people = decision?.requiredPeople {
                 Text(people == 1 ? "Covers one person" : "Covers \(people) people").foregroundStyle(.secondary)
             }
-            if let receipt = choice.receipt {
-                Text(receiptLabel(receipt, timezone: timezone)).foregroundStyle(.secondary)
+            if let funding = choice.funding {
+                Text(fundingLabel(funding, timezone: timezone)).foregroundStyle(.secondary)
             } else if case .prepaid = decision?.packagePayment {
                 Text("Linked receipt unavailable").foregroundStyle(.secondary)
             }
@@ -407,11 +457,24 @@ struct SoloAttendanceConflictReview: View {
         .contentShape(Rectangle())
     }
 
-    private func receiptLabel(_ purchase: GroupPackagePurchase, timezone: TimeZone) -> String {
-        let date = (try? AppointmentTime(civilDate: purchase.date, minuteOfDay: 720, zone: timezone, duration: 1).start
-            .formatted(Date.FormatStyle(locale: locale, timeZone: timezone).month(.abbreviated).day().year())) ?? purchase.date
-        let people = purchase.package.people == 1 ? "1 person" : "\(purchase.package.people) people"
-        return "Linked receipt · \(date) · \(purchase.package.duration) min · \(people)"
+    private func fundingLabel(_ funding: Choice.Funding, timezone: TimeZone) -> String {
+        let label: String
+        let day: String
+        let package: GroupPackage
+        switch funding {
+        case .receipt(let purchase):
+            label = "Linked receipt"
+            day = purchase.date
+            package = purchase.package
+        case .transfer(let transfer):
+            label = "Transferred from \(transfer.sourceName)"
+            day = transfer.date
+            package = transfer.package
+        }
+        let date = (try? AppointmentTime(civilDate: day, minuteOfDay: 720, zone: timezone, duration: 1).start
+            .formatted(Date.FormatStyle(locale: locale, timeZone: timezone).month(.abbreviated).day().year())) ?? day
+        let people = package.people == 1 ? "1 person" : "\(package.people) people"
+        return "\(label) · \(date) · \(package.duration) min · \(people)"
     }
 
     private func chargeSummary(_ decision: AttendanceDecision?) -> String {
@@ -530,14 +593,16 @@ struct SoloAttendanceConflictReview: View {
                             hasScheduleConflict: booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty)
         }
         let entries = try store.ledgerHistory(for: booking.clientID)
+        let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
         let outcome = LedgerProjection.outcomes(entries)[id]
         let choices = entries.filter { review.headIDs.contains($0.id) }.compactMap { entry -> Choice? in
             guard case .outcome(let operation) = entry.fact, operation.appointmentID == id else { return nil }
-            let receipt = operation.decision?.packagePayment?.purchaseID.flatMap { purchaseID in
-                try? store.packagePurchaseVersion(id: purchaseID).purchase
+            let funding = operation.decision?.packagePayment?.purchaseID.flatMap { purchaseID -> Choice.Funding? in
+                if case .packageCreditMove(let transfer)? = byID[purchaseID]?.fact { return .transfer(transfer) }
+                return (try? store.packagePurchaseVersion(id: purchaseID).purchase).map(Choice.Funding.receipt)
             }
             return Choice(id: entry.id, payer: entry.clientID.flatMap { names[$0] } ?? name, operation: operation,
-                          receipt: receipt, recordedAt: entry.recordedAt)
+                          funding: funding, recordedAt: entry.recordedAt)
         }.sorted {
             ($0.recordedAt, $0.id.uuidString) < ($1.recordedAt, $1.id.uuidString)
         }

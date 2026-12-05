@@ -39,7 +39,7 @@ final class PhoneScheduleHistory {
         case series(StandingEditReceipt)
         case profile(UUID)
         case group(UUID)
-        case pricing
+        case pricing(PhonePricingEditReceipt)
         case purchase(UUID)
         case attendeePlan(UUID)
         case recurringAttendee(UUID)
@@ -86,7 +86,7 @@ final class PhoneScheduleHistory {
     }
 
     func record(_ receipt: PhonePricingEditReceipt) {
-        record("Edit Pricing", resource: .pricing, before: .pricing(receipt.before), after: .pricing(receipt.after), reversal: .pricing)
+        record("Edit Pricing", resource: .pricing, before: .pricing(receipt.before), after: .pricing(receipt.after), reversal: .pricing(receipt))
     }
 
     func record(_ receipt: PhonePurchaseEditReceipt) {
@@ -108,15 +108,13 @@ final class PhoneScheduleHistory {
     }
 
     @discardableResult
-    func perform(_ direction: Direction, in store: PracticeStore,
-                 sessionPricingSyncBinding: PracticeSyncBinding? = nil) throws -> Bool {
+    func perform(_ direction: Direction, in store: PracticeStore) throws -> Bool {
         guard var entry = (direction == .redo ? redoEntries : undoEntries).last else { return false }
         let destination = direction == .redo ? entry.after : entry.before
         let expected = direction == .redo ? entry.before : entry.after
         let restored: Versions
         do {
-            restored = try reverse(entry.reversal, to: destination, from: expected, in: store,
-                                   sessionPricingSyncBinding: sessionPricingSyncBinding)
+            restored = try reverse(entry.reversal, to: destination, from: expected, in: store)
         } catch {
             if case .recordedAttendance(let id) = error as? SavedBookingEditError {
                 invalidate([.booking(id)])
@@ -190,7 +188,7 @@ final class PhoneScheduleHistory {
     }
 
     private func reverse(_ reversal: Reversal, to destination: Versions, from expected: Versions,
-                         in store: PracticeStore, sessionPricingSyncBinding: PracticeSyncBinding?) throws -> Versions {
+                         in store: PracticeStore) throws -> Versions {
         switch reversal {
         case .booking:
             return try Self.versions(store.restoreBookingEdit(Self.bookings(destination), ifCurrent: Self.bookings(expected)))
@@ -217,12 +215,12 @@ final class PhoneScheduleHistory {
             }
             let restored = try store.restoreGroupEdit(target, ifCurrent: current)
             return [resource: .group(restored.revision)]
-        case .pricing:
+        case .pricing(let original):
             guard case .pricing(let target)? = destination[.pricing], case .pricing(let current)? = expected[.pricing] else {
                 throw SavedBookingEditError.changed
             }
             return [.pricing: .pricing(try store.restoreSessionPricing(target, ifCurrent: current,
-                                                                       sessionPricingSyncBinding: sessionPricingSyncBinding))]
+                                                                       originalEdit: (original.before, original.after)))]
         case .purchase(let id):
             let resource = Resource.purchase(id)
             guard case .purchase(let target)? = destination[resource], case .purchase(let current)? = expected[resource] else {

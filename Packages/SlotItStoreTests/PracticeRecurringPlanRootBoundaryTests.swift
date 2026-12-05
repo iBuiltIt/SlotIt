@@ -19,7 +19,7 @@ import Testing
         #expect(try await source.db.read { try PracticeBookingSync.variants(for: original.id, in: $0).isEmpty })
         #expect(try await source.db.read { try PracticeRecurringAttendeeOutbox.enrolled(original.id, for: fixture.binding, in: $0) } == exact)
         #expect(try source.pendingPracticeSyncOperations(for: fixture.binding, includesClientProfiles: true,
-                                                          includesRecurringStopChoices: true).isEmpty)
+                                                          includesRecurringStopChoices: true) == [exact])
 
         let receiver = try fixture.peer()
         try receiver.applyReceivedPracticeSyncOperations([exact], for: fixture.binding)
@@ -35,6 +35,8 @@ import Testing
         #expect(try source.pendingRecurringFirstStopSyncOperations(for: fixture.binding).isEmpty)
         #expect(try receiver.pendingRecurringFirstStopSyncOperations(for: fixture.binding).count == 1)
         #expect(try await source.db.read { try PracticeRecurringAttendeeOutbox.enrolled(original.id, for: fixture.binding, in: $0) } == exact)
+        try source.acknowledgeVerifiedPracticeSyncOperations([exact], for: fixture.binding, includesSessionNotes: true)
+        #expect(try source.pendingRecurringFirstStopSyncOperations(for: fixture.binding).count == 1)
     }
 
     @Test func settledOrdinaryTailCanBeProvedInTheSameGenerationWithoutReplacement() async throws {

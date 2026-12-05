@@ -31,6 +31,10 @@ struct PhoneGroupDisbandReview: View {
                         Text(preview.group.roster.name).font(.headline)
                         Text("Future group bookings will be cancelled and repeats will end. Earlier visits and personal balances stay with each person.")
                     }
+                    if preview.hasDisputedAssignments {
+                        Text("Open Review Session Assignments in the sync controls before disbanding.")
+                            .foregroundStyle(.secondary)
+                    }
                     if !preview.unassigned.isEmpty {
                         remainingCredit(preview.unassigned)
                     }

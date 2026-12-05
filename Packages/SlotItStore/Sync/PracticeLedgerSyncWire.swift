@@ -6,8 +6,10 @@ import SlotItDomain
 /// order, and numbers we cannot represent are retained across older builds.
 enum PracticeLedgerSyncWire {
     static let recordType = "ledger-entry-v1"
+    static let ordinaryRecordType = "ledger-practice-entry-v1"
     static let personalPurchaseRecordType = "ledger-personal-package-purchase-v1"
     static let personalPurchaseRevisionType = "ledger-personal-package-revision-v1"
+    static let ordinaryRecordTypes: Set<String> = [recordType, ordinaryRecordType, personalPurchaseRecordType, personalPurchaseRevisionType]
 
     struct Record {
         let entry: LedgerEntry
@@ -15,6 +17,17 @@ enum PracticeLedgerSyncWire {
         var recordType = PracticeLedgerSyncWire.recordType
 
         var id: UUID { entry.id }
+
+        var supportsOrdinaryReplay: Bool {
+            guard recordType == PracticeLedgerSyncWire.recordType else { return true }
+            switch entry.fact {
+            case .purchase, .refund, .resolveRefunds: return true
+            case .outcome(let operation):
+                return operation.chosenOperationID == nil && operation.predecessors.isEmpty &&
+                    operation.decision.map(PracticeSoloAttendanceSyncWire.isZeroEffect) == true
+            default: return false
+            }
+        }
     }
 
     private struct TypedPayload: Decodable {
@@ -44,22 +57,58 @@ enum PracticeLedgerSyncWire {
 
     static func decode(_ envelope: PracticeSyncStoredOperation) throws -> Record {
         let type = envelope.operation.recordType
-        guard type == recordType || type == personalPurchaseRecordType || type == personalPurchaseRevisionType else {
+        guard type == recordType || ordinaryRecordTypes.contains(type) else {
             throw PracticeSyncImportError.unsupportedStream(type)
         }
         var record = try record(id: envelope.operation.id, payload: Data(envelope.operation.payloadJSON.utf8))
-        guard !record.entry.isDirectPrepaidSettlementEvidence else { throw PracticeSyncImportError.unsupportedPayload }
-        if case .outcome(let operation) = record.entry.fact, operation.reviewedMoveClear != nil {
-            throw PracticeSyncImportError.unsupportedPayload
+        if record.entry.isDirectPrepaidSettlementEvidence {
+            guard type == ordinaryRecordType, record.entry.usesOrdinaryDirectPrepaidDelivery
+            else { throw PracticeSyncImportError.unsupportedPayload }
         }
-        if type == personalPurchaseRecordType, !isPersonalPurchase(record.entry) {
-            throw PracticeSyncImportError.unsupportedPayload
+        if case .resolveGroupCreditAssignment(let decision) = record.entry.fact {
+            guard type == ordinaryRecordType, record.entry.clientID == nil, decision.hasValidIDs(id: record.id)
+            else { throw PracticeSyncImportError.unsupportedPayload }
+        }
+        if case .outcome(let operation) = record.entry.fact {
+            guard operation.reviewedMoveClear == nil,
+                  operation.reviewedPaidMove == nil || type == ordinaryRecordType
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            if operation.terminalClearChoice != nil {
+                guard type == ordinaryRecordType, AttendanceMoveClearRecords.validTerminalChoiceShape(operation, id: record.id)
+                else { throw PracticeSyncImportError.unsupportedPayload }
+            }
+        }
+        if type == personalPurchaseRecordType {
+            guard isPersonalPurchase(record.entry), record.entry.paymentApplicationID == nil else {
+                throw PracticeSyncImportError.unsupportedPayload
+            }
         }
         if type == personalPurchaseRevisionType, personalPurchaseRevision(record.entry) == nil {
             throw PracticeSyncImportError.unsupportedPayload
         }
+        if type == ordinaryRecordType {
+            switch record.entry.fact {
+            case .packageCreditMove(let move):
+                guard move.isValid, record.entry.clientID == move.recipientID else { throw PracticeSyncImportError.unsupportedPayload }
+            case .settlePersonalTransfer, .settleDirectPrepaid, .outcome:
+                guard record.entry.clientID != nil else { throw PracticeSyncImportError.unsupportedPayload }
+            case .billing(let revision):
+                if case .sessionPricing = revision.change { throw PracticeSyncImportError.unsupportedPayload }
+            case .groupPurchase, .reviseGroupPurchase, .groupAttendance, .resolveGroupCreditAssignment:
+                break
+            default:
+                throw PracticeSyncImportError.unsupportedPayload
+            }
+        }
         record.recordType = type
         return record
+    }
+
+    static func isOrdinaryReceipt(_ receipt: PracticeSyncStoredOperation) throws -> Bool {
+        let type = receipt.operation.recordType
+        guard ordinaryRecordTypes.contains(type) else { return false }
+        guard type == recordType else { return true }
+        return try decode(receipt).supportsOrdinaryReplay
     }
 
     static func isPersonalPurchase(_ entry: LedgerEntry) -> Bool {
@@ -79,23 +128,23 @@ enum PracticeLedgerSyncWire {
 
     static func hasPersonalPurchaseRevisionEvidence(_ revision: GroupPurchaseRevision, for binding: PracticeSyncBinding,
                                                     in db: Database) throws -> Bool {
-        // Standalone receipts and compound payments can share buyer fields.
-        // The exact retained envelope proves which path saved the receipt.
-        guard try hasExactStoredEnvelope(revision.purchaseID, type: personalPurchaseRecordType, for: binding, in: db)
+        // A matching shape can also come from Buy & Apply. Require the
+        // standalone envelope or its exact history in the verified baseline.
+        guard try hasPersonalPurchaseEvidence(revision.purchaseID, type: personalPurchaseRecordType, for: binding, in: db)
         else { return false }
-        for parent in revision.predecessors where parent != revision.purchaseID {
-            guard try hasExactStoredEnvelope(parent, type: personalPurchaseRevisionType, for: binding, in: db)
-            else { return false }
+        return try revision.predecessors.subtracting([revision.purchaseID]).allSatisfy {
+            try hasPersonalPurchaseEvidence($0, type: personalPurchaseRevisionType, for: binding, in: db)
         }
-        return true
     }
 
-    private static func hasExactStoredEnvelope(_ id: UUID, type: String, for binding: PracticeSyncBinding,
-                                               in db: Database) throws -> Bool {
+    private static func hasPersonalPurchaseEvidence(_ id: UUID, type: String, for binding: PracticeSyncBinding,
+                                                    in db: Database) throws -> Bool {
         guard var stored = try stored(id, in: db), try !PracticeBookingSync.isQuarantined(id, in: db)
         else { return false }
         stored.recordType = type
-        return try PracticeBookingSync.variants(for: id, in: db).contains(envelope(stored, for: binding))
+        if try PracticeBookingSync.variants(for: id, in: db).contains(envelope(stored, for: binding)) { return true }
+        if try PracticeDirectPrepaidBaselineMembership.confirmsRevisionDependency(stored, for: binding, in: db) { return true }
+        return try type == personalPurchaseRecordType && PracticeDirectPrepaidBaselineMembership.confirms(stored, for: binding, in: db)
     }
 
     static func hasAcknowledgedPersonalPurchase(_ purchase: Record, for binding: PracticeSyncBinding,
@@ -107,6 +156,24 @@ enum PracticeLedgerSyncWire {
         var typed = purchase
         typed.recordType = personalPurchaseRecordType
         return try PracticeBookingSync.variants(for: purchase.id, in: db) == [envelope(typed, for: binding)]
+    }
+
+    static func hasAcknowledgedTransfer(_ record: Record, for binding: PracticeSyncBinding,
+                                        in db: Database) throws -> Bool {
+        guard case .packageCreditMove = record.entry.fact,
+              try !PracticeBookingSync.isQuarantined(record.id, in: db),
+              try Bool.fetchOne(db, sql: "SELECT NOT EXISTS(SELECT 1 FROM ledger_outbox WHERE op_id = ?)",
+                                arguments: [record.id]) == true else { return false }
+        let receipts = try PracticeBookingSync.variants(for: record.id, in: db)
+        // A verified baseline installs the typed ledger history without an ordinary receipt.
+        if receipts.isEmpty { return true }
+        return try hasOrdinaryReceipt(record.id, for: binding, in: db)
+    }
+
+    static func hasOrdinaryReceipt(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws -> Bool {
+        guard var record = try stored(id, in: db), try !PracticeBookingSync.isQuarantined(id, in: db) else { return false }
+        record.recordType = ordinaryRecordType
+        return try PracticeBookingSync.variants(for: id, in: db) == [envelope(record, for: binding)]
     }
 
     static func stored(_ id: UUID, in db: Database) throws -> Record? {

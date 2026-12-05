@@ -151,35 +151,51 @@ enum PracticeBookingSyncEngineState {
         try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: bytes)
     }
 
-    private static func stagedReceipts(for binding: PracticeSyncBinding, in db: Database) throws -> [Data] {
+    static func stagedReceipts(for binding: PracticeSyncBinding, in db: Database) throws -> [Data] {
+        let streams: [(String, String)] = [
+            (PracticeProfileSyncWire.recordType, "client_profile_op"),
+            (PracticeBookingSyncWire.recordType, "appointment_op"),
+            (PracticeBookingSyncWire.groupRecordType, "appointment_op"),
+            (PracticeClientAbsenceSyncWire.recordType, "client_schedule_op"),
+            (PracticeSessionNoteSyncWire.recordType, "session_note_op"),
+            (PracticeSessionNoteResolutionRecords.recordType, "session_note_op"),
+            (PracticeSessionAttentionSyncWire.recordType, "session_attention_op"),
+            (PracticeBlackoutSyncWire.recordType, "trainer_block_op"),
+            (PracticeBlackoutSyncWire.commandType, "trainer_block_op"),
+            (PracticeRecurringAttendeeWire.planType, "scheduled_drop_in"),
+            (PracticeRecurringScopedPlanRootWire.recordType, "scheduled_drop_in"),
+            (PracticeRecurringAttendeeWire.stopType, "scheduled_drop_in_stop"),
+            (PracticeRecurringStopChoices.recordType, "scheduled_drop_in_stop_choice"),
+            (PracticeSoloAttendanceSyncWire.recordType, "ledger_op"),
+            (PracticeSoloAttendanceClearSyncWire.recordType, "ledger_op"),
+            (PracticeLedgerSyncWire.recordType, "ledger_op"),
+            (PracticeSoloPrepaidAttendanceSyncWire.recordType, "ledger_op"),
+            (PracticeSoloMixedAttendanceChoiceDelivery.recordType, "ledger_op"),
+            (PracticeDirectPrepaidChoiceSync.recordType, "ledger_op"),
+            (PracticeAttendanceMoveKeepSync.recordType, AttendanceMoveRecords.keepTable),
+            (PracticeSessionPricingSync.recordType, "ledger_op"),
+            (PracticeLedgerSyncWire.personalPurchaseRecordType, "ledger_op"),
+            (PracticeLedgerSyncWire.personalPurchaseRevisionType, "ledger_op"),
+            (PracticeLedgerSyncWire.ordinaryRecordType, "ledger_op"),
+            (PracticeWeeklyScheduleSyncRevision.availabilityType, "client_schedule_op"),
+            (PracticeWeeklyScheduleSyncRevision.hoursType, "practice_hours_op"),
+            (PracticeGroupSync.recordType, "client_group_revision"),
+            (PracticeGroupOwnerEligibilitySync.recordType, PracticeGroupOwnerEligibilitySync.table),
+            (PracticeStandingRootSync.recordType, "standing_slot"),
+            (PracticeStandingCommandSync.recordType, PracticeStandingCommandSync.table),
+            (PracticePlannedAttendeeSync.recordType, "planned_attendees_revision"),
+        ] + PracticeRecurringAttendeeChanges.Kind.allCases.map { ($0.rawValue, $0.table) }
+            + PracticeSessionPricingChoiceSync.recordTypes.sorted().map { ($0, "ledger_op") }
+        let conditions = streams.map { _, table in
+            "WHEN ? THEN NOT EXISTS(SELECT 1 FROM \(table) WHERE id = received.op_id)"
+        }.joined(separator: "\n")
         let rows = try Row.fetchAll(db, sql: """
             SELECT received.op_id, received.envelope FROM practice_sync_received received
             WHERE received.quarantined = 0 AND CASE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType')
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM client_profile_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM appointment_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM client_schedule_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_note_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_note_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM session_attention_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM trainer_block_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM scheduled_drop_in WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM scheduled_drop_in_stop WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM scheduled_drop_in_stop_choice WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
-                WHEN ? THEN NOT EXISTS(SELECT 1 FROM ledger_op WHERE id = received.op_id)
+                \(conditions)
                 ELSE 0 END
             ORDER BY received.op_id, received.envelope
-            """, arguments: [PracticeProfileSyncWire.recordType, PracticeBookingSyncWire.recordType,
-                              PracticeClientAbsenceSyncWire.recordType, PracticeSessionNoteSyncWire.recordType,
-                              PracticeSessionNoteResolutionRecords.recordType, PracticeSessionAttentionSyncWire.recordType,
-                              PracticeBlackoutSyncWire.recordType, PracticeRecurringAttendeeWire.planType,
-                              PracticeRecurringAttendeeWire.stopType, PracticeRecurringStopChoices.recordType,
-                              PracticeSoloAttendanceSyncWire.recordType, PracticeLedgerSyncWire.recordType,
-                              PracticeSoloPrepaidAttendanceSyncWire.recordType, PracticeSoloMixedAttendanceChoiceDelivery.recordType,
-                              PracticeLedgerSyncWire.personalPurchaseRecordType])
+            """, arguments: StatementArguments(streams.map { $0.0 }))
         return try rows.compactMap { row in
             let bytes: Data = try row.decode(forColumn: "envelope")
             let id: UUID = try row.decode(forColumn: "op_id")
@@ -187,7 +203,8 @@ enum PracticeBookingSyncEngineState {
             guard entry.operation.id == id else { throw PracticeSyncImportError.unsupportedPayload }
             try PracticeBookingSync.requireAddress(entry, for: binding)
             if entry.operation.recordType == PracticeLedgerSyncWire.recordType,
-               try !PracticeSoloAttendanceConflictSync.isSettlementReceipt(entry) { return nil }
+               try !PracticeSoloAttendanceConflictSync.isSettlementReceipt(entry),
+               try !PracticeLedgerSyncWire.isOrdinaryReceipt(entry) { return nil }
             return bytes
         }
     }

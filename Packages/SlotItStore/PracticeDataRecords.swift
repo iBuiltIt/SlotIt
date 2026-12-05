@@ -85,6 +85,7 @@ enum PracticeDataRecords {
     }
 
     static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, retaining rawDetails: Data? = nil,
+                       ownerArchiveWitness: GroupOwnerArchiveWitness? = nil,
                        in db: Database) throws {
         var parents: Set<UUID> = []
         var primary: UUID?
@@ -97,15 +98,22 @@ enum PracticeDataRecords {
                   let raw = try rawDetails ?? Data.fetchOne(db, sql: "SELECT details FROM current_client WHERE client_id = ?",
                                                             arguments: [clientID])
             else { throw ScheduleError.clientProfileChanged }
-            details = try ProfileDetailsJSON.encode(profile.details, retainingRawFieldsFrom: raw, in: db)
+            var authored = profile.details
+            let current = try profileForDisplay(for: clientID, in: db)
+            if current.details.archivePeriods == authored.archivePeriods,
+               let rawEligibility = try Row.fetchOne(db, sql: "SELECT * FROM \(PracticeGroupOwnerEligibilitySync.rawProfiles) WHERE client_id = ?",
+                                                     arguments: [clientID]) {
+                authored.archivePeriods = try PracticeDataRecords.profile(rawEligibility).details.archivePeriods
+            }
+            details = try ProfileDetailsJSON.encode(authored, retainingRawFieldsFrom: raw, in: db)
         } else {
             details = try JSONEncoder().encode(profile.details)
         }
         try db.execute(sql: """
-            INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details, owner_archive_witness)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [profile.revisionID, profile.client.id, primary, profile.client.name, profile.details.activeFrom,
-                              profile.details.inactiveFrom, details])
+                              profile.details.inactiveFrom, details, try ownerArchiveWitness.map(JSONEncoder().encode)])
         if let primary { try RevisionStream.profile.attach(parents.subtracting([primary]), to: profile.revisionID, in: db) }
         try db.execute(sql: "INSERT INTO practice_data_outbox (client_op_id) VALUES (?)", arguments: [profile.revisionID])
         try PracticeProfileSyncOutbox.enroll(profile.revisionID, in: db)
@@ -126,14 +134,11 @@ enum PracticeDataRecords {
     }
 
     static func hours(in db: Database) throws -> PracticeHours {
-        let rows = try Row.fetchAll(db, sql: """
-            SELECT weekday, windows FROM practice_hours_op
-            WHERE sequence IN (SELECT MAX(sequence) FROM practice_hours_op GROUP BY weekday)
-            """)
+        let history = try PracticeWeeklyScheduleSyncHistory(in: db, includesAvailability: false)
         var overrides: [Int: [Range<Int>]] = [:]
-        let decoder = JSONDecoder()
-        for row in rows {
-            overrides[row["weekday"]] = try decoder.decode([Range<Int>].self, from: row["windows"])
+        for subject in history.subjects {
+            guard case .practiceHours(let weekday) = subject else { continue }
+            overrides[weekday] = history.windows(for: .practiceHours, of: subject)
         }
         return try PracticeHours(overrides: overrides)
     }

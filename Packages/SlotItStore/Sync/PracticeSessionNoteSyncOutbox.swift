@@ -15,6 +15,7 @@ enum PracticeSessionNoteSyncOutbox {
     }
 
     static func prepareLocalEdit(visitID: UUID, in db: Database) throws -> PracticeSyncBinding? {
+        if try PracticePortableVisitReviews.holdsNote(for: visitID, in: db) { throw SessionNoteError.changed }
         guard let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
               let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: data).acceptedBinding
         else { return nil }

@@ -28,52 +28,58 @@ final class DevelopmentSyncHost {
     nonisolated static var runsDevelopmentTrial: Bool {
         #if os(macOS)
         guard Bundle.main.bundleIdentifier == "dev.slotit.KeyboardVerification" else { return false }
-        #endif
         return ProcessInfo.processInfo.arguments.contains("--development-sync")
+        #else
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--fake-practice") || arguments.contains("--local-verification-workspace") { return false }
+        return arguments.contains("--development-sync") || arguments.contains("--development-setup-workspace")
+            || UserDefaults.standard.bool(forKey: "opensDevelopmentSync")
+            || UserDefaults.standard.string(forKey: "opensDevelopmentSetupWorkspace") != nil
+        #endif
     }
 
     nonisolated static var includesClientProfiles: Bool {
-        ProcessInfo.processInfo.arguments.contains("--sync-development-client-profiles")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesDatedBlackouts: Bool {
-        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-blackouts")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesSessionNotes: Bool {
-        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-notes")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesSessionAttention: Bool {
-        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-attention")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesRecurringEndDateReview: Bool {
-        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--review-development-end-dates")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesSoloAttendanceChoices: Bool {
-        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-solo-attendance")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesFirstSoloPrepaidAttendance: Bool {
-        includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-paid-attendance")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesScopedRecurringPlanRoots: Bool {
-        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-recurring-guest")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesSequentialNoShowClear: Bool {
-        includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-clear-no-show")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesMovedVisitComparisons: Bool {
-        includesSoloAttendanceChoices && ProcessInfo.processInfo.arguments.contains("--sync-development-compare-moved-visits")
+        runsDevelopmentTrial
     }
 
     nonisolated static var includesSessionPricing: Bool {
-        runsDevelopmentTrial && ProcessInfo.processInfo.arguments.contains("--sync-development-pricing")
+        runsDevelopmentTrial
     }
 
     nonisolated static var directory: URL {
@@ -131,15 +137,20 @@ final class DevelopmentSyncHost {
         let held = heldChangesMessage
         switch session.status {
         case .idle:
-            return held ?? (access == nil ? "Verify your iCloud account." : "Development practice")
-        case .pending(let count):
-            if let held { return "\(pendingChanges(count)) \(held)" }
-            return "Saved here. \(pendingChanges(count))"
+            if let held { return held }
+            if session.pendingCount > 0 { return "Saved here. \(pendingChanges(session.pendingCount))" }
+            return access == nil ? "Verify your iCloud account." : "Development practice"
+        case .pending:
+            let pending = pendingChanges(session.pendingCount)
+            if let held { return "\(pending) \(held)" }
+            return "Saved here. \(pending)"
         case .syncing:
             if let held { return "Syncing… \(held)" }
             return "Syncing…"
         case .caughtUp(let date):
-            return held ?? "Last synced at \(date.formatted(date: .omitted, time: .shortened))."
+            if let held { return held }
+            if session.pendingCount > 0 { return "Saved here. \(pendingChanges(session.pendingCount))" }
+            return "Last synced at \(date.formatted(date: .omitted, time: .shortened))."
         case .offline:
             let count = session.pendingCount
             if let held {
@@ -184,21 +195,43 @@ final class DevelopmentSyncHost {
     func attendanceMoveTrialAccess(in store: PracticeStore,
                                    foreground: @escaping @MainActor @Sendable () -> Bool) -> AttendanceMoveTrialAccess? {
         let comparesSyncedMoves = Self.includesMovedVisitComparisons
-        guard comparesSyncedMoves || ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits"),
-              let access, let binding = cachedBinding else { return nil }
+        let comparesLocalMoves = ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits")
+        guard let access, let binding = cachedBinding else { return nil }
         let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
             guard let self, let store, foreground(), self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
-        return AttendanceMoveTrialAccess(isAvailable: isAvailable, keepOutcome: { [weak self, weak store] review, id in
+        return AttendanceMoveTrialAccess(isAvailable: isAvailable, includesScopedReview: comparesSyncedMoves || comparesLocalMoves,
+            keepOutcome: { [weak self, weak store] review, id in
             guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
-            if comparesSyncedMoves {
+            if try store.canSettleAttendanceAfterMove(review) {
+                try self.session.verifyLocalAccess(access)
+                try store.settleAttendanceAfterMove(review, keepingAttendance: true, id: id)
+                self.localEditCommitted()
+            } else if comparesSyncedMoves {
                 try self.session.verifyLocalAccess(access)
                 try store.keepConnectedRecordedAttendanceAfterMove(review, for: binding, id: id)
                 self.localEditCommitted()
-            } else {
+            } else if comparesLocalMoves {
                 try store.keepRecordedAttendanceAfterMove(review, id: id)
+            } else {
+                throw AttendanceError.outcomeChanged
             }
+        }, clearOutcome: { [weak self, weak store] review, id in
+            guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+            try store.settleAttendanceAfterMove(review, keepingAttendance: false, note: "Reviewed the moved visit", id: id)
+            self.localEditCommitted()
+        }, settleGroupOutcome: { [weak self, weak store] review, keeping, id in
+            guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+            try store.settleGroupAttendanceAfterMove(review, keepingAttendance: keeping, id: id)
+            self.localEditCommitted()
+        }, settleTerminalClear: { [weak self, weak store] review, id in
+            guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+            try store.settleTerminalAttendanceClear(review, id: id)
+            self.localEditCommitted()
         })
     }
 
@@ -242,8 +275,15 @@ final class DevelopmentSyncHost {
             try self.session.verifyLocalAccess(access)
             guard isAvailable(), try store.bookingSyncWriteFence(for: binding)?.isRestorePending != true,
                   try store.initiatingReplacementHold(for: binding) == nil else { throw PracticeSyncError.headChanged }
-            _ = try store.resolveSessionNoteConflict(for: resolution.visitID, keeping: resolution.selectedHead,
-                                                     expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
+            if let selectedHead = resolution.selectedHead {
+                _ = try store.resolveSessionNoteConflict(for: resolution.visitID, keeping: selectedHead,
+                    expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
+            } else if let text = resolution.customText {
+                _ = try store.resolveSessionNoteConflict(for: resolution.visitID, writing: text,
+                    expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
+            } else {
+                throw SessionNoteError.changed
+            }
             if isAvailable() {
                 self.revision += 1
                 if Self.includesSessionNotes { self.localEditCommitted() }
@@ -356,16 +396,7 @@ final class DevelopmentSyncHost {
         cachedBinding = binding
         cachedLocation = locator
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
-        try await session.start(store: store, binding: binding, access: access, includesClientProfiles: Self.includesClientProfiles,
-                                includesDatedBlackouts: Self.includesDatedBlackouts,
-                                includesSessionNotes: Self.includesSessionNotes, includesSessionAttention: Self.includesSessionAttention,
-                                includesRecurringStopChoices: Self.includesRecurringEndDateReview,
-                                includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
-                                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
-                                includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
-                                includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
-                                includesScopedRecurringPlanRoots: Self.includesScopedRecurringPlanRoots,
-                                includesSessionPricing: Self.includesSessionPricing)
+        try await session.start(store: store, binding: binding, access: access)
     }
 
     func syncNow() async {
@@ -403,27 +434,11 @@ final class DevelopmentSyncHost {
         guard let access, let binding = cachedBinding else { throw PracticeSyncError.wrongAccount }
         failure = nil
         do {
-            return try await session.adoptRequiredReplacement(in: store, access: access,
-                includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
-                includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
-                includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
-                includesScopedRecurringPlanRoots: Self.includesScopedRecurringPlanRoots,
-                includesSessionPricing: Self.includesSessionPricing)
+            return try await session.adoptRequiredReplacement(in: store, access: access)
         } catch {
             if session.binding == nil, self.access?.account == access.account,
                (try? store.syncInitializationStore.initializationState(for: access.account).acceptedBinding) == binding {
-                try? await session.start(store: store, binding: binding, access: access,
-                                         includesClientProfiles: Self.includesClientProfiles,
-                                         includesDatedBlackouts: Self.includesDatedBlackouts,
-                                         includesSessionNotes: Self.includesSessionNotes,
-                                         includesSessionAttention: Self.includesSessionAttention,
-                                         includesRecurringStopChoices: Self.includesRecurringEndDateReview,
-                                         includesSoloAttendanceChoices: Self.includesSoloAttendanceChoices,
-                                         includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
-                                         includesMovedVisitComparisons: Self.includesMovedVisitComparisons,
-                                         includesSequentialNoShowClear: Self.includesSequentialNoShowClear,
-                                         includesScopedRecurringPlanRoots: Self.includesScopedRecurringPlanRoots,
-                                         includesSessionPricing: Self.includesSessionPricing)
+                try? await session.start(store: store, binding: binding, access: access)
             }
             throw error
         }

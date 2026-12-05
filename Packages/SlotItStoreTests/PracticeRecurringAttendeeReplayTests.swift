@@ -579,7 +579,7 @@ import Testing
         try peer.applyReceivedRecurringAttendeeOperations([fixture.root], for: fixture.binding)
         try peer.db.write { db in
             try ScheduledDropIns.appendHistory(scheduleID: fixture.root.operation.id, subject: "plan".databaseValue,
-                                                visible: false, in: db)
+                                                visible: false, zone: .gmt, in: db)
         }
         let incoming = try fixture.stop("2026-12-01")
         try peer.applyReceivedRecurringAttendeeOperations([incoming], for: fixture.binding)
@@ -594,7 +594,7 @@ import Testing
         try imported.applyReceivedRecurringAttendeeOperations([fixture.root, incoming, later], for: fixture.binding)
         try imported.db.write { db in
             try ScheduledDropIns.appendHistory(scheduleID: fixture.root.operation.id, subject: "plan".databaseValue,
-                                                visible: false, in: db)
+                                                visible: false, zone: .gmt, in: db)
         }
         #expect(try fixture.review(in: imported).status == .stopHistoryNeedsReview)
         #expect(throws: ScheduledDropInError.scheduleChanged) {
@@ -644,7 +644,7 @@ import Testing
         try hiddenPeer.applyReceivedRecurringAttendeeOperations([fixture.root], for: fixture.binding)
         try hiddenPeer.db.write { db in
             try ScheduledDropIns.appendHistory(scheduleID: fixture.root.operation.id, subject: "plan".databaseValue,
-                                               visible: false, in: db)
+                                                visible: false, zone: .gmt, in: db)
         }
         try hiddenPeer.applyReceivedRecurringAttendeeOperations([stop], for: fixture.binding)
         #expect(try hiddenPeer.scheduledDropInPlans(for: fixture.slot.seriesID).isEmpty)
@@ -1045,7 +1045,7 @@ import Testing
         let receipt = try #require(store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).first)
         try store.db.write { db in
             try ScheduledDropIns.appendHistory(scheduleID: choice.planID, subject: "stop".databaseValue,
-                                                effectiveDate: choice.date, in: db)
+                                                effectiveDate: choice.date, zone: .gmt, in: db)
         }
         #expect(try store.pendingRecurringStopChoiceSyncOperations(for: fixture.binding).isEmpty)
         try store.acknowledgeRecurringStopChoiceSyncReceipts([receipt], for: fixture.binding)

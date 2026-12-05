@@ -516,7 +516,7 @@ import Testing
             _ = try paidAuthor.recordFirstSoloPrepaidAttendance(appointmentID: visit.id,
                 expectedBookingCreateID: create.operation.id, expectedDecision: decision, binding: binding, id: UUID())
             paid = try #require(try paidAuthor.pendingFirstSoloPrepaidAttendance(for: binding).first)
-            try noShowAuthor.recordAttendance(.init(.noShow), appointmentID: visit.id)
+            try noShowAuthor.recordAttendance(.init(.noShow), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
             noShow = try #require(try noShowAuthor.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
         }
 

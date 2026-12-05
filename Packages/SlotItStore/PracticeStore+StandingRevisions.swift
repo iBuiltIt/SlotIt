@@ -89,12 +89,16 @@ extension PracticeStore {
                                      capture: ((StandingEditReceipt) -> Void)? = nil) throws -> [StandingSlot] {
         try writeStandingEdit(capture) { db, capture in
             let slots = try standingSlots(in: db)
-            if let saved = slots.first(where: { $0.id == id }) {
-                guard saved.firstTime == preview.firstTime, saved.recurrence == preview.recurrence,
-                      try Bool.fetchOne(db, sql: """
-                          SELECT EXISTS (SELECT 1 FROM standing_slot_revision
-                          WHERE replacement_id = ? AND source_id = ? AND effective_date = ?)
-                          """, arguments: [id, preview.selected.slot.id, preview.selected.civilDate]) == true
+            if slots.contains(where: { $0.id == id }) {
+                let time = preview.firstTime
+                guard time.zone == timeZone, try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS (
+                        SELECT 1 FROM standing_slot saved JOIN standing_slot_revision edit ON edit.replacement_id = saved.id
+                        WHERE saved.id = ? AND edit.source_id = ? AND edit.effective_date = ?
+                          AND saved.first_date = ? AND saved.minute_of_day = ? AND saved.duration = ? AND saved.recurrence = ?
+                    )
+                    """, arguments: [id, preview.selected.slot.id, preview.selected.civilDate, time.civilDate,
+                                      time.minuteOfDay, time.duration, preview.recurrence.rawValue]) == true
                 else { throw BookingError.appointmentChanged }
                 return slots
             }
@@ -128,14 +132,22 @@ extension PracticeStore {
             for cutoff in preview.cutoffs {
                 try appendStandingEnd(cutoff.slot.id, before: cutoff.civilDate, revisionID: id, in: db)
             }
+            var bookingChanges: [BookingOperation] = []
             for change in moves {
                 try appendBooking(change.appointment, kind: .move, after: change.predecessors,
                                   inheriting: change.parent, reason: "Repeating schedule changed", in: db)
+                let history = try BookingRecords.operations(in: db, appointmentID: change.id)
+                guard let saved = history.first(where: {
+                    $0.kind == .move && $0.predecessors == change.predecessors && $0.time == change.appointment.time
+                }) else { throw BookingError.invalidOperation }
+                bookingChanges.append(saved)
             }
             if let endsBefore = preview.endsBefore {
                 try appendStandingEnd(id, before: endsBefore, revisionID: id, in: db)
             }
             try db.execute(sql: "INSERT INTO standing_slot_revision_outbox VALUES (?)", arguments: [id])
+            try PracticeStandingCommandSync.enrollReplacement(id, seriesID: source.seriesID, bookingChanges: bookingChanges,
+                                                              zone: timeZone, in: db)
             try captureStandingEdit(seriesID: source.seriesID, effects: [id], before: before, capture: capture, in: db)
             return try standingSlots(in: db)
         }
@@ -153,11 +165,13 @@ extension PracticeStore {
         return try writeStandingEdit(capture) { db, capture in
             let slots = try standingSlots(in: db)
             // A standalone end is retryable. A cutoff created by an edit is a stale action.
+            let suppressed = try PracticeStandingCommandProjection(zone: timeZone, in: db).suppressedJSON
             if try Bool.fetchOne(db, sql: """
                 SELECT EXISTS (SELECT 1 FROM standing_slot_end
                 WHERE standing_id = ? AND effective_date = ? AND revision_id IS NULL
-                  AND id NOT IN (SELECT effect_id FROM inactive_standing_effect))
-                """, arguments: [selected.slot.id, selected.civilDate]) == true {
+                  AND id NOT IN (SELECT effect_id FROM inactive_standing_effect)
+                  AND \(PracticeStandingCommandProjection.normalizedID("id")) NOT IN (SELECT value FROM json_each(?)))
+                """, arguments: [selected.slot.id, selected.civilDate, suppressed]) == true {
                 return slots
             }
             let slot = try revalidateStandingSelection(selected, on: day, in: slots)
@@ -168,6 +182,7 @@ extension PracticeStore {
                 try appendStandingEnd(cutoff.slot.id, before: cutoff.civilDate, id: id, in: db)
                 effects.append(id)
             }
+            try PracticeStandingCommandSync.enrollEnd(seriesID: slot.seriesID, effects: effects, zone: timeZone, in: db)
             try captureStandingEdit(seriesID: slot.seriesID, effects: effects, before: before, capture: capture, in: db)
             return try standingSlots(in: db)
         }
@@ -331,10 +346,10 @@ extension PracticeStore {
     }
 
     func appendStandingEnd(_ slotID: UUID, before date: String, id: UUID = UUID(),
-                           revisionID: UUID? = nil, in db: Database) throws {
+                           revisionID: UUID? = nil, publishIndependently: Bool = true, in db: Database) throws {
         try db.execute(sql: "INSERT INTO standing_slot_end (id, standing_id, effective_date, revision_id) VALUES (?, ?, ?, ?)",
                        arguments: [id, slotID, date, revisionID])
-        if revisionID == nil {
+        if revisionID == nil && publishIndependently {
             try db.execute(sql: "INSERT INTO standing_slot_end_outbox VALUES (?)", arguments: [id])
         }
     }

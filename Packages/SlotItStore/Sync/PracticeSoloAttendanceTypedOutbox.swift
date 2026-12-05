@@ -27,8 +27,8 @@ enum PracticeSoloAttendanceTypedOutbox {
             """)
     }
 
-    /// New eligible saves have one ordinary identity. The ledger keeps its
-    /// original row, and the legacy enrollment remains available for other saves.
+    /// An explicitly scoped first outcome adds its typed receipt while the ledger
+    /// keeps the original row.
     static func enroll(_ entry: LedgerEntry, payload: Data, in db: Database) throws -> Bool {
         guard case .outcome(let outcome) = entry.fact, let decision = outcome.decision,
               decision.kind == .noShow || (decision.kind == .attended && decision.noCharge == true),

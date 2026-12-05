@@ -53,6 +53,34 @@ enum PracticeRecurringAttendeeOutbox {
         return Enrollment(table: table, entry: entry)
     }
 
+    static func pendingPlans(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws -> [PracticeSyncStoredOperation] {
+        let ids = try UUID.fetchAll(db, sql: "SELECT op_id FROM \(planTable) ORDER BY op_id")
+        return try ids.compactMap { id in
+            guard let entry = try enrolled(id, for: binding, in: db),
+                  case .plan(let plan) = try PracticeRecurringAttendeeWire.decode(entry, in: zone),
+                  try PracticeRecurringAttendeeWire.Plan.installed(id, in: db) == plan,
+                  try !PracticeBookingSync.isQuarantined(id, in: db),
+                  try PracticeRecurringAttendeeReplay.planIsReady(plan, in: db)
+            else { return nil }
+            return entry
+        }
+    }
+
+    static func acknowledgePlans(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
+                                 zone: TimeZone, in db: Database) throws {
+        for entry in receipts {
+            let id = entry.operation.id
+            try PracticeBookingSync.requireAddress(entry, for: binding)
+            guard let local = try enrolled(id, for: binding, in: db) else { continue }
+            guard local == entry, case .plan(let plan) = try PracticeRecurringAttendeeWire.decode(entry, in: zone),
+                  try PracticeRecurringAttendeeWire.Plan.installed(id, in: db) == plan
+            else { throw PracticeSyncError.operationIdentityCollision }
+            guard try !PracticeBookingSync.isQuarantined(id, in: db) else { continue }
+            try PracticeBookingSync.remember(entry, asQuarantined: false, in: db)
+            try db.execute(sql: "DELETE FROM scheduled_drop_in_outbox WHERE op_id = ?", arguments: [id])
+        }
+    }
+
     /// Locally authored exact bytes establish identity, with no claim of remote delivery.
     static func enrolled(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws -> PracticeSyncStoredOperation? {
         let rows = try Row.fetchAll(db, sql: """

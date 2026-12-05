@@ -11,16 +11,27 @@ struct ClientGroupSection: View {
     let openGroup: (UUID) -> Void
 
     @State private var error: String?
+    @State private var metadataReview: GroupMetadataReview?
+    @State private var showingMetadataReview = false
 
     private var key: UUID { group?.id ?? client.id }
 
     var body: some View {
         Group {
-            if edits.destinationID == key, let draft = edits.drafts[key] {
+            if metadataReview == nil, edits.destinationID == key, let draft = edits.drafts[key] {
                 InlineGroupEditor(practice: practice, draft: edits.binding(for: key, initial: draft),
                                   save: { edits.save(key, in: practice) }, cancel: { edits.close(key) })
             } else {
                 savedGroup
+            }
+        }
+        .task(id: group?.revisionID) { await refreshReview() }
+        .onChange(of: practice.packageBalanceRevision) { Task { await refreshReview() } }
+        .sheet(isPresented: $showingMetadataReview) {
+            if let metadataReview, let group {
+                MacGroupMetadataReview(practice: practice, group: group, review: metadataReview) {
+                    Task { await refreshReview() }
+                }
             }
         }
         .saveError($error)
@@ -31,7 +42,9 @@ struct ClientGroupSection: View {
             HStack {
                 Text("Group").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if !archived {
+                if metadataReview != nil {
+                    Button("Review Group Conflict…") { showingMetadataReview = true }
+                } else if !archived {
                     if let group, edits.drafts[key]?.hasChanges != true {
                         DisbandGroupButton(practice: practice, group: group, label: "Disband") { edits.close(group.id) }
                     }
@@ -47,7 +60,7 @@ struct ClientGroupSection: View {
             if let group {
                 Button(group.roster.name) { openGroup(group.id) }
                     .buttonStyle(.link).accessibilityHint("View group members")
-                GroupOwnerRow(practice: practice, group: group, canTransfer: !archived)
+                GroupOwnerRow(practice: practice, group: group, canTransfer: !archived && metadataReview == nil)
             }
         }
     }
@@ -57,6 +70,29 @@ struct ClientGroupSection: View {
             try edits.open(for: client, group: group, in: practice)
         } catch {
             self.error = "SlotIt couldn’t open the pricing settings. Try opening the group editor again."
+        }
+    }
+
+    private func refreshReview() async {
+        guard let id = group?.id else { metadataReview = nil; return }
+        let result = try? await practice.reader.read { try $0.reviewGroupMetadata(for: id) }
+        if !Task.isCancelled { metadataReview = result }
+    }
+}
+
+struct MacGroupMetadataReview: View {
+    let practice: CalendarPractice
+    let group: ClientGroup
+    let review: GroupMetadataReview
+    let didSave: () -> Void
+
+    var body: some View {
+        GroupMetadataConflictReview(store: practice.store, review: review, revision: group.revisionID,
+                                    balanceRevision: practice.packageBalanceRevision) { balances in
+            PackageCreditEditor(practice: practice, source: .group(group.id), balances: balances) {}
+        } didSave: {
+            practice.refreshGroupAfterMetadataReview(group.id)
+            didSave()
         }
     }
 }
@@ -166,6 +202,10 @@ private struct GroupDisbandReview: View {
             Text("End group repeats and cancel future bookings. Past visits and personal balances stay with each person.")
                 .foregroundStyle(.secondary)
             if let preview {
+                if preview.hasDisputedAssignments {
+                    Text("Open Review Session Assignments in the sync controls before disbanding.")
+                        .foregroundStyle(.secondary)
+                }
                 if !preview.unassigned.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Assign remaining group sessions first.").fontWeight(.semibold)

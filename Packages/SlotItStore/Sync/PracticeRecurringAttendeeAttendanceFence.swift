@@ -37,6 +37,10 @@ extension PracticeStore {
             return schedule.groupID == rosterID && !saved.removedRecurring.contains(schedule.id) &&
                 !fixedAttendees.contains(attendee.attendeeID)
         }
+        if try PracticeRecurringAttendeeChanges.hasUnsettledChanges(for: Set(schedules.map(\.id)), on: time.civilDate,
+                                                                   zone: timeZone, in: db) {
+            throw AttendanceError.attendeesNeedReview
+        }
         let unsettled = try PracticeRecurringAttendeeReplay.unsettledStops(for: schedules.map(\.id), zone: timeZone, in: db)
         guard !unsettled.isEmpty else { return }
 

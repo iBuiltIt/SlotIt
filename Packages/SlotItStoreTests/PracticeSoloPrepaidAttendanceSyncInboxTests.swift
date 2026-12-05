@@ -229,12 +229,13 @@ import Testing
         #expect(try collision.soloPackageBalances()[fixture.clientID]?[fixture.package] == 1)
         #expect(try collision.attendanceReview(appointmentID: inputs.visits[0].id).hasPendingOutcome)
 
-        // The same raw ledger body enrolled as legacy is distinct transport evidence.
-        let legacy = try #require(try fixture.author.previewPendingLedgerSyncOperations(for: fixture.binding)
-            .first { $0.operation.id == first.operation.id })
+        // The same ledger bytes enrolled through the ordinary queue have a different receipt identity.
+        let ordinary = try #require(try variants(of: first, in: fixture.author).first)
+        #expect(ordinary.operation.recordType == PracticeLedgerSyncWire.ordinaryRecordType)
+        #expect(try PracticeLedgerSyncWire.decode(ordinary).payload == PracticeSoloPrepaidAttendanceSyncWire.decode(first).ledger.payload)
         #expect(try fixture.author.applyReceivedFirstSoloPrepaidAttendanceSyncOperations([first], for: fixture.binding) == 0)
         let local = try variants(of: first, in: fixture.author)
-        #expect(local.count == 2 && local.contains(first) && local.contains(legacy))
+        #expect(local.count == 2 && local.contains(first) && local.contains(ordinary))
         #expect(try fixture.author.db.read { try PracticeBookingSync.isQuarantined(first.operation.id, in: $0) })
     }
 

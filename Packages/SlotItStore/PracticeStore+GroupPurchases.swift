@@ -44,31 +44,73 @@ extension PracticeStore {
     public func revisePackagePurchase(id: UUID, to purchase: GroupPackagePurchase?,
                                       ifCurrent expected: GroupPurchaseVersion, operationID: UUID = UUID()) throws -> GroupPurchaseVersion {
         try db.write { db in
+            let revision = GroupPurchaseRevision(purchaseID: id, predecessors: expected.headIDs, purchase: purchase)
+            return try writePackagePurchaseRevision(revision, expected: expected, id: operationID,
+                                                    snapshot: ledgerSnapshot(db), in: db)
+        }
+    }
+
+    public func reviewPackagePurchaseConflict(id: UUID) throws -> PackagePurchaseConflictReview? {
+        try db.read { try ledgerSnapshot($0).packagePurchaseConflict(id: id) }
+    }
+
+    @discardableResult
+    public func resolvePackagePurchaseConflict(_ review: PackagePurchaseConflictReview, keeping optionID: UUID,
+                                               scope: PackagePurchaseConflictReview.Scope = .receipt,
+                                               id operationID: UUID = UUID()) throws -> GroupPurchaseVersion {
+        try db.write { db in
             let snapshot = try ledgerSnapshot(db)
-            guard let original = snapshot.byID[id], case .groupPurchase = original.fact else {
+            guard let option = review.options.first(where: { $0.id == optionID && $0.scope == scope }) else {
                 throw GroupPurchaseEditError.changed
             }
-            let revision = GroupPurchaseRevision(purchaseID: id, predecessors: expected.headIDs, purchase: purchase)
-            let fact = LedgerEntry.Fact.reviseGroupPurchase(revision)
-            let written = GroupPurchaseVersion(purchase: purchase, headIDs: [operationID])
+            let revision = GroupPurchaseRevision(purchaseID: review.purchaseID, predecessors: review.current.headIDs,
+                                                 purchase: option.purchase, keptRevisionID: option.id,
+                                                 keptScope: scope == .receipt ? nil : scope)
             if let saved = snapshot.byID[operationID] {
-                guard saved.fact == fact, saved.clientID == original.clientID else { throw AttendanceError.invalidEntry }
-                return written
+                guard saved.fact == .reviseGroupPurchase(revision) else { throw AttendanceError.invalidEntry }
+            } else {
+                guard let current = snapshot.packagePurchaseConflict(id: review.purchaseID), current.current == review.current,
+                      let selected = current.options.first(where: { $0.id == optionID && $0.scope == scope }),
+                      selected.purchase == option.purchase
+                else { throw GroupPurchaseEditError.changed }
+                guard selected.canKeep else { throw GroupPurchaseEditError.sessionsInUse }
             }
-            let current = try snapshot.packagePurchaseVersion(id: id)
-            guard current == expected else { throw GroupPurchaseEditError.changed }
-            if current.purchase == purchase && !current.needsReview { return current }
-            guard !snapshot.heldAttendanceReviewPurchasesByVisit.values.contains(id)
-            else { throw GroupPurchaseEditError.sessionsInUse }
-            let entry = LedgerEntry(id: operationID, clientID: original.clientID, recordedAt: now(), fact: fact)
-            try validateLedgerEntry(entry, in: db)
-            try validateDependencies(entry, with: snapshot.byID)
-            try LedgerRecords.append(entry, in: db)
-            let updated = try ledgerSnapshot(db)
-            guard try updated.packagePurchaseVersion(id: id) == written, updated.preservesPackageUses(from: snapshot)
-            else { throw GroupPurchaseEditError.sessionsInUse }
+            let leavesOpenReview = scope != .receipt && review.options.contains { $0.scope != scope }
+            return try writePackagePurchaseRevision(revision, expected: review.current, id: operationID, snapshot: snapshot,
+                                                    leavesOpenReview: leavesOpenReview, in: db)
+        }
+    }
+
+    private func writePackagePurchaseRevision(_ revision: GroupPurchaseRevision, expected: GroupPurchaseVersion,
+                                              id operationID: UUID, snapshot: LedgerSnapshot, leavesOpenReview: Bool = false,
+                                              in db: Database) throws -> GroupPurchaseVersion {
+        let id = revision.purchaseID
+        guard let original = snapshot.byID[id], case .groupPurchase = original.fact else {
+            throw GroupPurchaseEditError.changed
+        }
+        let fact = LedgerEntry.Fact.reviseGroupPurchase(revision)
+        let written = GroupPurchaseVersion(purchase: revision.purchase, headIDs: [operationID], needsReview: leavesOpenReview)
+        if let saved = snapshot.byID[operationID] {
+            guard saved.fact == fact, saved.clientID == original.clientID else { throw AttendanceError.invalidEntry }
             return written
         }
+        let current = try snapshot.packagePurchaseVersion(id: id)
+        guard current == expected else { throw GroupPurchaseEditError.changed }
+        if current.purchase == revision.purchase && !current.needsReview { return current }
+        guard !snapshot.heldAttendanceReviewPurchasesByVisit.values.contains(id) else { throw GroupPurchaseEditError.sessionsInUse }
+        if snapshot.groupCreditAssignmentConflicts.contains(where: { $0.purchaseID == id }) {
+            guard let before = current.purchase, let replacement = revision.purchase, replacement.package == before.package,
+                  replacement.sessions >= before.sessions else { throw GroupPurchaseEditError.sessionsInUse }
+        }
+        let entry = LedgerEntry(id: operationID, clientID: original.clientID, recordedAt: now(), fact: fact)
+        try validateLedgerEntry(entry, in: db)
+        try validateDependencies(entry, with: snapshot.byID)
+        try LedgerRecords.append(entry, in: db)
+        let updated = try ledgerSnapshot(db)
+        guard try updated.packagePurchaseVersion(id: id) == written, updated.preservesPackageUses(from: snapshot)
+        else { throw GroupPurchaseEditError.sessionsInUse }
+        if original.clientID == nil { try GroupDisbandProjection.reconcileRosters(in: db) }
+        return written
     }
 
     public func groupPurchaseHistory(groupID: UUID) throws -> [GroupPurchaseRecord] {
@@ -187,14 +229,22 @@ extension PracticeStore {
             }
             var left = sessions
             var allocations: [UUID: Int] = [:]
+            var revisions: [UUID: Set<UUID>] = [:]
+            var assignmentDecisions: [UUID: Set<UUID>] = [:]
             for (id, count) in available where left > 0 && count > 0 {
                 let used = min(left, count)
                 allocations[id] = used
+                if let heads = snapshot.purchaseVersions[id]?.headIDs.subtracting([id]), !heads.isEmpty {
+                    revisions[id] = heads
+                }
+                let reviewed = snapshot.groupCreditAssignmentDecisionHeads(for: id)
+                if !reviewed.isEmpty { assignmentDecisions[id] = reviewed }
                 left -= used
             }
             let move = PackageCreditMove(sourceID: source.id, sourceGroupID: groupID, recipientID: recipientID,
                                        date: day, package: package, allocations: allocations,
-                                       sourceName: sourceName, recipientName: recipient.name)
+                                       sourceName: sourceName, recipientName: recipient.name, purchaseRevisions: revisions,
+                                       assignmentDecisions: assignmentDecisions)
             let entry = LedgerEntry(id: id, clientID: recipientID, recordedAt: time, fact: .packageCreditMove(move))
             try validateLedgerEntry(entry, in: db)
             try validateDependencies(entry, with: snapshot.byID)
@@ -246,8 +296,7 @@ extension PracticeStore {
         try db.write { db in
             if let binding {
                 try PracticeBookingSync.requireActiveBinding(binding, in: db)
-                guard binding.account.environment == .development,
-                      try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+                guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
                 else { throw PracticeSyncError.headChanged }
             }
             let snapshot = try ledgerSnapshot(db)

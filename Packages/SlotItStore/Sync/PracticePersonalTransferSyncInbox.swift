@@ -37,8 +37,7 @@ enum PracticePersonalTransferSyncInbox {
 
     static func requireAccess(_ binding: PracticeSyncBinding, in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        guard binding.account.environment == .development,
-              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
         else { throw PracticeSyncError.headChanged }
     }
 

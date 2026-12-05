@@ -73,7 +73,7 @@ enum PracticeSoloPrepaidAttendanceSyncOutbox {
     static func pending(for binding: PracticeSyncBinding, includesMixedConflict: Bool = false, in store: PracticeStore, db: Database)
         throws -> [PracticeSyncStoredOperation] {
         try PracticeBookingSync.requireBinding(binding, in: db)
-        guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+        guard try !PracticeBookingSync.areWritesPaused(in: db),
               try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
         else { return [] }
         let envelopes = try Data.fetchAll(db, sql: """

@@ -8,7 +8,7 @@ import Testing
     @Test func exactTypedHandoffSurvivesReopenAndAcknowledgesOnlyTheSameEnvelope() throws {
         let fixture = try Fixture()
         let id = UUID()
-        try fixture.author().recordAttendance(.init(.attended), appointmentID: fixture.visit.id, id: id)
+        try fixture.author().recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding, id: id)
         let phone = try fixture.author()
         let raw = try #require(try phone.db.read { try PracticeLedgerSyncWire.stored(id, in: $0) })
         let typed = try #require(try phone.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).first)
@@ -68,21 +68,21 @@ import Testing
         }
         let id = UUID()
         #expect(throws: DatabaseError.self) {
-            try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, id: id)
+            try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding, id: id)
         }
         #expect(try phone.db.read { try PracticeLedgerSyncWire.stored(id, in: $0) } == nil)
         #expect(try phone.db.read { try PracticeBookingSync.variants(for: id, in: $0).isEmpty })
         #expect(try phone.previewPendingLedgerSyncOperations(for: fixture.binding).isEmpty)
         try phone.db.write { try $0.execute(sql: "DROP TRIGGER fail_typed_outbox") }
-        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, id: id)
-        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, id: id)
+        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding, id: id)
+        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding, id: id)
         #expect(try fixture.author().pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).map(\.operation.id) == [id])
     }
 
     @Test func aDifferentPayloadAtTheTypedAddressQuarantinesAndRetainsTheTypedIntent() throws {
         let fixture = try Fixture()
         let phone = try fixture.author()
-        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id)
+        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding)
         let typed = try #require(try phone.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).first)
         let variant = fixture.variant(of: typed)
         try phone.applyReceivedUnchangedNoChargeSoloAttendanceSyncOperations([variant], for: fixture.binding)
@@ -101,7 +101,7 @@ import Testing
     @Test func movedRecipientAndForeignBindingDoNotRecordTheOutcome() throws {
         let fixture = try Fixture()
         let phone = try fixture.author()
-        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id)
+        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding)
         let typed = try #require(try phone.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).first)
         let other = fixture.otherGeneration.address(for: typed.operation.id)
         let foreign = PracticeSyncStoredOperation(operation: typed.operation, address: other, isBaseline: false)
@@ -125,7 +125,7 @@ import Testing
     @Test func replayAndRestoreFencesKeepTheTypedIntentAcrossReopen() throws {
         let fixture = try Fixture()
         let phone = try fixture.author()
-        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id)
+        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding)
         let entry = try #require(try phone.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).first)
         let id = UUID()
         let blocked = PracticeSyncStoredOperation(operation: .init(id: id, recordType: entry.operation.recordType,
@@ -160,7 +160,7 @@ import Testing
         let fixture = try Fixture()
         let phone = try fixture.author()
         let id = UUID()
-        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, id: id)
+        try phone.recordAttendance(.init(.attended), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding, id: id)
         let typed = try #require(try phone.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).first)
         let backup = fixture.directory.appending(path: "Fake practice.slotitbackup")
         _ = try phone.exportBackup(to: backup)

@@ -72,11 +72,13 @@ struct PhoneGroupAttendanceEditor: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
-                        .keyboardShortcut("s", modifiers: .command)
-                        .disabled(!canSave)
-                        .accessibilityIdentifier("save-group-attendance")
+                if !reviewingPayment {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") { save() }
+                            .keyboardShortcut("s", modifiers: .command)
+                            .disabled(!canSave)
+                            .accessibilityIdentifier("save-group-attendance")
+                    }
                 }
             }
         }
@@ -95,19 +97,27 @@ struct PhoneGroupAttendanceEditor: View {
     }
 
     private var title: LocalizedStringKey {
-        context?.isCorrection == true ? "Edit Attendance" : "Record Attendance"
+        if reviewingPayment { return "Review Payment" }
+        return context?.isCorrection == true ? "Edit Attendance" : "Record Attendance"
+    }
+
+    private var reviewingPayment: Bool {
+        context?.session.review?.requiresPaymentChoice == true
     }
 
     private var attendanceForm: some View {
         Form {
             visitSection
             if let context, let draft {
-                if context.isCorrection { correctionSection }
-                if !draft.clearing {
-                    regularsSection(context, draft: draft)
-                    dropInsSection(context, draft: draft)
+                recordedChoices(context)
+                if !reviewingPayment {
+                    if context.isCorrection { correctionSection }
+                    if !draft.clearing {
+                        regularsSection(context, draft: draft)
+                        dropInsSection(context, draft: draft)
+                    }
+                    paymentSections(context, draft: draft)
                 }
-                paymentSections(context, draft: draft)
             } else if issue == nil {
                 ProgressView("Opening attendance")
             }
@@ -127,7 +137,9 @@ struct PhoneGroupAttendanceEditor: View {
                 Text(time.start.formatted(style.weekday(.wide).month().day().hour().minute()))
                     .foregroundStyle(.secondary)
             }
-            if context?.session.review?.needsReview == true {
+            if reviewingPayment {
+                Text("Choose the payment to keep for this visit.").foregroundStyle(.secondary)
+            } else if context?.session.review?.needsReview == true {
                 Text("Attendance needs review. Check who came before saving.")
                     .foregroundStyle(.secondary)
             }
@@ -140,6 +152,32 @@ struct PhoneGroupAttendanceEditor: View {
                 .accessibilityIdentifier("clear-group-attendance")
         }
         .disabled(!canChange)
+    }
+
+    @ViewBuilder
+    private func recordedChoices(_ context: Context) -> some View {
+        if let choices = context.session.review?.recordedChoices, !choices.isEmpty {
+            Section("Recorded Choices") {
+                ForEach(choices) { choice in
+                    Button(recordedChoiceTitle(choice, context: context)) { save(choice: choice) }
+                }
+                if let note = groupPaymentChoiceNote(choices) {
+                    Text(note)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!canChange)
+        }
+    }
+
+    private func recordedChoiceTitle(_ choice: GroupAttendanceReview.RecordedChoice, context: Context) -> String {
+        if let title = groupPaymentChoiceTitle(choice, among: context.session.review?.recordedChoices ?? []) { return title }
+        guard let decision = choice.decision else { return "Clear attendance and return the session" }
+        var people = decision.attendeeIDs.map { context.client($0).name }.sorted()
+        if let guests = decision.guestCount {
+            people.append(guests == 1 ? "1 guest" : "\(guests) guests")
+        }
+        return "Keep attendance for \(people.formatted(.list(type: .and)))"
     }
 
     private func regularsSection(_ context: Context, draft: PhoneGroupAttendanceDraft) -> some View {
@@ -361,7 +399,8 @@ struct PhoneGroupAttendanceEditor: View {
     private var canChange: Bool { !saving && issue?.requiresReopening != true }
 
     private var request: Request? {
-        guard let context, let draft, !PhoneGroupAttendanceDraft.isPlainSolo(draft, session: context.session) else { return nil }
+        guard !reviewingPayment, let context, let draft,
+              !PhoneGroupAttendanceDraft.isPlainSolo(draft, session: context.session) else { return nil }
         return Request(selection: draft.selection(for: context.session), refresh: reviewRefresh)
     }
 
@@ -421,17 +460,28 @@ struct PhoneGroupAttendanceEditor: View {
         }
     }
 
-    private func save() {
-        guard canSave, let context, let reviewed, reviewed.request == request else { return }
+    private func save(choice: GroupAttendanceReview.RecordedChoice? = nil) {
+        guard canChange, let context else { return }
         saving = true
         issue = nil
         notice = nil
         do {
-            switch try practice.store.saveGroupAttendance(reviewed.preview, in: context.session, id: reviewed.operationID) {
+            let preview: GroupAttendancePreview
+            let operationID: UUID
+            if let choice {
+                preview = try practice.store.previewGroupAttendanceChoice(choice.id, in: context.session)
+                operationID = UUID()
+            } else {
+                guard let reviewed, reviewed.request == request else { saving = false; return }
+                preview = reviewed.preview
+                operationID = reviewed.operationID
+            }
+            switch try practice.store.saveGroupAttendance(preview, in: context.session, id: operationID) {
             case .recorded:
                 didSave()
                 dismiss()
             case .review(let updated):
+                guard choice == nil, let reviewed else { throw AttendanceError.outcomeChanged }
                 self.reviewed = Reviewed(request: reviewed.request, preview: updated, operationID: UUID())
                 notice = "Available sessions changed. Review the updated payment before saving."
                 saving = false

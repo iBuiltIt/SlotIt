@@ -153,17 +153,24 @@ extension PracticeStore {
             guard expected == originalExpected, target == originalTarget,
                   try standingEditState(seriesID: receipt.seriesID, excluding: bookedIDs, in: db)
                     .matchesDependencies(of: originalExpected) else { throw SavedBookingEditError.changed }
+            var toggles: [PracticeStandingCommandWire.Toggle] = []
             for (effect, state) in zip(receipt.effects, effects) {
                 let id = UUID()
                 try db.execute(sql: "INSERT INTO standing_edit_operation VALUES (?, ?, ?, ?)",
                                arguments: [id, effect, state.id, !wasEnabled])
                 try db.execute(sql: "INSERT INTO standing_edit_outbox VALUES (?)", arguments: [id])
+                toggles.append(.init(id: id, effectID: effect, predecessorID: state.id, enabled: !wasEnabled))
             }
+            let priorRevisions = try Set(bookedIDs.flatMap { try BookingRecords.operations(in: db, appointmentID: $0).map(\.id) })
             let restoredBookings = bookedIDs.isEmpty ? [:] : try restoreBookingEdit(
                 targetBookings, ifCurrent: expectedBookings, slots: standingSlots(in: db), in: db)
             guard try standingEditState(seriesID: receipt.seriesID, excluding: bookedIDs, in: db)
                 .matchesDependencies(of: originalTarget)
             else { throw SavedBookingEditError.changed }
+            let changes = try bookedIDs.flatMap { try BookingRecords.operations(in: db, appointmentID: $0) }
+                .filter { !priorRevisions.contains($0.id) }
+            try PracticeStandingCommandSync.enrollToggles(toggles, seriesID: receipt.seriesID, bookingChanges: changes,
+                                                         zone: timeZone, in: db)
             return restoredBookings
         }
     }
@@ -219,12 +226,16 @@ extension PracticeStore {
     }
 
     private func standingEffect(_ effect: UUID, in db: Database) throws -> (id: UUID?, enabled: Bool) {
+        let projection = try PracticeStandingCommandProjection(zone: timeZone, in: db)
+        let omitted = try projection.suppressedJSON
         let heads = try Row.fetchAll(db, sql: """
+            WITH suppressed(id) AS (SELECT value FROM json_each(?))
             SELECT id, enabled FROM standing_edit_operation operation
-            WHERE effect_id = ? AND NOT EXISTS (
+            WHERE effect_id = ? AND \(PracticeStandingCommandProjection.normalizedID("operation.id")) NOT IN suppressed AND NOT EXISTS (
                 SELECT 1 FROM standing_edit_operation next WHERE next.predecessor_id = operation.id
+                  AND \(PracticeStandingCommandProjection.normalizedID("next.id")) NOT IN suppressed
             )
-            """, arguments: [effect])
+            """, arguments: [omitted, effect])
         guard heads.count <= 1 else { throw SavedBookingEditError.changed }
         return (heads.first?["id"], heads.first?["enabled"] ?? true)
     }

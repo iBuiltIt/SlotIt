@@ -124,12 +124,7 @@ struct MacDevelopmentPracticeAdoption {
             if let accepted = state.acceptedBinding {
                 guard accepted == binding else { throw PracticeSyncError.headChanged }
             } else {
-                try store.importInitialSyncDownload(download, includesSoloAttendanceChoices: true,
-                    includesFirstSoloPrepaidAttendance: DevelopmentSyncHost.includesFirstSoloPrepaidAttendance,
-                    allowsNoShowOnConcurrentStandaloneMove: DevelopmentSyncHost.includesMovedVisitComparisons,
-                    includesSequentialNoShowClear: DevelopmentSyncHost.includesSequentialNoShowClear,
-                    includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots,
-                    includesSessionPricing: DevelopmentSyncHost.includesSessionPricing)
+                try store.installSyncedPractice(download)
             }
             return Opened(binding: binding, store: store, reader: try PracticeReader(url: url), location: location)
         }

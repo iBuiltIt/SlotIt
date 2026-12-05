@@ -3,10 +3,13 @@ import SlotItDomain
 
 struct PracticeBookingSyncWire: Codable {
     static let recordType = "dated-solo-visit-v1"
+    static let groupRecordType = "dated-group-visit-v1"
+    static let recordTypes: Set<String> = [recordType, groupRecordType]
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case appointmentID, clientID, kind, civilDate, minuteOfDay, duration, timeZone, predecessors
         case standingSlotID, occurrenceDate, reason, chosenOperationID, recordedAt, observedOutcomeHeads
+        case group, observesSharedAttendanceClear
     }
 
     let appointmentID: UUID
@@ -23,6 +26,8 @@ struct PracticeBookingSyncWire: Codable {
     let chosenOperationID: UUID?
     let recordedAt: Double
     let observedOutcomeHeads: [UUID]?
+    let group: GroupRoster?
+    let observesSharedAttendanceClear: Bool?
 
     private init(_ operation: BookingOperation) {
         appointmentID = operation.appointmentID
@@ -39,15 +44,23 @@ struct PracticeBookingSyncWire: Codable {
         chosenOperationID = operation.chosenOperationID
         recordedAt = operation.recordedAt.timeIntervalSince1970
         observedOutcomeHeads = operation.observedOutcomeHeads?.sorted { $0.uuidString < $1.uuidString }
+        group = operation.group
+        observesSharedAttendanceClear = operation.observesSharedAttendanceClear ? true : nil
     }
 
     static func entry(for operation: BookingOperation, binding: PracticeSyncBinding) throws -> PracticeSyncStoredOperation {
-        guard operation.group == nil else { throw PracticeSyncImportError.unsupportedStream(recordType) }
+        PracticeSyncStoredOperation(operation: try envelope(for: operation), address: binding.address(for: operation.id), isBaseline: false)
+    }
+
+    static func envelope(for operation: BookingOperation) throws -> PracticeSyncOperation {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = String(decoding: try encoder.encode(Self(operation)), as: UTF8.self)
-        let envelope = PracticeSyncOperation(id: operation.id, recordType: recordType, payloadJSON: payload)
-        return PracticeSyncStoredOperation(operation: envelope, address: binding.address(for: operation.id), isBaseline: false)
+        return PracticeSyncOperation(id: operation.id, recordType: type(for: operation), payloadJSON: payload)
+    }
+
+    static func type(for operation: BookingOperation) -> String {
+        operation.group == nil ? recordType : groupRecordType
     }
 
     static func booking(_ entry: PracticeSyncStoredOperation) throws -> BookingOperation {
@@ -55,19 +68,31 @@ struct PracticeBookingSyncWire: Codable {
     }
 
     static func booking(_ operation: PracticeSyncOperation) throws -> BookingOperation {
-        guard operation.recordType == recordType else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
+        guard recordTypes.contains(operation.recordType) else { throw PracticeSyncImportError.unsupportedStream(operation.recordType) }
         guard let payload = try? JSONDecoder().decode(Self.self, from: Data(operation.payloadJSON.utf8)),
               let zone = TimeZone(identifier: payload.timeZone), let kind = BookingOperation.Kind(rawValue: payload.kind),
+              (payload.group == nil) == (operation.recordType == recordType),
               payload.recordedAt.isFinite, Set(payload.predecessors).count == payload.predecessors.count,
-              payload.observedOutcomeHeads.map({ kind == .move && payload.standingSlotID == nil && Set($0).count == $0.count }) ?? true
+              payload.observesSharedAttendanceClear.map({ $0 && payload.observedOutcomeHeads?.isEmpty == false }) ?? true,
+              payload.observedOutcomeHeads.map({ kind == .move && (payload.group == nil || !$0.isEmpty) &&
+                  (payload.standingSlotID == nil) == (payload.occurrenceDate == nil) &&
+                  Set($0).count == $0.count }) ?? true
         else { throw PracticeSyncImportError.unsupportedPayload }
+        if let group = payload.group {
+            let members = group.members.map(\.id)
+            guard !members.isEmpty, Set(members).count == members.count,
+                  payload.standingSlotID != nil || members.first == payload.clientID else {
+                throw PracticeSyncImportError.unsupportedPayload
+            }
+        }
         let time = try AppointmentTime(civilDate: payload.civilDate, minuteOfDay: payload.minuteOfDay,
                                        zone: zone, duration: payload.duration)
         return BookingOperation(id: operation.id, appointmentID: payload.appointmentID, clientID: payload.clientID,
                                 kind: kind, time: time, predecessors: Set(payload.predecessors), standingSlotID: payload.standingSlotID,
                                 occurrenceDate: payload.occurrenceDate, reason: payload.reason, chosenOperationID: payload.chosenOperationID,
-                                recordedAt: Date(timeIntervalSince1970: payload.recordedAt),
-                                observedOutcomeHeads: payload.observedOutcomeHeads.map { Set($0) })
+                                recordedAt: Date(timeIntervalSince1970: payload.recordedAt), group: payload.group,
+                                observedOutcomeHeads: payload.observedOutcomeHeads.map { Set($0) },
+                                observesSharedAttendanceClear: payload.observesSharedAttendanceClear == true)
     }
 
     static func hasUnknownFields(in payload: String) throws -> Bool {

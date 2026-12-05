@@ -2,6 +2,19 @@ import Foundation
 import GRDB
 import SlotItDomain
 
+public struct SessionAttentionConflict: Equatable, Identifiable, Sendable {
+    public struct Option: Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public let wakeDate: String?
+    }
+
+    public let id: UUID
+    public let visitID: UUID
+    public let kind: SessionAttention.Kind
+    public let civilDate: String?
+    public let options: [Option]
+}
+
 enum PracticeSessionAttentionSyncInbox {
     private struct Marker {
         let id: UUID
@@ -16,23 +29,85 @@ enum PracticeSessionAttentionSyncInbox {
         var quarantined: Set<SessionAttention.Key> = []
 
         func ready(_ candidates: [Marker]) -> [Marker] {
-            candidates.filter { $0.wire.predecessorID.map { projected[$0] != nil } != false }
+            candidates.filter { $0.wire.parents.isSubset(of: projected.keys) }
         }
 
         func conflicts() -> Set<SessionAttention.Key> {
             var result = quarantined
             for (key, candidates) in waiting {
                 let ready = ready(candidates)
-                if ready.count > 1 || ready.contains(where: { $0.wire.predecessorID != heads[key] }) {
+                if candidates.contains(where: { $0.wire.isChoice }) || ready.count > 1 ||
+                    ready.contains(where: { $0.wire.predecessorID != heads[key] }) {
                     result.insert(key)
                 }
             }
             return result
         }
+
+        func reviewHeads(for key: SessionAttention.Key) -> [Marker] {
+            guard !quarantined.contains(key), let waiting = waiting[key] else { return [] }
+            let markers = projected.values.filter { $0.key == key } + waiting
+            let known = Set(markers.map(\.id))
+            let parents = Set(markers.flatMap(\.wire.parents))
+            guard parents.isSubset(of: known) else { return [] }
+            return markers.filter { !parents.contains($0.id) }.sorted { $0.id.uuidString < $1.id.uuidString }
+        }
     }
 
     static func conflictedKeys(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws -> Set<SessionAttention.Key> {
         try history(for: binding, zone: zone, in: db).conflicts()
+    }
+
+    static func reviewableKeys(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws -> Set<SessionAttention.Key> {
+        let state = try history(for: binding, zone: zone, in: db)
+        return Set(state.waiting.keys.filter { state.reviewHeads(for: $0).count > 1 })
+    }
+
+    static func reviews(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> [SessionAttentionConflict] {
+        let state = try history(for: binding, zone: store.timeZone, in: db)
+        return try state.waiting.keys.compactMap { key in
+            let heads = state.reviewHeads(for: key)
+            guard heads.count > 1, try PracticeSessionAttentionSyncDependencies(key, zone: store.timeZone)
+                .isReady(in: store, forSend: false, db: db) else { return nil }
+            return try review(key, heads: heads, in: db)
+        }.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+
+    @discardableResult
+    static func resolve(_ expected: SessionAttentionConflict, keeping choice: UUID, for binding: PracticeSyncBinding,
+                        in store: PracticeStore, db: Database, id: UUID = UUID()) throws -> UUID {
+        let state = try history(for: binding, zone: store.timeZone, in: db)
+        guard let key = state.waiting.keys.first(where: { $0.visitID == expected.visitID && identifier($0) == expected.id }),
+              try PracticeSessionAttentionSyncDependencies(key, zone: store.timeZone).isReady(in: store, forSend: false, db: db)
+        else { throw SessionAttentionError.issueChanged }
+        let heads = state.reviewHeads(for: key)
+        guard heads.count > 1, try review(key, heads: heads, in: db) == expected,
+              let selected = heads.first(where: { $0.id == choice })
+        else { throw SessionAttentionError.issueChanged }
+        guard id != binding.practiceID, try PracticeBookingSync.variants(for: id, in: db).isEmpty,
+              try !PracticeStore.containsBaselineOperationID(id, in: db) else { throw PracticeSyncError.operationIdentityCollision }
+        let wire = PracticeSessionAttentionSyncWire(key, predecessorID: choice, wakeDate: selected.wire.wakeDate,
+                                                    otherParents: heads.map(\.id).filter { $0 != choice })
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        try validateAncestry(state, in: db)
+        try materialize(state.waiting[key, default: []], in: db)
+        try SessionAttentionRecords.insert(wire, id: id, in: db)
+        try db.execute(sql: "INSERT INTO session_attention_outbox VALUES (?)", arguments: [id])
+        try PracticeSessionAttentionSyncOutbox.enroll(wire, id: id, binding: binding, in: db)
+        return id
+    }
+
+    private static func review(_ key: SessionAttention.Key, heads: [Marker], in db: Database) throws -> SessionAttentionConflict {
+        let primary = key.context.split(separator: "|").first?.split(separator: ":") ?? []
+        let date = primary.count == 3 ? String(primary[0]) : try String.fetchOne(db, sql: """
+            SELECT civil_date FROM appointment_op WHERE appointment_id = ? AND kind = 'create' ORDER BY id LIMIT 1
+            """, arguments: [key.visitID])
+        return .init(id: identifier(key), visitID: key.visitID, kind: key.kind, civilDate: date,
+                     options: heads.map { .init(id: $0.id, wakeDate: $0.wire.wakeDate) })
+    }
+
+    private static func identifier(_ key: SessionAttention.Key) -> UUID {
+        ScheduleIdentity.version5(namespace: key.visitID, name: "attention:\(key.kind.rawValue):\(key.subject):\(key.context)")
     }
 
     static func remember(_ entries: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
@@ -69,18 +144,61 @@ enum PracticeSessionAttentionSyncInbox {
             guard try dependencies.isReady(in: store, forSend: false, db: db) else { continue }
             var waiting = candidates
             while !waiting.isEmpty {
+                let available = state.projected.merging(Dictionary(uniqueKeysWithValues: waiting.map { ($0.id, $0) })) { old, _ in old }
+                let readyChoice = waiting.first { candidate in
+                    guard candidate.wire.isChoice else { return false }
+                    let ancestors = Self.ancestors(of: candidate.id, in: available)
+                    guard ancestors.isSubset(of: available.keys), state.heads[key].map(ancestors.contains) != false else { return false }
+                    return waiting.allSatisfy { other in
+                        other.id == candidate.id || ancestors.contains(other.id) || Self.ancestors(of: other.id, in: available).contains(candidate.id)
+                    }
+                }
+                if let choice = readyChoice {
+                    let selected = Self.ancestors(of: choice.id, in: available).union([choice.id])
+                    let versions = waiting.filter { selected.contains($0.id) }
+                    try materialize(versions, in: db)
+                    for version in versions { state.projected[version.id] = version }
+                    state.heads[key] = choice.id
+                    waiting.removeAll { selected.contains($0.id) }
+                    continue
+                }
                 let ready = state.ready(waiting)
                 // Keep the preceding projection readable while competing
                 // markers wait for review in the journal.
-                guard ready.count == 1, let next = ready.first, next.wire.predecessorID == state.heads[key] else { break }
-                try db.execute(sql: "INSERT INTO session_attention_op VALUES (?, ?, ?, ?, ?, ?, ?)",
-                               arguments: [next.id, key.visitID, key.kind.rawValue, key.subject, key.context,
-                                           next.wire.predecessorID, next.wire.wakeDate])
+                guard ready.count == 1, let next = ready.first, !next.wire.isChoice,
+                      next.wire.predecessorID == state.heads[key] else { break }
+                try SessionAttentionRecords.insert(next.wire, id: next.id, in: db)
                 state.projected[next.id] = next
                 state.heads[key] = next.id
                 waiting.removeAll { $0.id == next.id }
             }
+            state.waiting[key] = waiting
+            let remaining = state.reviewHeads(for: key)
+            if remaining.count > 1, let first = remaining.first,
+               remaining.allSatisfy({ $0.wire.wakeDate == first.wire.wakeDate }) {
+                let merge = ScheduleIdentity.version5(namespace: identifier(key),
+                    name: "equal-reminder-heads:" + remaining.map { $0.id.uuidString }.joined(separator: ":"))
+                try resolve(review(key, heads: remaining, in: db), keeping: first.id, for: binding, in: store, db: db, id: merge)
+            }
         }
+    }
+
+    private static func materialize(_ versions: [Marker], in db: Database) throws {
+        let markers = Dictionary(uniqueKeysWithValues: versions.map { ($0.id, $0) })
+        for id in try PracticeSessionNoteResolutionRecords.order(markers.mapValues(\.wire.parents)) {
+            guard let marker = markers[id] else { throw PracticeSyncImportError.unsupportedPayload }
+            try SessionAttentionRecords.insert(marker.wire, id: id, in: db)
+        }
+    }
+
+    private static func ancestors(of id: UUID, in history: [UUID: Marker]) -> Set<UUID> {
+        var visited: Set<UUID> = []
+        var pending = Array(history[id]?.wire.parents ?? [])
+        while let previous = pending.popLast() {
+            guard visited.insert(previous).inserted, let node = history[previous] else { continue }
+            pending.append(contentsOf: node.wire.parents)
+        }
+        return visited
     }
 
     private static func history(for binding: PracticeSyncBinding, zone: TimeZone, in db: Database) throws -> History {
@@ -109,10 +227,10 @@ enum PracticeSessionAttentionSyncInbox {
         var predecessors: Set<UUID> = []
         for row in try Row.fetchAll(db, sql: "SELECT * FROM session_attention_op") {
             let id: UUID = try row.decode(forColumn: "id")
-            let wire = try PracticeSessionAttentionSyncWire(row: row)
+            let wire = try PracticeSessionAttentionSyncWire(row: row, in: db)
             guard let key = try? wire.key else { continue }
             result.projected[id] = Marker(id: id, key: key, wire: wire)
-            if let predecessor = wire.predecessorID { predecessors.insert(predecessor) }
+            predecessors.formUnion(wire.parents)
         }
         for marker in result.projected.values where !predecessors.contains(marker.id) {
             guard result.heads.updateValue(marker.id, forKey: marker.key) == nil
@@ -126,24 +244,27 @@ enum PracticeSessionAttentionSyncInbox {
         for marker in history.waiting.values.joined() {
             guard staged.updateValue(marker, forKey: marker.id) == nil else { throw PracticeSyncError.operationIdentityCollision }
         }
-        var checked: Set<UUID> = []
+        let available = history.projected.merging(staged) { projected, _ in projected }
+        _ = try PracticeSessionNoteResolutionRecords.order(staged.mapValues(\.wire.parents))
         for marker in staged.values {
-            var walked: Set<UUID> = []
-            var current: Marker? = marker
-            while let node = current, !checked.contains(node.id) {
-                guard walked.insert(node.id).inserted else { throw PracticeSyncImportError.unsupportedPayload }
-                guard let previous = node.wire.predecessorID else { break }
-                if let parent = history.projected[previous] ?? staged[previous] {
+            if marker.wire.isChoice {
+                for parent in marker.wire.parents where !ancestors(of: parent, in: available).isDisjoint(with: marker.wire.parents) {
+                    throw PracticeSyncImportError.unsupportedPayload
+                }
+            }
+            for previous in marker.wire.parents {
+                if let parent = available[previous] {
                     guard parent.key == marker.key else { throw PracticeSyncImportError.unsupportedPayload }
-                    try validateChange(from: parent.wire.wakeDate, to: node.wire.wakeDate)
+                    if !marker.wire.isChoice { try validateChange(from: parent.wire.wakeDate, to: marker.wire.wakeDate) }
+                    if marker.wire.predecessorID == previous, marker.wire.isChoice, marker.wire.wakeDate != parent.wire.wakeDate {
+                        throw PracticeSyncImportError.unsupportedPayload
+                    }
                 } else if try !PracticeBookingSync.isQuarantined(previous, in: db) {
                     guard try PracticeBookingSync.variants(for: previous, in: db).isEmpty,
                           try !PracticeStore.containsBaselineOperationID(previous, in: db)
                     else { throw PracticeSyncImportError.unsupportedPayload }
                 }
-                current = staged[previous]
             }
-            checked.formUnion(walked)
         }
     }
 
@@ -158,6 +279,26 @@ enum PracticeSessionAttentionSyncInbox {
 }
 
 extension PracticeStore {
+    public func sessionAttentionConflicts() throws -> [SessionAttentionConflict] {
+        try db.read { db in
+            guard let binding = try Self.sessionAttentionBinding(in: db) else { return [] }
+            return try PracticeSessionAttentionSyncInbox.reviews(for: binding, in: self, db: db)
+        }
+    }
+
+    @discardableResult
+    public func resolveSessionAttentionConflict(_ review: SessionAttentionConflict, keeping choice: UUID) throws -> UUID {
+        try db.write { db in
+            guard let binding = try Self.sessionAttentionBinding(in: db) else { throw SessionAttentionError.issueChanged }
+            return try PracticeSessionAttentionSyncInbox.resolve(review, keeping: choice, for: binding, in: self, db: db)
+        }
+    }
+
+    private static func sessionAttentionBinding(in db: Database) throws -> PracticeSyncBinding? {
+        guard let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1") else { return nil }
+        return try JSONDecoder().decode(PracticeSyncInitializationState.self, from: data).acceptedBinding
+    }
+
     public func applyReceivedSessionAttentionSyncOperations(_ operations: [PracticeSyncStoredOperation],
                                                              for binding: PracticeSyncBinding) throws {
         try db.write { db in

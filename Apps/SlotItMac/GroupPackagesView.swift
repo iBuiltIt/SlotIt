@@ -840,6 +840,7 @@ struct GroupPurchaseHistoryView: View {
     @State private var loadFailed = false
     @State private var expanded: Set<UUID> = []
     @State private var edit: GroupPurchaseEditRequest?
+    @State private var purchaseConflict: PackagePurchaseConflictReview?
     @State private var error: String?
 
     private var groupName: String {
@@ -895,6 +896,14 @@ struct GroupPurchaseHistoryView: View {
         .sheet(item: $edit) { request in
             GroupPurchaseEditor(practice: practice, edit: request)
         }
+        .sheet(isPresented: Binding(get: { purchaseConflict != nil }, set: { if !$0 { purchaseConflict = nil } })) {
+            if let purchaseConflict {
+                PackagePurchaseConflictSheet(store: practice.store, review: purchaseConflict, revision: practice.packageBalanceRevision) {
+                    practice.refreshAfterPurchaseConflict(purchaseConflict.purchaseID)
+                    load()
+                }
+            }
+        }
         .saveError($error)
     }
 
@@ -933,9 +942,13 @@ struct GroupPurchaseHistoryView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Pricing plan", value: purchase.planName)
                         PackagePurchaseAmounts(purchase: purchase)
-                        Button("Edit Purchase…") {
+                        Button(record.needsReview ? "Review Purchase Conflict…" : "Edit Purchase…") {
                             do {
-                                edit = try GroupPurchaseEditRequest(id: record.id, buyerName: groupName, practice: practice)
+                                if let conflict = try practice.store.reviewPackagePurchaseConflict(id: record.id) {
+                                    purchaseConflict = conflict
+                                } else {
+                                    edit = try GroupPurchaseEditRequest(id: record.id, buyerName: groupName, practice: practice)
+                                }
                             } catch {
                                 self.error = "SlotIt couldn’t open this purchase. Try again."
                             }

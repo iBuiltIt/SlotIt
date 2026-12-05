@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 import SlotItDomain
-import SlotItStore
+@testable import SlotItStore
 import Testing
 
 @Test func acceptingTwoOfFourVacancyMovesKeepsTheStandingSchedule() throws {
@@ -139,13 +139,14 @@ import Testing
     let db = try DatabaseQueue(path: practice.database.path)
     try db.write { db in
         try stripClientProfilesAndHoursSchema(from: db)
+        try db.execute(sql: "DROP TABLE \(PracticeBlackoutSync.table)")
         try db.execute(sql: "DROP TABLE trainer_block_outbox; DROP TABLE trainer_block_op")
         try db.execute(sql: "DROP TABLE client_schedule_outbox; DROP TABLE client_schedule_op")
         try db.execute(sql: "DROP TABLE appointment_outbox")
         try db.execute(sql: """
             DELETE FROM grdb_migrations
-            WHERE identifier IN ('appointment-outbox', 'client-schedule-records', 'trainer-block-records')
-            """)
+            WHERE identifier IN ('appointment-outbox', 'client-schedule-records', 'trainer-block-records', 'trainer-block-rules', ?, ?)
+            """, arguments: [PracticeBlackoutSync.migration, PracticeBlackoutSync.commandMigration])
     }
 
     let reopened = try practice.open()
@@ -374,6 +375,9 @@ import Testing
 }
 
 func stripClientProfilesAndHoursSchema(from db: Database) throws {
+    try db.execute(sql: "ALTER TABLE client_schedule_op DROP COLUMN weekly_wire")
+    try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = ?",
+                   arguments: [PracticeWeeklyScheduleSyncRevision.migration])
     try db.execute(sql: """
         DROP TABLE ledger_outbox;
         DROP TABLE ledger_op;

@@ -94,6 +94,8 @@ The configuration keeps the isolated Mac identifier
 `dev.slotit.KeyboardVerification`. For iPhone use **SlotIt iPhone** and
 `platform=iOS,id=DEVICE_ID`. Verify the signed app's CloudKit entitlement,
 Development environment and push entitlement on both platforms.
+Use `--development-sync` for the normal connected workspace. Per-record
+arguments in earlier signed trial evidence are specific to those trials.
 
 Launch the isolated Mac build with `--development-sync`. In the bottom bar
 choose **Publish Sample Practice** after creating the Mac sample, then
@@ -128,15 +130,12 @@ the app, and check that the same booking reopens with one queued change.
 Ask the owner to reconnect. Confirm the exact iPhone change clears its
 queue and appears on Mac, recording whether either device needed **Sync Now**.
 
-For the client profile trial, launch both builds with
-`--development-sync --sync-development-client-profiles`. Create or change a
-fake profile in **Clients** on either device and check the same profile on the
-other device. This trial sends profile revisions and dated solo bookings.
+For the client profile trial, create or change a fake profile in **Clients**
+on either device and check the same profile on the other device.
 
 For the [name-and-phone walkthrough](ios-development-plan.md#next-task-for-shared-conflict-resolution),
 use matching signed builds and a fresh fake practice with its own
-development CloudKit control zone and local workspaces. Enable
-`--sync-development-pricing` on both builds as well. After both devices
+development CloudKit control zone and local workspaces. After both devices
 receive the original profile, relaunch the iPhone with
 `--simulate-development-sync-offline` to save a local edit from the same
 starting profile as the Mac. Relaunch without that flag to exchange the
@@ -145,23 +144,20 @@ Repeat with different changes to the phone and a name change on just one
 device. Open **Review Profile Conflict**, save the phone choice and check
 the exact name and phone on both cards.
 
-For the one-time blackout trial, launch the Mac verification build with
-`--development-sync --sync-development-blackouts`. Use **Block Time** to
-save a one-time blackout over a future fake booking. Verify the booking
+For the one-time blackout trial, use **Block Time** on the Mac to save
+a one-time blackout over a future fake booking. Verify the booking
 stays on the calendar and the iPhone receives the same blackout. Remove it
 on the Mac and check that the phone receives the withdrawal. The iPhone
 can receive both changes in the ordinary signed development sample.
 
-For the attendance reminder trial, launch the Mac verification build with
-`--development-sync --sync-development-attention`. Use the Session Log for
-a completed fake dated solo visit that already synced and has no saved
+For the attendance reminder trial, use the Session Log for a completed
+fake dated solo visit that already synced and has no saved
 outcome. Choose **Sleep Until** from **Needs Attention**, then **Wake Now**
 from **All Sessions**. Verify both records reach the signed iPhone and the
 visit stays in the same attendance state.
 
-For the solo attendance conflict trial, launch both development builds with
-`--development-sync --sync-development-solo-attendance`. Use a **No Charge**
-fake client and a finished standalone booking that reached both devices after
+For the solo attendance conflict trial, use a **No Charge** fake client
+and a finished standalone booking that reached both devices after
 publication. Open its Day actions. On iPhone choose **Attendance…** and record
 **Attended (No Charge)**. On Mac record **No-show** from the visit’s context
 menu. Make each edit before its device receives the other edit. Reconnect and
@@ -170,8 +166,7 @@ check that both devices keep the booked time and the prepaid balance. Repeat
 with the other device saving the final choice. Keep **Lock Time** unused for
 this trial.
 
-For the standalone No-show correction, add `--sync-development-clear-no-show`
-to both signed builds’ solo attendance flags. Record **No-show** for a synced,
+For the standalone No-show correction, record **No-show** for a synced,
 unchanged fake solo booking. After it syncs, use **Clear Attendance…** on
 the other device. Verify that the booking time and session balance stay the
 same and that the correction reaches the first device.
@@ -179,8 +174,7 @@ same and that the correction reaches the first device.
 For the recurring-guest and upgrade trial, use a disposable fake practice
 with one solo standing series and an unchanged original client profile.
 Assign the price plan as part of creating that profile if the trial needs
-prepaid credit. Launch the current builds with
-`--development-sync --sync-development-recurring-guest`. On Mac, use
+prepaid credit. On Mac, use
 **History > Scheduled > Actions > Book This Visit** to book one original
 occurrence and wait for it to sync.
 Add one recurring **Guest** in **Planned Attendees** on the Mac booking.
@@ -191,8 +185,7 @@ for an update and keeps the queued booking. Install the updated build and
 verify that both bookings sync and **1 planned guest** appears on the linked
 booking. [Signed result](status.md#current-focus)
 
-For the paid attendance trial, add `--sync-development-paid-attendance` to
-both signed builds’ solo attendance flags. Verify that both devices opened
+For the paid attendance trial, verify that both devices opened
 the same fake practice and received the same finished standalone booking.
 Once both devices have caught up, record a standalone personal purchase
 on Mac. Wait for its acknowledgment and verify the available sessions on
@@ -206,9 +199,8 @@ build can leave the latest failing step and numeric error codes in
 The file holds no practice or account details and is cleared on each launch
 with that flag. Copy it before relaunching.
 
-For the signed pricing handoff, add `--sync-development-pricing` to both
-development builds before sharing a rate. Open the same fake practice on
-both devices. On the isolated Mac, **Share Pricing Settings** sends the
+For the signed pricing handoff, open the same fake practice on both devices.
+On the isolated Mac, **Share Pricing Settings** sends the
 exact current pending price after verifying the active generation. On iPhone,
 check that the saved client profile changes and booking remain intact, and
 that the pricing wait clears after the setting arrives.
@@ -222,8 +214,8 @@ disables Save until the owner chooses to reload.
 
 For the pricing conflict trial, open the existing fake practice with both
 builds online first. Relaunch the signed iPhone with
-`--simulate-development-sync-offline` in addition to the usual development
-flags to hold only SlotIt's CloudKit connection. The app must already know
+`--simulate-development-sync-offline` to hold SlotIt's CloudKit connection.
+The app must already know
 this account and practice. Save a fake rate on the iPhone and a different
 rate on the Mac, then relaunch the iPhone without that flag. Open **Review
 Pricing Conflict** in iPhone Settings or the Mac sync bar. Keep one complete

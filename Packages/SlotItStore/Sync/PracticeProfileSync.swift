@@ -85,9 +85,13 @@ extension PracticeStore {
         let today = AppointmentTime.dayKey(now(), in: sessionCalendar)
         for clientID in applied.clients.intersection(groupOwners) {
             let client = try PracticeDataRecords.profileForDisplay(for: clientID, in: db).client
-            if (client.isArchived(on: today) || client.activeFrom.map { $0 > today } == true),
-               try ClientProfileConflictRecords.review(for: clientID, in: db).wholeProfileAlternatives.isEmpty {
-                throw PracticeProfileSyncError.inactiveGroupOwner(clientID)
+            if client.isArchived(on: today) || client.activeFrom.map({ $0 > today }) == true {
+                let review = try ClientProfileConflictRecords.review(for: clientID, in: db)
+                let hasEligibilityReview = review.fieldReviews.contains { $0.field.changesEligibility }
+                let witnessed = try PracticeGroupOwnerEligibilitySync.hasWitnessedArchive(clientID, on: today, in: db)
+                if !hasEligibilityReview && !witnessed {
+                    throw PracticeProfileSyncError.inactiveGroupOwner(clientID)
+                }
             }
         }
     }
@@ -149,20 +153,13 @@ private enum PracticeProfileSync {
                                             in db: Database) throws -> Set<UUID> {
         let referenced = Set(revisions.values.compactMap(\.details.soloPricingPlanID))
         guard !referenced.isEmpty else { return [] }
-        let pricingRevisions = try LedgerRecords.entries(in: db).filter { entry in
-            if case .billing(let billing) = entry.fact, case .sessionPricing = billing.change { return true }
-            return false
+        let observedPlans = try LedgerRecords.entries(in: db).flatMap { entry -> [UUID] in
+            guard case .billing(let revision) = entry.fact, case .sessionPricing(let pricing) = revision.change else { return [] }
+            return pricing.plans.map(\.id)
         }
-        let ledger = LedgerSnapshot(pricingRevisions, bookingClients: [:], groupBookingRevisions: [:])
-        do {
-            if let pricing = try ledger.settledBilling(for: .sessionPricing),
-               case .billing(let billing) = pricing.fact, case .sessionPricing(let current) = billing.change {
-                return referenced.subtracting(current.plans.map(\.id))
-            }
-        } catch AttendanceError.billingTermsNeedReview {
-            // A contested pricing revision cannot prove an active plan.
-        }
-        return referenced
+        // A retired plan remains a valid saved assignment. The current pricing
+        // projection can show it as unavailable while preserving the profile edit.
+        return referenced.subtracting(observedPlans)
     }
 
     static func pendingPricingDependencyCount(for binding: PracticeSyncBinding, zone: TimeZone,
@@ -185,9 +182,10 @@ private enum PracticeProfileSync {
 
         var applied = Applied()
         while !staged.isEmpty {
-            let ready = staged.values.filter { revision in
-                revision.details.soloPricingPlanID.map(missing.contains) != true &&
-                    revision.wire.parents.allSatisfy { subjects[$0] != nil && !quarantined.contains($0) }
+            let ready = try staged.values.filter { revision in
+                guard revision.details.soloPricingPlanID.map(missing.contains) != true,
+                      revision.wire.parents.allSatisfy({ subjects[$0] != nil && !quarantined.contains($0) }) else { return false }
+                return try revision.wire.ownerArchiveWitness?.isReady(clientID: revision.wire.clientID, in: db) != false
             }.sorted { $0.id.uuidString < $1.id.uuidString }
             guard !ready.isEmpty else { break }
             for revision in ready {
@@ -244,10 +242,11 @@ private enum PracticeProfileSync {
                            arguments: [revision.id, wire.clientID, wire.name])
         }
         try db.execute(sql: """
-            INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO client_profile_op (id, client_id, predecessor_id, name, active_from, inactive_from, details, owner_archive_witness)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [revision.id, wire.clientID, wire.predecessor, wire.name, revision.details.activeFrom,
-                              revision.details.inactiveFrom, Data(wire.detailsJSON.utf8)])
+                              revision.details.inactiveFrom, Data(wire.detailsJSON.utf8),
+                              try wire.ownerArchiveWitness.map(JSONEncoder().encode)])
         try RevisionStream.profile.attach(Set(wire.otherParents), to: revision.id, in: db)
         if let choice = wire.choice { try ClientProfileConflictRecords.record(choice, for: revision.id, in: db) }
     }

@@ -4,7 +4,8 @@ import GRDB
 import SlotItDomain
 
 public enum PracticeBackupError: LocalizedError {
-    case unsupported, damaged, occupied, attendanceChangesHeld, profileChangesHeld, pricingChangesHeld
+    case unsupported, damaged, occupied, attendanceChangesHeld, profileChangesHeld, pricingChangesHeld, groupChangesHeld, standingChangesHeld
+    case reminderChangesHeld, noteChangesHeld, attendeeChangesHeld
 
     public var errorDescription: String? {
         switch self {
@@ -13,7 +14,12 @@ public enum PracticeBackupError: LocalizedError {
         case .occupied: "This practice already has saved work. Open an empty practice to restore a backup."
         case .attendanceChangesHeld: "Some attendance changes are still held for sync. They can’t be included in a copy of this practice yet."
         case .profileChangesHeld: "Some client profile changes are still waiting to sync. Try backing up again after they sync."
+        case .standingChangesHeld: "Some repeating appointment changes are still waiting to sync. Try backing up again after they sync."
+        case .reminderChangesHeld: "Some reminders are waiting for sync or review. Check the reminders and try backing up again."
+        case .noteChangesHeld: "Some visit notes are waiting for sync or review. Check the notes and try backing up again."
+        case .attendeeChangesHeld: "Some attendee changes are waiting for sync or review. Check Planned Attendees and try backing up again."
         case .pricingChangesHeld: "Finish syncing pricing changes and settle any pricing conflict before backing up."
+        case .groupChangesHeld: "Some group changes are waiting to sync. Try backing up again after they sync."
         }
     }
 }
@@ -43,6 +49,7 @@ private enum BackupSchema {
         scheduled_drop_in_skip scheduled_drop_in_revision scheduled_drop_in_history planned_attendees_revision
         session_attention_op session_note_op
         """.split(whereSeparator: \.isWhitespace).map(String.init)
+            + [PracticeStandingCommandSync.table, PracticePortableVisitReviews.table, PracticeGroupOwnerEligibilitySync.table]
 
     static let noteResolutionTables: Set<String> = [PracticeSessionNoteResolutionRecords.parentsTable,
                                                      PracticeSessionNoteResolutionRecords.evidenceTable]
@@ -65,20 +72,22 @@ private enum BackupSchema {
     static let optionalEvidence = attendanceMoveRelations + clearRelations +
         [scopedPlanRoot, bookingWireEvidence, paidAttendanceWireEvidence, mixedAttendanceChoiceWireEvidence,
          sessionPricingChoiceWireEvidence, sessionPricingFrontierWireEvidence, directPrepaidChoiceWireEvidence,
-         attendanceMoveKeepWireEvidence, profileChoices]
+         attendanceMoveKeepWireEvidence, profileChoices, PracticePortableVisitReviews.table,
+         PracticeGroupOwnerEligibilitySync.table, PracticeGroupOwnerEligibilitySync.outbox]
 
     static let tables = (operations + noteResolutionTables.sorted() + recurringStopRelations + attendanceMoveRelations +
         clearRelations +
         [scopedPlanRoot, bookingWireEvidence, paidAttendanceWireEvidence, mixedAttendanceChoiceWireEvidence,
          sessionPricingChoiceWireEvidence, sessionPricingFrontierWireEvidence, directPrepaidChoiceWireEvidence, attendanceMoveKeepWireEvidence,
          profileChoices, "scheduled_drop_in_stop_choice_outbox"] + """
-        client_revision client_group client_group_member client_group_revision_member client_group_schedule_handover
+        client_revision client_group client_group_member client_group_revision_member client_group_parent client_group_schedule_handover
         appointment_parent client_profile_parent planned_attendees_parent planned_attendees_restoration appointment_outbox client_schedule_outbox
         practice_data_outbox ledger_outbox client_group_outbox personal_standing_slot_outbox standing_slot_end_outbox
         standing_slot_revision_outbox standing_series_deletion_outbox standing_edit_outbox trainer_block_outbox
         scheduled_drop_in_outbox scheduled_drop_in_stop_outbox scheduled_drop_in_skip_outbox scheduled_drop_in_revision_outbox
-        scheduled_drop_in_history_outbox planned_attendees_outbox session_attention_outbox session_note_outbox
-        """.split(whereSeparator: \.isWhitespace).map(String.init)).sorted()
+        scheduled_drop_in_history_outbox planned_attendees_outbox session_attention_outbox session_attention_parent session_note_outbox
+        """.split(whereSeparator: \.isWhitespace).map(String.init)
+        + [PracticeStandingCommandSync.outbox, PracticeGroupOwnerEligibilitySync.outbox]).sorted()
 
     static func check(_ db: Database) throws {
         let names = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")
@@ -202,6 +211,15 @@ private struct BackupTable: Codable {
         return Self(columns: columns, rows: rows)
     }
 
+    static func portableVisitReviews(zone: TimeZone, in db: Database) throws -> Self {
+        let records = try PracticePortableVisitReviews.capture(zone: zone, in: db)
+        let columns = try db.columns(in: PracticePortableVisitReviews.table).map(\.name)
+        return .init(columns: columns, rows: records.map {
+            [.string($0.id.uuidString.lowercased()), .string($0.operation.id.uuidString.lowercased()),
+             .string($0.operation.recordType), .string($0.operation.payloadJSON)]
+        })
+    }
+
     static func attendanceMoveKeepWireEvidence(_ evidence: [PracticeAttendanceMoveKeepWireEvidence.RowValue],
                                                in db: Database) throws -> Self {
         let columns = try db.columns(in: BackupSchema.attendanceMoveKeepWireEvidence).map(\.name)
@@ -288,6 +306,7 @@ private enum InitialSyncRecords {
     static let streams = [
         "appointment_op": "visit-v1",
         "client_group_revision": "client-group-revision-v1",
+        PracticeGroupOwnerEligibilitySync.table: "group-owner-eligibility-baseline-v1",
         "client_profile_op": "client-profile-v1",
         "client_schedule_op": "client-availability-v1",
         "practice_hours_op": "practice-hours-v1",
@@ -295,10 +314,12 @@ private enum InitialSyncRecords {
         "standing_slot_end": "standing-slot-end-v1",
         "standing_series_deletion": "standing-series-deletion-v1",
         "standing_edit_operation": "standing-edit-v1",
+        PracticeStandingCommandSync.table: "standing-schedule-command-baseline-v1",
         "trainer_block_op": "blackout-v1",
         "ledger_op": "ledger-v1",
         "session_attention_op": "session-attention-v1",
         "session_note_op": "session-note-v1",
+        PracticePortableVisitReviews.table: PracticePortableVisitReviews.baselineType,
         "scheduled_drop_in": PracticeRecurringBaselineMembership.Kind.plan.rawValue,
         "scheduled_drop_in_stop": PracticeRecurringBaselineMembership.Kind.stop.rawValue,
         "scheduled_drop_in_stop_choice": PracticeRecurringBaselineMembership.Kind.choice.rawValue,
@@ -325,12 +346,14 @@ private enum InitialSyncRecords {
         "client_group": (operationTable: "client_group_revision", key: "id"),
         "client_group_member": (operationTable: "client_group_revision", key: "added_revision_id"),
         "client_group_revision_member": (operationTable: "client_group_revision", key: "revision_id"),
+        "client_group_parent": (operationTable: "client_group_revision", key: "revision_id"),
         "client_group_schedule_handover": (operationTable: "client_group_revision", key: "revision_id"),
         "client_profile_parent": (operationTable: "client_profile_op", key: "revision_id"),
         BackupSchema.profileChoices: (operationTable: "client_profile_op", key: "revision_id"),
         "client_revision": (operationTable: "client_profile_op", key: "id"),
         "planned_attendees_parent": (operationTable: "planned_attendees_revision", key: "revision_id"),
         "planned_attendees_restoration": (operationTable: "planned_attendees_revision", key: "id"),
+        "session_attention_parent": (operationTable: "session_attention_op", key: "revision_id"),
         "standing_slot_revision": (operationTable: "standing_slot", key: "replacement_id"),
         "scheduled_drop_in_stop_choice_parent": (operationTable: "scheduled_drop_in_stop_choice", key: "choice_id"),
         "scheduled_drop_in_stop_evidence": (operationTable: "scheduled_drop_in_stop", key: "stop_id"),
@@ -432,7 +455,12 @@ private enum InitialSyncRecords {
         var operations = [PracticeSyncOperation(id: practiceID, recordType: headerType,
             payloadJSON: try encode(Header(timeZone: timeZone.identifier)))]
         for (table, type) in streams {
-            for (index, row) in try rows(table, in: db).enumerated() {
+            let operationRows = if let captured = choiceEvidence[table] {
+                captured.rows.map { Dictionary(uniqueKeysWithValues: zip(captured.columns, $0)) }
+            } else {
+                try rows(table, in: db)
+            }
+            for (index, row) in operationRows.enumerated() {
                 let id = try id(row["id"])
                 let relations = attached[table]?.removeValue(forKey: id) ?? [:]
                 let arrivalOrder = BackupTable.orderedByArrival.contains(table) ? index : nil
@@ -583,6 +611,18 @@ private struct BackupContent: Codable {
     let linkedFiles: [String]
 
     var appSchemaVersion: Int {
+        if let reviews = tables[PracticePortableVisitReviews.table], let type = reviews.columns.firstIndex(of: "record_type"),
+           reviews.rows.contains(where: { row in
+               guard row.indices.contains(type), case .string(let record) = row[type] else { return false }
+               return PracticeRecurringAttendeeChanges.Kind(rawValue: record) != nil
+           }) { return 16 }
+        if let revisions = tables["scheduled_drop_in_revision"], let merge = revisions.columns.firstIndex(of: "merged_with_id"),
+           revisions.rows.contains(where: { row in
+               guard row.indices.contains(merge), case .string = row[merge] else { return false }
+               return true
+           }) { return 16 }
+        if tables[PracticeGroupOwnerEligibilitySync.table]?.rows.isEmpty == false { return 15 }
+        if tables[PracticePortableVisitReviews.table]?.rows.isEmpty == false { return 14 }
         if tables[BackupSchema.profileChoices]?.rows.isEmpty == false { return 13 }
         if tables[BackupSchema.attendanceMoveKeepWireEvidence]?.rows.isEmpty == false { return 12 }
         if tables[BackupSchema.directPrepaidChoiceWireEvidence]?.rows.isEmpty == false { return 11 }
@@ -704,7 +744,7 @@ private struct PracticeBackupFile: Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw PracticeBackupError.damaged }
-        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...13).contains(header.appSchemaVersion)
+        guard header.format == "slotit-snapshot", header.formatVersion == 1, (1...16).contains(header.appSchemaVersion)
         else { throw PracticeBackupError.unsupported }
         guard let file = try? decoder.decode(Self.self, from: data),
               file.operationCount == file.content.operationCount,
@@ -723,9 +763,16 @@ extension PracticeStore {
     static func captureInitialSyncSource(in db: Database) throws -> PracticeSyncSource {
         try BackupSchema.check(db)
         guard try !Self.hasStagedProfileReceipts(in: db) else { throw PracticeBackupError.profileChangesHeld }
+        try PracticeGroupSync.requirePortableProjection(in: db)
+        try PracticeGroupOwnerEligibilitySync.requirePortableProjection(in: db)
+        try Self.requirePortableStandingProjection(in: db)
+        try Self.requirePortableVisitDetails(in: db)
         let pricingChoices = try requirePortablePricingProjection(in: db)
         let attendanceEvidence = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
         try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
+        try GroupAttendanceMoveEvidence.requirePortableReceipts(in: db)
+        try AttendanceMoveClearRecords.requirePortableTerminalChoices(in: db)
+        try PracticeBookingSync.requirePortableAttendanceWitnessMoves(in: db)
         try PracticePersonalTransferSyncInbox.requirePortableProjection(in: db)
         let moveKeeps = try PracticeAttendanceMoveKeepWireEvidence.capture(in: db)
         guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db, preservingNoShowPayloads: moveKeeps.noShowPayloads)
@@ -736,6 +783,7 @@ extension PracticeStore {
             throw PracticeSyncImportError.unsupportedPayload
         }
         var evidence = try BackupTable.sessionPricingChoiceWireEvidence(pricingChoices, in: db)
+        evidence[PracticePortableVisitReviews.table] = try BackupTable.portableVisitReviews(zone: zone, in: db)
         evidence[BackupSchema.mixedAttendanceChoiceWireEvidence] = try BackupTable.mixedAttendanceChoiceWireEvidence(attendanceEvidence.mixed, in: db)
         evidence[BackupSchema.directPrepaidChoiceWireEvidence] = try BackupTable.directPrepaidChoiceWireEvidence(attendanceEvidence.direct, in: db)
         evidence[BackupSchema.attendanceMoveKeepWireEvidence] = try BackupTable.attendanceMoveKeepWireEvidence(moveKeeps.rows, in: db)
@@ -745,6 +793,13 @@ extension PracticeStore {
     }
 
     static func directPrepaidPurchases(in baseline: PracticeSyncBaseline) throws -> [PracticeLedgerSyncWire.Record] {
+        try standalonePackagePurchases(in: baseline).unusedSolo
+    }
+
+    static func standalonePackagePurchases(in baseline: PracticeSyncBaseline) throws
+        -> (unusedSolo: [PracticeLedgerSyncWire.Record], revisionDependencies: [PracticeLedgerSyncWire.Record],
+            ordinaryPaidClaims: [PracticeLedgerSyncWire.Record]) {
+        let ordinary = Set(baseline.operations.filter { $0.recordType == InitialSyncRecords.streams["ledger_op"] }.map(\.id))
         let records = try baseline.operations.filter {
             $0.recordType == InitialSyncRecords.streams["ledger_op"] || $0.recordType == AttendanceSequentialClearRecords.baselineRecordType ||
                 $0.recordType == PracticeSoloPrepaidAttendanceWireEvidence.baselineRecordType ||
@@ -762,8 +817,23 @@ extension PracticeStore {
         let referenced = Set(records.flatMap { PracticeLedgerSyncReplay.dependencies($0.entry, predecessors: []) })
         // A payment can create a receipt with the same buyer fields as a standalone purchase.
         // Exclude any receipt already linked to a payment or other ledger use in this baseline.
-        return records.filter { !referenced.contains($0.id) &&
+        let unusedSolo = records.filter { !referenced.contains($0.id) &&
             PracticeDirectPrepaidBaselineMembership.purchase(in: $0.entry) != nil }
+        let standalone = Set(records.filter {
+            PracticeLedgerSyncWire.isPersonalPurchase($0.entry) && $0.entry.paymentApplicationID == nil
+        }.map(\.id))
+        let revisionDependencies = records.filter { record in
+            if standalone.contains(record.id) { return true }
+            guard let revision = PracticeLedgerSyncWire.personalPurchaseRevision(record.entry) else { return false }
+            return standalone.contains(revision.purchaseID)
+        }
+        let ordinaryPaidClaims = records.filter { record in
+            guard ordinary.contains(record.id), case .outcome(let outcome) = record.entry.fact,
+                  let funding = outcome.decision?.packagePayment?.purchaseID
+            else { return false }
+            return standalone.contains(funding)
+        }
+        return (unusedSolo, revisionDependencies, ordinaryPaidClaims)
     }
 
     static func recurringSoloStandingProof(in baseline: PracticeSyncBaseline)
@@ -818,10 +888,44 @@ extension PracticeStore {
         }
     }
 
+    private static func requirePortableStandingProjection(in db: Database) throws {
+        guard try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(
+                SELECT 1 FROM practice_sync_received received
+                WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
+                  AND (received.quarantined OR NOT EXISTS (
+                      SELECT 1 FROM \(PracticeStandingCommandSync.table) command WHERE command.id = received.op_id
+                  ))
+            )
+            """, arguments: [PracticeStandingCommandSync.recordType]) != true else {
+            throw PracticeBackupError.standingChangesHeld
+        }
+    }
+
+    private static func requirePortableVisitDetails(in db: Database) throws {
+        guard try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(
+                SELECT 1 FROM practice_sync_received received
+                WHERE json_extract(CAST(received.envelope AS TEXT), '$.operation.recordType') = ?
+                  AND (received.quarantined OR NOT EXISTS (
+                      SELECT 1 FROM planned_attendees_revision revision WHERE revision.id = received.op_id
+                  ))
+            )
+            """, arguments: [PracticePlannedAttendeeSync.recordType]) != true else {
+            throw PracticeBackupError.attendeeChangesHeld
+        }
+    }
+
     public func importInitialSyncBaseline(_ contents: PracticeSyncZoneContents, for binding: PracticeSyncBinding) throws {
         let baseline = try contents.verifiedBaseline(for: binding)
         try importInitialSyncDownload(PracticeSyncDownload(binding: binding, baseline: baseline,
             laterOperations: contents.operations.filter { !$0.isBaseline }))
+    }
+
+    public func installSyncedPractice(_ download: PracticeSyncDownload) throws {
+        try importInitialSyncDownload(download, includesSoloAttendanceChoices: true,
+            includesFirstSoloPrepaidAttendance: true, allowsNoShowOnConcurrentStandaloneMove: true,
+            includesSequentialNoShowClear: true, includesScopedRecurringPlanRoots: true, includesSessionPricing: true)
     }
 
     public func importInitialSyncDownload(_ download: PracticeSyncDownload, includesSoloAttendanceChoices: Bool = false,
@@ -843,6 +947,8 @@ extension PracticeStore {
             try PracticeSoloAttendanceClearDelivery.markVerifiedBaseline(in: db)
             try PracticeRecurringBaselineMembership.record(download.baseline, for: binding, in: db)
             try PracticeDirectPrepaidBaselineMembership.record(download.baseline, for: binding, in: db)
+            try PracticeAttentionBaselineMembership.record(download.baseline, for: binding, in: db)
+            try PracticePortableVisitReviews.reattach(for: binding, zone: staging.timeZone, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: binding,
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
@@ -858,6 +964,13 @@ extension PracticeStore {
 
     /// The caller authenticates this fresh head and detaches the old engine
     /// before installing. A validated restore pause survives a failed install.
+    public func installSyncedPracticeReplacement(_ download: PracticeSyncDownload, from source: PracticeSyncBinding,
+                                                 authenticatedHead head: PracticeSyncHeadRevision) throws {
+        try adoptVerifiedReplacement(download, from: source, authenticatedHead: head, includesSoloAttendanceChoices: true,
+            includesFirstSoloPrepaidAttendance: true, allowsNoShowOnConcurrentStandaloneMove: true,
+            includesSequentialNoShowClear: true, includesScopedRecurringPlanRoots: true, includesSessionPricing: true)
+    }
+
     public func adoptVerifiedReplacement(_ download: PracticeSyncDownload, from source: PracticeSyncBinding,
                                          authenticatedHead head: PracticeSyncHeadRevision,
                                          includesSoloAttendanceChoices: Bool = false,
@@ -898,7 +1011,9 @@ extension PracticeStore {
             try PracticeSoloAttendanceClearDelivery.markVerifiedBaseline(in: db)
             try PracticeRecurringBaselineMembership.record(download.baseline, for: replacement, in: db)
             try PracticeDirectPrepaidBaselineMembership.record(download.baseline, for: replacement, in: db)
+            try PracticeAttentionBaselineMembership.record(download.baseline, for: replacement, in: db)
             try PracticeBookingSyncEngineState.rebind(sourceFence, to: replacement, in: db)
+            try PracticePortableVisitReviews.reattach(for: replacement, zone: staging.timeZone, in: db)
             if !download.laterOperations.isEmpty {
                 try staging.applyReceivedPracticeSyncOperations(download.laterOperations, for: replacement,
                     includesSoloAttendanceChoices: includesSoloAttendanceChoices,
@@ -996,9 +1111,16 @@ extension PracticeStore {
         let content = try db.read { db in
             try BackupSchema.check(db)
             guard try !Self.hasStagedProfileReceipts(in: db) else { throw PracticeBackupError.profileChangesHeld }
+            try PracticeGroupSync.requirePortableProjection(in: db)
+            try PracticeGroupOwnerEligibilitySync.requirePortableProjection(in: db)
+            try Self.requirePortableStandingProjection(in: db)
+            try Self.requirePortableVisitDetails(in: db)
             let pricingChoices = try Self.requirePortablePricingProjection(in: db)
             let attendanceEvidence = try PracticeSoloPrepaidAttendanceSyncInbox.requirePortableProjection(in: db)
             try PracticeSoloAttendanceClearSyncInbox.requirePortableProjection(in: db)
+            try GroupAttendanceMoveEvidence.requirePortableReceipts(in: db)
+            try AttendanceMoveClearRecords.requirePortableTerminalChoices(in: db)
+            try PracticeBookingSync.requirePortableAttendanceWitnessMoves(in: db)
             try PracticePersonalTransferSyncInbox.requirePortableProjection(in: db)
             let moveKeeps = try PracticeAttendanceMoveKeepWireEvidence.capture(in: db)
             guard try !PracticeSoloAttendanceConflictSync.hasHeldReceipts(in: db, preservingNoShowPayloads: moveKeeps.noShowPayloads)
@@ -1021,6 +1143,7 @@ extension PracticeStore {
                 }
             }
             var tables = try Dictionary(uniqueKeysWithValues: BackupSchema.tables.map { ($0, try BackupTable($0, in: db)) })
+            tables[PracticePortableVisitReviews.table] = try BackupTable.portableVisitReviews(zone: timeZone, in: db)
             tables[BackupSchema.bookingWireEvidence] = try BackupTable.bookingWireEvidence(in: db, including: moveKeeps.bookingPayloads)
             let pricingEvidence = try BackupTable.sessionPricingChoiceWireEvidence(pricingChoices, in: db)
             for (table, evidence) in pricingEvidence { tables[table] = evidence }
@@ -1034,7 +1157,8 @@ extension PracticeStore {
                              [BackupSchema.scopedPlanRoot], [BackupSchema.bookingWireEvidence], [BackupSchema.paidAttendanceWireEvidence],
                              [BackupSchema.mixedAttendanceChoiceWireEvidence], [BackupSchema.sessionPricingChoiceWireEvidence],
                              [BackupSchema.sessionPricingFrontierWireEvidence], [BackupSchema.directPrepaidChoiceWireEvidence],
-                             [BackupSchema.attendanceMoveKeepWireEvidence], [BackupSchema.profileChoices]]
+                             [BackupSchema.attendanceMoveKeepWireEvidence], [BackupSchema.profileChoices], [PracticePortableVisitReviews.table],
+                             [PracticeGroupOwnerEligibilitySync.table, PracticeGroupOwnerEligibilitySync.outbox]]
                 where optional.allSatisfy({ tables[$0]?.rows.isEmpty == true }) {
                 for name in optional { tables.removeValue(forKey: name) }
             }
@@ -1099,7 +1223,7 @@ extension PracticeStore {
         let clients = try UUID.fetchAll(db, sql: "SELECT client_id FROM current_client")
         let legacyQuarterUnits = clients.reduce(0) { $0 + ledger.balance(for: $1).remainingQuarterUnits }
         let packages = ledger.groupPurchases + ledger.soloPurchases.values.flatMap { $0 }
-        let packageSessions = packages.reduce(0) { $0 + ledger.remainingCredit(in: $1) }
+        let packageSessions = packages.reduce(ledger.groupCreditAssignmentHeldUnits) { $0 + ledger.remainingCredit(in: $1) }
         return try PracticeBackupSummary(date: date, clients: clients.count,
                                   bookings: Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT appointment_id) FROM appointment_op") ?? 0,
                                   pending: content.pending, payments: ledger.payments(),
@@ -1108,8 +1232,7 @@ extension PracticeStore {
     }
 
     private static func requirePortablePricingProjection(in db: Database) throws -> [PracticeSyncOperation] {
-        if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db),
-           binding.account.environment == .development {
+        if let binding = try PracticeSoloPrepaidAttendanceSyncInbox.acceptedBinding(in: db) {
             let blocked = try PracticeBookingSyncEngineState.readReplayBlock(for: binding, in: db)
             let pricingTypes = PracticeSessionPricingChoiceSync.recordTypes.union([PracticeSessionPricingSync.recordType])
             guard !blocked.contains(where: { pricingTypes.contains($0.operation.recordType) }),
@@ -1122,6 +1245,8 @@ extension PracticeStore {
 
 extension PracticeStore {
     private func validateRestoredHistory(_ db: Database) throws {
+        try PracticePortableVisitReviews.validate(zone: timeZone, in: db)
+        try PracticeGroupOwnerEligibilitySync.validateRestoredChoices(zone: timeZone, in: db)
         try PracticeScopedRecurringPlanRootEvidence.validateAll(zone: timeZone, in: db)
         try PracticeBookingWireEvidence.validateRestored(in: db)
         try PracticeAttendanceMoveKeepWireEvidence.validateRestored(in: db)
@@ -1181,9 +1306,14 @@ extension PracticeStore {
                     required.formUnion(funding.outcomes)
                 }
             case .reviseGroupPurchase(let revision): required.insert(revision.purchaseID)
-            case .packageCreditMove(let move): required.formUnion(move.allocations.keys)
+            case .packageCreditMove(let move):
+                required.formUnion(move.allocations.keys)
+                for heads in move.purchaseRevisions.values { required.formUnion(heads) }
+                for heads in move.assignmentDecisions.values { required.formUnion(heads) }
             case .settleDirectPrepaid(let settlement):
                 required.formUnion(settlement.fundingEntries.union([settlement.releaseID]))
+            case .resolveGroupCreditAssignment(let decision):
+                required.formUnion(decision.dependencies)
             case .settlePersonalTransfer(let settlement):
                 required.formUnion(settlement.fundingEntries)
                 required.insert(settlement.releaseID)
@@ -1206,7 +1336,13 @@ extension PracticeStore {
                 else { throw PracticeBackupError.damaged }
                 if let id = outcome.decision?.purchaseID { required.insert(id) }
                 if let decision = outcome.decision { required.formUnion(decision.attendeePayments.values.compactMap(\.purchaseID)) }
-            case .billing, .purchase, .groupPurchase: break
+            case .groupPurchase:
+                if let id = entry.paymentApplicationID {
+                    guard let application = ledger[id], entry.matchesPaymentApplication(application) else {
+                        throw PracticeBackupError.damaged
+                    }
+                }
+            case .billing, .purchase: break
             }
             guard required.allSatisfy({ ledger[$0] != nil }) else { throw PracticeBackupError.damaged }
         }
@@ -1230,6 +1366,9 @@ extension PracticeStore {
             _ = try PlannedAttendeeRecords.decodeAway(row)
             _ = try PlannedAttendeeRecords.decodeDropIns(row)
             _ = try PlannedAttendeeRecords.decodeRemovals(row)
+        }
+        for visitID in try UUID.fetchAll(db, sql: "SELECT DISTINCT visit_id FROM planned_attendees_revision WHERE sync_choice IS NOT NULL") {
+            _ = try PlannedAttendeeRecords.fieldConflicts(for: visitID, in: db)
         }
     }
 }

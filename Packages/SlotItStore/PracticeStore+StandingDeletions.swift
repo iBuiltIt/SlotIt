@@ -91,9 +91,15 @@ extension PracticeStore {
             let before = try standingEditBefore(seriesID: seriesID, bookings: cancellations,
                                                 capture: capture, in: db)
             var effects = [id]
+            var bookingChanges: [BookingOperation] = []
             for booking in bookings where cancellations.contains(booking.id) {
                 let reason = preview.keepsEarlierRepeats ? StandingDeletions.seriesEndReason : "Weekly appointment deleted"
                 try cancel(booking, reason: reason, checkedLedger: ledger, in: db)
+                let history = try BookingRecords.operations(in: db, appointmentID: booking.id)
+                guard let saved = history.first(where: {
+                    $0.kind == .cancel && $0.predecessors == booking.headIDs && $0.reason == reason
+                }) else { throw BookingError.invalidOperation }
+                bookingChanges.append(saved)
             }
             if preview.keepsEarlierRepeats {
                 try appendStandingEnd(preview.slot.id, before: preview.effectiveDate, id: id, in: db)
@@ -107,6 +113,13 @@ extension PracticeStore {
                 try db.execute(sql: "INSERT INTO standing_series_deletion VALUES (?, ?, ?)",
                                arguments: [id, preview.slot.seriesID, preview.effectiveDate])
                 try db.execute(sql: "INSERT INTO standing_series_deletion_outbox VALUES (?)", arguments: [id])
+            }
+            if preview.keepsEarlierRepeats {
+                try PracticeStandingCommandSync.enrollEnd(seriesID: seriesID, effects: effects, bookingChanges: bookingChanges,
+                                                          zone: timeZone, in: db)
+            } else {
+                try PracticeStandingCommandSync.enrollDeletion(id, seriesID: seriesID, date: preview.effectiveDate,
+                                                                bookingChanges: bookingChanges, zone: timeZone, in: db)
             }
             try captureStandingEdit(seriesID: seriesID, effects: effects, before: before, capture: capture, in: db)
             return try standingSlots(in: db)

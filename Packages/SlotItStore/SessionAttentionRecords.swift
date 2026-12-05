@@ -7,6 +7,19 @@ public enum SessionAttentionError: Error, Equatable {
 }
 
 enum SessionAttentionRecords {
+    static let reviewMigration = "session-attention-choices"
+
+    static func migrateReviews(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE session_attention_parent (
+                revision_id TEXT NOT NULL REFERENCES session_attention_op(id),
+                parent_id TEXT NOT NULL REFERENCES session_attention_op(id),
+                PRIMARY KEY (revision_id, parent_id),
+                CHECK (revision_id != parent_id)
+            );
+            CREATE INDEX session_attention_parent_by_parent ON session_attention_parent (parent_id);
+            """)
+    }
     static let migration = "session-attention"
 
     static func migrate(_ db: Database) throws {
@@ -33,6 +46,7 @@ enum SessionAttentionRecords {
             WHERE NOT EXISTS (
                 SELECT 1 FROM session_attention_op AS next WHERE next.predecessor_id = op.id
             )
+            AND NOT EXISTS (SELECT 1 FROM session_attention_parent parent WHERE parent.parent_id = op.id)
             """)
         var current: [SessionAttention.Key: SessionAttention] = [:]
         for row in rows {
@@ -55,13 +69,17 @@ enum SessionAttentionRecords {
     static func append(_ issue: SessionAttention, wakeDay: String?, zone: TimeZone, in db: Database) throws {
         let binding = try PracticeSessionAttentionSyncOutbox.prepareLocalEdit(key: issue.key, zone: zone, in: db)
         let id = UUID()
-        try db.execute(sql: "INSERT INTO session_attention_op VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       arguments: [id, issue.key.visitID, issue.kind.rawValue, issue.key.subject, issue.key.context,
-                                   issue.revisionID, wakeDay])
+        let wire = PracticeSessionAttentionSyncWire(issue.key, predecessorID: issue.revisionID, wakeDate: wakeDay)
+        try insert(wire, id: id, in: db)
         try db.execute(sql: "INSERT INTO session_attention_outbox VALUES (?)", arguments: [id])
-        if let binding {
-            let wire = PracticeSessionAttentionSyncWire(issue.key, predecessorID: issue.revisionID, wakeDate: wakeDay)
-            try PracticeSessionAttentionSyncOutbox.enroll(wire, id: id, binding: binding, in: db)
+        if let binding { try PracticeSessionAttentionSyncOutbox.enroll(wire, id: id, binding: binding, in: db) }
+    }
+
+    static func insert(_ wire: PracticeSessionAttentionSyncWire, id: UUID, in db: Database) throws {
+        try db.execute(sql: "INSERT INTO session_attention_op VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       arguments: [id, wire.visitID, wire.issue, wire.subject, wire.context, wire.predecessorID, wire.wakeDate])
+        for parent in wire.otherParents ?? [] {
+            try db.execute(sql: "INSERT INTO session_attention_parent VALUES (?, ?)", arguments: [id, parent])
         }
     }
 }

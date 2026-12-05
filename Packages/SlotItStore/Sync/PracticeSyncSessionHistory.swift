@@ -11,7 +11,7 @@ enum PracticeSyncSessionHistory {
         let visits = try Set(UUID.fetchAll(db, sql: "SELECT DISTINCT appointment_id FROM appointment_op"))
 
         let clients = try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM client_revision"))
-        let attentionHistory: [Revision<SessionAttention.Key>] = try attention.map { row in
+        let attentionHistory: [AttentionRevision] = try attention.map { row in
             let visit: UUID = try row.decode(forColumn: "visit_id")
             let subject: String = try row.decode(forColumn: "subject")
             guard let issue = try SessionAttention.Kind(rawValue: row.decode(forColumn: "issue")) else {
@@ -37,10 +37,10 @@ enum PracticeSyncSessionHistory {
             }
             let key = try SessionAttention.Key(visitID: visit, kind: issue, subject: subject,
                                                context: row.decode(forColumn: "context"))
-            return try Revision(id: row.decode(forColumn: "id"), key: key,
-                                predecessor: row.decode(forColumn: "predecessor_id"))
+            let wire = try PracticeSessionAttentionSyncWire(row: row, in: db)
+            return try AttentionRevision(id: row.decode(forColumn: "id"), key: key, wire: wire)
         }
-        try validateChains(attentionHistory)
+        try validateAttentionHistory(attentionHistory)
     }
 
     static func validateNotes(in db: Database) throws {
@@ -67,32 +67,26 @@ enum PracticeSyncSessionHistory {
         guard Set(headVisits).count == headVisits.count else { throw PracticeSyncImportError.unsupportedPayload }
     }
 
-    private struct Revision<Key: Hashable> {
+    private struct AttentionRevision {
         let id: UUID
-        let key: Key
-        let predecessor: UUID?
+        let key: SessionAttention.Key
+        let wire: PracticeSessionAttentionSyncWire
     }
 
-    private static func validateChains<Key>(_ revisions: [Revision<Key>]) throws {
-        let keys = Dictionary(uniqueKeysWithValues: revisions.map { ($0.id, $0.key) })
-        var roots: [Key: UUID] = [:]
-        var successor: [UUID: UUID] = [:]
+    private static func validateAttentionHistory(_ revisions: [AttentionRevision]) throws {
+        let nodes = Dictionary(uniqueKeysWithValues: revisions.map { ($0.id, $0) })
         for revision in revisions {
-            if let predecessor = revision.predecessor {
-                guard keys[predecessor] == revision.key, successor.updateValue(revision.id, forKey: predecessor) == nil
-                else { throw PracticeSyncImportError.unsupportedPayload }
-            } else if roots.updateValue(revision.id, forKey: revision.key) != nil {
-                throw PracticeSyncImportError.unsupportedPayload
+            guard !revision.wire.parents.contains(revision.id),
+                  revision.wire.parents.allSatisfy({ nodes[$0]?.key == revision.key })
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            if revision.wire.isChoice {
+                guard revision.wire.parents.count > 1, let selected = revision.wire.predecessorID.flatMap({ nodes[$0] }),
+                      selected.wire.wakeDate == revision.wire.wakeDate else { throw PracticeSyncImportError.unsupportedPayload }
             }
         }
-        var reachable = 0
-        for root in roots.values {
-            var current: UUID? = root
-            while let id = current {
-                reachable += 1
-                current = successor[id]
-            }
-        }
-        guard reachable == revisions.count else { throw PracticeSyncImportError.unsupportedPayload }
+        _ = try PracticeSessionNoteResolutionRecords.order(nodes.mapValues(\.wire.parents))
+        let consumed = Set(revisions.flatMap(\.wire.parents))
+        let headKeys = revisions.compactMap { consumed.contains($0.id) ? nil : $0.key }
+        guard Set(headKeys).count == headKeys.count else { throw PracticeSyncImportError.unsupportedPayload }
     }
 }

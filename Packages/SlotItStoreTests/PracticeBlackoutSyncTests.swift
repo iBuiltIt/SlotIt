@@ -24,6 +24,7 @@ import Testing
         migrator.registerMigration("trainer-block-rules", migrate: TrainerBlockRecords.migrateRules)
         migrator.registerMigration(PracticeInitiatingReplacementHoldRecords.migration, migrate: PracticeInitiatingReplacementHoldRecords.migrate)
         migrator.registerMigration(PracticeBlackoutSync.migration, migrate: PracticeBlackoutSync.migrate)
+        migrator.registerMigration(PracticeBlackoutSync.commandMigration, migrate: PracticeBlackoutSync.migrateCommands)
         try migrator.migrate(db, upTo: PracticeInitiatingReplacementHoldRecords.migration)
         try db.write { writer in
             try TrainerBlockRecords.insert(timed, in: writer)
@@ -311,9 +312,10 @@ import Testing
         #expect(saved.occurrence(on: secondDay.start)?.interval == expectedDay)
     }
 
-    @Test func recurringAndCompoundChangesPreserveLocalIntentWithoutSendingPartOfTheChange() throws {
+    @Test func recurringAndCompoundChangesSendAllLinkedRowsInOneOperation() throws {
         let fixture = try Fixture()
         let store = try fixture.peer()
+        let receiver = try fixture.peer()
         let date = "2026-11-25"
         let timed = try TrainerBlock(civilDate: date, localMinutes: 780..<840, zone: .gmt)
         let original = try store.saveBlackout(store.previewBlackout(timed))
@@ -322,19 +324,27 @@ import Testing
         let occurrence = try #require(original.occurrence(on: day.start))
         let replacement = try TrainerBlock(civilDate: date, localMinutes: 840..<900, zone: .gmt)
         let edited = try store.saveBlackout(store.previewBlackout(replacement, replacing: occurrence))
-        #expect(try store.pendingBlackoutSyncOperations(for: fixture.binding).isEmpty)
+        let afterEdit = try store.pendingBlackoutSyncOperations(for: fixture.binding)
+        #expect(Set(afterEdit.map(\.operation.id)) == [original.id, edited.id])
+        let edit = try #require(afterEdit.first { $0.operation.recordType == PracticeBlackoutSyncWire.commandType })
+        let editCommand = try PracticeBlackoutCommandWire.decode(edit, zone: .gmt)
+        #expect(editCommand.kind == .edit)
+        #expect(editCommand.withdrawals == [original.id])
+        #expect(editCommand.parts.count == 2)
         #expect(try store.trainerBlocks() == [edited])
 
         let repeatBlock = try TrainerBlock(civilDate: date, localMinutes: 660..<720, zone: .gmt, recurrence: .weekly)
         let recurring = try store.saveBlackout(store.previewBlackout(repeatBlock))
         try store.removeBlackout(try #require(recurring.occurrence(on: day.start)))
-        #expect(try store.pendingBlackoutSyncOperations(for: fixture.binding).isEmpty)
+        let pending = try store.pendingBlackoutSyncOperations(for: fixture.binding)
+        #expect(pending.count == 4)
         #expect(try Fixture.rawPending(store).count == 6)
-        let foreignWithdrawal = try PracticeBlackoutSyncWire.entry(.withdraw(recurring.id), id: UUID(), binding: fixture.binding)
-        #expect(throws: PracticeSyncImportError.unsupportedPayload) {
-            try store.applyReceivedBlackoutSyncOperations([foreignWithdrawal], for: fixture.binding)
-        }
-        #expect(try Fixture.variants(foreignWithdrawal, in: store).isEmpty)
+        try receiver.applyReceivedPracticeSyncOperations(Array(pending.reversed()), for: fixture.binding)
+        #expect(try receiver.trainerBlocks() == store.trainerBlocks())
+        #expect(try receiver.blackoutSyncConflicts().isEmpty)
+        try store.acknowledgeVerifiedPracticeSyncOperations(pending, for: fixture.binding,
+                                                            includesDatedBlackouts: true, includesSessionNotes: false)
+        #expect(try Fixture.rawPending(store).isEmpty)
     }
 }
 

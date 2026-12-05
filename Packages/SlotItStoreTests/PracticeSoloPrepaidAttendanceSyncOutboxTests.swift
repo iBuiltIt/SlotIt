@@ -81,7 +81,7 @@ import Testing
         let creates = try author.pendingBookingSyncOperations(for: binding)
         let root = try #require(creates.first { try PracticeBookingSyncWire.booking($0).appointmentID == paid.id })
         try author.acknowledgeVerifiedPracticeSyncOperations(creates, for: binding, includesSessionNotes: false)
-        try author.recordAttendance(.init(.noShow), appointmentID: noShow.id)
+        try author.recordAttendance(.init(.noShow), appointmentID: noShow.id, soloAttendanceTrialBinding: binding)
         let originalNoShow = try author.pendingTypedSoloAttendanceSyncOperations(for: binding)
         #expect(originalNoShow.count == 1)
 

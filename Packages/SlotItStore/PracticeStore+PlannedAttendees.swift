@@ -87,9 +87,38 @@ public struct PlannedAttendeeRevision: Equatable, Sendable {
         removedRecurring = try PlannedAttendeeRecords.decodeRemovals(row)
     }
 
+    init(id: UUID, away: Set<PlannedAttendeeID>, dropIns: [PlannedDropIn], removedRecurring: Set<UUID>) {
+        self.id = id
+        self.away = away
+        self.dropIns = dropIns
+        self.removedRecurring = removedRecurring
+    }
+
     func hasSamePlan(as other: Self) -> Bool {
         away == other.away && dropIns == other.dropIns && removedRecurring == other.removedRecurring
     }
+}
+
+public struct PlannedAttendeeFieldConflict: Equatable, Identifiable, Sendable {
+    public enum Field: Codable, Hashable, Sendable {
+        case away(PlannedAttendeeID)
+        case dropIn(UUID)
+        case removedRecurring(UUID)
+    }
+
+    public enum Value: Equatable, Sendable {
+        case flag(Bool)
+        case dropIn(PlannedDropIn?)
+    }
+
+    public struct Option: Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public let value: Value
+    }
+
+    public let id: Field
+    public let options: [Option]
+    public let observedHeads: Set<UUID>
 }
 
 enum PlannedAttendeeRecords {
@@ -124,16 +153,203 @@ enum PlannedAttendeeRecords {
         -> (id: UUID?, away: Set<PlannedAttendeeID>, dropIns: [PlannedDropIn], removedRecurring: Set<UUID>) {
         let rows = try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_head WHERE visit_id = ? ORDER BY id",
                                     arguments: [visitID])
-        guard let first = try settled(rows, visitID: visitID) else { return (nil, [], [], []) }
+        guard let first = try settled(rows, visitID: visitID, in: db) else { return (nil, [], [], []) }
         return (first.id, first.away, first.dropIns, first.removedRecurring)
     }
 
-    private static func settled(_ rows: [Row], visitID: UUID) throws -> PlannedAttendeeRevision? {
-        guard let first = try rows.first.map(PlannedAttendeeRevision.init) else { return nil }
-        for row in rows.dropFirst() where try !first.hasSamePlan(as: PlannedAttendeeRevision(row)) {
+    private static func settled(_ rows: [Row], visitID: UUID, in db: Database) throws -> PlannedAttendeeRevision? {
+        let heads = try rows.map(PlannedAttendeeRevision.init)
+        guard let first = heads.first else { return nil }
+        if rows.allSatisfy({ ($0["sync_choice"] as Data?) == nil }),
+           heads.dropFirst().allSatisfy({ first.hasSamePlan(as: $0) }) { return first }
+        guard rows.allSatisfy({ ($0["sync_target"] as Data?) != nil }) else {
             throw PracticeRevisionConflict.attendees(visitID)
         }
-        return first
+        return try projection(for: visitID, heads: heads, keeping: nil, in: db)
+    }
+
+    private typealias Field = PlannedAttendeeFieldConflict.Field
+    private typealias Value = PlannedAttendeeFieldConflict.Value
+    private typealias Graph = RevisionFieldProjection<Field, Value>
+
+    private struct History {
+        let graph: Graph
+        let revisions: [UUID: PlannedAttendeeRevision]
+        let fields: [Field]
+        let empty: PlannedAttendeeRevision
+    }
+
+    private static func projection(for visitID: UUID, heads: [PlannedAttendeeRevision],
+                                   keeping choice: PlannedAttendeeRevision?,
+                                   scope: PracticePlannedAttendeeSync.Choice? = nil, in db: Database) throws -> PlannedAttendeeRevision {
+        let history = try history(for: visitID, in: db)
+        let frontier = history.graph.frontier(for: Set(heads.map(\.id)))
+        var away: Set<PlannedAttendeeID> = []
+        var dropIns: [UUID: PlannedDropIn] = [:]
+        var removed: Set<UUID> = []
+        for field in history.fields {
+            let alternatives = history.graph.alternatives(for: field, in: frontier)
+            let value: Value
+            if alternatives.count > 1 {
+                if let scope, field == scope.field {
+                    value = Self.value(field, in: history.revisions[scope.source] ?? history.empty)
+                } else {
+                    guard let choice else { throw PracticeRevisionConflict.attendees(visitID) }
+                    value = Self.value(field, in: choice)
+                }
+            } else {
+                let source = alternatives.first?.first.flatMap { history.revisions[$0] } ?? history.empty
+                value = Self.value(field, in: source)
+            }
+            switch (field, value) {
+            case (.away(let attendee), .flag(true)): away.insert(attendee)
+            case (.dropIn(let id), .dropIn(let guest?)): dropIns[id] = guest
+            case (.removedRecurring(let id), .flag(true)): removed.insert(id)
+            default: break
+            }
+        }
+        let scopedSource = scope.flatMap { history.revisions[$0.source] }
+        let ordered = [choice, scopedSource].compactMap { $0 } + heads
+        let guests = ordered.flatMap(\.dropIns).compactMap { dropIns.removeValue(forKey: $0.id) }
+        guard Set(guests.map(\.attendeeID)).count == guests.count else {
+            throw PracticeRevisionConflict.attendees(visitID)
+        }
+        return .init(id: choice?.id ?? heads[0].id, away: away, dropIns: guests, removedRecurring: removed)
+    }
+
+    private static func history(for visitID: UUID, in db: Database) throws -> History {
+        let rows = try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_revision WHERE visit_id = ?",
+                                   arguments: [visitID])
+        let revisions = try Dictionary(uniqueKeysWithValues: rows.map { row in
+            (try row.decode(UUID.self, forColumn: "id"), try PlannedAttendeeRevision(row))
+        })
+        var parents = try Dictionary(uniqueKeysWithValues: rows.map { row -> (UUID, Set<UUID>) in
+            let predecessor: UUID? = try row.decode(forColumn: "predecessor_id")
+            return (try row.decode(forColumn: "id"), Set(predecessor.map { [$0] } ?? []))
+        })
+        for relation in try Row.fetchAll(db, sql: """
+            SELECT relation.revision_id, relation.parent_id FROM planned_attendees_parent relation
+            JOIN planned_attendees_revision revision ON revision.id = relation.revision_id WHERE revision.visit_id = ?
+            """, arguments: [visitID]) {
+            parents[relation["revision_id"], default: []].insert(relation["parent_id"])
+        }
+        let fields: Set<Field> = Set(revisions.values.flatMap { revision in
+            revision.away.map(Field.away) + revision.dropIns.map { .dropIn($0.id) } +
+                revision.removedRecurring.map(Field.removedRecurring)
+        })
+        let root = ScheduleIdentity.version5(namespace: visitID, name: "attendee-plan-before-first-save")
+        let empty = PlannedAttendeeRevision(id: root, away: [], dropIns: [], removedRecurring: [])
+        guard revisions[root] == nil else { throw PracticeSyncImportError.unsupportedPayload }
+        let choices = try Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (UUID, PracticePlannedAttendeeSync.Choice)? in
+            guard let encoded: Data = try row.decode(forColumn: "sync_choice") else { return nil }
+            return try (row.decode(forColumn: "id"), JSONDecoder().decode(PracticePlannedAttendeeSync.Choice.self, from: encoded))
+        })
+        var graph = Graph(fields: Array(fields))
+        graph.append(root, parents: [], values: values(fields, in: empty))
+        for id in try PracticeSessionNoteResolutionRecords.order(parents) {
+            guard let revision = revisions[id], let edges = parents[id] else { throw PracticeSyncImportError.unsupportedPayload }
+            let incoming = edges.isEmpty ? [root] : edges
+            if let selected = choices[id] {
+                let alternatives = graph.alternatives(for: selected.field, in: graph.frontier(for: incoming))
+                guard alternatives.count > 1, alternatives.joined().contains(selected.source),
+                      value(selected.field, in: revision) == value(selected.field, in: revisions[selected.source] ?? empty)
+                else { throw PracticeSyncImportError.unsupportedPayload }
+            }
+            graph.append(id, parents: incoming, values: values(fields, in: revision), writing: choices[id].map { [$0.field] })
+        }
+        return History(graph: graph, revisions: revisions, fields: fields.sorted { key($0) < key($1) }, empty: empty)
+    }
+
+    private static func key(_ field: Field) -> String {
+        switch field {
+        case .away(.client(let id)): "away-client-\(id)"
+        case .away(.guest(let id)): "away-guest-\(id)"
+        case .dropIn(let id): "drop-in-\(id)"
+        case .removedRecurring(let id): "removed-\(id)"
+        }
+    }
+
+    static func fieldConflicts(for visitID: UUID, in db: Database) throws -> [PlannedAttendeeFieldConflict] {
+        let rows = try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_head WHERE visit_id = ?", arguments: [visitID])
+        guard !rows.isEmpty, rows.allSatisfy({ ($0["sync_target"] as Data?) != nil }) else { return [] }
+        let heads = try Set(rows.map { try $0.decode(UUID.self, forColumn: "id") })
+        let history = try history(for: visitID, in: db)
+        let frontier = history.graph.frontier(for: heads)
+        return history.fields.compactMap { field in
+            let alternatives = history.graph.alternatives(for: field, in: frontier)
+            guard alternatives.count > 1 else { return nil }
+            let options = alternatives.compactMap { ids in
+                ids.first.map { id in
+                    PlannedAttendeeFieldConflict.Option(id: id, value: value(field, in: history.revisions[id] ?? history.empty))
+                }
+            }.sorted { $0.id.uuidString < $1.id.uuidString }
+            return .init(id: field, options: options, observedHeads: heads)
+        }
+    }
+
+    static func resolveField(_ expected: PlannedAttendeeFieldConflict, visitID: UUID, keeping selected: UUID, id: UUID, in db: Database) throws {
+        let choice = PracticePlannedAttendeeSync.Choice(field: expected.id, source: selected)
+        if let saved = try PracticePlannedAttendeeSync.storedChoice(for: id, in: db) {
+            guard saved == choice, let wire = try PracticePlannedAttendeeSync.stored(id, in: db),
+                  wire.visitID == visitID, wire.parents == expected.observedHeads else { throw PracticeRevisionConflict.headsChanged }
+            return
+        }
+        let reviews = try fieldConflicts(for: visitID, in: db)
+        guard reviews.contains(expected), expected.options.contains(where: { $0.id == selected }) else {
+            throw PracticeRevisionConflict.headsChanged
+        }
+        let rows = try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_head WHERE visit_id = ? ORDER BY id", arguments: [visitID])
+        let heads = try rows.map(PlannedAttendeeRevision.init)
+        guard let primary = heads.first, let target = try PracticePlannedAttendeeSync.target(for: primary.id, in: db)
+        else { throw PracticeRevisionConflict.headsChanged }
+        let merged = try projection(for: visitID, heads: heads, keeping: primary, scope: choice, in: db)
+        try append(id: id, visitID: visitID, after: primary.id, away: merged.away, dropIns: merged.dropIns,
+                   removed: merged.removedRecurring, in: db)
+        try PracticePlannedAttendeeSync.storeChoice(choice, for: id, in: db)
+        try PracticePlannedAttendeeSync.setTarget(target, for: id, in: db)
+    }
+
+    static func resolve(_ visitID: UUID, choosing chosen: UUID, observed: Set<UUID>, id: UUID, in db: Database) throws {
+        let rows = try Row.fetchAll(db, sql: "SELECT * FROM planned_attendees_head WHERE visit_id = ? ORDER BY id",
+                                   arguments: [visitID])
+        let heads = try rows.map(PlannedAttendeeRevision.init)
+        if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM planned_attendees_revision WHERE id = ?)", arguments: [id]) == true {
+            let check = try Row.fetchOne(db, sql: "SELECT visit_id, predecessor_id FROM planned_attendees_revision WHERE id = ?",
+                                         arguments: [id])
+            let others = try Set(UUID.fetchAll(db, sql: "SELECT parent_id FROM planned_attendees_parent WHERE revision_id = ?",
+                                              arguments: [id]))
+            guard check?["visit_id"] as UUID? == visitID, check?["predecessor_id"] as UUID? == chosen,
+                  others == observed.subtracting([chosen]) else { throw PracticeRevisionConflict.headsChanged }
+            return
+        }
+        guard observed.count > 1, Set(heads.map(\.id)) == observed, let choice = heads.first(where: { $0.id == chosen }) else {
+            throw PracticeRevisionConflict.headsChanged
+        }
+        guard rows.allSatisfy({ ($0["sync_target"] as Data?) != nil }) else {
+            _ = try RevisionStream.attendees.resolve(visitID, choosing: chosen, observed: observed, id: id, in: db)
+            if let target = try PracticePlannedAttendeeSync.target(for: chosen, in: db) {
+                try PracticePlannedAttendeeSync.setTarget(target, for: id, in: db)
+            }
+            return
+        }
+        let merged = try projection(for: visitID, heads: heads, keeping: choice, in: db)
+        try append(id: id, visitID: visitID, after: chosen, away: merged.away, dropIns: merged.dropIns,
+                   removed: merged.removedRecurring, in: db)
+        if let target = try PracticePlannedAttendeeSync.target(for: chosen, in: db) {
+            try PracticePlannedAttendeeSync.setTarget(target, for: id, in: db)
+        }
+    }
+
+    private static func values(_ fields: Set<Field>, in revision: PlannedAttendeeRevision) -> [Field: Value] {
+        Dictionary(uniqueKeysWithValues: fields.map { ($0, value($0, in: revision)) })
+    }
+
+    private static func value(_ field: Field, in revision: PlannedAttendeeRevision) -> Value {
+        switch field {
+        case .away(let id): .flag(revision.away.contains(id))
+        case .dropIn(let id): .dropIn(revision.dropIns.first { $0.id == id })
+        case .removedRecurring(let id): .flag(revision.removedRecurring.contains(id))
+        }
     }
 
     static func plans(in db: Database) throws -> (settled: [UUID: PlannedAttendeeRevision], conflicts: Set<UUID>) {
@@ -141,7 +357,7 @@ enum PlannedAttendeeRecords {
         var plans: [UUID: PlannedAttendeeRevision] = [:]
         var conflicts: Set<UUID> = []
         for (visitID, heads) in Dictionary(grouping: rows, by: { $0["visit_id"] as UUID }) {
-            do { plans[visitID] = try settled(heads, visitID: visitID) }
+            do { plans[visitID] = try settled(heads, visitID: visitID, in: db) }
             catch PracticeRevisionConflict.attendees { conflicts.insert(visitID) }
         }
         return (plans, conflicts)
@@ -159,7 +375,10 @@ enum PlannedAttendeeRecords {
         let heads = try RevisionStream.attendees.headIDs(for: visitID, in: db)
         let encoded = try dropIns.isEmpty ? nil : JSONEncoder().encode(dropIns)
         let encodedRemovals = try removed.isEmpty ? nil : JSONEncoder().encode(removed)
-        try db.execute(sql: "INSERT INTO planned_attendees_revision VALUES (?, ?, ?, ?, ?, ?)",
+        try db.execute(sql: """
+            INSERT INTO planned_attendees_revision (id, visit_id, predecessor_id, away, drop_ins, removed_recurring)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
                        arguments: [id, visitID, previous, try JSONEncoder().encode(away), encoded, encodedRemovals])
         if let previous { try RevisionStream.attendees.attach(heads.subtracting([previous]), to: id, in: db) }
         try db.execute(sql: "INSERT INTO planned_attendees_outbox VALUES (?)", arguments: [id])
@@ -256,6 +475,7 @@ extension PracticeStore {
                     !recurringChanges.isEmpty || !endingPlans.isEmpty else { return nil }
             try PlannedAttendeeRecords.append(id: id, visitID: review.id, after: review.revisionID,
                                               away: desired, dropIns: dropIns, removed: removed, in: db)
+            try PracticePlannedAttendeeSync.setTarget(.init(review.target, bookingHeads: review.bookingHeads), for: id, in: db)
             let saved = try plannedAttendeesReview(for: review.target, in: db)
             return (.init(review: review, originalRevisionID: originalRevision),
                     .init(review: saved, originalRevisionID: id))
@@ -281,6 +501,7 @@ extension PracticeStore {
                                               removed: desired.removedRecurring, in: db)
             try db.execute(sql: "INSERT INTO planned_attendees_restoration VALUES (?, ?)",
                            arguments: [id, target.originalRevisionID])
+            try PracticePlannedAttendeeSync.setTarget(.init(current.target, bookingHeads: current.bookingHeads), for: id, in: db)
             let saved = try plannedAttendeesReview(for: current.target, ledger: ledger, in: db)
             let restored = PlannedAttendeesHistoryState(review: saved, originalRevisionID: target.originalRevisionID)
             guard restored == target else { throw PlannedAttendeesError.visitChanged }

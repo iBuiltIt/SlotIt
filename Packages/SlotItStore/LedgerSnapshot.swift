@@ -10,12 +10,23 @@ struct LedgerSnapshot {
     let soloPurchases: [UUID: [GroupPurchaseRecord]]
     let soloPackageClaims: [UUID: Int]
     let soloPackageConflicts: Set<UUID>
+    let mixedPrepaidHolds: MixedPrepaidBalanceHolds
+    let releasedPersonalTransfers: Set<UUID>
+    let directPrepaidChoices: DirectPrepaidChoiceProjection
+    private let groupCreditAssignments: GroupCreditAssignmentProjection
+    var groupCreditAssignmentConflicts: [GroupCreditAssignmentConflict] { groupCreditAssignments.conflicts }
+    var groupCreditAssignmentHeldUnits: Int { groupCreditAssignments.heldFunding.values.reduce(0, +) }
+    var releasedGroupCreditAssignments: Set<UUID> { groupCreditAssignments.released }
+    func groupCreditAssignmentDecisionHeads(for purchaseID: UUID) -> Set<UUID> {
+        groupCreditAssignments.decisionHeads[purchaseID, default: []]
+    }
     var heldSoloPrepaidVisits: Set<UUID> = []
     var heldAttendanceReviewPurchasesByVisit: [UUID: UUID] = [:]
     let conflictedProfileIDs: Set<UUID>
     let noChargeClientIDs: Set<UUID>
     let groupPurchases: [GroupPurchaseRecord]
     let purchaseVersions: [UUID: GroupPurchaseVersion]
+    private let purchaseConflicts: [UUID: PackagePurchaseConflictReview]
     let credits: PackageCreditProjection
     let groupAttendance: GroupAttendanceProjection
     let outcomeClients: [UUID: UUID]
@@ -32,14 +43,20 @@ struct LedgerSnapshot {
         let soloHeadcounts = SoloPackageHeadcounts(entries)
         self.soloHeadcounts = soloHeadcounts
         let settlements = PrepaidSettlements(entries: entries, byID: byID)
+        releasedPersonalTransfers = settlements.excludedTransfers
+        directPrepaidChoices = settlements.direct
+        heldAttendanceReviewPurchasesByVisit = settlements.direct.heldVisitPurchases
         let purchaseProjection = Self.projectPurchases(entries, headcounts: soloHeadcounts, bookingClients: bookingClients,
                                                        groupBookingRevisions: groupBookingRevisions, settlements: settlements)
         purchaseVersions = purchaseProjection.versions
+        purchaseConflicts = purchaseProjection.conflicts
         let attendance = Self.resolveCredits(entries, headcounts: soloHeadcounts, purchases: purchaseProjection.records,
                                              history: purchaseProjection.history, bookingClients: bookingClients,
                                              groupBookingRevisions: groupBookingRevisions, settlements: settlements)
+        groupCreditAssignments = attendance.groupCreditAssignments
         credits = attendance.credits
         outcomes = attendance.outcomes
+        mixedPrepaidHolds = MixedPrepaidBalanceHolds(outcomes: attendance.outcomes, ledger: byID, credits: attendance.credits)
         outcomesWaitingForDependency = attendance.waiting
         soloPurchases = attendance.personal
         groupPurchases = attendance.group
@@ -50,7 +67,7 @@ struct LedgerSnapshot {
             guard let purchaseID = outcome.decision?.packagePayment?.purchaseID,
                   attendance.overclaimed.contains(purchaseID) || attendance.incompatible.contains(purchaseID) else { return nil }
             return id
-        })
+        }).union(settlements.direct.heldVisitPurchases.keys)
         purchases = entries.compactMap { entry in
             guard case .purchase(let purchase) = entry.fact else { return nil }
             return (entry, purchase)
@@ -97,6 +114,7 @@ struct LedgerSnapshot {
 
     private struct CreditState {
         let credits: PackageCreditProjection
+        let groupCreditAssignments: GroupCreditAssignmentProjection
         let outcomes: [UUID: OutcomeState]
         let knownOutcomes: [LedgerEntry]
         let waiting: Set<UUID>
@@ -112,35 +130,37 @@ struct LedgerSnapshot {
         var excludedTransfers: Set<UUID> = []
         var historicalOutcomes: Set<UUID> = []
         var releaseOutcomes: Set<UUID> = []
-        var directReleases: Set<UUID> = []
+        var inactiveTransferReleases: Set<UUID> = []
+        let direct: DirectPrepaidChoiceProjection
 
         init(entries: [LedgerEntry], byID: [UUID: LedgerEntry]) {
-            let settlements = entries.compactMap { entry -> (LedgerEntry, PersonalTransferSettlement)? in
-                guard case .settlePersonalTransfer(let settlement) = entry.fact else { return nil }
-                return (entry, settlement)
+            let settlements = entries.filter { entry in
+                guard case .settlePersonalTransfer(let choice) = entry.fact else { return false }
+                return choice.matches(id: entry.id, clientID: entry.clientID, in: byID)
             }
-            for group in Dictionary(grouping: settlements, by: { $0.1.purchaseID }).values where group.count == 1 {
-                guard let (entry, settlement) = group.first, settlement.matches(id: entry.id, clientID: entry.clientID, in: byID)
+            let heads = PersonalTransferSettlement.currentChoices(settlements)
+            let headIDs = Set(heads.map(\.entry.id))
+            for entry in settlements where !headIDs.contains(entry.id) {
+                if case .settlePersonalTransfer(let choice) = entry.fact { inactiveTransferReleases.insert(choice.releaseID) }
+            }
+            for group in Dictionary(grouping: heads, by: \.choice.purchaseID).values {
+                guard let selected = group.min(by: { $0.entry.id.uuidString < $1.entry.id.uuidString }),
+                      group.allSatisfy({ $0.choice.kept == selected.choice.kept && $0.choice.released == selected.choice.released })
                 else { continue }
-                excludedTransfers.insert(settlement.released.transferID)
-                historicalOutcomes.insert(settlement.released.attendanceID)
-                releaseOutcomes.insert(settlement.releaseID)
+                if selected.choice.released.transferID != selected.choice.purchaseID {
+                    excludedTransfers.insert(selected.choice.released.transferID)
+                }
+                historicalOutcomes.insert(selected.choice.released.attendanceID)
+                releaseOutcomes.formUnion(group.map(\.choice.releaseID))
             }
-            let direct = entries.compactMap { entry -> (LedgerEntry, DirectPrepaidSettlement)? in
-                guard case .settleDirectPrepaid(let settlement) = entry.fact else { return nil }
-                return (entry, settlement)
-            }
-            for group in Dictionary(grouping: direct, by: { $0.1.purchaseID }).values where group.count == 1 {
-                guard let (entry, settlement) = group.first, settlement.matches(id: entry.id, clientID: entry.clientID, in: byID)
-                else { continue }
-                directReleases.insert(settlement.releaseID)
-            }
+            direct = DirectPrepaidChoiceProjection(entries: entries, byID: byID)
         }
     }
 
     private static func projectPurchases(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts, bookingClients: [UUID: UUID],
                                          groupBookingRevisions: [UUID: BookingOperation], settlements: PrepaidSettlements)
-        -> (records: [UUID: GroupPurchaseRecord], versions: [UUID: GroupPurchaseVersion], history: [UUID: [GroupPurchaseRecord]]) {
+        -> (records: [UUID: GroupPurchaseRecord], versions: [UUID: GroupPurchaseVersion],
+            history: [UUID: [GroupPurchaseRecord]], conflicts: [UUID: PackagePurchaseConflictReview]) {
         var records: [UUID: GroupPurchaseRecord] = [:]
         var revisions: [UUID: [UUID: GroupPurchaseRevision]] = [:]
         for entry in entries {
@@ -158,12 +178,13 @@ struct LedgerSnapshot {
             }
         }
         var versions: [UUID: GroupPurchaseVersion] = [:]
+        var conflicts: [UUID: PackagePurchaseConflictReview] = [:]
         for id in revisions.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
             guard let original = records[id] else { continue }
             func record(for purchase: GroupPackagePurchase?, needsReview: Bool = false) -> GroupPurchaseRecord? {
                 purchase.map { GroupPurchaseRecord(id: id, purchase: $0, recordedAt: original.recordedAt, needsReview: needsReview) }
             }
-            let version = LedgerProjection.packagePurchase(original, revisions: revisions[id, default: [:]]) { prior, replacement in
+            let projection = LedgerProjection.packagePurchase(original, revisions: revisions[id, default: [:]]) { prior, replacement in
                 guard let prior, prior != replacement else { return true }
                 if let replacement, replacement.package == prior.package, replacement.sessions == prior.sessions { return true }
 
@@ -183,7 +204,8 @@ struct LedgerSnapshot {
                                            bookingClients: bookingClients, groupBookingRevisions: groupBookingRevisions,
                                            settlements: settlements)
                 guard !after.overclaimed.contains(id), !after.incompatible.contains(id),
-                      before.credits.applied.isSubset(of: after.credits.applied)
+                      before.credits.applied.isSubset(of: after.credits.applied),
+                      after.shared.paymentHolds == before.shared.paymentHolds
                 else { return false }
                 return before.outcomes.allSatisfy { key, outcome in
                     outcome.decision == nil || after.outcomes[key]?.decision == outcome.decision
@@ -191,21 +213,26 @@ struct LedgerSnapshot {
                     review.decision == nil || after.shared.reviews[key]?.decision == review.decision
                 }
             }
+            let version = projection.version
             versions[id] = version
             records[id] = record(for: version.purchase, needsReview: version.needsReview)
+            if version.needsReview, !projection.options.isEmpty {
+                conflicts[id] = .init(purchaseID: id, options: projection.options, current: version)
+            }
         }
-        return (records, versions, history)
+        return (records, versions, history, conflicts)
     }
 
     private static func resolveCredits(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts, purchases: [UUID: GroupPurchaseRecord],
                                        history: [UUID: [GroupPurchaseRecord]], bookingClients: [UUID: UUID],
                                        groupBookingRevisions: [UUID: BookingOperation],
                                        settlements: PrepaidSettlements) -> CreditState {
-        var excluded = settlements.excludedTransfers
+        let assignments = GroupCreditAssignmentProjection(entries: entries, purchases: purchases)
+        var excluded = settlements.excludedTransfers.union(assignments.excluded)
         while true {
             var state = projectCreditState(entries, headcounts: headcounts, purchases: purchases, history: history,
                                            bookingClients: bookingClients, groupBookingRevisions: groupBookingRevisions,
-                                           excluding: excluded, settlements: settlements)
+                                           excluding: excluded, settlements: settlements, groupCreditAssignments: assignments)
             // A competing move cannot spend a session already claimed by a settled visit.
             let disputed = entries.compactMap { entry -> UUID? in
                 guard state.credits.applied.contains(entry.id), case .packageCreditMove(let move) = entry.fact,
@@ -223,8 +250,10 @@ struct LedgerSnapshot {
     private static func projectCreditState(_ entries: [LedgerEntry], headcounts: SoloPackageHeadcounts, purchases: [UUID: GroupPurchaseRecord],
                                            history: [UUID: [GroupPurchaseRecord]], bookingClients: [UUID: UUID],
                                            groupBookingRevisions: [UUID: BookingOperation],
-                                           excluding: Set<UUID>, settlements: PrepaidSettlements) -> CreditState {
-        let credits = PackageCreditProjection(entries: entries, purchases: purchases, excluding: excluding)
+                                           excluding: Set<UUID>, settlements: PrepaidSettlements,
+                                           groupCreditAssignments: GroupCreditAssignmentProjection) -> CreditState {
+        let credits = PackageCreditProjection(entries: entries, purchases: purchases, excluding: excluding,
+                                              held: groupCreditAssignments.heldFunding)
         let entryIDs = Set(entries.map(\.id))
         let historicalOutcomeIDs = history.isEmpty ? [] : Set(entries.flatMap { entry -> Set<UUID> in
             if case .outcome(let operation) = entry.fact { return operation.predecessors }
@@ -234,8 +263,11 @@ struct LedgerSnapshot {
         let knownOutcomes = entries.filter { entry in
             guard case .outcome(let operation) = entry.fact, entry.clientID != nil,
                   entry.clientID == bookingClients[operation.appointmentID] else { return false }
+            if settlements.inactiveTransferReleases.contains(entry.id) || settlements.direct.inactiveReleases.contains(entry.id) {
+                return false
+            }
             if (operation.personalTransferSettlementID != nil && !settlements.releaseOutcomes.contains(entry.id)) ||
-                (operation.directPrepaidSettlementID != nil && !settlements.directReleases.contains(entry.id)) {
+                (operation.directPrepaidSettlementID != nil && !settlements.direct.effectiveReleases.contains(entry.id)) {
                 waiting.insert(operation.appointmentID)
                 return false
             }
@@ -286,13 +318,14 @@ struct LedgerSnapshot {
             return individual
         } + outcomes.values.compactMap { $0.decision?.packagePayment?.purchaseID }
         let totalClaims = (shared.reviews.values.compactMap { $0.decision?.purchaseID }.filter { !personalIDs.contains($0) }
-            + personalClaims).reduce(into: [UUID: Int]()) { $0[$1, default: 0] += 1 }
+            + personalClaims + shared.paymentHolds.values.flatMap { $0 }).reduce(into: [UUID: Int]()) { $0[$1, default: 0] += 1 }
         let overclaimed = Set(totalClaims.compactMap { id, count -> UUID? in
             let bought = credits.records[id]?.purchase.sessions ?? 0
             return count + credits.reserved[id, default: 0] > bought ? id : nil
         })
         let counts = personalClaims.reduce(into: [UUID: Int]()) { $0[$1, default: 0] += 1 }
-        return CreditState(credits: credits, outcomes: outcomes, knownOutcomes: knownOutcomes, waiting: waiting,
+        return CreditState(credits: credits, groupCreditAssignments: groupCreditAssignments,
+                           outcomes: outcomes, knownOutcomes: knownOutcomes, waiting: waiting,
                            personal: personal, group: group, shared: shared, personalClaims: counts, overclaimed: overclaimed,
                            incompatible: incompatible)
     }
@@ -354,8 +387,21 @@ struct LedgerSnapshot {
         return GroupPurchaseVersion(purchase: purchase, headIDs: [id])
     }
 
+    func packagePurchaseConflict(id: UUID) -> PackagePurchaseConflictReview? {
+        guard let review = purchaseConflicts[id] else { return nil }
+        guard heldAttendanceReviewPurchasesByVisit.values.contains(id) else { return review }
+        let held = review.options.map {
+            PackagePurchaseConflictReview.Option(id: $0.id, purchase: $0.purchase, canKeep: false, scope: $0.scope)
+        }
+        return .init(purchaseID: id, options: held, current: review.current)
+    }
+
     func preservesPackageUses(from previous: Self) -> Bool {
         previous.credits.applied.isSubset(of: credits.applied) &&
+            previous.groupAttendance.paymentHolds == groupAttendance.paymentHolds &&
+            previous.mixedPrepaidHolds.fundingByVisit.allSatisfy { visit, funding in
+                mixedPrepaidHolds.fundingByVisit[visit] == funding
+            } &&
             previous.outcomes.allSatisfy { id, outcome in
                 outcome.decision == nil || outcomes[id]?.decision == outcome.decision
             } && previous.groupAttendance.reviews.allSatisfy { id, review in
@@ -385,7 +431,9 @@ struct LedgerSnapshot {
             groupDecision?.attendeePayments[record.purchase.groupID]?.purchaseID
         ].count { $0 == record.id }
         let claims = soloPackageClaims[record.id, default: 0] - previousClaims
-        return max(0, record.purchase.sessions - claims - credits.reserved[record.id, default: 0])
+        let holds = mixedPrepaidHolds.units(for: record.id, excluding: appointmentID) +
+            groupAttendance.paymentHeldSessions(in: record.id, excluding: appointmentID)
+        return max(0, record.purchase.sessions - claims - holds - credits.reserved[record.id, default: 0])
     }
 
     func groupCredit(for roster: GroupRoster, currentMembers: Set<UUID>) -> [GroupPurchaseRecord] {
@@ -438,28 +486,36 @@ struct LedgerSnapshot {
         LedgerProjection.billingHeads(billingRevisions[scope, default: []])
     }
 
-    func practiceBilling() throws -> (settings: PracticeBilling, revision: UUID?) {
-        let entry = try settledBilling(for: .practice)
-        if case .billing(let revision) = entry?.fact, case .practice(let settings) = revision.change {
-            return (settings, entry?.id)
-        }
-        return (PracticeBilling(), nil)
+    func billingPolicy(_ scope: BillingScope) -> BillingPolicyProjection {
+        BillingPolicyProjection(billingRevisions[scope, default: []], scope: scope.policyScope ?? .client)
+    }
+
+    var visitsWithBillingPolicyReviews: Set<UUID> {
+        Set(billingRevisions.keys.compactMap { scope in
+            guard case .visit(let id) = scope, !billingPolicy(scope).reviews.isEmpty else { return nil }
+            return id
+        })
+    }
+
+    func practiceBilling(charging kind: AttendanceKind? = nil) throws -> (settings: PracticeBilling, revision: UUID?) {
+        let policy = billingPolicy(.practice)
+        guard case .practice(let settings)? = policy.settled else { throw AttendanceError.billingTermsNeedReview }
+        return (settings, policy.chargingWitness(for: kind))
     }
 
     func clientBilling(_ id: UUID) throws -> ClientBilling {
-        if case .billing(let revision) = try settledBilling(for: .client(id))?.fact,
-           case .client(let settings) = revision.change { return settings }
-        return ClientBilling()
+        guard case .client(let settings)? = billingPolicy(.client(id)).settled else { throw AttendanceError.billingTermsNeedReview }
+        return settings
     }
 
     func visitGuest(_ id: UUID) throws -> VisitGuest {
-        if case .billing(let revision) = try settledBilling(for: .visit(id))?.fact,
-           case .visit(_, let visit) = revision.change { return visit }
-        return VisitGuest(attending: false)
+        guard case .visit(_, let settings)? = billingPolicy(.visit(id)).settled else { throw AttendanceError.billingTermsNeedReview }
+        return settings
     }
 
-    func terms(for booking: BookingState) throws -> (practice: PracticeBilling, revision: UUID?, rate: Int, guest: GuestTerms) {
-        let (practice, revision) = try practiceBilling()
+    func terms(for booking: BookingState, charging kind: AttendanceKind? = nil) throws
+        -> (practice: PracticeBilling, revision: UUID?, rate: Int, guest: GuestTerms) {
+        let (practice, revision) = try practiceBilling(charging: kind)
         let client = try clientBilling(booking.clientID)
         let visit = try visitGuest(booking.id)
         let guest = visit.attending ? visit.terms.over(client.guest.over(practice.guest)) : GuestTerms()
@@ -479,6 +535,15 @@ struct LedgerSnapshot {
 
 enum BillingScope: Hashable {
     case practice, sessionPricing, client(UUID), visit(UUID)
+
+    var policyScope: BillingPolicyProjection.Scope? {
+        switch self {
+        case .practice: .practice
+        case .client: .client
+        case .visit(let id): .visit(id)
+        case .sessionPricing: nil
+        }
+    }
 
     init?(_ change: BillingChange, clientID: UUID?) {
         switch change {

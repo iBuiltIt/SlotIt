@@ -113,7 +113,7 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
         try PracticeBookingSync.requireAddress(receipt, for: binding)
         let record = try decode(receipt)
         let proof = record.proof
-        guard binding.account.environment == .development, record.id != binding.practiceID,
+        guard record.id != binding.practiceID,
               try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
               try !PracticeBookingSync.isQuarantined(record.id, in: db),
               let booking = try store.bookingStates(in: db).first(where: { $0.id == record.appointmentID }),

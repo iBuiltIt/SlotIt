@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import SlotItDomain
@@ -28,7 +29,7 @@ extension PracticeStore {
     public func previewPendingSessionPricingRevision(_ revisionID: UUID,
                                                      for binding: PracticeSyncBinding) throws -> PracticeSyncOperation {
         try db.read { db in
-            try PracticeSessionPricingSync.requireDevelopmentBinding(binding, in: db)
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
             return try PracticeSessionPricingSync.pendingLocalRevision(revisionID, for: binding, in: db).operation
         }
     }
@@ -50,7 +51,7 @@ extension PracticeStore {
         else { throw PracticeSyncError.operationIdentityCollision }
 
         return try db.write { db in
-            try PracticeSessionPricingSync.requireDevelopmentBinding(binding, in: db)
+            try PracticeBookingSync.requireActiveBinding(binding, in: db)
             guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
                   try ledgerSnapshot(db).billingHeads(for: .sessionPricing).map(\.id) == [reviewed.id]
             else { throw PracticeSyncError.sourceChanged }
@@ -64,6 +65,59 @@ extension PracticeStore {
 
 enum PracticeSessionPricingSync {
     static let recordType = "ledger-session-pricing-v1"
+
+    static func projectedSettings(from snapshot: LedgerSnapshot) throws -> SessionPricingSnapshot {
+        let heads = snapshot.billingHeads(for: .sessionPricing)
+        if let first = heads.first {
+            if heads.allSatisfy({ pricingRevision($0)?.selection == nil }),
+               let settled = try? snapshot.settledBilling(for: .sessionPricing),
+               let revision = pricingRevision(settled) {
+                return SessionPricingSnapshot(settings: revision.settings, revisionID: first.id)
+            }
+            let headIDs = Set(heads.map(\.id))
+            guard let settings = try mergedSettings(for: headIDs, in: snapshot.byID) else {
+                throw AttendanceError.billingTermsNeedReview
+            }
+            let revisionID = heads.count == 1 ? first.id : mergedRevisionID(for: headIDs)
+            return SessionPricingSnapshot(settings: settings, revisionID: revisionID)
+        }
+        return SessionPricingSnapshot(settings: SessionPricing(), revisionID: nil)
+    }
+
+    static func mergedSettings(for heads: Set<UUID>, in history: [UUID: LedgerEntry]) throws -> SessionPricing? {
+        try projection(for: heads, in: history)?.settings(for: heads)
+    }
+
+    static func projection(for heads: Set<UUID>, in history: [UUID: LedgerEntry]) throws -> SessionPricingRevisionProjection? {
+        var byID: [UUID: SessionPricingRevisionProjection.Revision] = [:]
+        var parentsByID: [UUID: Set<UUID>] = [:]
+        var waiting = Array(heads)
+        while let id = waiting.popLast() {
+            guard byID[id] == nil else { continue }
+            guard let entry = history[id], let revision = pricingRevision(entry) else { return nil }
+            byID[id] = .init(id: id, parents: revision.parents, settings: revision.settings, selection: revision.selection)
+            parentsByID[id] = revision.parents
+            waiting.append(contentsOf: revision.parents)
+        }
+        let ordered = try PracticeLedgerSyncReplay.order(parentsByID).compactMap { byID[$0] }
+        return SessionPricingRevisionProjection(ordered)
+    }
+
+    static func pricingRevision(_ entry: LedgerEntry)
+        -> (settings: SessionPricing, parents: Set<UUID>, selection: SessionPricingFieldSelection?)? {
+        guard entry.clientID == nil, case .billing(let revision) = entry.fact,
+              case .sessionPricing(let settings) = revision.change else { return nil }
+        return (settings, revision.predecessors, revision.pricingSelection)
+    }
+
+    private static func mergedRevisionID(for heads: Set<UUID>) -> UUID {
+        let inputs = "pricing:" + heads.map(\.uuidString).sorted().joined()
+        var bytes = Array(SHA256.hash(data: Data(inputs.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x80
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
 
     struct Revision {
         let ledger: PracticeLedgerSyncWire.Record
@@ -85,27 +139,30 @@ enum PracticeSessionPricingSync {
     private static func revision(_ ledger: PracticeLedgerSyncWire.Record) -> Revision? {
         guard ledger.entry.clientID == nil, case .billing(let billing) = ledger.entry.fact,
               case .sessionPricing(let pricing) = billing.change,
-              !billing.predecessors.contains(ledger.id), (try? pricing.validate()) != nil
+              billing.pricingSelection == nil, !billing.predecessors.contains(ledger.id), (try? pricing.validate()) != nil
         else { return nil }
         return Revision(ledger: ledger, predecessors: billing.predecessors)
     }
 
-    static func requireDevelopmentBinding(_ binding: PracticeSyncBinding, in db: Database) throws {
-        try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        guard binding.account.environment == .development else { throw PracticeSyncError.wrongAccount }
+    static func editingBinding(in db: Database) throws -> PracticeSyncBinding? {
+        guard let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
+              let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: data).acceptedBinding
+        else { return nil }
+        try requireEditable(binding, in: db)
+        return binding
     }
 
     static func requireEditable(_ binding: PracticeSyncBinding, in db: Database) throws {
-        try requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
               try !hasHeldReceipts(for: binding, in: db),
               try !PracticeSessionPricingChoiceSync.hasHeldReceipts(for: binding, in: db)
         else { throw AttendanceError.billingTermsNeedReview }
     }
 
-    /// Call from the feature-enabled authoring transaction, after its raw append.
+    /// Capture the exact envelope as part of the same transaction as the ledger revision.
     static func enrollNewRevision(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws {
-        try requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         let entry = try pendingLocalRevision(id, for: binding, in: db)
         try enroll(entry, for: binding, in: db)
     }
@@ -114,7 +171,7 @@ enum PracticeSessionPricingSync {
                                                  in db: Database) throws -> PracticeSyncStoredOperation {
         guard id != binding.practiceID, try isPending(id, in: db),
               var ledger = try PracticeLedgerSyncWire.stored(id, in: db),
-              let revision = revision(ledger), revision.predecessors.count <= 1
+              revision(ledger) != nil
         else { throw PracticeSyncError.sourceChanged }
         ledger.recordType = recordType
         return PracticeLedgerSyncWire.envelope(ledger, for: binding)
@@ -130,10 +187,10 @@ enum PracticeSessionPricingSync {
     }
 
     static func pending(for binding: PracticeSyncBinding, in db: Database) throws -> [PracticeSyncStoredOperation] {
-        try requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return [] }
         return try journal(for: binding, in: db).compactMap { item in
-            guard item.installed, !item.quarantined, item.revision.predecessors.count <= 1,
+            guard item.installed, !item.quarantined,
                   try isPending(item.revision.id, in: db),
                   try ancestryIsReady(item.revision.predecessors, for: binding, in: db)
             else { return nil }
@@ -143,7 +200,7 @@ enum PracticeSessionPricingSync {
 
     static func acknowledge(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                             in db: Database) throws {
-        try requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard !receipts.isEmpty else { return }
         let sendable = try pending(for: binding, in: db)
         for receipt in receipts {
@@ -159,7 +216,7 @@ enum PracticeSessionPricingSync {
 
     static func remember(_ receipts: [PracticeSyncStoredOperation], for binding: PracticeSyncBinding,
                          in db: Database) throws {
-        try requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         for receipt in receipts {
             try PracticeBookingSync.requireAddress(receipt, for: binding)
             let item = try decode(receipt)
@@ -177,10 +234,10 @@ enum PracticeSessionPricingSync {
 
     @discardableResult
     static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
-        try requireDevelopmentBinding(binding, in: db)
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
         guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return 0 }
         var waiting = try journal(for: binding, in: db).filter {
-            !$0.installed && !$0.quarantined && $0.revision.predecessors.count <= 1
+            !$0.installed && !$0.quarantined
         }
         var applied = 0
         while !waiting.isEmpty {
@@ -191,6 +248,16 @@ enum PracticeSessionPricingSync {
                     continue
                 }
                 let record = item.revision.ledger
+                if !item.revision.predecessors.isEmpty {
+                    let snapshot = try store.ledgerSnapshot(db)
+                    let parents = item.revision.predecessors
+                    guard PracticeSessionPricingChoiceSync.independentPair(parents, in: snapshot.byID,
+                                                                         predecessors: store.previousEntries(for:)),
+                          try mergedSettings(for: parents, in: snapshot.byID) != nil else {
+                        deferred.append(item)
+                        continue
+                    }
+                }
                 try store.validateLedgerEntry(record.entry, in: db)
                 try PracticeLedgerSyncWire.insert(record, in: db)
                 applied += 1
@@ -211,19 +278,22 @@ enum PracticeSessionPricingSync {
         var seen: Set<UUID> = []
         while let id = waiting.popLast() {
             guard seen.insert(id).inserted else { continue }
-            guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db), let parent = revision(ledger),
+            guard let ledger = try PracticeLedgerSyncWire.stored(id, in: db), let parent = pricingRevision(ledger.entry),
+                  !parent.parents.contains(id), (try? parent.settings.validate()) != nil,
                   try !isPending(id, in: db), try !PracticeBookingSync.isQuarantined(id, in: db)
             else { return false }
             let variants = try PracticeBookingSync.variants(for: id, in: db)
             var typed = ledger
             typed.recordType = recordType
-            if !variants.isEmpty && variants != [PracticeLedgerSyncWire.envelope(typed, for: binding)] {
+            if variants.isEmpty, parent.selection != nil {
+                guard try PracticeSessionPricingChoiceWireEvidence.operation(for: id, in: db) != nil else { return false }
+            } else if !variants.isEmpty && (parent.selection != nil || variants != [PracticeLedgerSyncWire.envelope(typed, for: binding)]) {
                 guard variants.count == 1, let choice = variants.first,
                       PracticeSessionPricingChoiceSync.recordTypes.contains(choice.operation.recordType),
                       try PracticeSessionPricingChoiceSync.decode(choice).payload == ledger.payload else { return false }
                 try PracticeBookingSync.requireAddress(choice, for: binding)
             }
-            waiting.append(contentsOf: parent.predecessors)
+            waiting.append(contentsOf: parent.parents)
         }
         return true
     }

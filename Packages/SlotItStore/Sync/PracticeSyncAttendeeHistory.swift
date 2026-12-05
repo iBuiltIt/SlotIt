@@ -144,13 +144,18 @@ enum PracticeSyncAttendeeHistory {
             let previous: UUID? = try row.decode(forColumn: "previous_id")
             let from: String = try row.decode(forColumn: "from_date")
             let ownSessions: Int? = try row.decode(forColumn: "own_sessions")
+            let mergedWith: UUID? = try row.decode(forColumn: "merged_with_id")
+            let observedUndo: UUID? = try row.decode(forColumn: "observed_undo_id")
             // Undo can hide an edit and allow a later edit to name an older
             // predecessor. The original insertion order still governs replay.
             guard let source = schedules[schedule], from >= source.start,
                   previous.map({ owners[$0] == schedule }) != false,
+                  mergedWith.map({ owners[$0] == schedule }) != false,
                   ownSessions == nil || ownSessions == 0 || (ownSessions == 1 && source.clientID != nil)
             else { throw PracticeSyncImportError.unsupportedPayload }
             try validateEnding(row, startsOn: from, zone: zone)
+            if let mergedWith { try PracticeRecurringAttendeeChanges.validateMerge(id, first: previous, second: mergedWith, in: db) }
+            if let observedUndo { try PracticeRecurringAttendeeChanges.validateUndoDecision(id, observing: observedUndo, in: db) }
             owners[id] = schedule
         }
         return owners
@@ -171,10 +176,19 @@ enum PracticeSyncAttendeeHistory {
             case .plan: break
             case .revision(let revision):
                 guard revisions[revision] == schedule else { throw PracticeSyncImportError.unsupportedPayload }
+                if try PracticeRecurringAttendeeChanges.isMergeParticipant(revision, in: db) {
+                    guard try Bool.fetchOne(db, sql: """
+                        SELECT EXISTS(SELECT 1 FROM scheduled_drop_in_revision WHERE schedule_id = ? AND observed_undo_id = ?)
+                        """, arguments: [schedule, id]) == true else { throw PracticeSyncImportError.unsupportedPayload }
+                }
             case .stop:
                 guard stops.contains(schedule) else { throw PracticeSyncImportError.unsupportedPayload }
                 if let date: String = try row.decode(forColumn: "effective_date") {
                     try validateDate(date, zone: zone)
+                }
+                if let observed: UUID = try row.decode(forColumn: "observed_stop_id"),
+                   try PracticeRecurringStopChoices.graph(for: schedule, in: db).dates[observed] == nil {
+                    throw PracticeSyncImportError.unsupportedPayload
                 }
             }
             previousByKey[key] = id

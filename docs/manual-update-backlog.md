@@ -32,6 +32,10 @@ and pictures have been checked in bundled Help. Follow the
   Capture `ios-blackout-review.png` with an affected fake booking and
   `ios-blackout-cancel.png` with **Cancel Without Charge?**, the client,
   and both actions. Keep `blackout-review.png` for the Mac workflow.
+  Show how to open **Skipped Blackouts** for the selected day on both apps.
+  Add `mac-skipped-blackout.png` and `ios-skipped-blackout.png` showing the
+  **Restore Blackout** confirmation. Use a fake booked visit to show that
+  the restored time block leaves the visit on the calendar for review.
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.
@@ -47,16 +51,23 @@ and pictures have been checked in bundled Help. Follow the
   **Clear Attendance** in Day to [Attendance and notes](../manual/attendance.md).
   Capture `ios-clear-no-show.png` with the confirmation showing that the
   visit stays booked and the session balance stays the same.
+- In [Record a missed visit](../manual/attendance.md#record-a-missed-visit),
+  show the connected iPhone **Charge for the missed visit** toggle when
+  the policy permits it. Capture `ios-connected-no-show-charge.png` with
+  the switch, the one-session effect and Save visible. Include the return
+  of that session when clearing the charged outcome.
 - When moved-visit review enters the product build, show how to open
   **Review Moved Visit** from Day in [Attendance and notes](../manual/attendance.md).
   Capture `mac-moved-visit-review.png` with the new time, original time,
   outcome and charge, and `ios-moved-visit-review.png` with scrollable details
-  and the actions visible at large text.
+  and the actions visible at large text. Include the confirmation for
+  **Clear Attendance**, which returns the paid session and keeps the moved visit.
 - When note comparison enters the product build, add the **Compare Note
   Versions** route to [Attendance and notes](../manual/attendance.md).
-  Show how to save a reviewed version or clear. Capture
-  `ios-note-comparison.png` with a fake edit and a cleared note. For a large
-  text example, capture the scrolled choices with **Done** and **Save** visible.
+  Show how to save a reviewed version, keep a clear, or use **Write a
+  Combined Note**. Capture `mac-note-comparison.png` and `ios-note-comparison.png`
+  with a fake edit, a cleared note and the combined-note action. For a large
+  text example, capture a combined draft with **Done** and **Save** visible.
 - Add iPhone steps to [Groups](../manual/groups.md), [Purchases](../manual/purchases.md),
   and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
   for the group and purchase actions, `ios-group-attendance.png` for
@@ -65,6 +76,15 @@ and pictures have been checked in bundled Help. Follow the
   Overview example with the full range and totals visible. Capture
   `ios-planned-attendees-large-text.png` with the complete heading for a
   dated pair and Cancel and Save visible.
+- In [Record attendance and add a note](../manual/attendance.md#correct-attendance)
+  and [Book a group or include a guest](../manual/groups.md#record-who-came-and-who-pays),
+  show how to keep a recorded group correction or clear attendance when two
+  devices disagree. Capture `mac-group-attendance-conflict.png` and
+  `ios-group-attendance-conflict.png` with the attendee choices visible and
+  the clear option showing that it returns the prepaid session.
+  Capture `mac-moved-group-attendance-review.png` and
+  `ios-moved-group-attendance-review.png` with the recorded and new times,
+  the prepaid charge, and **Keep Outcome** and **Clear Attendance**.
 - In [Purchases](../manual/purchases.md), capture `ios-buy-sessions.png`
   with the session count, price and discount labels visible beside their
   values, and `ios-record-payment-purchase.png` with the labels above their
@@ -81,20 +101,105 @@ and pictures have been checked in bundled Help. Follow the
   purchase recorded from **Review Payment** in iPhone History or Needs
   Attention. Capture `ios-undo-payment-purchase.png` with **Undo Purchase**
   in the Day schedule actions and a fake receipt.
+- In [Purchases](../manual/purchases.md), show **Review Purchase Conflict**
+  from personal or group purchase history and from the iPhone’s group details
+  for receipts owned by the group. Capture
+  `mac-purchase-conflict.png` with the date and price choices, and
+  `ios-purchase-conflict.png` with a deletion choice and the retained receipt.
+  Capture `mac-purchase-shape-discount-conflict.png` with a smaller package
+  and a fixed discount that exceeds its subtotal. Show the two valid totals.
 - When connected pricing enters the product build, add the iPhone
   **Settings > Pricing** save and undo steps to [Purchases](../manual/purchases.md).
   Capture `ios-pricing-reload.png` with the stale-draft message and Save disabled.
-  Show how to compare and keep one complete version when both devices have
-  saved different pricing. Capture `ios-pricing-conflict.png` with a fake
-  price difference and the Keep action.
+  Explain how independent pricing edits merge in [Practice setup](../manual/practice-setup.md).
+  Show how to review a disputed price and how a separate choice remains
+  open after saving. Capture `ios-pricing-conflict.png` with two fake prices,
+  **Save Choice** and **Skip for Now**. Capture `mac-pricing-currency-conflict.png`
+  with the complete rate terms offered when a currency change competes with
+  a price in the prior currency. Include a priced plan that appears on one side
+  of the currency choice and show what happens to its default assignment.
+  Capture `mac-pricing-default-plan-conflict.png` and
+  `ios-pricing-default-plan-conflict.png` with a removed plan competing
+  with an assignment as default. Show each choice’s **Default price plan**
+  and the **Save Choice** action.
+  Capture `mac-pricing-session-length-conflict.png` and
+  `ios-pricing-maximum-people-conflict.png` with a removed session length or
+  smaller maximum competing with an edit to an affected rate. Show the
+  rates included in each choice and the **Save Choice** action.
+  Capture `mac-pricing-linked-dimensions-conflict.png` showing a choice that
+  includes a removed session length, a smaller maximum and their affected rates.
+  Capture `mac-pricing-discount-band-conflict.png` and
+  `ios-pricing-discount-band-conflict.png` with a threshold change competing
+  with an edit to the same band’s rate. Show the thresholds, rates and
+  **Save Choice** action.
+  Capture `mac-pricing-discount-split-conflict.png` with two different
+  splits of the final band. Show the new threshold and the remaining rate
+  in each choice.
+  Capture `ios-pricing-discount-removal-conflict.png` with a band removal
+  competing with a rate edit. Show the affected ranges for both choices.
+  Capture `mac-pricing-discount-ranges-conflict.png` with two contested
+  ranges available separately and one range selected for comparison.
+- In [Groups](../manual/groups.md), add **Review Group Conflict** and explain
+  that independent group name and default session length changes merge.
+  Show how to compare saved member lists when concurrent additions exceed
+  the group’s capacity. Explain that previously booked visits retain their
+  saved lists. Capture `mac-group-roster-conflict.png` and
+  `ios-group-roster-conflict.png` with both member lists and **Save Choice**.
+  Capture `mac-group-name-conflict.png` and `ios-group-length-conflict.png`
+  with fake choices and both **Save Choice** and **Skip for Now** visible.
+  Show the review when a group disband competes with a transfer of ownership
+  or a member addition. Explain which booked visits and repeats the disband
+  affects and what the past group keeps. Capture `mac-group-disband-conflict.png`
+  and `ios-group-disband-conflict.png` with both choices visible and a cutoff
+  and cancellation in the comparison.
+  Show **Assign Existing Group Sessions** when credit blocks Keep Disband.
+  Capture `mac-disband-unassigned-review.png` and `ios-disband-unassigned-review.png`
+  with a remaining package and Save Choice disabled for Keep Disband.
+  Capture `mac-disband-cutoff-conflict.png` with the two exact cutoff dates,
+  the affected booked visit, and the choice blocked because the visit began.
+- In [Groups](../manual/groups.md), show **Review Session Assignments** from
+  the Mac and iPhone sync controls. Explain when a disputed assignment holds
+  sessions and blocks disbanding. Capture `mac-group-assignment-conflict.png`
+  and `ios-group-assignment-conflict.png` with competing fake recipients and
+  **Save Choice** visible. Refresh the disband pictures with the assignment
+  review message when that is the outstanding step.
 - When recurring end-date review enters the product build, add its route to
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from
   the chosen date onward omit the attendee.
+- In [Groups](../manual/groups.md), show recurring drop-in choices under
+  **Review Calendar Changes** with different effective dates. Capture
+  `mac-recurring-drop-in-cutoff-conflict.png` and
+  `ios-recurring-drop-in-cutoff-conflict.png` with both dates and **Save Choice**.
+- In [Attendance and notes](../manual/attendance.md), show how to clear a
+  recorded cancellation after a competing move wins. Capture
+  `mac-clear-cancellation-outcome.png` with the calendar menu and net
+  session change, and `ios-review-cancellation-outcome.png` with the
+  cancellation and exact session return in the review.
+- In [Attendance and notes](../manual/attendance.md), show **Keep Attendance
+  Cleared** when a later offline move missed the earlier Clear. Capture
+  `mac-keep-attendance-cleared.png` and `ios-keep-attendance-cleared.png`
+  with the compared times and the choice visible.
+- In [Attendance and notes](../manual/attendance.md), show the **Review
+  Payment** choices when Buy & Apply competes with Upgrade or No Charge,
+  and how to compare two purchases or keep an applied session or waiver.
+  Capture `mac-group-payment-choice.png` and `ios-group-payment-choice.png`
+  with the purchased quantity, amount, date and exact choice visible.
 - When connected recurring guests enter the product build, add the Mac
   **Planned Attendees** route and the booked iPhone Day guest label to
   [Groups](../manual/groups.md). Capture `ios-synced-recurring-guest.png`
   with a fake solo booking and its planned guest.
+- In [Groups](../manual/groups.md), show how **Review Attendee Plans** keeps
+  one disputed drop-in and leaves another choice open. Capture
+  `mac-attendee-field-conflict.png` and `ios-attendee-field-conflict.png`.
+  Show how **Review Calendar Changes** handles competing recurring drop-in
+  lengths. Capture `mac-recurring-attendee-length-review.png` and
+  `ios-recurring-attendee-length-review.png` with both lengths and the payer.
+- In [Practice setup](../manual/practice-setup.md), show how to open **Review
+  Billing Settings** from the sync menu before opening a visit. Capture
+  `mac-billing-settings-review.png` and `ios-billing-settings-review.png`
+  showing practice defaults, a fake client and a booked visit as separate
+  subjects. Include one disputed guest price with **Save Choice** visible.
 - Add iPhone steps to [Practice setup](../manual/practice-setup.md) and
   [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
   creating a local practice and `ios-files-restore-preview.png` for choosing
@@ -131,7 +236,11 @@ and pictures have been checked in bundled Help. Follow the
   and **Skip for Now**, and check that the saved name stays on the card
   after the phone settles. Explain that the next disputed field opens after
   saving. Capture `ios-profile-conflict-large-text.png` with the full heading,
-  both options and both actions at the largest text size.
+  both options and both actions at the largest text size. Explain that the
+  same review applies to other profile fields and web references. Capture
+  `mac-profile-reference-conflict.png` with a fake reference removed on one
+  device and edited on the other, and `ios-profile-active-dates-conflict.png`
+  with two sets of dates that cannot be combined.
   Capture `mac-solo-attendance-conflict.png` and
   `ios-solo-attendance-conflict.png` with conflicting fake attended and
   no-show results for the same visit. Show how the owner opens the review
@@ -140,6 +249,15 @@ and pictures have been checked in bundled Help. Follow the
   `ios-solo-attendance-conflict.png` and
   `ios-solo-attendance-conflict-large-text.png` with the full heading and both
   sheet controls.
+- In [Attendance and notes](../manual/attendance.md), add a fake comparison
+  between **Linked receipt** and a transfer showing its source and date.
+  Capture `mac-attendance-funding-conflict.png` and `ios-attendance-funding-conflict.png`.
+- In [Attendance and notes](../manual/attendance.md) and
+  [Follow up after a visit](../manual/follow-up.md), show how to resume an
+  overage decision from **Edit Attendance…** when devices saved different
+  payments. Capture `mac-drop-in-payment-conflict.png` and
+  `ios-drop-in-payment-conflict.png` with **Keep Upgrade** showing the price
+  difference and **Keep No Charge** as the other choice.
 - Add **Review Refund Conflict** to [Purchases](../manual/purchases.md).
   Show how to keep a recorded refund within the available sessions and find
   refunds already applied. Capture `mac-refund-conflict.png` and
@@ -149,8 +267,40 @@ and pictures have been checked in bundled Help. Follow the
   review for the released visit in [Purchases](../manual/purchases.md).
   Capture `mac-prepaid-session-review.png` and
   `ios-prepaid-session-review.png` with both fake visits and the payment
-  outcome for each. Include the distinct recorded visit time.
+  outcome for each. Include distinct recorded visit times and the line
+  showing whether the choice keeps or releases the transfer. Capture
+  `mac-purchase-transfer-history.png` and `ios-purchase-transfer-history.png`
+  with a **Released** transfer in the original purchase’s history. For a visit
+  with two open reviews, show the Mac hold row and the iPhone held visit’s
+  **More actions** menu in `mac-held-prepaid-visit.png` and `ios-held-prepaid-visit.png`.
 - In [Quick reference](../manual/quick-reference.md#get-to-the-right-place),
   add **SlotIt > About SlotIt** as the route to copying version information
   and reading the terms, full Unlicense, and third-party notices. The existing
   Navigate menu picture still matches its menu.
+
+- Explain **Review Calendar Changes** on Mac and iPhone in the next Help
+  pass. Cover choosing a disputed day’s hours, availability, preferred time,
+  blackout, repeating appointment or reminder. Include **Skip for Now**.
+  Capture `mac-schedule-conflict.png` and `ios-schedule-conflict.png` for
+  [Day Calendar](../manual/day-calendar.md).
+  The existing `blackout-review.png` still shows the separate review of visits
+  affected by a blackout.
+
+- Add **Review Group Changes** to [Groups](../manual/groups.md). Show how to
+  compare a saved name or duration from either device and return to the group
+  editor. Capture `mac-group-metadata-conflict.png` and `ios-group-metadata-conflict.png`.
+- Add **Review Group Ownership** to [Groups](../manual/groups.md). Explain
+  the effective date shown by **Keep Ownership Transfer** and how to choose
+  eligible owners for the affected groups with **Keep Client Archived**.
+  Capture `mac-group-ownership-conflict.png` and `ios-group-ownership-conflict.png`.
+
+- Add **Review Billing Conflict…** to [Attendance and notes](../manual/attendance.md)
+  for a disputed rate or charging policy that holds the attendance save.
+  Capture `mac-billing-policy-conflict.png` and `ios-billing-policy-conflict.png`
+  with fake alternatives and a second issue still open.
+
+- Show the connected iPhone’s Calendar, Clients, Overview and Settings in
+  [Practice setup](../manual/practice-setup.md), and its **Practice Backup**
+  action in [Backup](../manual/backup.md). Capture the connected Settings
+  tab in `ios-practice-settings.png`. Include the sync status while an edit
+  is waiting for a prerequisite in the connected Calendar picture.

@@ -58,7 +58,7 @@ enum PracticeDirectPrepaidChoiceWireEvidence {
     }
 
     private static func currentChoices(for binding: PracticeSyncBinding?, in db: Database) throws -> [PracticeDirectPrepaidChoiceSync.Record] {
-        guard let binding, binding.account.environment == .development else {
+        guard let binding else {
             guard try !PracticeDirectPrepaidChoiceSync.hasJournalEvidence(in: db)
             else { throw PracticeBackupError.damaged }
             return []

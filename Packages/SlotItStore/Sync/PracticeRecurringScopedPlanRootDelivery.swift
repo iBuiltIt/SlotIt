@@ -16,8 +16,7 @@ enum PracticeRecurringScopedPlanRootDelivery {
 
     static func requireAuthority(_ binding: PracticeSyncBinding, in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        guard binding.account.environment == .development,
-              try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
+        guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil
         else { throw PracticeSyncError.headChanged }
     }
 
@@ -53,7 +52,7 @@ enum PracticeRecurringScopedPlanRootDelivery {
 
     static func pending(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> [PracticeSyncStoredOperation] {
         try PracticeBookingSync.requireBinding(binding, in: db)
-        guard binding.account.environment == .development, try !PracticeBookingSync.areWritesPaused(in: db),
+        guard try !PracticeBookingSync.areWritesPaused(in: db),
               try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil else { return [] }
         let rows = try UUID.fetchAll(db, sql: "SELECT op_id FROM \(table) ORDER BY op_id")
         return try rows.compactMap { id in

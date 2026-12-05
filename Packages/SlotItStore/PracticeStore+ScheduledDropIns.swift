@@ -78,14 +78,17 @@ enum ScheduledDropIns {
     }
 
     static func appendHistory(scheduleID: UUID, subject: DatabaseValue, visible: Bool? = nil,
-                              effectiveDate: String? = nil, in db: Database) throws {
+                              effectiveDate: String? = nil, observingStop: UUID? = nil, zone: TimeZone, in db: Database) throws {
         let previous = try UUID.fetchOne(db, sql: """
             SELECT id FROM scheduled_drop_in_history WHERE schedule_id = ? AND subject = ? ORDER BY rowid DESC LIMIT 1
             """, arguments: [scheduleID, subject])
         let id = UUID()
-        try db.execute(sql: "INSERT INTO scheduled_drop_in_history VALUES (?, ?, ?, ?, ?, ?)",
-                       arguments: [id, scheduleID, subject, previous, visible, effectiveDate])
+        try db.execute(sql: """
+            INSERT INTO scheduled_drop_in_history (id, schedule_id, subject, previous_id, visible, effective_date, observed_stop_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [id, scheduleID, subject, previous, visible, effectiveDate, observingStop])
         try db.execute(sql: "INSERT INTO scheduled_drop_in_history_outbox VALUES (?)", arguments: [id])
+        try PracticeRecurringAttendeeChanges.enroll(id, kind: .history, zone: zone, in: db)
     }
 
     static func migrate(_ db: Database) throws {
@@ -261,13 +264,28 @@ enum ScheduledDropIns {
     static func revisions(in db: Database, seriesID: UUID?,
                           includingHidden: Bool = false) throws -> [UUID: [ScheduledDropInRevision]] {
         try Row.fetchAll(db, sql: """
-            SELECT revision.* FROM scheduled_drop_in_revision revision
+            SELECT revision.*, COALESCE((SELECT MIN(twin.rowid) FROM scheduled_drop_in_revision twin
+                WHERE twin.schedule_id = revision.schedule_id AND twin.previous_id = revision.previous_id AND (
+                    (twin.merged_with_id = revision.merged_with_id AND twin.selected_id = revision.selected_id)
+                    OR (twin.observed_undo_id = revision.observed_undo_id AND twin.honors_undo = revision.honors_undo)
+                )), revision.rowid) AS recorded_position
+            FROM scheduled_drop_in_revision revision
             JOIN scheduled_drop_in plan ON plan.id = revision.schedule_id
             WHERE (? IS NULL OR plan.series_id = ?) AND (? OR COALESCE((
                 SELECT visible FROM scheduled_drop_in_history WHERE schedule_id = plan.id AND subject = revision.id
                 ORDER BY rowid DESC LIMIT 1
-            ), 1)) ORDER BY revision.rowid
-            """, arguments: [seriesID, seriesID, includingHidden]).reduce(into: [:]) { result, row in
+            ), 1)) AND (? OR NOT EXISTS (
+                SELECT 1 FROM scheduled_drop_in_revision merged WHERE merged.merged_with_id IS NOT NULL
+                    AND merged.schedule_id = plan.id AND revision.id IN (merged.previous_id, merged.merged_with_id)
+            )) AND (? OR NOT EXISTS (
+                SELECT 1 FROM scheduled_drop_in_revision twin
+                WHERE twin.schedule_id = revision.schedule_id AND twin.previous_id = revision.previous_id AND twin.id < revision.id AND (
+                    (twin.merged_with_id = revision.merged_with_id AND twin.selected_id = revision.selected_id)
+                    OR (twin.observed_undo_id = revision.observed_undo_id AND twin.honors_undo = revision.honors_undo)
+                )
+            )) ORDER BY CASE WHEN ? THEN revision.rowid ELSE recorded_position END
+            """, arguments: [seriesID, seriesID, includingHidden, includingHidden, includingHidden, includingHidden])
+            .reduce(into: [:]) { result, row in
                 let count: Int? = row["visit_count"]
                 let ending = count.map(ScheduledDropIn.Ending.visits) ?? .through(row["end_date"])
                 result[row["schedule_id"], default: []].append(.init(id: row["id"], previousID: row["previous_id"],
@@ -400,9 +418,13 @@ extension PracticeStore {
         case .visits(let visits): (count, end) = (visits, nil)
         case .through(let date): (count, end) = (nil, date)
         }
-        try db.execute(sql: "INSERT INTO scheduled_drop_in_revision VALUES (?, ?, ?, ?, ?, ?, ?)",
+        try db.execute(sql: """
+            INSERT INTO scheduled_drop_in_revision (id, schedule_id, previous_id, from_date, visit_count, end_date, own_sessions)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
                        arguments: [edit.id, schedule.id, edit.previousID, edit.fromDate, count, end, edit.usesOwnSessions])
         try db.execute(sql: "INSERT INTO scheduled_drop_in_revision_outbox VALUES (?)", arguments: [edit.id])
+        try PracticeRecurringAttendeeChanges.enroll(edit.id, kind: .revision, zone: timeZone, in: db)
     }
 
     public func endScheduledDropIn(_ schedule: ScheduledDropIn) throws {
@@ -457,8 +479,10 @@ extension PracticeStore {
         let today = AppointmentTime.dayKey(now(), in: StandingSlot.weekCalendar(in: timeZone))
         if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scheduled_drop_in_stop WHERE schedule_id = ?)",
                              arguments: [saved.id]) == true {
+            let graph = try PracticeRecurringStopChoices.graph(for: saved.id, in: db)
+            guard graph.heads.count == 1, let stop = graph.heads.first else { throw ScheduledDropInError.scheduleChanged }
             try ScheduledDropIns.appendHistory(scheduleID: saved.id, subject: "stop".databaseValue,
-                                               effectiveDate: today, in: db)
+                                               effectiveDate: today, observingStop: stop, zone: timeZone, in: db)
         } else {
             let stop = PracticeRecurringAttendeeWire.Stop(planID: saved.id, effectiveDate: today)
             let enrollment = try PracticeRecurringAttendeeOutbox.prepare(.stop(stop), id: stop.id, zone: timeZone, in: db)
@@ -481,18 +505,18 @@ extension PracticeStore {
                 let newRevisions = Set(next.revisions.map(\.id))
                 for revision in oldRevisions.symmetricDifference(newRevisions) {
                     try ScheduledDropIns.appendHistory(scheduleID: id, subject: revision.databaseValue,
-                                                       visible: newRevisions.contains(revision), in: db)
+                                                       visible: newRevisions.contains(revision), zone: timeZone, in: db)
                 }
                 if next.schedule.stoppedBefore != previous.schedule.stoppedBefore {
                     let stops = try PracticeRecurringStopChoices.graph(for: id, in: db)
-                    guard stops.dates.count <= 1 else { throw ScheduledDropInError.scheduleChanged }
+                    guard stops.heads.count == 1, let stop = stops.heads.first else { throw ScheduledDropInError.scheduleChanged }
                     try ScheduledDropIns.appendHistory(scheduleID: id, subject: "stop".databaseValue,
-                                                       effectiveDate: next.schedule.stoppedBefore, in: db)
+                                                       effectiveDate: next.schedule.stoppedBefore, observingStop: stop, zone: timeZone, in: db)
                 }
             case (.none, .some):
-                try ScheduledDropIns.appendHistory(scheduleID: id, subject: "plan".databaseValue, visible: false, in: db)
+                try ScheduledDropIns.appendHistory(scheduleID: id, subject: "plan".databaseValue, visible: false, zone: timeZone, in: db)
             case (.some, .none):
-                try ScheduledDropIns.appendHistory(scheduleID: id, subject: "plan".databaseValue, visible: true, in: db)
+                try ScheduledDropIns.appendHistory(scheduleID: id, subject: "plan".databaseValue, visible: true, zone: timeZone, in: db)
             case (.none, .none):
                 break
             }

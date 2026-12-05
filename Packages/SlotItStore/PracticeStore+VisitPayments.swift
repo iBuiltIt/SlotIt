@@ -97,7 +97,8 @@ extension PracticeStore {
             let groupAccount = session.appointment.group.map { PackagePurchaseAccount.group($0.id) }
                 ?? .personal(session.appointment.client.id)
             let group = try session.appointment.group.flatMap { try groupForBilling($0.id, in: db) }
-            let defaultOwner = decision.needsPayment && decision.payerID == nil ? group?.owner : nil
+            let defaultOwner = try decision.needsPayment && decision.payerID == nil
+                ? group.flatMap { try defaultGroupPayer($0, on: session.appointment.time.civilDate, in: db) } : nil
             let recordedPayer = decision.payerID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID }
             let account = (recordedPayer ?? defaultOwner?.id).map(PackagePurchaseAccount.personal) ?? groupAccount
             let requiresPayer = session.appointment.group != nil && decision.needsPayment && decision.payerID == nil && defaultOwner == nil

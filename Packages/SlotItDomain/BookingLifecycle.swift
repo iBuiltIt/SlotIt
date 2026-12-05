@@ -34,11 +34,12 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
     public let recordedAt: Date
     public let group: GroupRoster?
     public let observedOutcomeHeads: Set<UUID>?
+    public let observesSharedAttendanceClear: Bool
 
     public init(id: UUID = UUID(), appointmentID: UUID, clientID: UUID, kind: Kind, time: AppointmentTime,
                 predecessors: Set<UUID> = [], standingSlotID: UUID? = nil, occurrenceDate: String? = nil,
                 reason: String? = nil, chosenOperationID: UUID? = nil, recordedAt: Date, group: GroupRoster? = nil,
-                observedOutcomeHeads: Set<UUID>? = nil) {
+                observedOutcomeHeads: Set<UUID>? = nil, observesSharedAttendanceClear: Bool = false) {
         self.id = id
         self.appointmentID = appointmentID
         self.clientID = clientID
@@ -52,6 +53,7 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
         self.recordedAt = recordedAt
         self.group = group
         self.observedOutcomeHeads = observedOutcomeHeads
+        self.observesSharedAttendanceClear = observesSharedAttendanceClear
     }
 
     public var isCancelled: Bool { kind == .cancel || kind == .skipProposal || kind == .resolveCancellation }
@@ -74,6 +76,7 @@ public struct BookingState: Identifiable, Equatable, Sendable {
     public let confirmationIDs: Set<UUID>
     public let heldTimes: [AppointmentTime]
     public let overlappingBookingIDs: Set<UUID>
+    public let canRestoreStandingProposal: Bool
 
     public var group: GroupRoster? { heads.first?.group }
 
@@ -84,10 +87,6 @@ public struct BookingState: Identifiable, Equatable, Sendable {
 
     public var canEdit: Bool {
         phase == .scheduled || phase == .confirmed
-    }
-
-    public var canRestoreStandingProposal: Bool {
-        phase == .cancelled && heads.allSatisfy(\.isStandingSkip)
     }
 }
 
@@ -144,8 +143,8 @@ public enum BookingSchedule {
         return bookings.map { booking in
             BookingState(id: booking.id, clientID: booking.clientID, phase: booking.phase,
                          time: booking.time, heads: booking.heads, confirmationIDs: booking.confirmationIDs,
-                         heldTimes: booking.heldTimes,
-                         overlappingBookingIDs: overlaps[booking.id, default: []])
+                         heldTimes: booking.heldTimes, overlappingBookingIDs: overlaps[booking.id, default: []],
+                         canRestoreStandingProposal: booking.canRestoreStandingProposal)
         }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
@@ -172,6 +171,19 @@ public enum BookingSchedule {
         return Set(changes.filter { $0.kind == .withdraw && !superseded.contains($0.id) }.map(\.id))
     }
 
+    package static func selectedCancellation(_ head: BookingOperation, in history: [UUID: BookingOperation]) -> BookingOperation? {
+        guard head.isCancelled else { return nil }
+        var operation = head
+        var visited: Set<UUID> = []
+        while operation.kind == .resolveCancellation {
+            guard visited.insert(operation.id).inserted, let chosen = operation.chosenOperationID,
+                  operation.predecessors.contains(chosen), let prior = history[chosen],
+                  prior.appointmentID == head.appointmentID, prior.isCancelled else { return nil }
+            operation = prior
+        }
+        return operation
+    }
+
     private static func projectBooking(_ operations: [BookingOperation]) -> BookingState? {
         let applied = appliedOperations(operations)
         let changes = applied.filter { !$0.kind.isConfirmationChange }
@@ -185,11 +197,14 @@ public enum BookingSchedule {
 
         let phase: BookingState.Phase
         let time: AppointmentTime?
+        let canRestoreStandingProposal: Bool
         var holds: [AppointmentTime] = []
         var confirmationIDs: Set<UUID> = []
         if heads.allSatisfy(\.isCancelled) {
             phase = .cancelled
             time = nil
+            let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
+            canRestoreStandingProposal = heads.allSatisfy { selectedCancellation($0, in: byID)?.isStandingSkip == true }
         } else if heads.allSatisfy({ !$0.isCancelled && $0.kind != .withdraw && $0.time == first.time && $0.group == first.group }) {
             let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
             var confirmationTargets = Set(heads.map(\.id))
@@ -206,12 +221,15 @@ public enum BookingSchedule {
             }.map(\.id))
             phase = confirmationIDs.isEmpty ? .scheduled : .confirmed
             time = first.time
+            canRestoreStandingProposal = false
         } else {
             phase = .conflict
             time = nil
+            canRestoreStandingProposal = false
             for head in heads where !holds.contains(head.time) { holds.append(head.time) }
         }
         return BookingState(id: first.appointmentID, clientID: first.clientID, phase: phase, time: time,
-                            heads: heads, confirmationIDs: confirmationIDs, heldTimes: holds, overlappingBookingIDs: [])
+                            heads: heads, confirmationIDs: confirmationIDs, heldTimes: holds,
+                            overlappingBookingIDs: [], canRestoreStandingProposal: canRestoreStandingProposal)
     }
 }

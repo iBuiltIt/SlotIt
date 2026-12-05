@@ -99,7 +99,7 @@ import Testing
         let fixture = try Fixture()
         let visit = fixture.visit, binding = fixture.binding
         let mac = try fixture.reopenMac(), phone = try fixture.reopenPhone()
-        try mac.recordAttendance(.init(.noShow), appointmentID: visit.id)
+        try mac.recordAttendance(.init(.noShow), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
         let original = try #require(try mac.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
         _ = try phone.move(appointmentID: visit.id, to: .init(civilDate: "2026-12-03", minuteOfDay: 720,
                                                               zone: .gmt, duration: 60))
@@ -161,7 +161,7 @@ import Testing
         let fixture = try Fixture()
         let binding = fixture.binding
         let mac = try fixture.reopenMac(), phone = try fixture.reopenPhone()
-        try mac.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id)
+        try mac.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: binding)
         let canonical = try #require(try mac.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
         let optional = PracticeSyncStoredOperation(operation: .init(id: canonical.operation.id,
             recordType: canonical.operation.recordType,
@@ -344,7 +344,7 @@ import Testing
         try phone.resolveAttendance(appointmentID: fixture.visit.id, expectedHeads: heads, choosing: selected)
         let settlement = try fixture.resolution(from: phone, selecting: selected, with: heads)
         let another = try fixture.makePeer()
-        try another.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id)
+        try another.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding)
         let third = try #require(try another.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).first)
         let before = try mac.sessionBalance(for: fixture.client.id)
 
@@ -436,7 +436,7 @@ import Testing
         let mac = try fixture.reopenMac()
         let receipts = try fixture.authorConflictingOutcomes(mac: mac, phone: fixture.reopenPhone())
         let extra = try fixture.makePeer()
-        try extra.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id)
+        try extra.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding)
         let third = try #require(try extra.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).first)
         let noShow = receipts[0]
         let attended = receipts[1]
@@ -480,7 +480,7 @@ import Testing
                 """)
         }
         #expect(throws: DatabaseError.self) {
-            try mac.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id, id: id)
+            try mac.recordAttendance(.init(.noShow), appointmentID: fixture.visit.id, soloAttendanceTrialBinding: fixture.binding, id: id)
         }
         #expect(try mac.db.read { try PracticeLedgerSyncWire.stored(id, in: $0) } == nil)
         #expect(try mac.db.read { try PracticeBookingSync.variants(for: id, in: $0) }.isEmpty)
@@ -841,8 +841,8 @@ import Testing
 
         func authorConflictingOutcomes(mac: PracticeStore, phone: PracticeStore, noShowID: UUID = UUID())
             throws -> [PracticeSyncStoredOperation] {
-            try mac.recordAttendance(.init(.noShow), appointmentID: visit.id, id: noShowID)
-            try phone.recordAttendance(.init(.attended), appointmentID: visit.id)
+            try mac.recordAttendance(.init(.noShow), appointmentID: visit.id, soloAttendanceTrialBinding: binding, id: noShowID)
+            try phone.recordAttendance(.init(.attended), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
             let noShow = try #require(try mac.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
             let attended = try #require(try phone.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
             return [noShow, attended]

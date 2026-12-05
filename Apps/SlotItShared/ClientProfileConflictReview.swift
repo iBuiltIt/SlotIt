@@ -131,7 +131,7 @@ struct ClientProfileConflictReview: View {
             }
             if let snapshot {
                 if let review = snapshot.fieldReview {
-                    fieldOptions(review, clientName: snapshot.review.profile.client.name)
+                    fieldOptions(review, snapshot: snapshot)
                 } else {
                     profileOptions(snapshot)
                 }
@@ -181,13 +181,16 @@ struct ClientProfileConflictReview: View {
     }
     #endif
 
-    private func fieldOptions(_ review: ClientProfileFieldReview, clientName: String) -> some View {
+    private func fieldOptions(_ review: ClientProfileFieldReview, snapshot: Snapshot) -> some View {
         let repeatedValues = Set(Dictionary(grouping: review.options, by: \.value).filter { $0.value.count > 1 }.keys)
         return Section {
-            Text(review.field == .name ? "Which name should SlotIt keep?" : "Which phone number should SlotIt keep?")
+            Text(fieldQuestion(review.field))
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+            if let reference = reviewedReference(review, profile: snapshot.review.profile) {
+                Text(reference).foregroundStyle(.secondary)
+            }
             ForEach(review.options, id: \.revisionID) { option in
                 let selected = selection == option.revisionID
                 Button {
@@ -195,7 +198,7 @@ struct ClientProfileConflictReview: View {
                 } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(option.value ?? "No phone number")
+                            Text(optionText(option, field: review.field, plans: snapshot.planLabels))
                             if review.field == .name && repeatedValues.contains(option.value) {
                                 LabeledContent("First name", value: displayedNamePart(option.firstName))
                                 LabeledContent("Last name", value: displayedNamePart(option.lastName))
@@ -210,7 +213,68 @@ struct ClientProfileConflictReview: View {
                 .disabled(!canAct)
             }
         } header: {
-            Text(clientName)
+            Text(snapshot.review.profile.client.name)
+        }
+    }
+
+    private func fieldQuestion(_ field: ClientProfileConflictField) -> String {
+        switch field {
+        case .name: "Which name should SlotIt keep?"
+        case .firstName: "Which first name should SlotIt keep?"
+        case .lastName: "Which last name should SlotIt keep?"
+        case .phone: "Which phone number should SlotIt keep?"
+        case .email: "Which email address should SlotIt keep?"
+        case .nickname: "Which nickname should SlotIt keep?"
+        case .birthday: "Which birthday should SlotIt keep?"
+        case .notes: "Which notes should SlotIt keep?"
+        case .pricePlan: "Which price plan should SlotIt keep?"
+        case .sessionLength: "Which default session length should SlotIt keep?"
+        case .noCharge: "Which billing setting should SlotIt keep?"
+        case .addressLine1: "Which first address line should SlotIt keep?"
+        case .addressLine2: "Which second address line should SlotIt keep?"
+        case .city: "Which city should SlotIt keep?"
+        case .postalCode: "Which postal code should SlotIt keep?"
+        case .activeFrom: "Which start date should SlotIt keep?"
+        case .inactiveFrom: "Which inactive date should SlotIt keep?"
+        case .archivePeriods: "Which archive history should SlotIt keep?"
+        case .eligibility: "Which active dates should SlotIt keep?"
+        case .reference: "Should SlotIt keep this reference?"
+        case .referenceLabel: "Which reference label should SlotIt keep?"
+        case .referenceTarget: "Which reference address should SlotIt keep?"
+        case .unknownDetails: "Which details should SlotIt keep?"
+        }
+    }
+
+    private func reviewedReference(_ review: ClientProfileFieldReview, profile: ClientProfile) -> String? {
+        let id: UUID
+        switch review.field {
+        case .reference(let reference), .referenceLabel(let reference), .referenceTarget(let reference): id = reference
+        default: return nil
+        }
+        return profile.details.references.first { $0.id == id }?.label ?? review.options.compactMap(\.referenceLabel).first
+    }
+
+    private func optionText(_ option: ClientProfileFieldReview.Option, field: ClientProfileConflictField,
+                            plans: [UUID: String]) -> String {
+        let value = option.value.flatMap { $0.isEmpty ? nil : $0 }
+        switch field {
+        case .phone: return value ?? "No phone number"
+        case .birthday: return value.map { civilDate($0, zone: .gmt) } ?? "No birthday"
+        case .activeFrom: return value.map { civilDate($0, zone: store.timeZone) } ?? "No start date"
+        case .inactiveFrom: return value.map { civilDate($0, zone: store.timeZone) } ?? "No inactive date"
+        case .eligibility:
+            let start = option.activeFrom.map { "Starts \(civilDate($0, zone: store.timeZone))" } ?? "No start date"
+            let end = option.inactiveFrom.map { "Inactive from \(civilDate($0, zone: store.timeZone))" } ?? "No inactive date"
+            return "\(start)\n\(end)"
+        case .archivePeriods:
+            guard let periods = option.archivePeriods, !periods.isEmpty else { return "No archive history" }
+            return archiveText(periods)
+        case .pricePlan:
+            guard let value, let id = UUID(uuidString: value) else { return "Use the practice’s default plan" }
+            return plans[id] ?? "Unavailable price plan (\(value.prefix(8)))"
+        case .reference: return value ?? "Remove this reference"
+        case .sessionLength: return value ?? "No default session length"
+        default: return value ?? "None"
         }
     }
 
@@ -278,10 +342,7 @@ struct ClientProfileConflictReview: View {
         let plansLabel = details.soloPricingPlanID.map {
             plans[$0] ?? "Unavailable price plan (\($0.uuidString.prefix(8)))"
         }
-        let archive: String? = details.archivePeriods?.map { period -> String in
-            let start = civilDate(period.archivedFrom, zone: store.timeZone)
-            return period.restoredFrom.map { "\(start) to \(civilDate($0, zone: store.timeZone))" } ?? "From \(start)"
-        }.joined(separator: "\n")
+        let archive = details.archivePeriods.map(archiveText)
         let references: String = details.references.map { reference -> String in
             switch reference.target {
             case .desktopFile: "\(reference.label) · On the Mac where it was linked"
@@ -310,6 +371,13 @@ struct ClientProfileConflictReview: View {
         return (try? AppointmentTime(civilDate: key, minuteOfDay: 720, zone: zone, duration: 1).start.formatted(format)) ?? key
     }
 
+    private func archiveText(_ periods: [ClientArchivePeriod]) -> String {
+        periods.map { period in
+            let start = civilDate(period.archivedFrom, zone: store.timeZone)
+            return period.restoredFrom.map { "\(start) to \(civilDate($0, zone: store.timeZone))" } ?? "From \(start)"
+        }.joined(separator: "\n")
+    }
+
     private func select(_ revisionID: UUID) {
         if selection != revisionID { resolutionID = UUID() }
         selection = revisionID
@@ -326,7 +394,8 @@ struct ClientProfileConflictReview: View {
         do {
             let result = try await reader.read { store in
                 let review = try store.clientProfileReview(for: id)
-                let plans = review.wholeProfileAlternatives.isEmpty ? [] : (try? store.sessionPricing().settings.plans) ?? []
+                let shouldReadPlans = !review.wholeProfileAlternatives.isEmpty || review.fieldReviews.contains { $0.field == .pricePlan }
+                let plans = shouldReadPlans ? (try? store.sessionPricing().settings.plans) ?? [] : []
                 return Snapshot(review: review, planLabels: Dictionary(uniqueKeysWithValues: plans.map { ($0.id, $0.name) }))
             }
             guard !Task.isCancelled, attempt == request else { return }
@@ -351,7 +420,7 @@ struct ClientProfileConflictReview: View {
         do {
             if let review = snapshot.fieldReview {
                 try store.resolveClientProfileField(clientID, choosing: selection, in: review, id: resolutionID)
-                message = review.field == .name ? "Name saved on this device." : "Phone choice saved on this device."
+                message = "Choice saved on this device."
             } else {
                 guard snapshot.alternatives.count > 1,
                       !indistinguishable(snapshot.alternatives.map { fields($0, plans: snapshot.planLabels) })

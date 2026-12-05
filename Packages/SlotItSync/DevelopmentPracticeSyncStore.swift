@@ -21,7 +21,21 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
     private let observedWriteAccess: @MainActor (PracticeSyncWriteFence.Observation) -> Void
     private let projectedAfterAcknowledgment: @MainActor (Int) -> Void
 
-    init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool = false,
+    convenience init(store: PracticeStore, binding: PracticeSyncBinding,
+                     observedWriteAccess: @escaping @MainActor (PracticeSyncWriteFence.Observation) -> Void,
+                     projectedAfterAcknowledgment: @escaping @MainActor (Int) -> Void = { _ in },
+                     hasAccess: @escaping @MainActor () -> Bool) {
+        self.init(store: store, binding: binding, includesClientProfiles: true, includesDatedAbsences: true,
+                  includesDatedBlackouts: true, includesSessionNotes: true, includesSessionAttention: true,
+                  includesRecurringStopChoices: true, includesSoloAttendanceChoices: true,
+                  includesFirstSoloPrepaidAttendance: true, includesMovedVisitComparisons: true,
+                  includesSequentialNoShowClear: true, includesScopedRecurringPlanRoots: true,
+                  includesSessionPricing: true, observedWriteAccess: observedWriteAccess,
+                  projectedAfterAcknowledgment: projectedAfterAcknowledgment, hasAccess: hasAccess)
+    }
+
+    // Existing focused replay tests exercise receipt compatibility with the original stream subsets.
+    init(store: PracticeStore, binding: PracticeSyncBinding, includesClientProfiles: Bool,
          includesDatedAbsences: Bool = false, includesDatedBlackouts: Bool = false, includesSessionNotes: Bool = false,
          includesSessionAttention: Bool = false, includesRecurringStopChoices: Bool = false,
          includesSoloAttendanceChoices: Bool = false, includesFirstSoloPrepaidAttendance: Bool = false,
@@ -110,6 +124,10 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
 
     func hasProfilesAwaitingPricing(for binding: PracticeSyncBinding) throws -> Bool {
         try currentStore(for: binding).pendingProfilePricingDependencyCount(for: binding) > 0
+    }
+
+    func localPendingCount(for binding: PracticeSyncBinding) throws -> Int {
+        try currentStore(for: binding).localPracticeSyncPendingCount(for: binding)
     }
 
     func pendingOperations(for binding: PracticeSyncBinding) async throws -> [PracticeSyncStoredOperation] {

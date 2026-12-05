@@ -50,11 +50,15 @@ struct ClientScheduleRecords {
                 )
             case .withdrawAbsence(let absenceID):
                 absences.removeValue(forKey: absenceID)
-            case .setAvailability(let weekday, let window, let preference):
-                availability[clientID, default: [:]][weekday] = try WeeklyAvailability(
-                    weekday: weekday, window: window, preference: preference
-                )
+            case .setAvailability:
+                break
             }
+        }
+        let weekly = try PracticeWeeklyScheduleSyncHistory(in: db, includesHours: false)
+        for subject in weekly.subjects {
+            guard case .clientAvailability(let clientID, let weekday) = subject,
+                  let value = try weekly.availability(for: subject) else { continue }
+            availability[clientID, default: [:]][weekday] = value
         }
     }
 

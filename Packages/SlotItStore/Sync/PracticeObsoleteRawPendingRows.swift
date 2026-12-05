@@ -24,14 +24,17 @@ enum PracticeObsoleteRawPendingRows {
         let relations: [StoredRow]
     }
 
-    static func capture(in db: Database) throws -> [(id: UUID, pending: Pending)] {
-        // Ledger intents and binding-scoped envelopes have dedicated codecs.
-        let tables = try String.fetchAll(db, sql: """
+    static func outboxTables(in db: Database) throws -> [String] {
+        try String.fetchAll(db, sql: """
             SELECT name FROM sqlite_master
-            WHERE type = 'table' AND name GLOB '*_outbox'
-                AND name NOT GLOB 'practice_sync_*' AND name != 'ledger_outbox'
+            WHERE type = 'table' AND name GLOB '*_outbox' AND name NOT GLOB 'practice_sync_*'
             ORDER BY name
             """)
+    }
+
+    static func capture(in db: Database) throws -> [(id: UUID, pending: Pending)] {
+        // Ledger intents and binding-scoped envelopes have dedicated codecs.
+        let tables = try outboxTables(in: db).filter { $0 != "ledger_outbox" }
         var result: [(UUID, Pending)] = []
         for table in tables {
             let keys = try db.foreignKeys(on: table)
@@ -77,8 +80,10 @@ enum PracticeObsoleteRawPendingRows {
                     (ClientProfileConflictRecords.choiceTable, "revision_id")]
         case "client_group_revision":
             keys = [("client_group_member", "added_revision_id"), ("client_group_revision_member", "revision_id"),
+                    ("client_group_parent", "revision_id"),
                     ("client_group_schedule_handover", "revision_id")]
         case "planned_attendees_revision": keys = [("planned_attendees_parent", "revision_id"), ("planned_attendees_restoration", "id")]
+        case "session_attention_op": keys = [("session_attention_parent", "revision_id")]
         case "session_note_op": keys = [(PracticeSessionNoteResolutionRecords.parentsTable, "revision_id"),
                                          (PracticeSessionNoteResolutionRecords.evidenceTable, "revision_id")]
         case "standing_slot": keys = [("standing_slot_revision", "replacement_id"), ("client_group_schedule_handover", "standing_id")]
@@ -125,5 +130,18 @@ enum PracticeObsoleteRawPendingRows {
 
     static func quoted(_ identifier: String) -> String {
         "\"" + identifier.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+}
+
+extension PracticeStore {
+    /// Count saved business intents once each, including edits waiting for dependencies.
+    package func localPracticeSyncPendingCount(for binding: PracticeSyncBinding) throws -> Int {
+        try db.read { db in
+            try PracticeBookingSync.requireBinding(binding, in: db)
+            return try PracticeObsoleteRawPendingRows.outboxTables(in: db).reduce(0) { total, table in
+                let sql = "SELECT COUNT(*) FROM \(PracticeObsoleteRawPendingRows.quoted(table))"
+                return total + (try Int.fetchOne(db, sql: sql) ?? 0)
+            }
+        }
     }
 }

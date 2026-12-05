@@ -30,10 +30,7 @@ struct PhonePrepaidReviewLaunch {
 }
 
 struct PhonePrepaidReviewScope: Sendable {
-    struct Candidate: Sendable {
-        let booking: Appointment
-        let bookingHeads: Set<UUID>
-    }
+    typealias Candidate = PrepaidSessionReviewAccess.Candidate
 
     struct Comparison: Equatable, Sendable {
         struct Visit: Identifiable, Equatable, Sendable {
@@ -70,22 +67,25 @@ struct PhonePrepaidReviewScope: Sendable {
     }
 
     func affectedVisits(_ candidates: [Candidate], in store: PracticeStore) throws -> Set<UUID> {
-        try Set(candidates.compactMap { candidate in
-            try review(for: candidate, in: store) == nil ? nil : candidate.booking.id
-        })
+        var affected: Set<UUID> = []
+        for candidate in candidates where !affected.contains(candidate.visitID) {
+            if try access.review(candidate, in: store) != nil {
+                affected.insert(candidate.visitID)
+            }
+        }
+        return affected
     }
 
     func comparison(for candidate: Candidate, refreshing: Bool, in store: PracticeStore) throws -> Comparison? {
         let requested: Candidate
         if refreshing {
-            guard let current = try store.bookingStates().first(where: { $0.id == candidate.booking.id }),
-                  current.time == candidate.booking.time, current.clientID == candidate.booking.client.id,
-                  current.canEdit, current.overlappingBookingIDs.isEmpty else { return nil }
-            requested = Candidate(booking: candidate.booking, bookingHeads: current.headIDs.union(current.confirmationIDs))
+            guard let current = try store.bookingStates().first(where: { $0.id == candidate.visitID }),
+                  let updated = Candidate(current) else { return nil }
+            requested = updated
         } else {
             requested = candidate
         }
-        guard let bound = try review(for: requested, in: store) else { return nil }
+        guard let bound = try access.review(requested, in: store) else { return nil }
         let names = Dictionary(uniqueKeysWithValues: try store.clients().map { ($0.id, $0.name) })
         let visits = bound.claims.compactMap { claim in
             names[claim.clientID].map {
@@ -95,10 +95,6 @@ struct PhonePrepaidReviewScope: Sendable {
         }.sorted { ($0.booked.start, $0.id.uuidString) < ($1.booked.start, $1.id.uuidString) }
         guard visits.count == 2 else { return nil }
         return Comparison(review: bound, visits: visits)
-    }
-
-    private func review(for candidate: Candidate, in store: PracticeStore) throws -> PracticePrepaidReviewVerification.Review? {
-        try access.review(candidate.booking.id, candidate.bookingHeads, store)
     }
 
     @MainActor
@@ -251,6 +247,9 @@ struct PhonePrepaidSessionReview: View {
                         Text("Recorded as booked.").foregroundStyle(.secondary)
                     }
                     Text(paymentPreview(for: visit.id)).foregroundStyle(.secondary)
+                    if let effect = comparison?.review.transferEffect(keeping: visit.id) {
+                        Text(effect).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 0)
             }

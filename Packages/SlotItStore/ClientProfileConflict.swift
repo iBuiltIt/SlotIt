@@ -3,10 +3,98 @@ import Foundation
 import GRDB
 import SlotItDomain
 
-public enum ClientProfileConflictField: String, CaseIterable, Hashable, Sendable {
-    case name, phone
+public enum ClientProfileConflictField: Hashable, Sendable {
+    case name, firstName, lastName, phone, email, nickname, birthday, notes, pricePlan, sessionLength, noCharge
+    case addressLine1, addressLine2, city, postalCode
+    case activeFrom, inactiveFrom, archivePeriods, eligibility
+    case reference(UUID), referenceLabel(UUID), referenceTarget(UUID)
+    case unknownDetails
 
-    var revisionField: ClientProfileRevisionField { self == .name ? .name : .phone }
+    fileprivate static let fixed: [Self] = [
+        .name, .firstName, .lastName, .phone, .email, .nickname, .birthday, .notes, .pricePlan, .sessionLength, .noCharge,
+        .addressLine1, .addressLine2, .city, .postalCode, .activeFrom, .inactiveFrom, .archivePeriods,
+        .eligibility, .unknownDetails
+    ]
+
+    // Keep the aggregate writers current so a later removal or invalid date
+    // range can be compared against the actual agreed effect.
+    fileprivate var writtenFields: Set<Self> {
+        switch self {
+        case .eligibility: [self, .activeFrom, .inactiveFrom]
+        case .activeFrom, .inactiveFrom: [self, .eligibility]
+        case .reference(let id): [self, .referenceLabel(id), .referenceTarget(id)]
+        case .referenceLabel(let id), .referenceTarget(let id): [self, .reference(id)]
+        default: [self]
+        }
+    }
+
+    var changesEligibility: Bool {
+        switch self {
+        case .eligibility, .activeFrom, .inactiveFrom, .archivePeriods: true
+        default: false
+        }
+    }
+
+    var requiresFieldReview: Bool {
+        switch self {
+        case .name, .firstName, .lastName, .phone: true
+        default: false
+        }
+    }
+}
+
+extension ClientProfileConflictField: Codable {
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let key = try container.decode(String.self)
+        if let field = Self.fixed.first(where: { $0.wireKey == key }) {
+            self = field
+            return
+        }
+        let parts = key.split(separator: ":", maxSplits: 1)
+        if parts.count == 2, let id = UUID(uuidString: String(parts[1])) {
+            switch parts[0] {
+            case "reference": self = .reference(id); return
+            case "referenceLabel": self = .referenceLabel(id); return
+            case "referenceTarget": self = .referenceTarget(id); return
+            default: break
+            }
+        }
+        throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid client profile field")
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wireKey)
+    }
+
+    private var wireKey: String {
+        switch self {
+        case .name: "name"
+        case .firstName: "firstName"
+        case .lastName: "lastName"
+        case .phone: "phone"
+        case .email: "email"
+        case .nickname: "nickname"
+        case .birthday: "birthday"
+        case .notes: "notes"
+        case .pricePlan: "pricePlan"
+        case .sessionLength: "sessionLength"
+        case .noCharge: "noCharge"
+        case .addressLine1: "addressLine1"
+        case .addressLine2: "addressLine2"
+        case .city: "city"
+        case .postalCode: "postalCode"
+        case .activeFrom: "activeFrom"
+        case .inactiveFrom: "inactiveFrom"
+        case .archivePeriods: "archivePeriods"
+        case .eligibility: "eligibility"
+        case .reference(let id): "reference:\(id.uuidString)"
+        case .referenceLabel(let id): "referenceLabel:\(id.uuidString)"
+        case .referenceTarget(let id): "referenceTarget:\(id.uuidString)"
+        case .unknownDetails: "unknownDetails"
+        }
+    }
 }
 
 public struct ClientProfileFieldReview: Equatable, Sendable {
@@ -16,6 +104,10 @@ public struct ClientProfileFieldReview: Equatable, Sendable {
         public let sourceRevisionIDs: [UUID]
         public let firstName: String?
         public let lastName: String?
+        public let referenceLabel: String?
+        public let archivePeriods: [ClientArchivePeriod]?
+        public let activeFrom: String?
+        public let inactiveFrom: String?
     }
 
     public let field: ClientProfileConflictField
@@ -33,19 +125,7 @@ public struct ClientProfileConflictReviewSnapshot: Equatable, Sendable {
 /// The operation's parent edges identify the heads reviewed on the writer.
 /// Writers of individual values may be ancestors of those heads.
 struct ClientProfileChoiceEvidence: Codable, Equatable {
-    enum Scope: String, Codable {
-        case name, phone, other
-
-        var fields: Set<ClientProfileRevisionField> {
-            switch self {
-            case .name: [.name]
-            case .phone: [.phone]
-            case .other: [.other]
-            }
-        }
-    }
-
-    let scope: Scope
+    let scope: ClientProfileConflictField
     let chosen: UUID
     let reviewed: [UUID]
 }
@@ -142,30 +222,52 @@ enum ClientProfileConflictRecords {
         }
         let graph = try History(clientID: clientID, in: db)
         let projection = try graph.project(heads, in: db)
-        let fields = ClientProfileConflictField.allCases.compactMap { field -> ClientProfileFieldReview? in
-            let alternatives = graph.projection.alternatives(for: field.revisionField, in: projection.frontier)
-            guard alternatives.count > 1 else { return nil }
-            let options = alternatives.map { sources in
-                let id = sources[0]
-                return ClientProfileFieldReview.Option(revisionID: id, value: graph.snapshots[id]?.text(for: field),
-                    sourceRevisionIDs: sources, firstName: field == .name ? graph.snapshots[id]?.details.firstName : nil,
-                    lastName: field == .name ? graph.snapshots[id]?.details.lastName : nil)
+        let disputes = graph.disputes(in: projection.frontier)
+        let fields = disputes.filter { $0 != .unknownDetails }.map { field in
+            let options = graph.projection.alternatives(for: field, in: projection.frontier).compactMap { sources in
+                graph.snapshots[sources[0]]?.option(for: field, sources: sources)
             }
             return ClientProfileFieldReview(field: field, options: options, observedHeads: heads)
         }
-        let other = graph.projection.alternatives(for: .other, in: projection.frontier)
-        let whole = try other.count > 1 ? other.map {
-            try graph.project(heads, choosing: [.other: $0[0]], revisionID: $0[0], in: db).profile
-        } : []
+        let unknown = graph.projection.alternatives(for: .unknownDetails, in: projection.frontier)
+        let whole = try !disputes.contains(.unknownDetails) ? [] : unknown.map {
+            try graph.project(heads, choosing: (.unknownDetails, $0[0]), revisionID: $0[0], in: db).profile
+        }
         return ClientProfileConflictReviewSnapshot(profile: projection.profile, fieldReviews: fields,
                                                    wholeProfileAlternatives: whole, observedHeads: heads)
     }
 
-    static func appendChoice(_ choice: ClientProfileChoiceEvidence, for clientID: UUID, observing heads: Set<UUID>,
-                             id: UUID, in db: Database) throws {
+    static func historicalProfile(for clientID: UUID, at heads: Set<UUID>, in db: Database) throws -> ClientProfile {
+        try History(clientID: clientID, in: db).project(heads, in: db).profile
+    }
+
+    static func archiveOrigin(for clientID: UUID, on date: String, at heads: Set<UUID>,
+                              among witnesses: Set<UUID>, in db: Database) throws -> UUID? {
         let history = try History(clientID: clientID, in: db)
-        let overrides = Dictionary(uniqueKeysWithValues: choice.scope.fields.map { ($0, choice.chosen) })
-        let selected = try history.project(heads, choosing: overrides, revisionID: id, in: db)
+        let frontier = history.projection.frontier(for: heads)
+        let alternatives = history.projection.alternatives(for: .archivePeriods, in: frontier)
+        guard alternatives.count == 1, let writer = alternatives.first?.first else { return nil }
+        let period = ClientArchivePeriod(archivedFrom: date)
+        var pending = [writer]
+        var visited: Set<UUID> = []
+        while let id = pending.popLast() {
+            guard visited.insert(id).inserted, let snapshot = history.snapshots[id],
+                  snapshot.details.archivePeriods?.contains(period) == true else { continue }
+            if witnesses.contains(id) { return id }
+            if let choice = snapshot.choice, choice.scope == .archivePeriods {
+                pending.append(choice.chosen)
+            } else {
+                pending.append(contentsOf: snapshot.parents.sorted(by: ordered).reversed())
+            }
+        }
+        return nil
+    }
+
+    static func appendChoice(_ choice: ClientProfileChoiceEvidence, for clientID: UUID, observing heads: Set<UUID>,
+                             id: UUID, zone: TimeZone, in db: Database) throws {
+        let history = try History(clientID: clientID, in: db)
+        let selected = try history.project(heads, choosing: (choice.scope, choice.chosen), revisionID: id, in: db)
+        try selected.profile.details.validate(in: zone)
         guard let predecessor = (heads.contains(choice.chosen) ? choice.chosen : heads.min(by: ordered)) else {
             throw PracticeRevisionConflict.headsChanged
         }
@@ -190,18 +292,19 @@ enum ClientProfileConflictRecords {
         return true
     }
 
-    static func otherChoice(for clientID: UUID, choosing chosen: UUID, observing heads: Set<UUID>,
-                            in db: Database) throws -> ClientProfileChoiceEvidence {
+    static func singleChoice(for clientID: UUID, choosing chosen: UUID, observing heads: Set<UUID>,
+                             in db: Database) throws -> ClientProfileChoiceEvidence {
         guard try RevisionStream.profile.headIDs(for: clientID, in: db) == heads else {
             throw PracticeRevisionConflict.headsChanged
         }
         let history = try History(clientID: clientID, in: db)
         let frontier = history.projection.frontier(for: heads)
-        let alternatives = history.projection.alternatives(for: .other, in: frontier)
-        guard alternatives.count > 1, alternatives.contains(where: { $0.first == chosen }) else {
+        let disputes = history.disputes(in: frontier)
+        guard disputes.count == 1, let field = disputes.first, !field.requiresFieldReview,
+              history.projection.alternatives(for: field, in: frontier).contains(where: { $0.first == chosen }) else {
             throw PracticeRevisionConflict.headsChanged
         }
-        return ClientProfileChoiceEvidence(scope: .other, chosen: chosen, reviewed: frontier[.other].sorted(by: ordered))
+        return ClientProfileChoiceEvidence(scope: field, chosen: chosen, reviewed: frontier[field].sorted(by: ordered))
     }
 
     private static func ordered(_ lhs: UUID, _ rhs: UUID) -> Bool { lhs.uuidString < rhs.uuidString }
@@ -219,14 +322,15 @@ extension PracticeStore {
     public func resolveClientProfileField(_ clientID: UUID, choosing chosen: UUID, in review: ClientProfileFieldReview,
                                           id: UUID = UUID()) throws {
         guard review.options.contains(where: { $0.revisionID == chosen }) else { throw PracticeRevisionConflict.headsChanged }
-        let choice = ClientProfileChoiceEvidence(scope: review.field == .name ? .name : .phone, chosen: chosen,
+        let choice = ClientProfileChoiceEvidence(scope: review.field, chosen: chosen,
             reviewed: review.options.flatMap(\.sourceRevisionIDs).sorted { $0.uuidString < $1.uuidString })
         try db.write { db in
             if try ClientProfileConflictRecords.savedChoice(id, for: clientID, evidence: choice,
                                                            heads: review.observedHeads, in: db) { return }
             guard try ClientProfileConflictRecords.review(for: clientID, in: db).fieldReviews.contains(review)
             else { throw PracticeRevisionConflict.headsChanged }
-            try ClientProfileConflictRecords.appendChoice(choice, for: clientID, observing: review.observedHeads, id: id, in: db)
+            try ClientProfileConflictRecords.appendChoice(choice, for: clientID, observing: review.observedHeads,
+                                                          id: id, zone: timeZone, in: db)
             try validateResolvedProfileOwner(clientID, in: db)
         }
     }
@@ -234,21 +338,32 @@ extension PracticeStore {
     func validateResolvedProfileOwner(_ clientID: UUID, in db: Database) throws {
         let profile = try PracticeDataRecords.profileForDisplay(for: clientID, in: db)
         let today = AppointmentTime.dayKey(now(), in: sessionCalendar)
-        if !profile.client.hasProfileConflict, !profile.client.isActive(on: today),
-           try GroupRecords.groups(in: db).contains(where: { $0.ownerID == clientID }) {
+        guard profile.client.isArchived(on: today) || profile.client.activeFrom.map({ $0 > today }) == true,
+              try GroupRecords.groups(in: db).contains(where: { $0.ownerID == clientID }) else { return }
+        let review = try ClientProfileConflictRecords.review(for: clientID, in: db)
+        if !review.fieldReviews.contains(where: { $0.field.changesEligibility }) {
             throw ClientGroupError.transferGroupOwnershipFirst
         }
     }
 }
 
 private extension ClientProfileConflictRecords {
+    typealias Field = ClientProfileConflictField
+    typealias Projection = RevisionFieldProjection<Field, Value>
+
     enum Value: Equatable {
-        case name(String, first: String?, last: String?)
-        case phone(String?)
-        case other(String?, String?, [JSONPart])
+        case text(String?)
+        case plan(UUID?)
+        case duration(Int?)
+        case noCharge(Bool)
+        case dates(String?, String?)
+        case archives([ClientArchivePeriod])
+        case reference(ClientReference)
+        case target(ClientReference.Target)
+        case unknown(Set<JSONPart>)
     }
 
-    struct JSONPart: Equatable {
+    struct JSONPart: Hashable {
         let path: String
         let type: String
         let value: DatabaseValue
@@ -257,47 +372,96 @@ private extension ClientProfileConflictRecords {
     struct Snapshot {
         let id: UUID
         let name: String
-        let active: String?
-        let inactive: String?
         let raw: Data
         let details: ClientDetails
         let parents: Set<UUID>
         let choice: ClientProfileChoiceEvidence?
-        let values: ClientProfileRevisionProjection<Value>.Values
-        let hasUnknownDetails: Bool
+        let values: [Field: Value]
+        let references: [UUID: ClientReference]
 
         init(row: Row, relatedParents: [UUID], in db: Database) throws {
             id = row["id"]
             name = row["name"]
-            active = row["active_from"]
-            inactive = row["inactive_from"]
             raw = row["details"]
             details = try JSONDecoder().decode(ClientDetails.self, from: raw)
             let primary: UUID? = row["predecessor_id"]
             parents = Set(relatedParents + (primary.map { [$0] } ?? []))
             let evidence: Data? = row["evidence"]
             choice = try evidence.map { try JSONDecoder().decode(ClientProfileChoiceEvidence.self, from: $0) }
-            let residual = try Self.residual(raw, in: db)
-            hasUnknownDetails = try residual != Self.residual(JSONEncoder().encode(details), in: db)
-            values = .init(name: .name(name, first: details.firstName, last: details.lastName),
-                           phone: .phone(details.phone), other: .other(active, inactive, residual))
+            references = Dictionary(details.references.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            guard references.count == details.references.count else { throw ScheduleError.invalidReference }
+            values = try Self.values(name: name, details: details, raw: raw, in: db)
         }
 
-        func text(for field: ClientProfileConflictField) -> String? {
+        static func address(of details: ClientDetails) -> ClientAddress {
+            details.postalAddress ?? ClientAddress(line1: details.address ?? "")
+        }
+
+        static func nameFromParts(_ details: ClientDetails) -> String {
+            [details.firstName, details.lastName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        }
+
+        static func values(name: String, details: ClientDetails, raw: Data, in db: Database) throws -> [Field: Value] {
+            let address = address(of: details)
+            var values: [Field: Value] = [
+                .name: .text(name == nameFromParts(details) ? nil : name),
+                .firstName: .text(details.firstName), .lastName: .text(details.lastName),
+                .phone: .text(details.phone), .email: .text(details.email), .nickname: .text(details.nickname),
+                .birthday: .text(details.birthday), .notes: .text(details.notes), .pricePlan: .plan(details.soloPricingPlanID),
+                .sessionLength: .duration(details.soloSessionLength), .noCharge: .noCharge(details.noCharge == true),
+                .addressLine1: .text(address.line1), .addressLine2: .text(address.line2),
+                .city: .text(address.city), .postalCode: .text(address.postalCode),
+                .activeFrom: .text(details.activeFrom), .inactiveFrom: .text(details.inactiveFrom),
+                .archivePeriods: .archives(details.archivePeriods ?? []),
+                .eligibility: .dates(details.activeFrom, details.inactiveFrom),
+                .unknownDetails: .unknown(try jsonParts(raw, in: db).subtracting(jsonParts(JSONEncoder().encode(details), in: db)))
+            ]
+            for reference in details.references {
+                values[.reference(reference.id)] = .reference(reference)
+                values[.referenceLabel(reference.id)] = .text(reference.label)
+                values[.referenceTarget(reference.id)] = .target(reference.target)
+            }
+            return values
+        }
+
+        func option(for field: Field, sources: [UUID]) -> ClientProfileFieldReview.Option {
+            let value: String?
+            switch values[field] {
+            case .text(let text): value = field == .name ? name : text
+            case .plan(let id): value = id?.uuidString
+            case .duration(let minutes): value = minutes.map { "\($0) minutes" }
+            case .noCharge(let noCharge): value = noCharge ? "No Charge" : "Usual charges"
+            case .dates, .archives, .unknown, nil: value = nil
+            case .reference(let reference): value = "\(reference.label) · \(Self.targetLabel(reference.target))"
+            case .target(let target): value = Self.targetLabel(target)
+            }
+            let referenceID: UUID?
             switch field {
-            case .name: name
-            case .phone: details.phone
+            case .reference(let id), .referenceLabel(let id), .referenceTarget(let id): referenceID = id
+            default: referenceID = nil
+            }
+            return ClientProfileFieldReview.Option(revisionID: id, value: value, sourceRevisionIDs: sources,
+                firstName: field == .name ? details.firstName : nil, lastName: field == .name ? details.lastName : nil,
+                referenceLabel: referenceID.flatMap { references[$0]?.label },
+                archivePeriods: field == .archivePeriods ? details.archivePeriods ?? [] : nil,
+                activeFrom: field == .eligibility ? details.activeFrom : nil,
+                inactiveFrom: field == .eligibility ? details.inactiveFrom : nil)
+        }
+
+        private static func targetLabel(_ target: ClientReference.Target) -> String {
+            switch target {
+            case .desktopFile: "On the Mac where it was linked"
+            case .web(let url): url.absoluteString
             }
         }
 
-        private static func residual(_ raw: Data, in db: Database) throws -> [JSONPart] {
-            try Row.fetchAll(db, sql: """
+        private static func jsonParts(_ raw: Data, in db: Database) throws -> Set<JSONPart> {
+            let json = String(decoding: raw, as: UTF8.self)
+            let rows = try Row.fetchAll(db, sql: """
                 SELECT fullkey, type, CASE WHEN type IN ('integer','real') THEN ? -> fullkey ELSE atom END AS value
                 FROM json_tree(?)
-                WHERE fullkey NOT IN ('$.firstName', '$.lastName', '$.phone')
-                ORDER BY fullkey, type, value
-                """, arguments: [String(decoding: raw, as: UTF8.self), String(decoding: raw, as: UTF8.self)])
-                .map { JSONPart(path: $0["fullkey"], type: $0["type"], value: $0["value"]) }
+                """, arguments: [json, json])
+            return Set(rows.map { JSONPart(path: $0["fullkey"], type: $0["type"], value: $0["value"]) })
         }
     }
 
@@ -305,7 +469,8 @@ private extension ClientProfileConflictRecords {
         let clientID: UUID
         let rootID: UUID
         let snapshots: [UUID: Snapshot]
-        let projection: ClientProfileRevisionProjection<Value>
+        let referenceIDs: [UUID]
+        let projection: Projection
 
         init(clientID: UUID, validating strict: Set<UUID> = [], in db: Database) throws {
             self.clientID = clientID
@@ -326,7 +491,10 @@ private extension ClientProfileConflictRecords {
             let byID = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
             snapshots = byID
             guard byID[root]?.parents.isEmpty == true else { throw PracticeProfileSyncError.invalidAncestry(root) }
-            var graph = ClientProfileRevisionProjection<Value>()
+            let allReferences = Set(history.flatMap { $0.references.keys }).sorted(by: ordered)
+            var graph = Projection(fields: Field.fixed + allReferences.flatMap {
+                [.reference($0), .referenceLabel($0), .referenceTarget($0)]
+            })
             var dependencies = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0.parents.count) })
             var children: [UUID: [UUID]] = [:]
             for node in history {
@@ -334,64 +502,56 @@ private extension ClientProfileConflictRecords {
             }
             var pending = [root]
             var applied = 0
+            var seenReferences: Set<UUID> = []
+            var orderedReferences: [UUID] = []
             while let id = pending.popLast(), let node = byID[id] {
                 if let choice = node.choice {
-                    let frontier = graph.frontier(for: node.parents)
-                    for target in choice.scope.fields {
-                        let alternatives = graph.alternatives(for: target, in: frontier)
-                        guard alternatives.count > 1, choice.reviewed == frontier[target].sorted(by: ordered),
-                              alternatives.contains(where: { $0.first == choice.chosen })
-                        else { throw PracticeProfileSyncError.invalidAncestry(id) }
-                    }
-                    for field in ClientProfileRevisionField.allCases {
-                        let source = choice.scope.fields.contains(field) ? choice.chosen :
-                            graph.source(for: field, in: frontier, root: root)
-                        guard node.values[field] == byID[source]?.values[field] else {
-                            throw PracticeProfileSyncError.invalidAncestry(id)
-                        }
-                    }
+                    let context = Context(root: root, snapshots: byID, references: allReferences,
+                                          graph: graph, frontier: graph.frontier(for: node.parents))
+                    guard context.disputes().contains(choice.scope),
+                          choice.reviewed == context.frontier[choice.scope].sorted(by: ordered),
+                          graph.alternatives(for: choice.scope, in: context.frontier).contains(where: { $0.first == choice.chosen })
+                    else { throw PracticeProfileSyncError.invalidAncestry(id) }
+                    let selected = try context.materialize(choosing: (choice.scope, choice.chosen), in: db)
+                    guard try node.values == Snapshot.values(name: selected.name, details: selected.details, raw: selected.raw, in: db)
+                    else { throw PracticeProfileSyncError.invalidAncestry(id) }
                 } else if strict.contains(id) {
-                    let frontier = graph.frontier(for: node.parents)
-                    guard ClientProfileRevisionField.allCases.allSatisfy({
-                        graph.alternatives(for: $0, in: frontier).count <= 1
-                    }) else { throw PracticeProfileSyncError.invalidAncestry(id) }
+                    let context = Context(root: root, snapshots: byID, references: allReferences,
+                                          graph: graph, frontier: graph.frontier(for: node.parents))
+                    guard context.disputes().isEmpty else { throw PracticeProfileSyncError.invalidAncestry(id) }
                 }
-                graph.append(id, parents: node.parents, values: node.values, writing: node.choice?.scope.fields,
-                             retainingUnknownFields: node.hasUnknownDetails)
+                graph.append(id, parents: node.parents, values: node.values, writing: node.choice?.scope.writtenFields)
                 applied += 1
-                for child in children[id, default: []] {
+                orderedReferences.append(contentsOf: node.details.references.map(\.id).filter { seenReferences.insert($0).inserted })
+                for child in children[id, default: []].sorted(by: ordered).reversed() {
                     dependencies[child, default: 0] -= 1
                     if dependencies[child] == 0 { pending.append(child) }
                 }
             }
             guard applied == history.count else { throw PracticeProfileSyncError.invalidAncestry(root) }
             projection = graph
+            referenceIDs = orderedReferences
         }
 
-        func project(_ heads: Set<UUID>, choosing selected: [ClientProfileRevisionField: UUID] = [:],
+        func disputes(in frontier: Projection.Frontier) -> [Field] {
+            Context(root: rootID, snapshots: snapshots, references: referenceIDs,
+                    graph: projection, frontier: frontier).disputes()
+        }
+
+        func project(_ heads: Set<UUID>, choosing selected: (Field, UUID)? = nil,
                      revisionID: UUID? = nil, in db: Database) throws
-            -> (profile: ClientProfile, raw: Data, frontier: ClientProfileRevisionProjection<Value>.Frontier) {
+            -> (profile: ClientProfile, raw: Data, frontier: Projection.Frontier) {
             let frontier = projection.frontier(for: heads)
-            func value(_ field: ClientProfileRevisionField) throws -> Snapshot {
-                let source = selected[field] ?? projection.source(for: field, in: frontier, root: rootID)
-                guard let snapshot = snapshots[source] else { throw PracticeRevisionConflict.headsChanged }
-                return snapshot
-            }
-            let name = try value(.name)
-            let phone = try value(.phone)
-            let other = try value(.other)
-            var details = other.details
-            details.firstName = name.details.firstName
-            details.lastName = name.details.lastName
-            details.phone = phone.details.phone
-            let raw = try ProfileDetailsJSON.encode(details, retainingRawFieldsFrom: other.raw, in: db)
-            let hasConflict = ClientProfileRevisionField.allCases.contains {
-                selected[$0] == nil && projection.alternatives(for: $0, in: frontier).count > 1
-            }
-            let client = Client(id: clientID, name: name.name, activeFrom: other.active, inactiveFrom: other.inactive,
-                                archivePeriods: details.archivePeriods ?? [], nickname: details.nickname,
-                                hasProfileConflict: hasConflict)
-            return (ClientProfile(client: client, details: details, revisionID: revisionID ?? token(for: heads)), raw, frontier)
+            let context = Context(root: rootID, snapshots: snapshots, references: referenceIDs,
+                                  graph: projection, frontier: frontier)
+            let selectedProfile = try context.materialize(choosing: selected, in: db)
+            let details = selectedProfile.details
+            let client = Client(id: clientID, name: selectedProfile.name, activeFrom: details.activeFrom,
+                                inactiveFrom: details.inactiveFrom, archivePeriods: details.archivePeriods ?? [],
+                                nickname: details.nickname,
+                                hasProfileConflict: context.disputes().contains { $0 != selected?.0 })
+            return (ClientProfile(client: client, details: details, revisionID: revisionID ?? token(for: heads)),
+                    selectedProfile.raw, frontier)
         }
 
         private func token(for heads: Set<UUID>) -> UUID {
@@ -403,6 +563,110 @@ private extension ClientProfileConflictRecords {
             bytes[8] = (bytes[8] & 0x3F) | 0x80
             return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
                                bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        }
+    }
+
+    struct Context {
+        let root: UUID
+        let snapshots: [UUID: Snapshot]
+        let references: [UUID]
+        let graph: Projection
+        let frontier: Projection.Frontier
+
+        func disputes() -> [Field] {
+            let linkedDates = hasDateConflict()
+            var fields = Field.fixed.filter { field in
+                switch field {
+                case .eligibility: linkedDates
+                case .activeFrom, .inactiveFrom: !linkedDates && hasDispute(field)
+                default: hasDispute(field)
+                }
+            }
+            for id in references {
+                if hasRemovalConflict(id) {
+                    fields.append(.reference(id))
+                } else {
+                    fields.append(contentsOf: [.referenceLabel(id), .referenceTarget(id)].filter(hasDispute))
+                }
+            }
+            return fields
+        }
+
+        func materialize(choosing selected: (Field, UUID)?, in db: Database) throws
+            -> (name: String, details: ClientDetails, raw: Data) {
+            func source(_ field: Field) throws -> Snapshot {
+                let revision = selected.flatMap { $0.0.writtenFields.contains(field) ? $0.1 : nil } ??
+                    graph.source(for: field, in: frontier, root: root)
+                guard let snapshot = snapshots[revision] else { throw PracticeRevisionConflict.headsChanged }
+                return snapshot
+            }
+            let name = try source(.name)
+            let base = try source(.unknownDetails)
+            var details = base.details
+            details.firstName = try source(.firstName).details.firstName
+            details.lastName = try source(.lastName).details.lastName
+            details.phone = try source(.phone).details.phone
+            details.email = try source(.email).details.email
+            details.nickname = try source(.nickname).details.nickname
+            details.birthday = try source(.birthday).details.birthday
+            details.notes = try source(.notes).details.notes
+            details.soloPricingPlanID = try source(.pricePlan).details.soloPricingPlanID
+            details.soloSessionLength = try source(.sessionLength).details.soloSessionLength
+            details.noCharge = try source(.noCharge).details.noCharge
+            details.archivePeriods = try source(.archivePeriods).details.archivePeriods
+            if hasDateConflict() {
+                let eligibility = try source(.eligibility).details
+                details.activeFrom = eligibility.activeFrom
+                details.inactiveFrom = eligibility.inactiveFrom
+            } else {
+                details.activeFrom = try source(.activeFrom).details.activeFrom
+                details.inactiveFrom = try source(.inactiveFrom).details.inactiveFrom
+            }
+            let line1 = try source(.addressLine1).details
+            let address = try ClientAddress(line1: Snapshot.address(of: line1).line1,
+                                            line2: Snapshot.address(of: source(.addressLine2).details).line2,
+                                            city: Snapshot.address(of: source(.city).details).city,
+                                            postalCode: Snapshot.address(of: source(.postalCode).details).postalCode)
+            if address == Snapshot.address(of: line1) {
+                details.address = line1.address
+                details.postalAddress = line1.postalAddress
+            } else {
+                details.address = nil
+                details.postalAddress = address
+            }
+            details.references = try references.compactMap { id in
+                let reference = try source(.reference(id)).references[id]
+                if hasRemovalConflict(id) { return reference }
+                let label = try source(.referenceLabel(id)).references[id]?.label
+                let target = try source(.referenceTarget(id)).references[id]?.target
+                if let label, let target { return ClientReference(id: id, label: label, target: target) }
+                guard let fallback = reference ?? options(.reference(id)).compactMap({ $0.references[id] }).first
+                else { return nil }
+                return ClientReference(id: id, label: label ?? fallback.label, target: target ?? fallback.target)
+            }
+            let composedName = Snapshot.nameFromParts(details)
+            let displayedName = name.name == Snapshot.nameFromParts(name.details) && !composedName.isEmpty ? composedName : name.name
+            return (displayedName, details, try ProfileDetailsJSON.encode(details, retainingRawFieldsFrom: base.raw, in: db))
+        }
+
+        private func hasDispute(_ field: Field) -> Bool {
+            graph.alternatives(for: field, in: frontier).count > 1
+        }
+
+        private func options(_ field: Field) -> [Snapshot] {
+            graph.alternatives(for: field, in: frontier).compactMap { snapshots[$0[0]] }
+        }
+
+        private func hasRemovalConflict(_ id: UUID) -> Bool {
+            let candidates = options(.reference(id))
+            return candidates.contains { $0.references[id] == nil } && candidates.contains { $0.references[id] != nil }
+        }
+
+        private func hasDateConflict() -> Bool {
+            let starts = options(.activeFrom).compactMap(\.details.activeFrom)
+            let ends = options(.inactiveFrom).compactMap(\.details.inactiveFrom)
+            guard let lastStart = starts.max(), let firstEnd = ends.min(), lastStart >= firstEnd else { return false }
+            return hasDispute(.eligibility)
         }
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SlotItDomain
 
 /// The behavior understood by this build. The original JSON belongs to the
 /// received envelope and is copied into portable evidence when materialized.
@@ -50,7 +51,7 @@ struct PracticeSessionNoteReplayRevision {
             let predecessor: UUID? = try row.decode(forColumn: "predecessor_id")
             let parents = resolutions[id]
             if let parents {
-                guard let predecessor, parents.count > 1, parents.contains(predecessor)
+                guard parents.count > 1, predecessor.map(parents.contains) ?? (row["body"] as String? != nil)
                 else { throw PracticeSyncImportError.unsupportedPayload }
             }
             return (id, Self(visitID: try row.decode(forColumn: "visit_id"), predecessorID: predecessor,
@@ -98,9 +99,12 @@ struct PracticeSessionNoteReplayRevision {
                 }
             }
             guard note.isResolution else { continue }
-            guard let selected = note.predecessorID, note.parents.contains(selected)
-            else { throw PracticeSyncImportError.unsupportedPayload }
-            if let chosen = history[selected], !sameBody(chosen.body, note.body) {
+            if let selected = note.predecessorID {
+                guard note.parents.contains(selected) else { throw PracticeSyncImportError.unsupportedPayload }
+                if let chosen = history[selected], !sameBody(chosen.body, note.body) {
+                    throw PracticeSyncImportError.unsupportedPayload
+                }
+            } else if note.body.flatMap(SessionNote.content) == nil {
                 throw PracticeSyncImportError.unsupportedPayload
             }
             // A review cannot list both a branch and an ancestor of that branch.

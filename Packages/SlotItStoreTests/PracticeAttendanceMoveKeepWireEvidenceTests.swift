@@ -132,7 +132,7 @@ import Testing
                                                                       zone: .gmt, duration: 60))
             let create = try #require(try author.pendingBookingSyncOperations(for: binding).first)
             for peer in [author, store] { try peer.applyReceivedBookingSyncOperations([create], for: binding) }
-            try author.recordAttendance(.init(.noShow), appointmentID: visit.id)
+            try author.recordAttendance(.init(.noShow), appointmentID: visit.id, soloAttendanceTrialBinding: binding)
             let noShow = try #require(try author.pendingTypedSoloAttendanceSyncOperations(for: binding).first)
             let moved = try store.move(appointmentID: visit.id, to: .init(civilDate: "2026-12-03", minuteOfDay: 720,
                                                                         zone: .gmt, duration: 60))

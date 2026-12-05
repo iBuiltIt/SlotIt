@@ -45,9 +45,12 @@ extension PracticeStore {
     }
 
     func bookingEditSnapshots(_ ids: Set<UUID>, in db: Database) throws -> [UUID: BookingEditSnapshot] {
-        try Dictionary(uniqueKeysWithValues: ids.map { id in
+        guard !ids.isEmpty else { return [:] }
+        let standing = try PracticeStandingCommandProjection(zone: timeZone, in: db)
+        return try Dictionary(uniqueKeysWithValues: ids.map { id in
             let history = try BookingRecords.operations(in: db, appointmentID: id)
-            return (id, BookingEditSnapshot(revisionIDs: Set(history.map(\.id)), state: BookingSchedule.project(history).first))
+            let state = BookingSchedule.project(standing.activeBookingOperations(history)).first
+            return (id, BookingEditSnapshot(revisionIDs: Set(history.map(\.id)), state: state))
         })
     }
 
@@ -132,7 +135,7 @@ extension PracticeStore {
         } else {
             try appendBooking(visit, kind: .create, inheriting: targetHead, in: db)
         }
-        let history = try BookingRecords.operations(in: db, appointmentID: visit.id)
+        let history = try activeBookingOperations(in: db, appointmentID: visit.id)
         guard let saved = BookingSchedule.project(history).first, saved.canEdit else {
             throw BookingError.invalidOperation
         }

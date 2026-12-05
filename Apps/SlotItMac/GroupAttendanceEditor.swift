@@ -81,27 +81,21 @@ struct GroupAttendanceEditor: View {
             let format = Date.FormatStyle(calendar: practice.calendar, timeZone: time.zone)
             Text("\(time.start.formatted(format.month(.abbreviated).day().hour().minute())) · \(time.duration) minutes")
                 .foregroundStyle(.secondary)
-            if session.review?.needsReview == true {
+            if reviewingPayment {
+                Text("Choose the payment to keep for this visit.").foregroundStyle(.secondary)
+            } else if session.review?.needsReview == true {
                 Text("Attendance needs review. Check who attended before saving.")
                     .foregroundStyle(.secondary)
             }
-            attendeeControls
-            if !clearing {
-                dropInControls
+            ForEach(session.review?.recordedChoices ?? []) { choice in
+                Button(recordedChoiceTitle(choice)) { save(choice: choice) }
             }
-            if isCorrection {
-                Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
+            if let choices = session.review?.recordedChoices, let note = groupPaymentChoiceNote(choices) {
+                Text(note)
+                    .foregroundStyle(.secondary)
             }
-            Divider()
-            if let smaller = preview?.smallerPackage, !clearing {
-                Toggle("Use 1 session from \(smaller.label) and record overage", isOn: smallerPackageSelection)
-                    .toggleStyle(.checkbox)
-            }
-            if let soloKind {
-                if soloKind == .noShow { Text("Record a no-show for this visit.").font(.callout) }
-            } else if let preview {
-                Text(effectText(preview)).font(.callout.weight(.medium))
-                personalPaymentRows(preview)
+            if !reviewingPayment {
+                attendanceEditor
             }
             if let notice {
                 Text(notice).font(.callout).foregroundStyle(.secondary)
@@ -109,14 +103,16 @@ struct GroupAttendanceEditor: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Attendance", action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
+                if !reviewingPayment {
+                    Button("Save Attendance") { save() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canSave)
+                }
             }
         }
         .padding(22)
         .frame(width: 460)
-        .task { reload() }
+        .task { if !reviewingPayment { reload() } }
         .onChange(of: attendees) { refreshSelection() }
         .onChange(of: attendingGuestCount) { refreshSelection() }
         .onChange(of: useSmallerPackage) { reload() }
@@ -126,8 +122,33 @@ struct GroupAttendanceEditor: View {
         .saveError($error)
     }
 
+    private var reviewingPayment: Bool {
+        session.review?.requiresPaymentChoice == true
+    }
+
     private var title: String {
+        if reviewingPayment { return "Review Payment" }
         return isCorrection ? "Edit Attendance" : "Record Attendance"
+    }
+
+    @ViewBuilder
+    private var attendanceEditor: some View {
+        attendeeControls
+        if !clearing { dropInControls }
+        if isCorrection {
+            Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
+        }
+        Divider()
+        if let smaller = preview?.smallerPackage, !clearing {
+            Toggle("Use 1 session from \(smaller.label) and record overage", isOn: smallerPackageSelection)
+                .toggleStyle(.checkbox)
+        }
+        if let soloKind {
+            if soloKind == .noShow { Text("Record a no-show for this visit.").font(.callout) }
+        } else if let preview {
+            Text(effectText(preview)).font(.callout.weight(.medium))
+            personalPaymentRows(preview)
+        }
     }
 
     @ViewBuilder
@@ -345,18 +366,35 @@ struct GroupAttendanceEditor: View {
         }
     }
 
-    private func save() {
+    private func recordedChoiceTitle(_ choice: GroupAttendanceReview.RecordedChoice) -> String {
+        if let title = groupPaymentChoiceTitle(choice, among: session.review?.recordedChoices ?? []) { return title }
+        guard let decision = choice.decision else { return "Clear attendance and return the session" }
+        var people = decision.attendeeIDs.map { practice.dropInName(.client($0)) }.sorted()
+        if let guests = decision.guestCount {
+            people.append(guests == 1 ? "1 guest" : "\(guests) guests")
+        }
+        return "Keep attendance for \(people.formatted(.list(type: .and)))"
+    }
+
+    private func save(choice: GroupAttendanceReview.RecordedChoice? = nil) {
         do {
             if let soloKind, let recordSolo {
                 try recordSolo(soloKind)
                 dismiss()
                 return
             }
-            guard let preview, canSave else { return }
-            switch try practice.saveGroupAttendance(preview, in: session, id: requestID) {
+            let selected: GroupAttendancePreview
+            if let choice {
+                selected = try practice.store.previewGroupAttendanceChoice(choice.id, in: session)
+            } else {
+                guard let preview, canSave else { return }
+                selected = preview
+            }
+            switch try practice.saveGroupAttendance(selected, in: session, id: choice == nil ? requestID : UUID()) {
             case .recorded:
                 dismiss()
             case .review(let updated):
+                guard choice == nil else { throw AttendanceError.outcomeChanged }
                 self.preview = updated
                 notice = "The available sessions changed. Review the updated charge before saving."
             }

@@ -36,7 +36,10 @@ enum PracticeRecurringFirstStopDelivery {
         return try ready.compactMap { candidate in
             let planID = candidate.stop.planID
             let review = try PracticeRecurringAttendeeReplay.review(planID: planID, stops: received[planID, default: []], in: db)
-            guard review.status == .installed || review.status == .competingDates,
+            let linkedHistory = review.status == .stopHistoryNeedsReview
+                ? try PracticeRecurringAttendeeChanges.hasOnlyLinkedStopHistory(candidate.stop.id, for: planID, binding: binding, in: db)
+                : false
+            guard review.status == .installed || review.status == .competingDates || linkedHistory,
                   try isCurrentOrNeededByLocalChoice(candidate.stop, for: binding, in: db) else { return nil }
             return candidate.entry
         }
@@ -86,16 +89,18 @@ enum PracticeRecurringFirstStopDelivery {
                                         baseline: PracticeRecurringBaselineMembership?, zone: TimeZone, in db: Database) throws -> Bool {
         let planID = candidate.stop.planID
         let id = candidate.stop.id
+        let linkedHistory = try PracticeRecurringAttendeeChanges.hasOnlyLinkedStopHistory(id, for: planID, binding: binding, in: db)
         guard try !PracticeBookingSync.isQuarantined(id, in: db),
-              try PracticeRecurringStopChoiceDelivery.hasKnownVisiblePlan(planID, for: binding, baseline: baseline, zone: zone, in: db),
-              try !hasPendingPlanHistory(planID, in: db) else { return false }
+              try PracticeRecurringStopChoiceDelivery.hasKnownVisiblePlan(planID, for: binding, baseline: baseline, zone: zone,
+                                                                          includesStopHistory: linkedHistory, in: db),
+              try !hasPendingPlanHistory(planID, includesLinkedStopHistory: linkedHistory, in: db) else { return false }
         let variants = try PracticeBookingSync.variants(for: id, in: db)
         guard variants.isEmpty || variants == [candidate.entry] else { return false }
         let payload = try PracticeRecurringStopChoices.rootEvidence(for: id, in: db)
         return payload.map { $0.utf8.elementsEqual(candidate.entry.operation.payloadJSON.utf8) } ?? true
     }
 
-    private static func hasPendingPlanHistory(_ planID: UUID, in db: Database) throws -> Bool {
+    private static func hasPendingPlanHistory(_ planID: UUID, includesLinkedStopHistory: Bool, in db: Database) throws -> Bool {
         try Bool.fetchOne(db, sql: """
             SELECT EXISTS(
                 SELECT 1 FROM scheduled_drop_in_revision_outbox pending
@@ -105,9 +110,9 @@ enum PracticeRecurringFirstStopDelivery {
                 JOIN scheduled_drop_in_skip skip ON skip.id = pending.op_id WHERE skip.schedule_id = ?
                 UNION ALL
                 SELECT 1 FROM scheduled_drop_in_history_outbox pending
-                JOIN scheduled_drop_in_history history ON history.id = pending.op_id WHERE history.schedule_id = ?
+                JOIN scheduled_drop_in_history history ON history.id = pending.op_id WHERE history.schedule_id = ? AND NOT ?
             )
-            """, arguments: [planID, planID, planID]) == true
+            """, arguments: [planID, planID, planID, includesLinkedStopHistory]) == true
     }
 
     private static func isCurrentOrNeededByLocalChoice(_ stop: PracticeRecurringAttendeeWire.Stop, for binding: PracticeSyncBinding,

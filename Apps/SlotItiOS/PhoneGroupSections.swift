@@ -51,7 +51,7 @@ struct PhoneGroupSections: View {
 
     private func groupLink(_ group: ClientGroup, past: Bool) -> some View {
         NavigationLink {
-            PhoneGroupDetails(practice: practice, initial: group, client: client, past: past, canChange: canCreate,
+            PhoneGroupDetails(practice: practice, initial: group, client: client, past: past, canChange: canCreate, dataRevision: dataRevision,
                               onOpenClient: onOpenClient, onOpenVisit: onOpenVisit, onGroupEdit: onGroupEdit,
                               didChange: groupChanged)
         } label: {
@@ -89,8 +89,8 @@ struct PhoneGroupSections: View {
 private struct PhoneGroupDetails: View {
     let practice: PhonePractice
     let client: Client
-    let past: Bool
     let canChange: Bool
+    let dataRevision: Int
     let onOpenClient: (UUID) -> Void
     let onOpenVisit: (UUID, Date) -> Void
     let onGroupEdit: (String, GroupEditReceipt) -> Void
@@ -102,35 +102,40 @@ private struct PhoneGroupDetails: View {
     @State private var refresh = 0
     @State private var loadFailed = false
     @State private var sheet: Sheet?
+    @State private var purchaseConflict: PackagePurchaseConflictReview?
     @State private var disbanded = false
 
     private enum Sheet: String, Identifiable {
-        case edit, ownership, disband, assign
+        case edit, ownership, disband, assign, metadata
         var id: Self { self }
     }
 
     private struct Snapshot: Sendable {
         let group: ClientGroup
+        let past: Bool
         var profiles: [ClientProfile] = []
         var unassigned: [GroupPackage: Int] = [:]
+        var metadataReview: GroupMetadataReview?
+        var purchaseConflicts: [PackagePurchaseConflictReview] = []
     }
 
-    init(practice: PhonePractice, initial: ClientGroup, client: Client, past: Bool, canChange: Bool,
+    init(practice: PhonePractice, initial: ClientGroup, client: Client, past: Bool, canChange: Bool, dataRevision: Int,
          onOpenClient: @escaping (UUID) -> Void, onOpenVisit: @escaping (UUID, Date) -> Void,
          onGroupEdit: @escaping (String, GroupEditReceipt) -> Void, didChange: @escaping () -> Void) {
         self.practice = practice
         self.client = client
-        self.past = past
         self.canChange = canChange
+        self.dataRevision = dataRevision
         self.onOpenClient = onOpenClient
         self.onOpenVisit = onOpenVisit
         self.onGroupEdit = onGroupEdit
         self.didChange = didChange
-        _snapshot = State(initialValue: Snapshot(group: initial))
+        _snapshot = State(initialValue: Snapshot(group: initial, past: past))
     }
 
     private var group: ClientGroup { snapshot.group }
-    private var mayEdit: Bool { !past && canChange && !loadFailed }
+    private var past: Bool { snapshot.past }
+    private var mayEdit: Bool { !past && canChange && !loadFailed && snapshot.metadataReview == nil }
     private var ownerCandidates: [Client] {
         let today = AppointmentTime.dayKey(practice.now, in: practice.calendar)
         return group.members.filter { $0.id != group.ownerID && $0.isActive(on: today) }
@@ -171,6 +176,23 @@ private struct PhoneGroupDetails: View {
                         .disabled(loadFailed)
                 }
             }
+            if !snapshot.purchaseConflicts.isEmpty {
+                Section("Purchases") {
+                    ForEach(snapshot.purchaseConflicts, id: \.purchaseID) { conflict in
+                        Button {
+                            purchaseConflict = conflict
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Review Purchase Conflict…")
+                                if let receipt = conflict.options.compactMap(\.purchase).first {
+                                    Text(phonePurchaseDateLabel(receipt.date, calendar: practice.calendar, locale: .current))
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if mayEdit {
                 Section {
                     Button("Disband Group…", role: .destructive) { sheet = .disband }
@@ -182,7 +204,9 @@ private struct PhoneGroupDetails: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                if mayEdit {
+                if snapshot.metadataReview != nil {
+                    Button("Review Group Conflict…") { sheet = .metadata }
+                } else if mayEdit {
                     Button("Edit Group") { sheet = .edit }
                         .accessibilityIdentifier("edit-group")
                 }
@@ -206,9 +230,32 @@ private struct PhoneGroupDetails: View {
             case .assign:
                 PhoneGroupCreditAssignment(practice: practice, groupID: group.id, balances: snapshot.unassigned,
                                            profiles: snapshot.profiles, didSave: didChange)
+            case .metadata:
+                if let review = snapshot.metadataReview {
+                    GroupMetadataConflictReview(store: practice.store, review: review, revision: group.revisionID,
+                                                balanceRevision: dataRevision) { balances in
+                        PhoneGroupCreditAssignment(practice: practice, groupID: group.id, balances: balances,
+                                                   profiles: snapshot.profiles, didSave: didChange)
+                    } didSave: {
+                        if let groups = try? practice.store.clientGroups(), !groups.contains(where: { $0.id == group.id }) {
+                            disbanded = true
+                        }
+                        refresh += 1
+                        didChange()
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { purchaseConflict != nil }, set: { if !$0 { purchaseConflict = nil } })) {
+            if let purchaseConflict {
+                PackagePurchaseConflictSheet(store: practice.store, review: purchaseConflict, revision: refresh) {
+                    refresh += 1
+                    didChange()
+                }
             }
         }
         .task(id: refresh) { await load() }
+        .onChange(of: dataRevision) { refresh += 1 }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh += 1 }
         }
@@ -216,7 +263,8 @@ private struct PhoneGroupDetails: View {
     }
 
     private func apply(_ saved: ClientGroup) {
-        snapshot = Snapshot(group: saved, profiles: snapshot.profiles, unassigned: snapshot.unassigned)
+        snapshot = Snapshot(group: saved, past: past, profiles: snapshot.profiles, unassigned: snapshot.unassigned,
+                            purchaseConflicts: snapshot.purchaseConflicts)
         didChange()
     }
 
@@ -231,17 +279,22 @@ private struct PhoneGroupDetails: View {
 
     private func load() async {
         let groupID = group.id
-        let past = past
         let request = refresh
         do {
             let read = try await practice.reader.read { store in
-                let groups = try past ? store.disbandedClientGroups() : store.clientGroups()
-                guard let group = groups.first(where: { $0.id == groupID }) else {
+                let active = try store.clientGroups().first { $0.id == groupID }
+                let closed = try active == nil ? store.disbandedClientGroups().first { $0.id == groupID } : nil
+                guard let group = active ?? closed else {
                     throw ClientGroupError.groupChanged
                 }
-                let balances = try store.groupPackages(groupID: groupID).balances
-                return Snapshot(group: group, profiles: try store.clientProfiles(),
-                                unassigned: balances.filter { $0.value > 0 })
+                let packages = try store.groupPackages(groupID: groupID)
+                let metadataReview = try store.reviewGroupMetadata(for: groupID)
+                let purchaseConflicts = try packages.history.filter(\.needsReview).compactMap {
+                    try store.reviewPackagePurchaseConflict(id: $0.id)
+                }
+                return Snapshot(group: group, past: closed != nil, profiles: try store.clientProfiles(),
+                                unassigned: packages.balances.filter { $0.value > 0 }, metadataReview: metadataReview,
+                                purchaseConflicts: purchaseConflicts)
             }
             guard !Task.isCancelled, request == refresh else { return }
             snapshot = read

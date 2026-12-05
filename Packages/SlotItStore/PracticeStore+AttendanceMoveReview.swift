@@ -28,10 +28,73 @@ extension PracticeStore {
             }
             guard try !PracticeBookingSync.areWritesPaused(in: db) else { throw PracticeSyncError.headChanged }
             let booking = try ledgerBooking(review.appointmentID, in: db)
-            guard try attendanceMoveReview(for: booking, snapshot: ledgerSnapshot(db), in: db) == review
+            guard booking.heads.allSatisfy({ $0.standingSlotID == nil }),
+                  try attendanceMoveReview(for: booking, snapshot: ledgerSnapshot(db), in: db) == review
             else { throw AttendanceError.outcomeChanged }
             try AttendanceMoveRecords.record(keep, id: id, in: db)
         }
+    }
+
+    /// An ordinary outcome carries its exact payment and booked occurrence.
+    public func canSettleAttendanceAfterMove(_ review: AttendanceMoveReview) throws -> Bool {
+        try db.read { try Self.canSettleAttendanceAfterMove(review, in: $0) }
+    }
+
+    public func settleAttendanceAfterMove(_ review: AttendanceMoveReview, keepingAttendance: Bool,
+                                               note: String? = nil, id: UUID = UUID()) throws {
+        let note = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard keepingAttendance ? note == nil : note?.isEmpty == false else { throw AttendanceError.invalidEntry }
+        let context = OutcomeOperation.ReviewedMoveClear(bookingHeads: review.bookingHeads, bookingTime: review.bookingTime,
+                                                        competingMoveIDs: review.competingMoveIDs)
+        try db.write { db in
+            guard try !PracticeBookingSync.areWritesPaused(in: db),
+                  try Data.fetchOne(db, sql: "SELECT replay_block FROM practice_sync_engine WHERE id = 1") == nil
+            else { throw PracticeSyncError.headChanged }
+            let snapshot = try ledgerSnapshot(db)
+            guard let parent = review.outcomeHeads.first,
+                  case .outcome(let recorded) = snapshot.byID[parent]?.fact, recorded.decision == review.recordedAttendance
+            else { throw AttendanceError.outcomeChanged }
+            let operation = OutcomeOperation(appointmentID: review.appointmentID,
+                decision: keepingAttendance ? review.recordedAttendance : nil, predecessors: review.outcomeHeads, note: note,
+                refundContext: keepingAttendance ? recorded.refundContext : nil,
+                observedBookingHeads: keepingAttendance ? review.bookingHeads : nil, reviewedMoveClear: nil,
+                reviewedPaidMove: .init(keepsAttendance: keepingAttendance, comparison: context))
+            if let prior = snapshot.byID[id] {
+                guard prior.fact == .outcome(operation) else { throw AttendanceError.invalidEntry }
+                return
+            }
+            let booking = try ledgerBooking(review.appointmentID, in: db)
+            guard try Self.canSettleAttendanceAfterMove(review, in: db),
+                  try attendanceMoveReview(for: booking, snapshot: snapshot, in: db) == review,
+                  snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true,
+                  try PracticeBookingSync.hasReadyBooking(for: booking.id, in: db)
+            else { throw AttendanceError.outcomeChanged }
+            guard try !Self.containsBaselineOperationID(id, in: db),
+                  try PracticeBookingSync.variants(for: id, in: db).isEmpty
+            else { throw PracticeSyncError.operationIdentityCollision }
+            let bookings = Dictionary(uniqueKeysWithValues: try BookingRecords.operations(in: db, appointmentID: booking.id)
+                .map { ($0.id, $0) })
+            let entry = LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation))
+            guard AttendanceMoveRecords.validOrdinaryChoice(entry, operation: operation, bookings: bookings, ledger: snapshot.byID)
+            else { throw AttendanceError.outcomeChanged }
+            try LedgerRecords.append(entry, in: db)
+        }
+    }
+
+    private static func canSettleAttendanceAfterMove(_ review: AttendanceMoveReview, in db: Database) throws -> Bool {
+        let dependencies = review.bookingHeads.union(review.outcomeHeads).union(review.competingMoveIDs)
+        guard !review.recordedAttendance.kind.isCancellation,
+              let first = review.outcomeHeads.first,
+              try !dependencies.contains(where: { try PracticeBookingSync.isQuarantined($0, in: db) })
+        else { return false }
+        if review.outcomeHeads.count > 1 {
+            guard let source = try PracticeLedgerSyncWire.stored(first, in: db)?.entry,
+                  try review.outcomeHeads.allSatisfy({ id in
+                      guard let sibling = try PracticeLedgerSyncWire.stored(id, in: db)?.entry else { return false }
+                      return sibling.clientID == source.clientID && sibling.fact == source.fact
+                  }) else { return false }
+        }
+        return try !PracticeSoloAttendanceConflictSync.holdsOrdinaryCorrection(for: review.appointmentID, heads: review.outcomeHeads, in: db)
     }
 
     func requireReviewedAttendanceMove(for booking: BookingState, snapshot: LedgerSnapshot, in db: Database) throws {
@@ -41,8 +104,7 @@ extension PracticeStore {
     }
 
     func observedBookingHeads(for decision: AttendanceDecision?, booking: BookingState) -> Set<UUID>? {
-        guard decision?.kind.isCancellation == false, booking.group == nil, booking.canEdit,
-              booking.heads.allSatisfy({ $0.standingSlotID == nil }) else { return nil }
+        guard let decision, !decision.kind.isCancellation, booking.group == nil, booking.canEdit else { return nil }
         return booking.headIDs
     }
 
@@ -73,6 +135,7 @@ extension PracticeStore {
 
 enum AttendanceMoveRecords {
     static let migration = "attendance-move-causality"
+    static let sharedClearMigration = "attendance-move-shared-clear-witness"
     static let contextTable = "appointment_move_outcome_context"
     static let keepTable = "appointment_attendance_keep"
 
@@ -119,6 +182,10 @@ enum AttendanceMoveRecords {
             """)
     }
 
+    static func migrateSharedClearWitness(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE \(contextTable) ADD COLUMN shared_clear INTEGER NOT NULL DEFAULT 0")
+    }
+
     static func encode(_ heads: Set<UUID>) throws -> Data {
         try JSONEncoder().encode(heads.sorted { $0.uuidString < $1.uuidString })
     }
@@ -138,6 +205,46 @@ enum AttendanceMoveRecords {
         })
     }
 
+    static func validOrdinaryChoice(_ entry: LedgerEntry, operation: OutcomeOperation, bookings: [UUID: BookingOperation],
+                                ledger: [UUID: LedgerEntry]) -> Bool {
+        guard let choice = operation.reviewedPaidMove, let clientID = entry.clientID,
+              let parentID = operation.predecessors.first, let parent = ledger[parentID], parent.clientID == clientID,
+              case .outcome(let recorded) = parent.fact, recorded.appointmentID == operation.appointmentID,
+              let decision = recorded.decision, !decision.kind.isCancellation,
+              operation.predecessors.allSatisfy({ id in
+                  ledger[id]?.clientID == clientID && ledger[id]?.fact == parent.fact
+              }),
+              operation.reviewedMoveClear == nil, operation.chosenOperationID == nil,
+              operation.personalTransferSettlementID == nil, operation.directPrepaidSettlementID == nil
+        else { return false }
+        let context = choice.comparison
+        let heads = Set(context.bookingHeads), moves = Set(context.competingMoveIDs)
+        let validNote = choice.keepsAttendance
+            ? operation.note == nil
+            : operation.note.map { !$0.isEmpty && $0 == $0.trimmingCharacters(in: .whitespacesAndNewlines) } == true
+        guard context == .init(bookingHeads: heads, bookingTime: context.bookingTime, competingMoveIDs: moves),
+              !heads.isEmpty, !moves.isEmpty,
+              operation.decision == (choice.keepsAttendance ? decision : nil),
+              operation.refundContext == (choice.keepsAttendance ? recorded.refundContext : nil),
+              operation.observedBookingHeads == (choice.keepsAttendance ? heads : nil),
+              validNote,
+              let ancestry = AttendanceMoveCausality.ancestry(of: heads, in: bookings.mapValues(\.predecessors)),
+              let recordedHeads = recorded.observedBookingHeads, !recordedHeads.isEmpty, recordedHeads.isSubset(of: ancestry),
+              let original = recordedHeads.first.flatMap({ bookings[$0] }),
+              (original.standingSlotID == nil) == (original.occurrenceDate == nil)
+        else { return false }
+        let history = ancestry.compactMap { bookings[$0] }
+        guard history.allSatisfy({
+                  $0.appointmentID == operation.appointmentID && $0.clientID == clientID && $0.group == nil &&
+                      $0.standingSlotID == original.standingSlotID && $0.occurrenceDate == original.occurrenceDate
+              }),
+              let booking = BookingSchedule.project(history).first, booking.canEdit, booking.headIDs == heads,
+              booking.time == context.bookingTime else { return false }
+        let outcomes = outcomes(for: operation.appointmentID, clientID: clientID, entries: Array(ledger.values))
+        return AttendanceMoveCausality.competingMoves(in: booking, history: history, outcomes: outcomes,
+                                                     outcomeHeads: operation.predecessors, decision: decision) == moves
+    }
+
     static func contains(_ keep: Keep, in db: Database) throws -> Bool {
         let ids = try UUID.fetchAll(db, sql: """
             SELECT id FROM \(keepTable) WHERE booking_op_id = ? AND booking_heads = ? AND outcome_heads = ?
@@ -154,6 +261,12 @@ enum AttendanceMoveRecords {
                        arguments: [id, keep.bookingOperationID, keep.bookingHeads, keep.outcomeHeads])
     }
 
+    static func matchesSharedClear(_ entry: LedgerEntry?, appointmentID: UUID, group: GroupRoster?, clientID: UUID) -> Bool {
+        guard let entry, entry.clientID == nil, case .groupAttendance(let clear) = entry.fact else { return false }
+        return clear.appointmentID == appointmentID && clear.decision == nil && !clear.predecessors.isEmpty &&
+            GroupAttendanceMoveEvidence.sameSubject(clear, group: group, clientID: clientID)
+    }
+
     static func validateRestoredContext(bookings: [UUID: BookingOperation], ledger: [UUID: LedgerEntry], in db: Database) throws {
         func matchesOutcome(_ id: UUID, booking: BookingOperation) -> Bool {
             guard let entry = ledger[id], entry.clientID == booking.clientID, case .outcome(let outcome) = entry.fact
@@ -162,8 +275,15 @@ enum AttendanceMoveRecords {
         }
         for booking in bookings.values {
             guard let observed = booking.observedOutcomeHeads else { continue }
-            guard booking.kind == .move, booking.group == nil, booking.standingSlotID == nil,
-                  observed.allSatisfy({ matchesOutcome($0, booking: booking) }) else { throw PracticeBackupError.damaged }
+            guard booking.kind == .move, (booking.standingSlotID == nil) == (booking.occurrenceDate == nil)
+            else { throw PracticeBackupError.damaged }
+            let shared = !observed.isEmpty && observed.allSatisfy { id in
+                matchesSharedClear(ledger[id], appointmentID: booking.appointmentID, group: booking.group,
+                                   clientID: booking.clientID)
+            }
+            guard shared || (!booking.observesSharedAttendanceClear && booking.group == nil &&
+                observed.allSatisfy({ matchesOutcome($0, booking: booking) }))
+            else { throw PracticeBackupError.damaged }
         }
         for row in try Row.fetchAll(db, sql: "SELECT * FROM \(keepTable)") {
             let keep = Keep(row: row)

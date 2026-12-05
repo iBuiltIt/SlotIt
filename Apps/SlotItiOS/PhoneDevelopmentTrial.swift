@@ -30,7 +30,11 @@ struct PhoneDevelopmentTrial: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var textSize
 
-    private enum Tab { case calendar, clients, settings }
+    @State private var scheduleHistory = PhoneScheduleHistory()
+    @State private var pendingClient: UUID?
+    @State private var returnToOverview = false
+
+    private enum Tab { case calendar, clients, overview, settings }
 
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
          onOpenLocal: (() -> Void)? = nil) {
@@ -127,9 +131,7 @@ struct PhoneDevelopmentTrial: View {
                     if setupWorkspace != nil {
                         Text("Verify the iCloud account used to connect this practice.")
                     } else {
-                        Text(DevelopmentSyncHost.includesClientProfiles
-                             ? "The sample practice syncs client profiles and dated solo visits."
-                             : "The sample practice syncs dated solo visits.")
+                        Text("Open a sample practice to check iCloud sync.")
                     }
                 } actions: {
                     if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed {
@@ -242,34 +244,42 @@ struct PhoneDevelopmentTrial: View {
 
     @ViewBuilder
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
-        if sync.cachedBinding != nil,
-           DevelopmentSyncHost.includesClientProfiles || DevelopmentSyncHost.includesSessionPricing {
+        if sync.cachedBinding != nil {
+            let revision = sync.revision + localWorkspaceRevision
             TabView(selection: $tab) {
                 calendar(practice)
                     .tabItem { Label("Calendar", systemImage: "calendar") }
                     .tag(Tab.calendar)
-                if DevelopmentSyncHost.includesClientProfiles {
-                    PhoneClientsView(practice: practice, dataRevision: sync.revision, profilesOnly: true,
-                        personalPurchaseAccess: personalPurchaseAccess(for: practice),
-                        didChangeWorkspace: localEdit) { id, date in
-                            jump = PhoneCalendarJump(visitID: id, date: date)
-                            tab = .calendar
-                        }
-                        .environment(sync)
-                        .disabled(!canEditWorkspace)
-                        .tabItem { Label("Clients", systemImage: "person.2") }
-                        .tag(Tab.clients)
+                PhoneClientsView(practice: practice, dataRevision: revision, pendingClient: pendingClient,
+                    history: scheduleHistory, personalPurchaseAccess: personalPurchaseAccess(for: practice),
+                    didChangeWorkspace: localEdit) { id, date in
+                        jump = PhoneCalendarJump(visitID: id, date: date)
+                        returnToOverview = false
+                        tab = .calendar
+                    }
+                    .environment(sync)
+                    .disabled(!canEditWorkspace)
+                    .tabItem { Label("Clients", systemImage: "person.2") }
+                    .tag(Tab.clients)
+                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: revision) { selection in
+                    jump = selection
+                    returnToOverview = true
+                    tab = .calendar
                 }
-                if DevelopmentSyncHost.includesSessionPricing {
-                    PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
-                        syncRevision: sync.revision + localWorkspaceRevision, didSave: localEdit)
-                        .id(sync.cachedBinding?.generation.zone.zoneName)
-                        .tabItem { Label("Settings", systemImage: "gearshape") }
-                        .tag(Tab.settings)
-                }
+                .tabItem { Label("Overview", systemImage: "chart.bar") }
+                .tag(Tab.overview)
+                PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
+                    history: scheduleHistory, syncRevision: revision, didSave: localEdit)
+                    .id(sync.cachedBinding?.generation.zone.zoneName)
+                    .tabItem { Label("Settings", systemImage: "gearshape") }
+                    .tag(Tab.settings)
             }
             .onChange(of: tab) {
-                if tab != .calendar { jump = nil }
+                if tab != .clients { pendingClient = nil }
+                if tab != .calendar {
+                    jump = nil
+                    returnToOverview = false
+                }
             }
         } else {
             calendar(practice)
@@ -299,12 +309,16 @@ struct PhoneDevelopmentTrial: View {
 
     private func calendar(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
-        return PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: revision) { day in
+        return PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: revision,
+            onReturnToOverview: returnToOverview ? { tab = .overview } : nil) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
-                    dataRevision: revision, developmentSync: true,
+                    dataRevision: revision, scheduleHistory: scheduleHistory, developmentSync: true,
                     includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots && sync.cachedBinding != nil,
                     writesEnabled: { canEditWorkspace },
-                    onLocalEdit: sync.localEditCommitted)
+                    onLocalEdit: localEdit, onOpenClient: { id in
+                        pendingClient = id
+                        tab = .clients
+                    })
                 .environment(\.attendanceMoveTrialAccess,
                              sync.attendanceMoveTrialAccess(in: practice.store) { canEditWorkspace })
                 .environment(\.soloAttendanceTrial,
@@ -345,6 +359,22 @@ struct PhoneDevelopmentTrial: View {
                     Button("Open Restored Practice") { Task { await installReplacement(target) } }
                         .disabled(loading || sync.session.isBusy)
                 } else {
+                    if let practice, let binding = sync.cachedBinding, let access = sync.access {
+                        let canReview = {
+                            canEditWorkspace && !sync.session.isBusy
+                                && sync.session.canPresentLocalReview(in: practice.store, binding: binding, access: access)
+                        }
+                        let verify = { try sync.session.verifyLocalAccess(access) }
+                        let revision = sync.revision + localWorkspaceRevision
+                        ScheduleConflictButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                        BillingPolicyConflictButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                        GroupCreditAssignmentReviewButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                        GroupOwnerEligibilityReviewButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: localEdit)
+                    }
                     if recurringEndDateAccess != nil {
                         Button("Review End Dates…") { showingRecurringEndDates = true }
                             .disabled(loading || sync.session.isBusy)
@@ -552,13 +582,16 @@ struct PhoneDevelopmentTrial: View {
 private struct PhoneDevelopmentPricingSettings: View {
     let practice: PhonePractice
     let syncAccess: PhonePricingSyncAccess
+    let history: PhoneScheduleHistory
     let syncRevision: Int
     let didSave: () -> Void
-    @State private var history = PhoneScheduleHistory()
     @State private var editing = false
     @State private var pricingConflict: SessionPricingConflictReview?
     @State private var shownConflict: SessionPricingConflictReview?
     @State private var error: String?
+    @State private var showingBackup = false
+    @State private var showingHelp = false
+    @State private var showingAbout = false
 
     var body: some View {
         NavigationStack {
@@ -574,22 +607,29 @@ private struct PhoneDevelopmentPricingSettings: View {
                         Button("Redo \(redo)", systemImage: "arrow.uturn.forward") { reverse(.redo) }
                     }
                 }
+                Button("Practice Backup", systemImage: "externaldrive") { showingBackup = true }
+                Section("SlotIt") {
+                    Button("Help", systemImage: "questionmark.circle") { showingHelp = true }
+                    Button("About SlotIt", systemImage: "info.circle") { showingAbout = true }
+                }
             }
             .disabled(syncAccess.binding() == nil)
             .navigationTitle("Settings")
+            .sheet(isPresented: $showingBackup) {
+                PhoneBackupView(practice: practice, allowsLocalRestore: false, onRestored: {})
+            }
+            .sheet(isPresented: $showingHelp) { PhoneHelpView() }
+            .sheet(isPresented: $showingAbout) { PhoneAboutView() }
             .sheet(isPresented: $editing) {
                 PhonePricingSettingsView(practice: practice, onEdit: history.record, didSave: didSave,
                                          syncAccess: syncAccess, syncRevision: syncRevision)
             }
             .sheet(isPresented: Binding(get: { shownConflict != nil }, set: { if !$0 { shownConflict = nil } })) {
                 if let shownConflict, let binding = syncAccess.binding() {
-                    let heads = Set(shownConflict.versions.map(\.id))
-                    SessionPricingConflictComparison(review: shownConflict, isAvailable: { syncAccess.binding() == binding },
-                        canChoose: { (try? practice.store.canResolveSessionPricingConflict(expectedHeads: heads, for: binding)) == true }) { chosen in
-                        guard syncAccess.binding() == binding else { throw PracticeSyncError.headChanged }
-                        try practice.store.resolveSessionPricingConflict(keeping: chosen, expectedHeads: heads, for: binding)
+                    SessionPricingConflictComparison(review: shownConflict, store: practice.store, binding: binding,
+                                                     isAvailable: { syncAccess.binding() == binding }) {
                         history.invalidate(pricing: true)
-                        pricingConflict = nil
+                        pricingConflict = try? practice.store.reviewSessionPricingConflict()
                         didSave()
                     }
                 }
@@ -608,9 +648,9 @@ private struct PhoneDevelopmentPricingSettings: View {
     }
 
     private func reverse(_ direction: PhoneScheduleHistory.Direction) {
-        guard let binding = syncAccess.binding() else { return }
+        guard syncAccess.binding() != nil else { return }
         do {
-            if try history.perform(direction, in: practice.store, sessionPricingSyncBinding: binding) { didSave() }
+            if try history.perform(direction, in: practice.store) { didSave() }
         } catch SessionPricingError.settingsChanged {
             error = "Pricing changed on another device. Open Pricing to see the saved settings."
         } catch {

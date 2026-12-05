@@ -9,43 +9,59 @@ extension PracticeStore {
                                            expectedHeads: Set<UUID>, binding: PracticeSyncBinding,
                                            id: UUID = UUID()) throws -> SessionNote {
         try db.write { db in
-            try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            if let retry = try PracticeSessionNoteResolutionRecords.retry(id: id, visitID: visitID,
-                selectedHeadID: selectedHeadID, expectedHeads: expectedHeads, binding: binding, in: db) {
-                return retry
-            }
-            guard expectedHeads.count > 1, expectedHeads.contains(selectedHeadID), !expectedHeads.contains(id)
-            else { throw SessionNoteError.changed }
-            guard id != binding.practiceID,
-                  try !PracticeBookingSync.isQuarantined(id, in: db),
-                  try PracticeBookingSync.variants(for: id, in: db).isEmpty,
-                  try !Self.containsBaselineOperationID(id, in: db)
-            else { throw PracticeSyncError.operationIdentityCollision }
-
-            var sources = PracticeSessionNoteConflictReader.Sources()
-            let review = try PracticeSessionNoteConflictReader(visitID: visitID, binding: binding)
-                .read(in: db, sources: &sources)
-            guard case .choices(let choices) = review.status,
-                  expectedHeads == Set(choices.map(\.revisionID)),
-                  let selected = choices.first(where: { $0.revisionID == selectedHeadID })
-            else { throw SessionNoteError.changed }
-
-            // Missing materialized rows are complete, scoped ordinary evidence
-            // from the comparison. Keep their immutable received envelopes.
-            let order = try PracticeSessionNoteResolutionRecords.order(sources.staged.mapValues(\.parents))
-            for branchID in order {
-                guard let branch = sources.staged[branchID] else { throw SessionNoteError.changed }
-                try branch.insert(id: branchID, payload: nil, in: db)
-            }
-            try PracticeSessionNoteReplayRevision(visitID: visitID, predecessorID: selectedHeadID, body: selected.text,
-                                                  parents: expectedHeads).insert(id: id, payload: nil, in: db)
-            for (sourceID, payload) in sources.payloads {
-                try PracticeSessionNoteReplayRevision.retainPayload(payload, for: sourceID, in: db)
-            }
-            try PracticeSessionNoteResolutionRecords.enroll(id: id, visitID: visitID, selectedHeadID: selectedHeadID,
-                expectedHeads: expectedHeads, body: selected.text, binding: binding, in: db)
-            return SessionNote(revisionID: id, text: selected.text)
+            try Self.resolveSessionNoteConflict(for: visitID, keeping: selectedHeadID, expectedHeads: expectedHeads,
+                                              binding: binding, id: id, in: db)
         }
+    }
+
+    public func resolveSessionNoteConflict(for visitID: UUID, writing text: String, expectedHeads: Set<UUID>,
+                                           binding: PracticeSyncBinding, id: UUID = UUID()) throws -> SessionNote {
+        guard let body = SessionNote.content(text) else { throw SessionNoteError.changed }
+        return try db.write { db in
+            try Self.resolveSessionNoteConflict(for: visitID, keeping: nil, writing: body, expectedHeads: expectedHeads,
+                                                binding: binding, id: id, in: db)
+        }
+    }
+
+    static func resolveSessionNoteConflict(for visitID: UUID, keeping selectedHeadID: UUID?, writing customBody: String? = nil,
+                                           expectedHeads: Set<UUID>, binding: PracticeSyncBinding,
+                                           id: UUID, in db: Database) throws -> SessionNote {
+        try PracticeBookingSync.requireActiveBinding(binding, in: db)
+        if let retry = try PracticeSessionNoteResolutionRecords.retry(id: id, visitID: visitID,
+            selectedHeadID: selectedHeadID, customBody: customBody, expectedHeads: expectedHeads, binding: binding, in: db) {
+            return retry
+        }
+        guard expectedHeads.count > 1, selectedHeadID.map(expectedHeads.contains) ?? (customBody != nil), !expectedHeads.contains(id)
+        else { throw SessionNoteError.changed }
+        guard id != binding.practiceID,
+              try !PracticeBookingSync.isQuarantined(id, in: db),
+              try PracticeBookingSync.variants(for: id, in: db).isEmpty,
+              try !Self.containsBaselineOperationID(id, in: db)
+        else { throw PracticeSyncError.operationIdentityCollision }
+
+        var sources = PracticeSessionNoteConflictReader.Sources()
+        let review = try PracticeSessionNoteConflictReader(visitID: visitID, binding: binding)
+            .read(in: db, sources: &sources)
+        guard case .choices(let choices) = review.status,
+              expectedHeads == Set(choices.map(\.revisionID))
+        else { throw SessionNoteError.changed }
+        let body = customBody ?? choices.first(where: { $0.revisionID == selectedHeadID })?.text
+
+        // Missing materialized rows are complete, scoped ordinary evidence
+        // from the comparison. Keep their immutable received envelopes.
+        let order = try PracticeSessionNoteResolutionRecords.order(sources.staged.mapValues(\.parents))
+        for branchID in order {
+            guard let branch = sources.staged[branchID] else { throw SessionNoteError.changed }
+            try branch.insert(id: branchID, payload: nil, in: db)
+        }
+        try PracticeSessionNoteReplayRevision(visitID: visitID, predecessorID: selectedHeadID, body: body,
+                                              parents: expectedHeads).insert(id: id, payload: nil, in: db)
+        for (sourceID, payload) in sources.payloads {
+            try PracticeSessionNoteReplayRevision.retainPayload(payload, for: sourceID, in: db)
+        }
+        try PracticeSessionNoteResolutionRecords.enroll(id: id, visitID: visitID, selectedHeadID: selectedHeadID,
+            expectedHeads: expectedHeads, body: body, binding: binding, in: db)
+        return SessionNote(revisionID: id, text: body)
     }
 
     /// Inspects retained local intent. Ordinary note dispatch and acknowledgment
@@ -69,12 +85,12 @@ enum PracticeSessionNoteResolutionRecords {
     struct Payload: Codable {
         let visitID: UUID
         let parentIDs: [UUID]
-        let selectedHeadID: UUID
+        let selectedHeadID: UUID?
         let body: String?
 
         enum CodingKeys: String, CodingKey { case visitID, parentIDs, selectedHeadID, body }
 
-        init(visitID: UUID, parentIDs: [UUID], selectedHeadID: UUID, body: String?) {
+        init(visitID: UUID, parentIDs: [UUID], selectedHeadID: UUID?, body: String?) {
             self.visitID = visitID
             self.parentIDs = parentIDs
             self.selectedHeadID = selectedHeadID
@@ -83,17 +99,17 @@ enum PracticeSessionNoteResolutionRecords {
 
         init(from decoder: any Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            guard fields.contains(.body) else { throw PracticeSyncImportError.unsupportedPayload }
+            guard fields.contains(.body), fields.contains(.selectedHeadID) else { throw PracticeSyncImportError.unsupportedPayload }
             visitID = try fields.decode(UUID.self, forKey: .visitID)
             parentIDs = try fields.decode([UUID].self, forKey: .parentIDs)
-            selectedHeadID = try fields.decode(UUID.self, forKey: .selectedHeadID)
+            selectedHeadID = try fields.decodeIfPresent(UUID.self, forKey: .selectedHeadID)
             body = try fields.decodeIfPresent(String.self, forKey: .body)
         }
 
         static func decode(_ payload: String, id: UUID) throws -> Self {
             guard let value = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)),
                   value.parentIDs.count > 1, Set(value.parentIDs).count == value.parentIDs.count,
-                  !value.parentIDs.contains(id), value.parentIDs.contains(value.selectedHeadID),
+                  !value.parentIDs.contains(id), value.selectedHeadID.map(value.parentIDs.contains) ?? (value.body != nil),
                   value.body.map({ SessionNote.content($0) != nil }) ?? true
             else { throw PracticeSyncImportError.unsupportedPayload }
             return value
@@ -172,7 +188,7 @@ enum PracticeSessionNoteResolutionRecords {
         return result
     }
 
-    private static func entry(id: UUID, visitID: UUID, selectedHeadID: UUID, expectedHeads: Set<UUID>, body: String?,
+    private static func entry(id: UUID, visitID: UUID, selectedHeadID: UUID?, expectedHeads: Set<UUID>, body: String?,
                               binding: PracticeSyncBinding) throws -> PracticeSyncStoredOperation {
         let payload = Payload(visitID: visitID, parentIDs: expectedHeads.sorted { $0.uuidString < $1.uuidString },
                               selectedHeadID: selectedHeadID, body: body)
@@ -191,7 +207,7 @@ enum PracticeSessionNoteResolutionRecords {
         return entry
     }
 
-    static func enroll(id: UUID, visitID: UUID, selectedHeadID: UUID, expectedHeads: Set<UUID>, body: String?,
+    static func enroll(id: UUID, visitID: UUID, selectedHeadID: UUID?, expectedHeads: Set<UUID>, body: String?,
                        binding: PracticeSyncBinding, in db: Database) throws {
         let entry = try entry(id: id, visitID: visitID, selectedHeadID: selectedHeadID,
                               expectedHeads: expectedHeads, body: body, binding: binding)
@@ -207,19 +223,21 @@ enum PracticeSessionNoteResolutionRecords {
                                             arguments: [id]))
         guard !parents.isEmpty else { return nil }
         guard let row = try Row.fetchOne(db, sql: "SELECT visit_id, predecessor_id, body FROM session_note_op WHERE id = ?",
-                                         arguments: [id]), let selectedHeadID: UUID = row["predecessor_id"],
-              parents.count > 1, parents.contains(selectedHeadID)
+                                         arguments: [id]), parents.count > 1
         else { throw PracticeSyncImportError.unsupportedPayload }
+        let selectedHeadID: UUID? = try row.decode(forColumn: "predecessor_id")
+        let body: String? = try row.decode(forColumn: "body")
+        guard selectedHeadID.map(parents.contains) ?? (body != nil) else { throw PracticeSyncImportError.unsupportedPayload }
         return try entry(id: id, visitID: row["visit_id"], selectedHeadID: selectedHeadID, expectedHeads: parents,
-                         body: row["body"], binding: binding)
+                         body: body, binding: binding)
     }
 
-    static func retry(id: UUID, visitID: UUID, selectedHeadID: UUID, expectedHeads: Set<UUID>, binding: PracticeSyncBinding,
+    static func retry(id: UUID, visitID: UUID, selectedHeadID: UUID?, customBody: String?, expectedHeads: Set<UUID>, binding: PracticeSyncBinding,
                       in db: Database) throws -> SessionNote? {
         guard let stored = try storedEntry(for: id, binding: binding, in: db) else { return nil }
         let body = try Payload.decode(stored.operation.payloadJSON, id: id).body
         let requested = try entry(id: id, visitID: visitID, selectedHeadID: selectedHeadID, expectedHeads: expectedHeads,
-                                  body: body, binding: binding)
+                                  body: selectedHeadID == nil ? customBody : body, binding: binding)
         guard requested == stored, try PracticeBookingSync.variants(for: id, in: db).contains(stored)
         else { throw PracticeSyncError.operationIdentityCollision }
         let pending = try Data.fetchOne(db, sql: "SELECT envelope FROM \(outboxTable) WHERE op_id = ?", arguments: [id])

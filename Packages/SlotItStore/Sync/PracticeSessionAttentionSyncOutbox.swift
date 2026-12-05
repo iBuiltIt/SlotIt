@@ -16,6 +16,7 @@ enum PracticeSessionAttentionSyncOutbox {
     }
 
     static func prepareLocalEdit(key: SessionAttention.Key, zone: TimeZone, in db: Database) throws -> PracticeSyncBinding? {
+        if try PracticePortableVisitReviews.holdsReminder(key, zone: zone, in: db) { throw SessionAttentionError.issueChanged }
         guard let data = try Data.fetchOne(db, sql: "SELECT state FROM practice_sync_state WHERE id = 1"),
               let binding = try JSONDecoder().decode(PracticeSyncInitializationState.self, from: data).acceptedBinding
         else { return nil }
@@ -54,6 +55,8 @@ enum PracticeSessionAttentionSyncOutbox {
             guard (state?["replay_block"] as Data?) == nil else { return [] }
         }
         let conflicts = try PracticeSessionAttentionSyncInbox.conflictedKeys(for: binding, zone: store.timeZone, in: db)
+        let reviewable = ordinaryDelivery
+            ? try PracticeSessionAttentionSyncInbox.reviewableKeys(for: binding, zone: store.timeZone, in: db) : []
         let rows = try Row.fetchAll(db, sql: """
             \(blockedHistory)
             SELECT marker.id, enrolled.envelope FROM \(table) enrolled
@@ -63,13 +66,14 @@ enum PracticeSessionAttentionSyncOutbox {
             """)
         return try rows.compactMap { row in
             let (entry, key) = try decode(row, for: binding, zone: store.timeZone)
-            if conflicts.contains(key) { return nil }
+            if conflicts.contains(key), !reviewable.contains(key) { return nil }
             let dependencies = try PracticeSessionAttentionSyncDependencies(key, zone: store.timeZone)
+            guard try dependencies.isReady(in: store, forSend: true, db: db) else { return nil }
             if ordinaryDelivery {
-                guard try dependencies.hasOrdinaryDeliveryEvidence(for: key.kind, binding: binding, in: db) else { return nil }
+                guard try dependencies.hasOrdinaryDeliveryEvidence(for: binding, in: store, db: db) else { return nil }
                 try requireExactEnrollment(entry, for: binding, in: db)
             }
-            return try dependencies.isReady(in: store, forSend: true, db: db) ? entry : nil
+            return entry
         }
     }
 

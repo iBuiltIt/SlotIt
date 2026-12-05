@@ -95,6 +95,8 @@ struct MacDevelopmentTrial: View {
             }
         }
         .onChange(of: practice?.appointments) { sync.localEditCommitted() }
+        .onChange(of: practice?.groups) { sync.localEditCommitted() }
+        .onChange(of: practice?.ledgerRevision) { sync.localEditCommitted() }
         .onChange(of: practice?.clientProfileRevisions) {
             if DevelopmentSyncHost.includesClientProfiles { sync.localEditCommitted() }
         }
@@ -111,7 +113,10 @@ struct MacDevelopmentTrial: View {
             practice?.refreshPackageBalances()
             if DevelopmentSyncHost.includesSessionPricing { practice?.refreshDevelopmentPricingSettings() }
             if DevelopmentSyncHost.includesClientProfiles {
-                Task { await practice?.refreshDevelopmentClientProfiles() }
+                Task {
+                    await practice?.refreshDevelopmentClientProfiles()
+                    await practice?.refreshDevelopmentSchedulesAndGroups()
+                }
             }
         }
     }
@@ -136,9 +141,7 @@ struct MacDevelopmentTrial: View {
                     if cloudChoice != nil && hasSeparateWorkspace {
                         Text("Opening the iCloud sample keeps this Mac’s sample in its own local copy.")
                     } else {
-                        Text(DevelopmentSyncHost.includesClientProfiles
-                             ? "The sample practice syncs client profiles and dated solo visits."
-                             : "The sample practice syncs dated solo visits.")
+                        Text("Open a sample practice to check iCloud sync.")
                     }
                 } actions: {
                     if sync.access == nil {
@@ -211,6 +214,41 @@ struct MacDevelopmentTrial: View {
                         Button("Share Pricing Settings") { Task { await sync.shareSessionPricing(reviewed, in: store) } }
                             .disabled(sync.session.isBusy || choosing)
                     }
+                    if let practice, let binding = sync.cachedBinding, let access = sync.access {
+                        let canReview = {
+                            scenePhase == .active && !choosing && !sync.session.isBusy
+                                && sync.session.canPresentLocalReview(in: practice.store, binding: binding, access: access)
+                        }
+                        let verify = { try sync.session.verifyLocalAccess(access) }
+                        let revision = sync.revision + practice.visitPlanningRevision
+                        ScheduleConflictButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: {
+                                practice.visitPlanningChanged()
+                                Task { await practice.refreshDevelopmentSchedulesAndGroups() }
+                                sync.localEditCommitted()
+                            })
+                        BillingPolicyConflictButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: {
+                                practice.refreshPackageBalances()
+                                practice.visitPlanningChanged()
+                                sync.localEditCommitted()
+                            })
+                        GroupCreditAssignmentReviewButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: {
+                                practice.refreshPackageBalances()
+                                practice.visitPlanningChanged()
+                                sync.localEditCommitted()
+                            })
+                        GroupOwnerEligibilityReviewButton(store: practice.store, reader: practice.reader,
+                            revision: revision, isAvailable: canReview, verify: verify, didSave: {
+                                practice.visitPlanningChanged()
+                                Task {
+                                    await practice.refreshDevelopmentClientProfiles()
+                                    await practice.refreshDevelopmentSchedulesAndGroups()
+                                }
+                                sync.localEditCommitted()
+                            })
+                    }
                     if recurringEndDateAccess != nil {
                         Button("Review End Dates…") { showingRecurringEndDates = true }
                             .disabled(sync.session.isBusy)
@@ -238,14 +276,9 @@ struct MacDevelopmentTrial: View {
             .safeAreaInset(edge: .bottom) { syncBar }
             .sheet(item: $pricingReview) { selection in
                 if let practice {
-                    let heads = Set(selection.review.versions.map(\.id))
-                    SessionPricingConflictComparison(review: selection.review, isAvailable: {
+                    SessionPricingConflictComparison(review: selection.review, store: practice.store, binding: selection.binding, isAvailable: {
                         (try? practice.pricingSyncBinding?()) == selection.binding
-                    }, canChoose: {
-                        (try? practice.store.canResolveSessionPricingConflict(expectedHeads: heads, for: selection.binding)) == true
-                    }) { chosen in
-                        guard try practice.pricingSyncBinding?() == selection.binding else { throw PracticeSyncError.headChanged }
-                        try practice.store.resolveSessionPricingConflict(keeping: chosen, expectedHeads: heads, for: selection.binding)
+                    }) {
                         practice.refreshDevelopmentPricingSettings()
                     }
                 }

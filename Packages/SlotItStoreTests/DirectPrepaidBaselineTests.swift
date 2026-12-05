@@ -68,9 +68,11 @@ import Testing
         let attendedA = UUID(), attendedB = UUID()
         try mac.recordAttendance(.init(.attended), appointmentID: a.id, id: attendedA)
         try phone.recordAttendance(.init(.attended, actual: Self.time(670)), appointmentID: b.id, id: attendedB)
-        let claimA = try #require(try mac.previewPendingLedgerSyncOperations(for: binding).first)
-        let claimB = try #require(try phone.previewPendingLedgerSyncOperations(for: binding).first)
+        let claimA = try #require(try mac.pendingLedgerSyncOperations(for: binding).first)
+        let claimB = try #require(try phone.pendingLedgerSyncOperations(for: binding).first)
         #expect(claimA.operation.id == attendedA && claimB.operation.id == attendedB)
+        #expect(claimA.operation.recordType == PracticeLedgerSyncWire.ordinaryRecordType)
+        #expect(claimB.operation.recordType == PracticeLedgerSyncWire.ordinaryRecordType)
         for (store, visit) in [(mac, a), (phone, b)] {
             #expect(try store.attendanceReview(appointmentID: visit.id).decision?.packagePayment == .prepaid(purchase))
             #expect(try store.soloPackageBalances()[client.id]?[package] == 0)
@@ -79,18 +81,18 @@ import Testing
         }
         let ordinary = try peer()
         try ordinary.applyReceivedPracticeSyncOperations(bookings, for: binding, includesSoloAttendanceChoices: true)
-        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeLedgerSyncWire.recordType)) {
+        #expect(throws: PracticeSyncImportError.unsupportedStream(PracticeLedgerSyncWire.ordinaryRecordType)) {
             try ordinary.applyReceivedPracticeSyncOperations([claimA], for: binding, includesSoloAttendanceChoices: true)
         }
 
         // A peer with only the verified baseline stages the exact claim before its booking.
         let replay = try peer(at: upgradeFile)
-        try replay.applyReceivedLegacyLedgerSyncOperations([claimB], for: binding)
+        try replay.applyReceivedPracticeSyncOperations([claimB], for: binding, includesFirstSoloPrepaidAttendance: true)
         #expect(try await replay.db.read { try PracticeLedgerSyncWire.stored(attendedB, in: $0) } == nil)
         try replay.applyReceivedPracticeSyncOperations(bookings, for: binding, includesSoloAttendanceChoices: true)
-        try replay.applyReceivedLegacyLedgerSyncOperations([claimA, claimB], for: binding)
-        try mac.applyReceivedLegacyLedgerSyncOperations([claimB, claimB], for: binding)
-        try phone.applyReceivedLegacyLedgerSyncOperations([claimA, claimA], for: binding)
+        try replay.applyReceivedPracticeSyncOperations([claimA, claimB], for: binding, includesFirstSoloPrepaidAttendance: true)
+        try mac.applyReceivedPracticeSyncOperations([claimB, claimB], for: binding, includesFirstSoloPrepaidAttendance: true)
+        try phone.applyReceivedPracticeSyncOperations([claimA, claimA], for: binding, includesFirstSoloPrepaidAttendance: true)
         let coldMac = try PracticeStore(url: macFile, initialTimeZone: .gmt, now: Self.clock)
         let coldPhone = try PracticeStore(url: phoneFile, initialTimeZone: .gmt, now: Self.clock)
         let exactBookings = Dictionary(uniqueKeysWithValues: try bookings.map {
@@ -225,7 +227,7 @@ import Testing
 
         let fenced = try peer()
         try fenced.applyReceivedPracticeSyncOperations(bookings, for: binding, includesSoloAttendanceChoices: true)
-        try fenced.applyReceivedLegacyLedgerSyncOperations([claimA, claimB], for: binding)
+        try fenced.applyReceivedPracticeSyncOperations([claimA, claimB], for: binding, includesFirstSoloPrepaidAttendance: true)
         #expect(try fenced.reviewDirectPrepaidConflict(for: a.id, binding: binding) == expected)
         let restoreAttempt = PracticeSyncHead.Attempt(id: UUID(), target: replacement.generation, prior: binding.generation)
         let stagedRestore = PracticeSyncHeadRevision(head: .init(account: account, practiceID: binding.practiceID,

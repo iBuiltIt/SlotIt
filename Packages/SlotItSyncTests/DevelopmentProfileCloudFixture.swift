@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import GRDB
 import SlotItDomain
 @testable import SlotItStore
 @testable import SlotItSync
@@ -119,9 +120,7 @@ struct DevelopmentProfileCloudFixture {
 
         @MainActor init(store: PracticeStore, binding: PracticeSyncBinding) {
             self.store = store
-            // Match the signed launch with profile and pricing flags enabled.
-            adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: true,
-                                                  includesSessionPricing: true, observedWriteAccess: { _ in },
+            adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, observedWriteAccess: { _ in },
                                                   hasAccess: { true })
         }
     }
@@ -134,6 +133,8 @@ struct DevelopmentProfileCloudFixture {
     static let originalBalance = 2
 
     let clientID: UUID
+    let recipientID: UUID
+    let thirdClientID: UUID?
     let originalRevisionID: UUID
     let originalPlan: SessionPricing.Plan
     let purchaseID: UUID
@@ -142,29 +143,44 @@ struct DevelopmentProfileCloudFixture {
     let second: Peer
     private let cloud: FakeProfileCloudTransport
 
-    init() async throws {
-        let author = try Self.makeStore()
-        let plan = SessionPricing.Plan(name: "Fake default", prices: [.init(duration: 60, people: 1, cents: 5_000)])
-        try author.saveSessionPricing(.init(durations: [60], plans: [plan]), expectedRevisionID: nil)
+    init(initialBalance: Int = Self.originalBalance, withThirdClient: Bool = false,
+         additionalPlans: [SessionPricing.Plan] = [], maximumPeople: Int = 1,
+         environment: PracticeSyncAccount.Environment = .development, timeZone: TimeZone = .gmt) async throws {
+        let author = try Self.makeStore(timeZone: timeZone)
+        var prices = [SessionPricing.Price(duration: 60, people: 1, cents: 5_000)]
+        if maximumPeople >= 2 {
+            prices.append(.init(duration: 60, people: 2, cents: 8_000))
+        }
+        if maximumPeople >= 3 {
+            prices.append(.init(duration: 60, people: 3, cents: 11_000))
+        }
+        let plan = SessionPricing.Plan(name: "Fake default", prices: prices)
+        try author.saveSessionPricing(.init(durations: [60], maximumPeople: maximumPeople, plans: [plan] + additionalPlans),
+                                      expectedRevisionID: nil)
         let client = try author.addClientProfile(name: Self.originalName,
             details: .init(email: Self.originalEmail, phone: Self.originalPhone, firstName: "Taylor", lastName: "Example"))
-        _ = try author.addClientProfile(name: "Robin Example")
+        let recipient = try author.addClientProfile(name: "Robin Example")
+        let thirdClient = withThirdClient ? try author.addClientProfile(name: "Cameron Example") : nil
         let purchaseID = UUID()
         let quote = try #require(author.packagePurchaseOffer(for: .personal(client.client.id))
-            .quote(Self.package, sessions: Self.originalBalance, date: "2026-11-29", planID: plan.id))
+            .quote(Self.package, sessions: initialBalance, date: "2026-11-29", planID: plan.id))
         try author.recordPackagePurchase(quote, for: .personal(client.client.id), id: purchaseID)
-        try await self.init(author: author, clientID: client.client.id, originalRevisionID: client.revisionID,
-                            originalPlan: plan, purchaseID: purchaseID)
+        try await self.init(author: author, clientID: client.client.id, recipientID: recipient.client.id,
+                            thirdClientID: thirdClient?.client.id, originalRevisionID: client.revisionID, originalPlan: plan,
+                            purchaseID: purchaseID, environment: environment)
     }
 
-    private init(author: PracticeStore, clientID: UUID, originalRevisionID: UUID, originalPlan: SessionPricing.Plan,
-                 purchaseID: UUID) async throws {
+    private init(author: PracticeStore, clientID: UUID, recipientID: UUID, thirdClientID: UUID?,
+                 originalRevisionID: UUID, originalPlan: SessionPricing.Plan,
+                 purchaseID: UUID, environment: PracticeSyncAccount.Environment) async throws {
         self.clientID = clientID
+        self.recipientID = recipientID
+        self.thirdClientID = thirdClientID
         self.originalRevisionID = originalRevisionID
         self.originalPlan = originalPlan
         self.purchaseID = purchaseID
         let account = PracticeSyncAccount(containerIdentifier: DevelopmentPracticeSyncSession.containerIdentifier,
-                                          environment: .development, userRecordName: "FakeProfileOwner")
+                                          environment: environment, userRecordName: "FakeProfileOwner")
         let cloud = FakeProfileCloudTransport(account: account)
         self.cloud = cloud
         let source = try author.captureInitialSyncSource()
@@ -178,32 +194,39 @@ struct DevelopmentProfileCloudFixture {
         binding = published
         first = Peer(store: author, binding: published)
         let recipient = try Self.makeStore()
-        try recipient.importInitialSyncDownload(download, includesSessionPricing: true)
+        try recipient.installSyncedPractice(download)
         second = Peer(store: recipient, binding: published)
     }
 
-    func anotherPeer() async throws -> Peer {
+    func anotherPeer(now: Date? = nil) async throws -> Peer {
         let download = try await PracticeSyncDownloader(transport: cloud).download(account: binding.account,
                                                                                   expectedPracticeID: binding.practiceID)
-        let store = try Self.makeStore()
-        try store.importInitialSyncDownload(download, includesSessionPricing: true)
+        let store = if let now { try PracticeStore(inMemoryWith: .gmt, now: { now }) } else { try Self.makeStore() }
+        try store.installSyncedPractice(download)
         return Peer(store: store, binding: binding)
     }
 
-    func restore(from store: PracticeStore) async throws -> Self {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).slotitbackup")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let summary = try store.exportBackup(to: url)
-        #expect(summary.remainingSessions == Decimal(Self.originalBalance))
-        let restored = try Self.makeStore()
-        let preview = try restored.previewRestore(from: url)
-        #expect(preview.summary.remainingSessions == summary.remainingSessions)
-        try restored.restoreBackup(preview)
-        let next = try await Self(author: restored, clientID: clientID, originalRevisionID: originalRevisionID,
-                                  originalPlan: originalPlan, purchaseID: purchaseID)
+    func restore(from store: PracticeStore, expectedRemainingSessions: Decimal = Decimal(Self.originalBalance)) async throws -> Self {
+        let restored = try restoreLocal(from: store, expectedRemainingSessions: expectedRemainingSessions)
+        let next = try await Self(author: restored, clientID: clientID, recipientID: recipientID, thirdClientID: thirdClientID,
+                                  originalRevisionID: originalRevisionID, originalPlan: originalPlan, purchaseID: purchaseID,
+                                  environment: binding.account.environment)
         #expect(next.binding.practiceID == binding.practiceID)
         #expect(next.binding.generation.zone != binding.generation.zone)
         return next
+    }
+
+    func restoreLocal(from store: PracticeStore, expectedRemainingSessions: Decimal = Decimal(Self.originalBalance)) throws -> PracticeStore {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).slotitbackup")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let summary = try store.exportBackup(to: url)
+        #expect(summary.remainingSessions == expectedRemainingSessions)
+        let restored = try Self.makeStore()
+        let preview = try restored.previewRestore(from: url)
+        #expect(preview.summary.remainingSessions == summary.remainingSessions)
+        #expect(preview.summary.pending == summary.pending)
+        try restored.restoreBackup(preview)
+        return restored
     }
 
     func edit(_ peer: Peer, name: String? = nil, updating edit: (inout ClientDetails) -> Void = { _ in }) throws -> UUID {
@@ -211,8 +234,9 @@ struct DevelopmentProfileCloudFixture {
         var details = before.details
         if let name { details.firstName = name.split(separator: " ").first.map(String.init) }
         edit(&details)
-        return try peer.store.updateClientProfile(clientID: clientID, expectedRevisionID: before.revisionID,
-                                                  name: name ?? before.client.name, details: details).revisionID
+        return try peer.store.editClientProfile(clientID: clientID, expectedRevisionID: before.revisionID,
+                                                 name: name ?? before.client.name, details: details,
+                                                 fileLocations: [:]).after.profile.revisionID
     }
 
     func pending(_ peer: Peer) async throws -> [PracticeSyncStoredOperation] {
@@ -247,6 +271,27 @@ struct DevelopmentProfileCloudFixture {
         for peer in [first, second] {
             #expect(try peer.store.pendingProfilePricingDependencyCount(for: binding) == 0)
             #expect(try await peer.store.db.read { try !PracticeStore.hasStagedProfileReceipts(in: $0) })
+            let staged = try await peer.store.db.read { try PracticeBookingSyncEngineState.stagedReceipts(for: binding, in: $0) }
+            let operationIDs = try staged.map { try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: $0).operation.id }
+            #expect(operationIDs.isEmpty, "Operations still waiting to project: \(operationIDs)")
+            let pendingTables = try await pendingInventory(peer)
+            #expect(pendingTables.isEmpty, "Outboxes still holding work: \(pendingTables)")
+        }
+    }
+
+    /// Read every outbox, including local intents the sender has filtered from delivery.
+    func pendingInventory(_ peer: Peer) async throws -> [String: Int] {
+        try await peer.store.db.read { db in
+            let tables = try String.fetchAll(db, sql: """
+                SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB '*_outbox'
+                """)
+            var counts: [String: Int] = [:]
+            for table in tables {
+                let identifier = PracticeObsoleteRawPendingRows.quoted(table)
+                let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(identifier)") ?? 0
+                if count > 0 { counts[table] = count }
+            }
+            return counts
         }
     }
 
@@ -263,7 +308,7 @@ struct DevelopmentProfileCloudFixture {
         #expect(observation == .active)
     }
 
-    private static func makeStore() throws -> PracticeStore {
-        try PracticeStore(inMemoryWith: .gmt, now: { Date(timeIntervalSince1970: 1_796_300_000) })
+    private static func makeStore(timeZone: TimeZone = .gmt) throws -> PracticeStore {
+        try PracticeStore(inMemoryWith: timeZone, now: { Date(timeIntervalSince1970: 1_796_300_000) })
     }
 }
