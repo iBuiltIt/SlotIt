@@ -250,6 +250,13 @@ and pictures have been checked in bundled Help. Follow the
   to iCloud** route and how an empty Mac finds the practice to
   [Practice setup](../manual/practice-setup.md). Capture `ios-connect-practice.png`
   showing the choice when both copies already exist.
+- When connected restore enters the product build, add **Restore on All
+  Devices** to [Backup](../manual/backup.md). Capture
+  `mac-shared-restore-preview.png` with the backup date, totals and bulk
+  discard option. Capture `ios-restored-practice.png` after the iPhone
+  reconnects and opens the backup. Explain what happens to unsent edits
+  with the option on or off. The local restore pictures still apply to a
+  local-only practice.
 - Explain the update required sync message in [Practice setup](../manual/practice-setup.md)
   when iCloud sync enters the product build. Show how to resume syncing
   after updating while previously saved edits remain on the device.

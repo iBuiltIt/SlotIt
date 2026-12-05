@@ -1000,10 +1000,18 @@ extension PracticeStore {
                 == .adoptionRequired(replacement),
                   let sourceFence = try PracticeBookingSyncEngineState.readFence(for: source, in: db)
             else { throw PracticeSyncError.headChanged }
-            try PracticeObsoletePendingInventory.capture(from: source, replacingWith: replacement,
-                replacementOperations: download.baseline.operations + download.laterOperations.map(\.operation), in: db)
+            let cutoff = replacement.generation.discardUnsentThroughGeneration ?? 0
+            let discardUnsent = source.generation.number <= cutoff
+            if cutoff > 0 {
+                try PracticeObsoletePendingInventory.discardEarlierWork(through: cutoff, for: replacement, in: db)
+            }
+            if !discardUnsent {
+                try PracticeObsoletePendingInventory.capture(from: source, replacingWith: replacement,
+                    replacementOperations: download.baseline.operations + download.laterOperations.map(\.operation), in: db)
+            }
             let localFiles = try Row.fetchAll(db, sql: "SELECT client_id, reference_id, url, bookmark FROM client_file_location")
-            let previousHistory = try (BackupSchema.tables.filter { !$0.hasSuffix("_outbox") }).map { ($0, try BackupTable($0, in: db)) }
+            let previousHistory = try discardUnsent ? [] : BackupSchema.tables.filter { !$0.hasSuffix("_outbox") }
+                .map { ($0, try BackupTable($0, in: db)) }
             try PracticeInitiatingReplacementHoldRecords.clearForAdoption(from: source, replacingWith: replacement, in: db)
             try clearReplacedProjection(in: db)
             try content.install(in: db)

@@ -1,4 +1,4 @@
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import Foundation
 import Observation
 import OSLog
@@ -21,11 +21,12 @@ final class DevelopmentSyncHost {
     private static let updateRequiredMessage = "Update SlotIt to sync this practice. Your edits are saved here."
     private static let unreadableChangeMessage = "Couldn’t read an iCloud change. Your edits are saved here."
     private static var diagnosticURL: URL? {
-        guard includesFirstSoloPrepaidAttendance,
+        guard deployment.environment == .development, includesFirstSoloPrepaidAttendance,
               ProcessInfo.processInfo.arguments.contains("--capture-development-sync-failure") else { return nil }
         return URL.cachesDirectory.appending(path: "SlotItDevelopmentSyncFailure.txt", directoryHint: .notDirectory)
     }
     nonisolated static var runsDevelopmentTrial: Bool {
+        if usesSharedPracticeSetup { return true }
         #if os(macOS)
         guard Bundle.main.bundleIdentifier == "dev.slotit.KeyboardVerification" else { return false }
         return ProcessInfo.processInfo.arguments.contains("--development-sync")
@@ -36,6 +37,30 @@ final class DevelopmentSyncHost {
             || UserDefaults.standard.bool(forKey: "opensDevelopmentSync")
             || UserDefaults.standard.string(forKey: "opensDevelopmentSetupWorkspace") != nil
         #endif
+    }
+
+    nonisolated static var opensOwnerPractice: Bool {
+        #if SLOTIT_OWNER_PRACTICE
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    nonisolated static var deployment: PracticeSyncDeployment {
+        #if SLOTIT_CUSTOMER_SYNC
+        return .customer
+        #else
+        return .development
+        #endif
+    }
+
+    nonisolated static var usesSharedPracticeSetup: Bool { deployment.environment == .production || opensOwnerPractice }
+
+    private nonisolated static var developmentScope: UUID? {
+        guard opensOwnerPractice else { return nil }
+        return UUID(uuid: (0xa8, 0x9d, 0x35, 0xeb, 0xd8, 0xb6, 0x4b, 0xd9,
+                           0x98, 0x28, 0xf0, 0x77, 0x9c, 0x79, 0x3d, 0x52))
     }
 
     nonisolated static var includesClientProfiles: Bool {
@@ -83,7 +108,18 @@ final class DevelopmentSyncHost {
     }
 
     nonisolated static var directory: URL {
-        URL.applicationSupportDirectory.appending(path: "SlotIt/Verification/DevelopmentSync", directoryHint: .isDirectory)
+        if deployment.environment == .production {
+            return URL.applicationSupportDirectory.appending(path: "SlotIt/Cloud", directoryHint: .isDirectory)
+        }
+        let path = opensOwnerPractice ? "SlotIt/OwnerPractice" : "SlotIt/Verification/DevelopmentSync"
+        return URL.applicationSupportDirectory.appending(path: path, directoryHint: .isDirectory)
+    }
+
+    nonisolated static var macPracticeDirectory: URL {
+        if deployment.environment == .production {
+            return URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory)
+        }
+        return directory
     }
 
     #if os(macOS)
@@ -100,7 +136,8 @@ final class DevelopmentSyncHost {
     private(set) var revision = 0
     private(set) var failure: String?
     private let settingsDirectory: URL
-    @ObservationIgnored private lazy var connectedSession = DevelopmentPracticeSyncSession { [weak self] event in
+    @ObservationIgnored private lazy var connectedSession = DevelopmentPracticeSyncSession(deployment: Self.deployment,
+        developmentScope: Self.developmentScope) { [weak self] event in
         guard let self else { return }
         switch event {
         case .received: self.revision += 1
@@ -139,7 +176,8 @@ final class DevelopmentSyncHost {
         case .idle:
             if let held { return held }
             if session.pendingCount > 0 { return "Saved here. \(pendingChanges(session.pendingCount))" }
-            return access == nil ? "Verify your iCloud account." : "Development practice"
+            if access == nil { return "Verify your iCloud account." }
+            return Self.usesSharedPracticeSetup ? "iCloud account verified." : "Development practice"
         case .pending:
             let pending = pendingChanges(session.pendingCount)
             if let held { return "\(pending) \(held)" }
@@ -195,7 +233,8 @@ final class DevelopmentSyncHost {
     func attendanceMoveTrialAccess(in store: PracticeStore,
                                    foreground: @escaping @MainActor @Sendable () -> Bool) -> AttendanceMoveTrialAccess? {
         let comparesSyncedMoves = Self.includesMovedVisitComparisons
-        let comparesLocalMoves = ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits")
+        let comparesLocalMoves = Self.deployment.environment == .development
+            && ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits")
         guard let access, let binding = cachedBinding else { return nil }
         let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
             guard let self, let store, foreground(), self.cachedBinding == binding else { return false }
@@ -368,7 +407,7 @@ final class DevelopmentSyncHost {
         cachedLocation = selection?.location
         #else
         let settings = try loadSettings()
-        if ProcessInfo.processInfo.arguments.contains("--simulate-development-sync-offline") {
+        if Self.deployment.environment == .development, ProcessInfo.processInfo.arguments.contains("--simulate-development-sync-offline") {
             let identity = FileManager.default.ubiquityIdentityToken
             Self.logger.info("Offline fixture proof: saved \(settings.identity != nil, privacy: .public), local \(identity != nil, privacy: .public), secure coding \(identity is NSSecureCoding, privacy: .public).")
         }
@@ -463,11 +502,12 @@ final class DevelopmentSyncHost {
             access = nil
             failure = "Verify the same iCloud account used for this practice."
         case PracticeSyncError.missingHead, PracticeSyncError.initializationUnavailable:
-            failure = "There’s no sample practice in iCloud."
+            failure = Self.usesSharedPracticeSetup ? "There’s no practice in iCloud." : "There’s no sample practice in iCloud."
         case PracticeSyncError.wrongPractice:
-            failure = "A different sample practice is already in iCloud."
+            failure = Self.usesSharedPracticeSetup ? "A different practice is already in iCloud." : "A different sample practice is already in iCloud."
         case PracticeSyncError.initializationInProgress:
-            failure = "iCloud is setting up or restoring the sample practice."
+            failure = Self.usesSharedPracticeSetup ? "Your practice is being set up or restored in iCloud."
+                : "iCloud is setting up or restoring the sample practice."
         case PracticeSyncError.invalidBaseline:
             failure = "Couldn’t verify the iCloud copy. Try publishing again."
         case PracticeSyncError.sourceChanged:
@@ -483,12 +523,14 @@ final class DevelopmentSyncHost {
         case is PracticeSyncImportError:
             failure = "This build can’t open one of the practice records."
         case DevelopmentPracticeSyncSessionError.entitlementUnavailable:
-            failure = "Install the signed development build to use iCloud."
+            failure = Self.usesSharedPracticeSetup ? "This build can’t use iCloud. Check that SlotIt is signed for iCloud."
+                : "Install the signed development build to use iCloud."
         case DevelopmentPracticeSyncSessionError.busy, is CancellationError:
             break
         default:
             if !whileSyncing || access == nil || cachedBinding == nil {
-                failure = "Couldn’t open or sync the sample practice. Try again."
+                failure = Self.usesSharedPracticeSetup ? "Couldn’t open or sync your practice. Try again."
+                    : "Couldn’t open or sync the sample practice. Try again."
             }
         }
     }

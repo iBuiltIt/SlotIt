@@ -199,7 +199,7 @@ struct PrepaidSessionReviewAccess: Sendable {
 }
 #endif
 
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 extension DevelopmentSyncHost {
     func soloAttendanceTrial(in store: PracticeStore, foreground: @escaping @MainActor @Sendable () -> Bool) -> SoloAttendanceTrial {
         guard Self.includesSoloAttendanceChoices else { return .ordinary }

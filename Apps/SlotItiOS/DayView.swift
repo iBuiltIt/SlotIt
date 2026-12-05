@@ -375,13 +375,21 @@ struct DayView: View {
                 ProgressView("Loading day…")
             }
         } header: {
-            if zone != nil || practice.isFake {
+            if zone != nil || showsSampleLabel {
                 VStack(alignment: .leading, spacing: 4) {
                     if let zone { Text(zone).textCase(nil) }
-                    if practice.isFake { Text("Sample practice") }
+                    if showsSampleLabel { Text("Sample practice") }
                 }
             }
         }
+    }
+
+    private var showsSampleLabel: Bool {
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+        return practice.isFake && !DevelopmentSyncHost.usesSharedPracticeSetup
+        #else
+        return practice.isFake
+        #endif
     }
 
     private func currentTime(_ now: Date) -> some View {

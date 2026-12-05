@@ -329,7 +329,7 @@ struct RecurringAttendeeStopConflictReview: View {
     }
 }
 
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 struct RecurringAttendeeStopInventorySheet: View {
     let access: RecurringAttendeeStopInventoryAccess
     let revision: Int

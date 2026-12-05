@@ -3,6 +3,23 @@ import Foundation
 import Testing
 
 @Suite struct PracticeSyncRestoreTests {
+    @Test func laterRestoresKeepTheDiscardCutoffForDevicesThatMissedAnEarlierRestore() throws {
+        let fixture = try RestoreFixture()
+        let firstHead = fixture.cloud().head
+        let first = try PracticeSyncRestore.claim(fixture.source, replacing: fixture.prior,
+                                                   using: fixture.evidence(for: firstHead), discardUnsent: true)
+        let attempt = try fixture.attempt(in: .init(head: first.replacement, changeTag: "staged"))
+        let cutoff = fixture.prior.generation.number
+        #expect(attempt.target.discardUnsentThroughGeneration == cutoff)
+        let published = first.replacement.replacingPhase(.active(attempt.target), disposition: .published(attempt.id))
+        let download = try JSONDecoder().decode(PracticeSyncHead.self, from: JSONEncoder().encode(published))
+        let latest = PracticeSyncHeadRevision(head: download, changeTag: "published")
+        let second = try PracticeSyncRestore.claim(fixture.source, replacing: fixture.binding(for: attempt.target),
+                                                    using: fixture.evidence(for: latest))
+        let following = try fixture.attempt(in: .init(head: second.replacement, changeTag: "next-staged"))
+        #expect(following.target.discardUnsentThroughGeneration == cutoff)
+    }
+
     @Test func claimAndLostAcknowledgmentRetainTheSameAttemptAndAllocation() throws {
         let fixture = try RestoreFixture()
         var cloud = fixture.cloud()

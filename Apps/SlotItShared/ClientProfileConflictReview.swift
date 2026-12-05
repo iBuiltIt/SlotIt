@@ -11,7 +11,7 @@ struct ClientProfileConflictReview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     @Environment(DevelopmentSyncHost.self) private var developmentSync: DevelopmentSyncHost?
     #endif
     #if os(iOS)
@@ -51,7 +51,7 @@ struct ClientProfileConflictReview: View {
     private var canAct: Bool { !saving && !refreshing && !loadFailed }
 
     private var acceptedSyncRevision: Int? {
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         developmentSync?.revision
         #else
         nil

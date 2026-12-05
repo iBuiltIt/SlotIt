@@ -1,4 +1,4 @@
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import SlotItStore
 import SlotItSync
 
@@ -110,12 +110,12 @@ struct PhoneDevelopmentFirstConnection {
 
     /// This action prepares a local-only fixture. It can be edited before an
     /// explicit decision to publish it to the development container.
-    func createSample(access: DevelopmentPracticeSyncAccess) throws -> Sample {
+    func createSample(access: DevelopmentPracticeSyncAccess, seedExample: Bool = true) throws -> Sample {
         guard let sample = try session.openPhoneFirstSample(access: access, createIfMissing: true) else {
             throw PracticeSyncError.initializationUnavailable
         }
         let state = try sample.initializationState()
-        if state.acceptedBinding == nil, state.journal == nil, try sample.store.clients().isEmpty {
+        if seedExample, state.acceptedBinding == nil, state.journal == nil, try sample.store.clients().isEmpty {
             try sample.store.addClient(name: "Avery Example")
         }
         return sample

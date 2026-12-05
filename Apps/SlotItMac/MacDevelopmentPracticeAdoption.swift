@@ -1,4 +1,4 @@
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import CryptoKit
 import Foundation
 import SlotItStore
@@ -29,14 +29,15 @@ struct MacDevelopmentPracticeAdoption {
 
     private var storage: Storage {
         let directory = DevelopmentSyncHost.directory
-        return Storage(root: directory.appending(path: "AdoptedPractices", directoryHint: .isDirectory), legacyDirectory: directory)
+        return Storage(root: directory.appending(path: "AdoptedPractices", directoryHint: .isDirectory),
+                       legacyDirectory: DevelopmentSyncHost.macPracticeDirectory)
     }
 
     /// Treat an existing legacy workspace or interrupted write as local work.
     /// The check runs before the normal trial calendar can seed that workspace.
     func hasSeparateMacWorkspace() throws -> Bool {
         try requireDevelopmentTrial()
-        let directory = DevelopmentSyncHost.directory
+        let directory = DevelopmentSyncHost.macPracticeDirectory
         for name in ["Practice.sqlite", "Practice.sqlite-wal", "Practice.sqlite-shm", "Practice.sqlite-journal", "SampleReady"] {
             if try Self.attributes(at: directory.appending(path: name)) != nil { return true }
         }
@@ -45,7 +46,8 @@ struct MacDevelopmentPracticeAdoption {
 
     /// Downloads and rechecks the exact selected binding before changing disk.
     /// The helper leaves connecting the engine and persisting the choice to the host.
-    func adopt(selected: PracticeSyncBinding, access: DevelopmentPracticeSyncAccess) async throws -> Opened {
+    func adopt(selected: PracticeSyncBinding, access: DevelopmentPracticeSyncAccess,
+               intoRegularPractice: Bool = false) async throws -> Opened {
         try requireAccess(access, for: selected)
         guard access.canSync else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
         let download = try await session.downloadPractice(access: access, expectedPracticeID: selected.practiceID)
@@ -53,7 +55,7 @@ struct MacDevelopmentPracticeAdoption {
         try await session.verifyDownloadForAdoption(download, access: access)
         try Task.checkCancellation()
         try requireAccess(access, for: selected)
-        return try storage.installVerifiedDownload(download)
+        return try storage.installVerifiedDownload(download, intoRegularPractice: intoRegularPractice)
     }
 
     /// The selected zone can be older than the accepted binding stored in its
@@ -113,10 +115,10 @@ struct MacDevelopmentPracticeAdoption {
             fileprivate let location: Location
         }
 
-        func installVerifiedDownload(_ download: PracticeSyncDownload) throws -> Opened {
+        func installVerifiedDownload(_ download: PracticeSyncDownload, intoRegularPractice: Bool = false) throws -> Opened {
             let binding = download.binding
             try validate(binding)
-            let location = Location.adopted(binding.generation.zone.zoneName)
+            let location: Location = intoRegularPractice ? .legacy : .adopted(binding.generation.zone.zoneName)
             guard let url = try database(at: location, account: binding.account, create: true) else { throw StorageError.incompleteCopy }
             let store = try PracticeStore(url: url)
             try checkDatabase(at: url, protect: true)
@@ -192,8 +194,7 @@ struct MacDevelopmentPracticeAdoption {
         private func validate(_ binding: PracticeSyncBinding) throws {
             let account = binding.account
             let zone = binding.generation.zone
-            guard account.environment == .development,
-                  account.containerIdentifier == DevelopmentPracticeSyncSession.containerIdentifier,
+            guard DevelopmentSyncHost.deployment.matches(account),
                   !account.userRecordName.isEmpty, zone.ownerName == account.userRecordName
             else { throw PracticeSyncError.wrongAccount }
             guard binding.generation.number > 0, validZoneName(zone.zoneName) else { throw PracticeSyncError.invalidHead }
@@ -223,7 +224,7 @@ struct MacDevelopmentPracticeAdoption {
             switch location {
             case .legacy:
                 directory = legacyDirectory
-                guard try checkDirectories([directory], create: false, protect: protect) else { return nil }
+                guard try checkDirectories([directory], create: create, protect: protect) else { return nil }
             case .adopted(let name):
                 guard validZoneName(name) else { throw PracticeSyncError.invalidHead }
                 let account = accountDirectory(for: account)

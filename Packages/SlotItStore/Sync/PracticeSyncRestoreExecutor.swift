@@ -37,9 +37,9 @@ public actor PracticeSyncRestoreExecutor {
     /// retain the original attempt, target zone, and source already on disk.
     /// Passing a reviewed attempt ID authorizes only continuing that attempt.
     public func replace(_ binding: PracticeSyncBinding, source: PracticeSyncBaseline? = nil,
-                        expectedAttemptID: UUID? = nil) async throws -> PracticeSyncRestorePublication {
+                        discardUnsent: Bool? = nil, expectedAttemptID: UUID? = nil) async throws -> PracticeSyncRestorePublication {
         try await execute(account: binding.account, practiceID: binding.practiceID, accepted: binding, source: source,
-                          expectedAttemptID: expectedAttemptID)
+                          discardUnsent: discardUnsent, expectedAttemptID: expectedAttemptID)
     }
 
     /// Continue a server-observed attempt from a complete target. A fresh Mac
@@ -123,7 +123,8 @@ public actor PracticeSyncRestoreExecutor {
     }
 
     private func execute(account: PracticeSyncAccount, practiceID: UUID, accepted: PracticeSyncBinding?,
-                         source: PracticeSyncBaseline?, expectedAttemptID: UUID?) async throws -> PracticeSyncRestorePublication {
+                         source: PracticeSyncBaseline?, discardUnsent: Bool? = nil,
+                         expectedAttemptID: UUID?) async throws -> PracticeSyncRestorePublication {
         guard !running else { throw PracticeSyncRestoreError.actionUnavailable }
         running = true
         defer { running = false }
@@ -133,7 +134,8 @@ public actor PracticeSyncRestoreExecutor {
         else { throw PracticeSyncRestoreError.actionUnavailable }
         if let expectedAttemptID { try requireReviewedAttempt(expectedAttemptID, at: head, pending: state.attempt) }
         if expectedAttemptID == nil, let source, state.attempt == nil, let accepted {
-            let claim = try PracticeSyncRestore.claim(source, replacing: accepted, using: state.evidence)
+            let claim = try PracticeSyncRestore.claim(source, replacing: accepted, using: state.evidence,
+                                                      discardUnsent: discardUnsent == true)
             var next = state
             next.attempt = .init(claim: claim, source: source, confirmedTarget: false, submission: .unsubmitted)
             try persist(next, in: &state)
@@ -144,6 +146,10 @@ public actor PracticeSyncRestoreExecutor {
             if let source, source != pending.source { throw PracticeSyncError.sourceChanged }
             guard case .staging(let staged) = pending.claim.replacement.phase else { throw PracticeSyncError.invalidHead }
             if let accepted, staged.prior != accepted.generation { throw PracticeSyncError.headChanged }
+            if let discardUnsent, let prior = staged.prior,
+               discardUnsent != (staged.target.discardUnsentThroughGeneration == prior.number) {
+                throw PracticeSyncError.sourceChanged
+            }
             if head == pending.claim.expected {
                 try await prepareClaim?(pending.claim)
                 if pending.submission == .unsubmitted {

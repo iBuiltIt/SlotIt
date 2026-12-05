@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-04.
+Updated 2026-12-05.
 
 ## Current focus
 
@@ -13,6 +13,66 @@ checks without asking again. Ask about material product decisions, new
 Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
+
+The owner approved configuring both existing App IDs and promoting the
+CloudKit schema for their private customer practice. Both App IDs now authorize
+`iCloud.dev.slotit.SlotIt`. CloudKit Console confirmed deployment of the three
+practice record types and operation indexes to that container’s Production
+environment. Only schema definitions were copied from the development
+container. The 41 focused isolation, sync and restore tests passed.
+`./run.sh` selects the customer Release configuration. Both Mac launchers
+use the signing team from the ignored `private/apple-development-team` file
+or the `SLOTIT_DEVELOPMENT_TEAM` override. Both hardware builds
+were signed for production CloudKit with Xcode’s development push entitlement.
+The iPhone was updated in place and created an empty private practice. It
+showed a successful sync and saved its production practice binding. After
+macOS approved the newly signed build, the Mac found that practice, joined
+it using **Sync Existing Practice**, and showed **Last synced**. A second
+`./run.sh` reopened the synced calendar. The old local Mac practice was left
+in place. These checks cover foreground sync on both devices. Public
+distribution is outside the approved scope.
+
+The owner approved a [shared test practice](building.md#try-the-shared-practice)
+for trying customer setup, reinstall and restore with fake data. `./run-test.sh`
+opens the signed Mac verification app and `./run-test.sh --clean` removes its local
+copy. The practice has no name in the app. A fresh Mac checks iCloud and
+waits for **Sync Existing Practice**, **Restore Backup…**, or **Start Over…**.
+Starting over warns that the shared practice will be erased on all devices
+and requires explicit confirmation. Backup preview works before opening the
+shared copy, and the connected **File > Restore Practice…** opens the same
+shared restore review. **SlotIt Test** opens the same private development
+practice on iPhone. Its dedicated App ID authorizes the development container
+only, and it installs alongside live SlotIt. The signed iPhone 13 build
+showed a fake client saved through `./run-test.sh`. The live installation
+was verified in place using its device metadata. Both test builds offer to
+create the practice if iCloud has none. The
+local Mac app remains available from the Xcode scheme. Its normal bundle
+identifier lacks the development container entitlement. The older signed
+sample remains separate. An empty Mac could not import one of its records.
+
+The signed Mac clean run showed the startup warning and let the owner’s
+fake backup be previewed before sync. Cancelling the erase confirmation
+returned to setup. Choosing **Sync Existing Practice** reopened the existing
+booking, and **File > Restore Practice…** opened the shared restore review.
+The 36 focused restore checks passed, including a verified empty replacement.
+
+The owner’s earlier December 5 Desktop backup has a different practice ID
+from the shared test practice. The connected restore currently refuses it.
+A backup from the shared test practice passes the identity check. Decide
+whether to offer explicit replacement from a verified backup of a different
+practice before changing this guard.
+
+The signed Mac created the shared practice. A clean iPhone 13 install opened
+it without launch arguments and received a fake client. A shared restore removed the
+second client and an iPhone booking queued with simulated offline sync.
+The iPhone rejoined on launch. A fresh iPhone booking reached the Mac and
+returned to the iPhone after another clean reinstall. The 29 focused
+restore checks passed, including a device that missed an earlier restore.
+The signed owner walkthrough started on Mac. Starting on iPhone was
+previously exercised with a separate signed sample. Restore’s discard
+choice is carried in the verified replacement generation so a device can
+apply it after reconnecting. See the
+[cloud restore contract](Phase-B-design.md#approved-design-for-cloud-bound-replace).
 
 The owner confirmed that SlotIt is for one person switching between one Mac
 and one iPhone on the same Apple ID. Keep supported conflicts resolvable on

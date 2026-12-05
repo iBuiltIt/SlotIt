@@ -1,4 +1,4 @@
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import AppKit
 import SlotItStore
 import SwiftUI
@@ -6,10 +6,10 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct MacPracticeReplacementPreview: View {
-    let store: PracticeStore
+    let store: PracticeStore?
     let binding: PracticeSyncBinding
     let verifyAccess: @MainActor () throws -> Void
-    var onReplace: (@MainActor (PracticeReplacementPreparation) async throws -> Void)?
+    var onReplace: (@MainActor (PracticeReplacementPreparation, Bool) async throws -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var choosingFile = false
@@ -19,6 +19,7 @@ struct MacPracticeReplacementPreview: View {
     @State private var errorMessage: String?
     @State private var replacing = false
     @State private var replacementFailed = false
+    @State private var discardUnsent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -38,8 +39,15 @@ struct MacPracticeReplacementPreview: View {
                     VStack(alignment: .leading, spacing: 8) {
                         backupSummary(reviewed.summary)
                         Divider().padding(.vertical, 4)
-                        Text("If you replace the practice, this backup becomes the iCloud copy. Your other devices open it when they reconnect.")
-                        Text("Work missing from the backup stays in recovery on the devices that hold it. Linked documents stay on their devices. Relink a document if the restored practice needs access.")
+                        Text("This backup replaces your current practice on every device. Your other devices open it when they reconnect.")
+                        Toggle("Discard unsent changes and drafts from before this restore", isOn: $discardUnsent)
+                            .disabled(replacing || replacementFailed)
+                        if discardUnsent {
+                            Text("Each device permanently discards its old unsent changes when it opens the restored practice. This backup can’t contain changes that never left that device.")
+                        } else {
+                            Text("Each device keeps its old unsent changes separately from the restored practice.")
+                        }
+                        Text("Linked documents stay on their devices. Relink a document if the restored practice needs access.")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -89,7 +97,7 @@ struct MacPracticeReplacementPreview: View {
             Button(onReplace == nil ? "Done" : "Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)
             if let reviewed, let onReplace {
-                Button(replacementFailed ? "Retry Replacement" : "Replace Practice", role: .destructive) {
+                Button(replacementFailed ? "Retry Restore" : "Restore on All Devices", role: .destructive) {
                     guard !replacing else { return }
                     replacing = true
                     errorMessage = nil
@@ -99,7 +107,7 @@ struct MacPracticeReplacementPreview: View {
             }
         }
         .disabled(replacing)
-        if reviewed != nil {
+        if reviewed != nil, store != nil {
             Button("Back Up Current Practice…", action: exportCurrentPractice)
                 .disabled(replacing)
         }
@@ -167,12 +175,16 @@ struct MacPracticeReplacementPreview: View {
         }
     }
 
-    static func readVerifiedBackup(_ url: URL, store: PracticeStore,
+    static func readVerifiedBackup(_ url: URL, store: PracticeStore?,
                                    binding: PracticeSyncBinding) throws -> PracticeReplacementPreparation {
-        try withFileAccess(to: url) { try store.preparePracticeReplacement(from: url, replacing: binding) }
+        try withFileAccess(to: url) {
+            if let store { return try store.preparePracticeReplacement(from: url, replacing: binding) }
+            return try PracticeStore.previewPracticeReplacement(from: url, replacing: binding)
+        }
     }
 
     private func exportCurrentPractice() {
+        guard let store else { return }
         do {
             try verifySelection()
             let panel = NSSavePanel()
@@ -196,11 +208,11 @@ struct MacPracticeReplacementPreview: View {
     }
 
     private func replace(_ preparation: PracticeReplacementPreparation,
-                         action: @MainActor (PracticeReplacementPreparation) async throws -> Void) async {
+                         action: @MainActor (PracticeReplacementPreparation, Bool) async throws -> Void) async {
         defer { replacing = false }
         do {
             try verifySelection()
-            try await action(preparation)
+            try await action(preparation, discardUnsent)
             dismiss()
         } catch {
             replacementFailed = true
@@ -210,9 +222,10 @@ struct MacPracticeReplacementPreview: View {
 
     private func verifySelection() throws {
         try verifyAccess()
-        guard binding.account.environment == .development else { throw PracticeSyncError.wrongAccount }
-        guard try store.syncInitializationStore.initializationState(for: binding.account).acceptedBinding == binding
-        else { throw PracticeSyncError.headChanged }
+        guard DevelopmentSyncHost.deployment.matches(binding.account) else { throw PracticeSyncError.wrongAccount }
+        if let store, try store.syncInitializationStore.initializationState(for: binding.account).acceptedBinding != binding {
+            throw PracticeSyncError.headChanged
+        }
     }
 
     private func message(for error: Error, fallback: String) -> String {

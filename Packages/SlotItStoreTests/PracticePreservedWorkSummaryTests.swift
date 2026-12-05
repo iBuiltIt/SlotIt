@@ -5,6 +5,29 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticePreservedWorkSummaryTests {
+    @Test func discardClearsOlderArchivesAndCurrentUnsentWorkButKeepsNewEdits() throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let visit = fixture.visits[0]
+        _ = try store.move(appointmentID: visit.id, to: Fixture.time(780))
+        let second = try fixture.adopt(after: fixture.source)
+        #expect(try store.preservedWorkSummary(for: second).moves == 1)
+
+        let secondStore = try PracticeStore(url: fixture.database, initialTimeZone: .gmt, now: Fixture.now)
+        _ = try secondStore.move(appointmentID: visit.id, to: Fixture.time(900))
+        try secondStore.saveSessionNote("Unsent example note", for: visit.id, expectedRevisionID: nil)
+        try secondStore.saveLocalDraft(.init(id: UUID(), kind: .sessionNote, payload: Data("Old example draft".utf8)))
+        let third = try fixture.adopt(after: second, in: secondStore, discardUnsentThrough: second.generation.number)
+
+        let reopened = try PracticeStore(url: fixture.database, initialTimeZone: .gmt, now: Fixture.now)
+        #expect(try reopened.preservedWorkSummary(for: third).total == 0)
+        #expect(try reopened.pendingPracticeSyncOperations(for: third, includesClientProfiles: true).isEmpty)
+        #expect(try reopened.appointments().first { $0.id == visit.id }?.time == visit.time)
+        #expect(try reopened.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM local_practice_draft") } == 0)
+        try reopened.saveSessionNote("New example note", for: visit.id, expectedRevisionID: nil)
+        #expect(try reopened.pendingPracticeSyncOperations(for: third, includesClientProfiles: true, includesSessionNotes: true).count == 1)
+    }
+
     @Test func countsLocalActionsOnceAcrossEnvelopesAndRawRows() throws {
         let fixture = try Fixture()
         let store = fixture.store
@@ -170,9 +193,11 @@ extension PracticePreservedWorkSummaryTests {
         static let otherAccount = PracticeSyncAccount(containerIdentifier: "iCloud.dev.slotit.Test",
             environment: .development, userRecordName: "UnrelatedExample")
 
-        func adopt(after prior: PracticeSyncBinding, in store: PracticeStore? = nil) throws -> PracticeSyncBinding {
+        func adopt(after prior: PracticeSyncBinding, in store: PracticeStore? = nil,
+                   discardUnsentThrough: Int? = nil) throws -> PracticeSyncBinding {
             let number = prior.generation.number + 1
-            let next = PracticeSyncGeneration(number: number, zone: PracticeSyncZoneID(ownerName: prior.account.userRecordName), baseline: baseline)
+            let next = PracticeSyncGeneration(number: number, zone: PracticeSyncZoneID(ownerName: prior.account.userRecordName),
+                                              baseline: baseline, discardUnsentThroughGeneration: discardUnsentThrough)
             let binding = PracticeSyncBinding(account: prior.account, practiceID: prior.practiceID, generation: next)
             let head = PracticeSyncHeadRevision(head: PracticeSyncHead(account: prior.account, practiceID: prior.practiceID,
                 phase: .active(next), highestAllocatedGeneration: number, latestDisposition: .published(UUID())), changeTag: "example-\(number)")

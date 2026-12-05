@@ -348,6 +348,20 @@ Replace. Offer a verified pre-restore export. Show the prior projection
 as stale until the app verifies an abort to the same generation or
 adopts the replacement. An export can recover pending local changes.
 
+When a fresh Mac finds an existing shared practice, it asks whether to
+sync, restore a backup, or start over before downloading the practice.
+The startup screen warns that starting over erases the current practice on
+all devices. After explicit confirmation, publish an empty replacement
+and discard old unsent work as part of the same restore protocol.
+
+The restored practice opens on each device without a review of individual
+changes. Edits made after the backup that already synced are rolled back by
+the replacement. The owner needs one action to discard all unsent edits
+from the replaced practice on the other device. That action must leave
+edits made in the restored practice alone. Confirm the permanent discard
+and explain that a backup made on the Mac cannot contain edits that never
+left the iPhone.
+
 ## 7. Owner decisions
 
 Settle these choices when their slices come up.

@@ -82,7 +82,7 @@ private struct PlannedAttendeesEditor: View {
     let viewGroup: (UUID) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     @Environment(DevelopmentSyncHost.self) private var developmentSync: DevelopmentSyncHost?
     #endif
     @State private var addMode = AddMode.once
@@ -444,7 +444,7 @@ private struct PlannedAttendeesEditor: View {
 
     private func save() {
         do {
-            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
             if let developmentSync, DevelopmentSyncHost.includesScopedRecurringPlanRoots,
                let plan = scopedRecurringGuest {
                 guard let access = developmentSync.access, let binding = developmentSync.cachedBinding,
@@ -491,7 +491,7 @@ private struct PlannedAttendeesEditor: View {
         }
     }
 
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     private var scopedRecurringGuest: ScheduledDropInPlan? {
         guard activeRecurringChanges.count == 1, let plan = activeRecurringChanges.first,
               plan.schedule.person == .guest, plan.schedule.soloHostID != nil,

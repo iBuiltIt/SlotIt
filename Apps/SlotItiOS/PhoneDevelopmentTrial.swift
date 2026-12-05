@@ -1,4 +1,4 @@
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import SlotItDomain
 import SlotItStore
 import SlotItSync
@@ -27,12 +27,15 @@ struct PhoneDevelopmentTrial: View {
     @State private var showingPreservedWork = false
     @State private var showingRecurringEndDates = false
     @State private var hasParkedSetupPractice = false
+    @State private var canCreatePractice = false
+    @State private var restoreNotice: String?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var textSize
 
     @State private var scheduleHistory = PhoneScheduleHistory()
     @State private var pendingClient: UUID?
     @State private var returnToOverview = false
+    private let ownerPractice = DevelopmentSyncHost.usesSharedPracticeSetup
 
     private enum Tab { case calendar, clients, overview, settings }
 
@@ -73,13 +76,13 @@ struct PhoneDevelopmentTrial: View {
                 RecurringAttendeeStopInventorySheet(access: recurringEndDateAccess, revision: sync.revision)
             }
         }
-        .confirmationDialog(setupWorkspace == nil ? "Publish this sample to iCloud?" : "Continue publishing this practice?",
+        .confirmationDialog(setupWorkspace == nil && !ownerPractice ? "Publish this sample to iCloud?" : "Continue publishing this practice?",
                             isPresented: $showingPublish, titleVisibility: .visible) {
-            Button(setupWorkspace == nil ? "Publish Sample Practice" : "Continue Publication") { Task { await publishSample() } }
+            Button(setupWorkspace == nil && !ownerPractice ? "Publish Sample Practice" : "Connect to iCloud") { Task { await publishSample() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(setupWorkspace == nil ? "An empty Mac can open this sample using the same iCloud account."
-                 : "A Mac using the same iCloud account can open this practice after publication finishes.")
+            Text(setupWorkspace == nil && !ownerPractice ? "An empty Mac can open this sample using the same iCloud account."
+                 : "Open SlotIt on your Mac with the same Apple Account to use this practice.")
         }
         .confirmationDialog("Open the existing iCloud sample?", isPresented: Binding(get: { cloudChoice != nil }, set: {
             if !$0 { cloudChoice = nil }
@@ -92,7 +95,9 @@ struct PhoneDevelopmentTrial: View {
         .task {
             guard !checked else { return }
             checked = true
-            await open(download: ProcessInfo.processInfo.arguments.contains("--open-development-practice"))
+            let download = DevelopmentSyncHost.deployment.environment == .development
+                && ProcessInfo.processInfo.arguments.contains("--open-development-practice")
+            await open(download: download)
         }
         .task(id: practice.map(ObjectIdentifier.init)) { await refreshPreservedWork() }
         .onChange(of: scenePhase) { _, phase in
@@ -126,15 +131,30 @@ struct PhoneDevelopmentTrial: View {
                 .environment(\.timeZone, practice.calendar.timeZone)
             } else {
                 ContentUnavailableView {
-                    Label(setupWorkspace == nil ? "Development Practice" : "Open Your Practice", systemImage: "icloud")
+                    Label(ownerPractice ? "Set Up SlotIt" : setupWorkspace == nil ? "Development Practice" : "Open Your Practice", systemImage: "icloud")
                 } description: {
-                    if setupWorkspace != nil {
+                    if ownerPractice {
+                        if canCreatePractice {
+                            Text("Use the same Apple Account on your Mac to open this practice.")
+                        } else if loading {
+                            Text("Checking for your practice in iCloud…")
+                        }
+                    } else if setupWorkspace != nil {
                         Text("Verify the iCloud account used to connect this practice.")
                     } else {
                         Text("Open a sample practice to check iCloud sync.")
                     }
                 } actions: {
-                    if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed {
+                    if ownerPractice {
+                        if canCreatePractice {
+                            Button("Create Practice") {
+                                createSample()
+                                Task { await publishSample() }
+                            }
+                        } else {
+                            Button("Check iCloud Again") { Task { await open(download: false) } }
+                        }
+                    } else if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed {
                         Button("Verify iCloud Account") { Task { await open(download: false) } }
                     } else {
                         Button("Open iCloud Sample") { Task { await inspectCloud() } }
@@ -233,6 +253,7 @@ struct PhoneDevelopmentTrial: View {
             localSample = nil
             cloudChoice = nil
             hasParkedSetupPractice = false
+            restoreNotice = nil
             showingPublish = false
             preservedWork = nil
             showingPreservedWork = false
@@ -333,9 +354,15 @@ struct PhoneDevelopmentTrial: View {
     }
 
     private var status: some View {
-        Text(localSample != nil && sync.cachedBinding == nil && sync.failure == nil && !loading
-             ? "Saved on this iPhone." : sync.statusMessage)
-            .font(.footnote)
+        VStack(alignment: .leading, spacing: 4) {
+            if let restoreNotice {
+                Text(restoreNotice)
+                Button("Dismiss restore message") { self.restoreNotice = nil }
+            }
+            Text(localSample != nil && sync.cachedBinding == nil && sync.failure == nil && !loading
+                 ? "Saved on this iPhone." : sync.statusMessage)
+        }
+        .font(.footnote)
     }
 
     private var recurringEndDateAccess: RecurringAttendeeStopInventoryAccess? {
@@ -382,9 +409,9 @@ struct PhoneDevelopmentTrial: View {
                     Button("Sync Now") { Task { await sync.syncNow() } }.disabled(loading || sync.session.isBusy)
                 }
             } else {
-                Button(sampleNeedsRetry || setupWorkspace != nil ? "Retry Publication…" : "Publish Sample Practice…") { showingPublish = true }
+                Button(ownerPractice ? "Connect to iCloud…" : sampleNeedsRetry || setupWorkspace != nil ? "Retry Publication…" : "Publish Sample Practice…") { showingPublish = true }
                     .disabled(loading)
-                if setupWorkspace == nil, sync.failure != nil {
+                if setupWorkspace == nil, sync.failure != nil, !ownerPractice {
                     Button("Open iCloud Sample") { Task { await inspectCloud() } }.disabled(loading)
                 }
             }
@@ -408,6 +435,7 @@ struct PhoneDevelopmentTrial: View {
     private func open(download shouldDownload: Bool) async {
         guard !loading else { return }
         loading = true
+        canCreatePractice = false
         defer { loading = false }
         do {
             if setupWorkspace != nil || sync.access == nil || foregroundVerificationFailed { try await sync.verifyAccount() }
@@ -431,6 +459,16 @@ struct PhoneDevelopmentTrial: View {
                     localSample = sample
                     sampleNeedsRetry = state.journal != nil
                     practice = PhonePractice.openDevelopmentSample(sample)
+                }
+            } else if ownerPractice, access.canSync {
+                switch try await connection.checkCloud(access: access) {
+                case .active(let binding):
+                    let download = try await sync.session.downloadPractice(access: access, expectedPracticeID: binding.practiceID)
+                    try await adopt(download, access: access)
+                case .absent, .uninitialized:
+                    canCreatePractice = true
+                case .staging, .cutover:
+                    sync.display(PracticeSyncError.initializationInProgress)
                 }
             } else if shouldDownload {
                 let download = try await sync.session.downloadPractice(access: access)
@@ -509,6 +547,11 @@ struct PhoneDevelopmentTrial: View {
             guard let opened = try connection.reopenSelected(binding: source, location: location, access: access),
                   opened.binding == replacement else { throw PracticeSyncError.headChanged }
             try await connect(opened.practice, binding: replacement)
+            if ownerPractice {
+                restoreNotice = source.generation.number <= (replacement.generation.discardUnsentThroughGeneration ?? 0)
+                    ? "Restored practice opened. Old unsent changes were discarded."
+                    : "Restored practice opened."
+            }
             await sync.syncNow()
         } catch { sync.display(error) }
     }
@@ -516,7 +559,7 @@ struct PhoneDevelopmentTrial: View {
     private func createSample() {
         guard !loading, practice == nil, let access = sync.access else { return }
         do {
-            let sample = try connection.createSample(access: access)
+            let sample = try connection.createSample(access: access, seedExample: !ownerPractice)
             localSample = sample
             sampleNeedsRetry = false
             practice = PhonePractice.openDevelopmentSample(sample)

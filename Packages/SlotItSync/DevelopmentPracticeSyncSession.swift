@@ -36,7 +36,7 @@ public enum DevelopmentPracticeCloudHead: Equatable, Sendable {
 @MainActor
 @Observable
 public final class DevelopmentPracticeSyncSession {
-    public static let containerIdentifier = "iCloud.dev.slotit.SlotItDevelopment"
+    public static let containerIdentifier = PracticeSyncDeployment.development.containerIdentifier
 
     public private(set) var account: PracticeSyncAccount?
     public private(set) var binding: PracticeSyncBinding?
@@ -50,6 +50,8 @@ public final class DevelopmentPracticeSyncSession {
     public private(set) var initiatingReplacement = false
 
     @ObservationIgnored private let onEvent: @MainActor (PracticeSyncEngineEvent) -> Void
+    private let deployment: PracticeSyncDeployment
+    private let developmentScope: UUID?
     @ObservationIgnored private var observers: [PracticeIdentityObservation] = []
     @ObservationIgnored private var epoch = UUID()
     @ObservationIgnored private var access: DevelopmentPracticeSyncAccess?
@@ -60,7 +62,10 @@ public final class DevelopmentPracticeSyncSession {
     @ObservationIgnored private var engineEvents: Task<Void, Never>?
     @ObservationIgnored private var engineEventSink: AsyncStream<PracticeSyncEngineEvent>.Continuation?
 
-    public init(onEvent: @escaping @MainActor (PracticeSyncEngineEvent) -> Void = { _ in }) {
+    public init(deployment: PracticeSyncDeployment = .development, developmentScope: UUID? = nil,
+                onEvent: @escaping @MainActor (PracticeSyncEngineEvent) -> Void = { _ in }) {
+        self.deployment = deployment
+        self.developmentScope = deployment.environment == .development ? developmentScope : nil
         self.onEvent = onEvent
         observers = [.NSUbiquityIdentityDidChange, .CKAccountChanged].map { name in
             PracticeIdentityObservation(center: .default, name: name) { [weak self] in
@@ -94,7 +99,7 @@ public final class DevelopmentPracticeSyncSession {
             if DevelopmentPracticeSyncIdentity.permitsOfflineAccess(after: error),
                let cached = DevelopmentPracticeSyncIdentity.cachedAccount(from: cachedIdentity ?? access?.cachedIdentity,
                                                                           matching: before),
-               isDevelopment(cached) {
+               matchesDeployment(cached) {
                 let result = try remember(cached, identity: before, canSync: false, cache: cachedIdentity ?? access?.cachedIdentity)
                 show(.offline)
                 return result
@@ -238,6 +243,7 @@ public final class DevelopmentPracticeSyncSession {
     /// An explicit, owner-confirmed development action. A retry uses the
     /// originally journaled backup and hold for this generation.
     public func replacePracticeFromMac(in store: PracticeStore, preparation: PracticeReplacementPreparation?,
+                                       discardUnsent: Bool? = nil,
                                        expectedAttemptID: UUID? = nil,
                                        access request: DevelopmentPracticeSyncAccess) async throws {
         try beginCommand()
@@ -252,7 +258,8 @@ public final class DevelopmentPracticeSyncSession {
         if let previous = detachEngine(keepingRestoreState: true) { await previous.disconnect() }
         _ = try verify(request)
         if preparation != nil || initiatingReplacement {
-            _ = try await executor.replace(source, source: preparation?.baseline, expectedAttemptID: expectedAttemptID)
+            _ = try await executor.replace(source, source: preparation?.baseline, discardUnsent: discardUnsent,
+                                           expectedAttemptID: expectedAttemptID)
         } else {
             _ = try await executor.recover(account: source.account, practiceID: source.practiceID, expectedAttemptID: expectedAttemptID)
         }
@@ -295,8 +302,8 @@ public final class DevelopmentPracticeSyncSession {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let scope = try SHA256.hash(data: encoder.encode(source)).map { String(format: "%02x", $0) }.joined()
-        let directory = URL.applicationSupportDirectory
-            .appending(path: "SlotIt/Verification/DevelopmentSync/RestoreJournal", directoryHint: .isDirectory)
+        let path = deployment.environment == .production ? "SlotIt/Cloud/RestoreJournal" : "SlotIt/Verification/DevelopmentSync/RestoreJournal"
+        let directory = URL.applicationSupportDirectory.appending(path: path, directoryHint: .isDirectory)
         let url = directory.appending(path: scope + ".sqlite", directoryHint: .notDirectory)
         if create {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -382,7 +389,6 @@ public final class DevelopmentPracticeSyncSession {
         await previous?.disconnect()
     }
 
-    #if DEBUG
     /// A read-only look at the current control record. An Active head still
     /// needs baseline verification before adopting it into a local store.
     public func inspectHead(access request: DevelopmentPracticeSyncAccess) async throws -> DevelopmentPracticeCloudHead {
@@ -401,7 +407,6 @@ public final class DevelopmentPracticeSyncSession {
             throw error
         }
     }
-    #endif
 
     #if os(macOS)
     /// Enroll the exact local revision chosen in the isolated Mac trial.
@@ -428,7 +433,7 @@ public final class DevelopmentPracticeSyncSession {
     }
     #endif
 
-    #if os(iOS) && DEBUG
+    #if os(iOS)
     /// Call only after explicit confirmation in the fake development workspace.
     /// The source type only opens a managed verification database.
     public func publishFirstPractice(_ source: PhoneFirstPracticeSource, access request: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
@@ -439,7 +444,6 @@ public final class DevelopmentPracticeSyncSession {
     }
     #endif
 
-    #if os(macOS) || (os(iOS) && DEBUG)
     private func publishFirstPractice(from store: PracticeStore, access request: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
         try beginCommand()
         defer { isBusy = false }
@@ -468,7 +472,6 @@ public final class DevelopmentPracticeSyncSession {
             throw error
         }
     }
-    #endif
 
     /// Reads a verified baseline and any later operations without creating a
     /// cloud practice or installing the result into the local destination.
@@ -609,7 +612,7 @@ public final class DevelopmentPracticeSyncSession {
 
     private func remember(_ account: PracticeSyncAccount, identity: NSObject?, canSync: Bool,
                           cache: Data?) throws -> DevelopmentPracticeSyncAccess {
-        guard isDevelopment(account), access == nil || access?.account == account else {
+        guard matchesDeployment(account), access == nil || access?.account == account else {
             lockAccount()
             throw PracticeSyncError.wrongAccount
         }
@@ -621,17 +624,19 @@ public final class DevelopmentPracticeSyncSession {
         return result
     }
 
-    private func isDevelopment(_ account: PracticeSyncAccount) -> Bool {
-        account.environment == .development && account.containerIdentifier == Self.containerIdentifier
+    private func matchesDeployment(_ account: PracticeSyncAccount) -> Bool {
+        deployment.matches(account)
+            && account.developmentScope == developmentScope
             && !account.userRecordName.isEmpty && account.userRecordName != CKCurrentUserDefaultName
     }
 
     private func developmentTransport() throws -> CloudKitPracticeSyncTransport {
-        guard DevelopmentPracticeSyncIdentity.canUseDevelopmentContainer(Self.containerIdentifier) else {
+        guard DevelopmentPracticeSyncIdentity.canUseContainer(deployment) else {
             show(.accountUnavailable)
             throw DevelopmentPracticeSyncSessionError.entitlementUnavailable
         }
-        return CloudKitPracticeSyncTransport(developmentContainerIdentifier: Self.containerIdentifier)
+        return CloudKitPracticeSyncTransport(containerIdentifier: deployment.containerIdentifier,
+                                             environment: deployment.environment, developmentScope: developmentScope)
     }
 
     private func detachEngine(keepingRestoreState: Bool = false) -> CloudKitPracticeSyncEngine? {
@@ -713,7 +718,7 @@ public final class DevelopmentPracticeSyncSession {
     }
 }
 
-#if os(iOS) && DEBUG
+#if os(iOS)
 /// A disposable practice opened through the normal iPhone setup steps.
 /// The UUID always resolves inside the dedicated verification directory.
 public struct PhoneSetupDevelopmentWorkspace: Equatable, Sendable {
@@ -754,6 +759,7 @@ extension DevelopmentPracticeSyncSession {
     public func openPhoneSetupDevelopmentWorkspace(_ workspace: PhoneSetupDevelopmentWorkspace,
                                                    access request: DevelopmentPracticeSyncAccess) throws -> PhoneFirstPracticeSource {
         let current = try verify(request)
+        guard current.account.environment == .development else { throw PracticeSyncError.wrongAccount }
         let files = FileManager.default
         let directory = workspace.practiceDirectory
         guard directory.resolvingSymlinksInPath().path == workspace.directory.deletingLastPathComponent()
@@ -791,10 +797,12 @@ extension DevelopmentPracticeSyncSession {
                                      createIfMissing: Bool = false) throws -> PhoneFirstPracticeSource? {
         let current = try verify(request)
         let files = FileManager.default
-        let accountKey = SHA256.hash(data: Data(current.account.userRecordName.utf8))
+        let accountIdentity = current.account.developmentScope.map { "\($0.uuidString)/\(current.account.userRecordName)" }
+            ?? current.account.userRecordName
+        let accountKey = SHA256.hash(data: Data(accountIdentity.utf8))
             .map { String(format: "%02x", $0) }.joined()
-        let directory = URL.applicationSupportDirectory
-            .appending(path: "SlotIt/Verification/PhoneFirstDevelopmentSync", directoryHint: .isDirectory)
+        let root = current.account.environment == .production ? "SlotIt/Cloud/FirstPractice" : "SlotIt/Verification/PhoneFirstDevelopmentSync"
+        let directory = URL.applicationSupportDirectory.appending(path: root, directoryHint: .isDirectory)
             .appending(path: accountKey, directoryHint: .isDirectory)
         let url = directory.appending(path: "practice.sqlite", directoryHint: .notDirectory)
         let exists = files.fileExists(atPath: url.path)

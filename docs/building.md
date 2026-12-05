@@ -11,12 +11,11 @@ touch -cm .build/mac/Build/Products/Debug/SlotIt.app
 open .build/mac/Build/Products/Debug/SlotIt.app
 ```
 
-Run `./run.sh` to build and launch the regular Mac app with its current
-data. The launcher updates the bundle timestamp so macOS rereads the icon
-after an in-place build. Run `./run.sh --clean` to build and launch the
-verification app with an empty practice. After the verification build
-succeeds and is copied into place, the launcher permanently deletes that
-app’s disposable practice and its migration backups.
+The commands above open the regular local Mac app. `./run.sh` builds and
+opens the [customer app](#customer-icloud-builds). Use `./run-test.sh` for
+the signed fake-data workspace. Both launchers read the Apple Developer
+Team ID from `private/apple-development-team`, a Git-ignored file containing
+only the ID. Set `SLOTIT_DEVELOPMENT_TEAM` to override that selection.
 
 The app targets macOS 14 and uses an ad-hoc signature for local development.
 The SlotIt target compiles `Apps/SlotItMac/AppIcon.icon` into the app bundle.
@@ -83,6 +82,71 @@ The product iPhone bundle identifier is `dev.slotit.SlotIt.iOS`. A physical
 device build needs an authorized Apple Development team and a profile for
 that identifier. Follow the [development plan](ios-development-plan.md)
 for signed iCloud checks using fake practices.
+
+### Customer iCloud builds
+
+Use `Apps/SlotItCustomer/CustomerSync.xcconfig` with the **Release**
+configuration for customer builds and archives of both targets. The
+customer bundle identifiers remain `dev.slotit.SlotIt` and
+`dev.slotit.SlotIt.iOS`. Both need profiles that authorize the production
+`iCloud.dev.slotit.SlotIt` container. Xcode signs direct installs with the
+development push entitlement. Distribution archives need the production
+push entitlement. `./run.sh` builds the Mac app and checks its signed
+container, CloudKit environment, and push entitlement before launch. It
+keeps the existing Mac practice files. The customer launcher has no clean
+mode.
+
+Before installing a matching customer build on a phone, check its signed
+profile for the same container and Production environment. Install it in
+place if SlotIt is already installed. SlotIt Test can share the phone with
+the customer app. Use a simulator or a separate device for the generic
+development build, which uses the customer iPhone app identifier. Production
+schema deployment requires separate owner approval.
+
+### Try the shared practice
+
+Use fake clients and the same Apple Account on both devices. `./run-test.sh`
+opens the test practice on Mac. The matching **SlotIt Test** iPhone app has
+its own app identifier, `dev.slotit.SlotIt.iOS.Test`, and a purple calendar icon.
+Its profile authorizes `iCloud.dev.slotit.SlotItDevelopment` in the Development
+environment. It can be installed alongside the live **SlotIt** app.
+
+Choose **Create Practice** on the first device if there is no shared test
+practice. SlotIt Test finds and opens an existing shared test practice on
+iPhone. A fresh Mac asks how to use it.
+
+Use the connected iPhone’s ID from `xcrun devicectl list devices`. The build
+uses the same local signing configuration as the Mac launchers. From the
+workspace root:
+
+```sh
+xcodebuild -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
+  -configuration Debug -destination 'platform=iOS,id=DEVICE_ID' \
+  -derivedDataPath .build/stefan-iphone -xcconfig Apps/SlotItDevelopment/OwnerPractice.xcconfig \
+  "DEVELOPMENT_TEAM=${SLOTIT_DEVELOPMENT_TEAM:-$(cat private/apple-development-team)}" \
+  -allowProvisioningUpdates build
+xcrun devicectl device install app --device DEVICE_ID \
+  .build/stefan-iphone/Build/Products/Debug-iphoneos/SlotIt.app
+```
+
+To simulate replacing the iPhone, delete **SlotIt Test**, repeat the install
+command, and tap **SlotIt Test**. To simulate replacing the Mac,
+run `./run-test.sh --clean`. After a successful build it deletes the local Mac
+copy of the shared practice, including any unsent local edits. At the setup
+screen, choose **Sync Existing Practice** to reopen the same bookings, or
+**Restore Backup…** to review a backup before syncing. **Start Over…**
+warns that the current shared practice will be erased. **Erase Practice on
+All Devices** replaces it with an empty practice and discards old unsent
+work when the other device next syncs.
+
+Use **File > Back Up Practice…** on Mac, sync a subsequent change, and
+leave another edit pending on the offline iPhone. On Mac choose
+**File > Restore Practice…** or **Restore on All Devices…**, preview the backup, and
+select **Discard unsent changes and drafts from before this restore** if
+you want both devices to discard that work. Choose **Restore on All Devices**.
+Reconnect the iPhone. It opens the restored practice before sending any
+more edits. With the discard option off, use **Preserved Work…** on the
+iPhone to see counts of the edits and drafts it kept separately.
 
 ### Signed iCloud trial
 

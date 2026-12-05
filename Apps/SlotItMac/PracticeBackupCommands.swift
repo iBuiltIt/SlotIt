@@ -3,19 +3,28 @@ import SwiftUI
 import SlotItStore
 import UniformTypeIdentifiers
 
+struct SharedPracticeRestore {
+    let present: (() -> Void)?
+}
+
+extension FocusedValues {
+    @Entry var sharedPracticeRestore: SharedPracticeRestore?
+}
+
 @MainActor
 struct PracticeBackupCommands: Commands {
     @Binding var practice: CalendarPractice?
     let draftGuard: ProfileDraftGuard
     let reloadWorkspace: () -> Void
     @FocusedValue(\.workspaceNavigation) private var workspace
+    @FocusedValue(\.sharedPracticeRestore) private var sharedRestore
 
     var body: some Commands {
         CommandGroup(after: .importExport) {
             Button("Back Up Practice…", action: backUp)
                 .disabled(practice == nil || workspace == nil)
             Button("Restore Practice…", action: restore)
-                .disabled(practice == nil || workspace == nil)
+                .disabled(sharedRestore.map { $0.present == nil } ?? (practice == nil || workspace == nil))
         }
     }
 
@@ -39,6 +48,10 @@ struct PracticeBackupCommands: Commands {
     }
 
     private func restore() {
+        if let sharedRestore {
+            sharedRestore.present?()
+            return
+        }
         guard let store = practice?.store else { return }
         let panel = NSOpenPanel()
         panel.title = "Restore Practice"

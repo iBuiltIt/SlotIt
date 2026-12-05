@@ -9,6 +9,24 @@ import Testing
                                               userRecordName: "FakeAppleID")
     private let practiceID = UUID()
 
+    @Test func customerAndDevelopmentAccountsCannotUseTheOtherDeployment() {
+        let user = "SameExampleAppleAccount"
+        let customer = PracticeSyncAccount(containerIdentifier: PracticeSyncDeployment.customer.containerIdentifier,
+                                           environment: .production, userRecordName: user)
+        let development = PracticeSyncAccount(containerIdentifier: PracticeSyncDeployment.development.containerIdentifier,
+                                              environment: .development, userRecordName: user, developmentScope: UUID())
+        let scopedCustomer = PracticeSyncAccount(containerIdentifier: customer.containerIdentifier, environment: .production,
+                                                 userRecordName: user, developmentScope: UUID())
+        let staging = PracticeSyncAccount(containerIdentifier: customer.containerIdentifier, environment: .development,
+                                          userRecordName: user)
+        #expect(PracticeSyncDeployment.customer.matches(customer))
+        #expect(PracticeSyncDeployment.development.matches(development))
+        #expect(!PracticeSyncDeployment.customer.matches(development))
+        #expect(!PracticeSyncDeployment.development.matches(customer))
+        #expect(!PracticeSyncDeployment.customer.matches(scopedCustomer))
+        #expect(!PracticeSyncDeployment.customer.matches(staging))
+    }
+
     @Test func businessPayloadExistsOnlyInAnEncryptedField() throws {
         let operation = PracticeSyncOperation(id: UUID(), recordType: "clientProfile",
                                               payloadJSON: #"{"name":"Taylor Example","future":1.234567890123456789}"#)

@@ -1,4 +1,4 @@
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import AppKit
 import SlotItDomain
 import SlotItStore
@@ -12,20 +12,37 @@ struct MacDevelopmentTrial: View {
     @Binding var openAttempt: Int
     @State private var sync = DevelopmentSyncHost()
     @State private var initialized = false
+    @State private var resetFailed = false
     @State private var usesLegacyWorkspace = false
     @State private var hasSeparateWorkspace = false
     @State private var choosing = false
     @State private var cloudChoice: PracticeSyncBinding?
+    @State private var canCreatePractice = false
+    @State private var publishOnOpen = false
     @State private var askingToPublish = false
     @State private var openedWorkspace: MacDevelopmentPracticeAdoption.Opened?
     @State private var attemptedReplacement: PracticeSyncBinding?
     @State private var showingReplacementBackup = false
+    @State private var confirmingStartOver: PracticeSyncBinding?
     @State private var showingRecurringEndDates = false
     @State private var restoreReview: RestoreReview?
     @State private var pricingReview: PricingReview?
     @State private var reverifiedThisActivation = false
     @State private var pendingActivationSync: PracticeSyncBinding?
     @Environment(\.scenePhase) private var scenePhase
+    private let ownerPractice = DevelopmentSyncHost.usesSharedPracticeSetup
+
+    private var requestsTrialPublication: Bool {
+        DevelopmentSyncHost.deployment.environment == .development
+            && ProcessInfo.processInfo.arguments.contains("--publish-development-practice")
+    }
+
+    private static let localReset = Result<Void, any Error> {
+        guard DevelopmentSyncHost.opensOwnerPractice,
+              ProcessInfo.processInfo.arguments.contains("--reset-owner-practice") else { return }
+        do { try FileManager.default.removeItem(at: DevelopmentSyncHost.directory) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { }
+    }
 
     private enum RestoreAction: Equatable {
         case resume, abort
@@ -78,20 +95,26 @@ struct MacDevelopmentTrial: View {
 
     private var workspaceWithSyncObservers: some View {
         restoreViews
-        .confirmationDialog("Publish the sample practice to iCloud?", isPresented: $askingToPublish, titleVisibility: .visible) {
-            Button("Publish Sample Practice") { Task { await connectOrPublish(allowPublish: true) } }
+        .confirmationDialog(ownerPractice ? "Connect this practice to iCloud?" : "Publish the sample practice to iCloud?",
+                            isPresented: $askingToPublish, titleVisibility: .visible) {
+            Button(ownerPractice ? "Connect to iCloud" : "Publish Sample Practice") { Task { await connectOrPublish(allowPublish: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The signed iPhone build can open this practice using the same iCloud account.")
+            Text(ownerPractice ? "Open SlotIt on your iPhone with the same Apple Account to use this practice."
+                 : "The signed iPhone build can open this practice using the same iCloud account.")
         }
         .task {
             guard !initialized else { return }
             initialized = true
+            if case .failure = Self.localReset {
+                resetFailed = true
+                return
+            }
             await verify()
         }
         .task(id: practice.map(ObjectIdentifier.init)) {
             if usesLegacyWorkspace, practice != nil {
-                await connectOrPublish(allowPublish: ProcessInfo.processInfo.arguments.contains("--publish-development-practice"))
+                await connectOrPublish(allowPublish: publishOnOpen || requestsTrialPublication)
             }
         }
         .onChange(of: practice?.appointments) { sync.localEditCommitted() }
@@ -124,7 +147,10 @@ struct MacDevelopmentTrial: View {
     @ViewBuilder
     private var workspace: some View {
         Group {
-            if sync.access != nil, usesLegacyWorkspace || practice != nil {
+            if resetFailed {
+                ContentUnavailableView("Couldn’t clear this Mac’s copy", systemImage: "exclamationmark.triangle",
+                                       description: Text("Quit SlotIt and try the clean launch again."))
+            } else if sync.access != nil, usesLegacyWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, checkedStartupSettings: $checkedStartupSettings,
                                practice: $practice, openAttempt: $openAttempt)
                     .environment(sync)
@@ -136,9 +162,17 @@ struct MacDevelopmentTrial: View {
                     .disabled(sync.editsPaused)
             } else {
                 ContentUnavailableView {
-                    Label("Development Practice", systemImage: "icloud")
+                    Label(ownerPractice ? "Set Up SlotIt" : "Development Practice", systemImage: "icloud")
                 } description: {
-                    if cloudChoice != nil && hasSeparateWorkspace {
+                    if ownerPractice {
+                        if cloudChoice != nil {
+                            Text("You already have a practice in iCloud. Starting over erases your current practice and replaces it with an empty one on all your devices.")
+                        } else if canCreatePractice {
+                            Text("Use the same Apple Account on your iPhone to open this practice.")
+                        } else if choosing {
+                            Text("Checking for your practice in iCloud…")
+                        }
+                    } else if cloudChoice != nil && hasSeparateWorkspace {
                         Text("Opening the iCloud sample keeps this Mac’s sample in its own local copy.")
                     } else {
                         Text("Open a sample practice to check iCloud sync.")
@@ -148,11 +182,22 @@ struct MacDevelopmentTrial: View {
                         Button("Verify iCloud Account") { Task { await verify() } }
                     } else {
                         if let cloudChoice {
-                            Button("Open iCloud Sample") { Task { await adopt(cloudChoice) } }
+                            Button(ownerPractice ? "Sync Existing Practice" : "Open iCloud Sample") { Task { await adopt(cloudChoice) } }
+                            if ownerPractice {
+                                Button("Restore Backup…") { showingReplacementBackup = true }
+                                Button("Start Over…", role: .destructive) { confirmingStartOver = cloudChoice }
+                            }
+                        } else if ownerPractice, canCreatePractice {
+                            Button(hasSeparateWorkspace ? "Connect This Practice" : "Create Practice") {
+                                publishOnOpen = true
+                                openLegacy()
+                            }
                         } else {
                             Button("Check iCloud Again") { Task { await verify() } }
                         }
-                        Button(hasSeparateWorkspace ? "Keep This Mac Sample" : "Create Mac Sample", action: openLegacy)
+                        if !ownerPractice {
+                            Button(hasSeparateWorkspace ? "Keep This Mac Sample" : "Create Mac Sample", action: openLegacy)
+                        }
                     }
                 }
                 .disabled(choosing)
@@ -195,7 +240,7 @@ struct MacDevelopmentTrial: View {
             Spacer()
             if sync.access != nil, practice != nil {
                 if sync.cachedBinding == nil {
-                    Button("Publish Sample Practice…") { askingToPublish = true }
+                    Button(ownerPractice ? "Connect to iCloud…" : "Publish Sample Practice…") { askingToPublish = true }
                         .disabled(sync.session.isBusy || choosing)
                 } else if let target = sync.session.replacementRequired {
                     Button("Open Restored Practice") { Task { await installReplacement(target) } }
@@ -253,7 +298,7 @@ struct MacDevelopmentTrial: View {
                         Button("Review End Dates…") { showingRecurringEndDates = true }
                             .disabled(sync.session.isBusy)
                     }
-                    Button("Review Restore Backup…") { showingReplacementBackup = true }
+                    Button(ownerPractice ? "Restore on All Devices…" : "Review Restore Backup…") { showingReplacementBackup = true }
                         .disabled(openedWorkspace == nil || sync.editsPaused || choosing)
                     Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.session.isBusy)
                 }
@@ -269,6 +314,12 @@ struct MacDevelopmentTrial: View {
               let review = try? practice.store.reviewSessionPricingConflict()
         else { return nil }
         return PricingReview(review: review, binding: binding)
+    }
+
+    private var sharedRestoreAction: SharedPracticeRestore? {
+        guard ownerPractice, openedWorkspace != nil || cloudChoice != nil else { return nil }
+        let canRestore = sync.access?.canSync == true && !choosing && !sync.session.isBusy && !sync.editsPaused
+        return SharedPracticeRestore(present: canRestore ? { showingReplacementBackup = true } : nil)
     }
 
     private var restoreViews: some View {
@@ -289,15 +340,30 @@ struct MacDevelopmentTrial: View {
                 }
             }
             .sheet(isPresented: $showingReplacementBackup) {
-                if let workspace = openedWorkspace, let access = sync.access {
-                    MacPracticeReplacementPreview(store: workspace.store, binding: workspace.binding, verifyAccess: {
+                if let binding = openedWorkspace?.binding ?? cloudChoice, let access = sync.access {
+                    MacPracticeReplacementPreview(store: openedWorkspace?.store, binding: binding, verifyAccess: {
                         try sync.session.verifyLocalAccess(access)
-                    }, onReplace: { preparation in
-                        try await runRestoreCommand { store, access in
-                            try await sync.session.replacePracticeFromMac(in: store, preparation: preparation, access: access)
-                        }
+                    }, onReplace: { preparation, discardUnsent in
+                        try await replaceSharedPractice(binding, discardUnsent: discardUnsent) { _ in preparation }
                     })
                 }
+            }
+            .focusedSceneValue(\.sharedPracticeRestore, sharedRestoreAction)
+            .confirmationDialog("Erase your practice on all devices?", isPresented: Binding(
+                get: { confirmingStartOver != nil }, set: { if !$0 { confirmingStartOver = nil } }
+            ), titleVisibility: .visible, presenting: confirmingStartOver) { binding in
+                Button("Erase Practice on All Devices", role: .destructive) {
+                    Task {
+                        do {
+                            try await replaceSharedPractice(binding, discardUnsent: true) {
+                                try $0.prepareEmptyPracticeReplacement(replacing: binding)
+                            }
+                        } catch { sync.display(error) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This removes your current clients, appointments, payments, and unsent changes. Your other devices open the empty practice the next time they sync.")
             }
             .confirmationDialog(restoreReview?.action.title ?? "Replace Practice", isPresented: Binding(
                 get: { restoreReview != nil }, set: { if !$0 { restoreReview = nil } }
@@ -317,6 +383,7 @@ struct MacDevelopmentTrial: View {
         openedWorkspace = nil
         attemptedReplacement = nil
         showingReplacementBackup = false
+        confirmingStartOver = nil
         restoreReview = nil
         pricingReview = nil
         usesLegacyWorkspace = false
@@ -324,6 +391,7 @@ struct MacDevelopmentTrial: View {
     }
 
     private func checkCloudOnActivation() {
+        guard !resetFailed, confirmingStartOver == nil, !showingReplacementBackup else { return }
         if sync.access == nil {
             guard initialized, !reverifiedThisActivation else { return }
             reverifiedThisActivation = true
@@ -347,7 +415,7 @@ struct MacDevelopmentTrial: View {
     }
 
     private func verify() async {
-        guard !choosing else { return }
+        guard !choosing, !resetFailed else { return }
         choosing = true
         defer { choosing = false }
         do {
@@ -362,12 +430,24 @@ struct MacDevelopmentTrial: View {
                 try await connect(opened)
                 return
             }
-            if ProcessInfo.processInfo.arguments.contains("--publish-development-practice") {
+            if requestsTrialPublication {
                 openLegacy()
                 return
             }
             cloudChoice = nil
-            if access.canSync, case .active(let binding) = try await sync.session.inspectHead(access: access) { cloudChoice = binding }
+            canCreatePractice = false
+            guard access.canSync else { return }
+            switch try await sync.session.inspectHead(access: access) {
+            case .active(let binding):
+                cloudChoice = binding
+            case .absent, .uninitialized:
+                canCreatePractice = true
+            case .staging, .cutover:
+                if ownerPractice, hasSeparateWorkspace {
+                    publishOnOpen = true
+                    openLegacy()
+                }
+            }
         } catch { sync.display(error) }
     }
 
@@ -377,13 +457,31 @@ struct MacDevelopmentTrial: View {
     }
 
     private func adopt(_ binding: PracticeSyncBinding) async {
-        guard !choosing, let access = sync.access else { return }
+        do { try await openSharedPractice(binding) }
+        catch { sync.display(error) }
+    }
+
+    private func openSharedPractice(_ binding: PracticeSyncBinding) async throws {
+        if let openedWorkspace {
+            guard openedWorkspace.binding == binding else { throw PracticeSyncError.headChanged }
+            return
+        }
+        guard !choosing, let access = sync.access else { throw DevelopmentPracticeSyncSessionError.busy }
         choosing = true
         defer { choosing = false }
-        do {
-            let opened = try await MacDevelopmentPracticeAdoption(session: sync.session).adopt(selected: binding, access: access)
-            try await connect(opened)
-        } catch { sync.display(error) }
+        let opened = try await MacDevelopmentPracticeAdoption(session: sync.session).adopt(selected: binding, access: access,
+            intoRegularPractice: ownerPractice && !hasSeparateWorkspace)
+        try await connect(opened)
+    }
+
+    private func replaceSharedPractice(_ binding: PracticeSyncBinding, discardUnsent: Bool,
+                                       preparation: @MainActor (PracticeStore) throws -> PracticeReplacementPreparation) async throws {
+        try await openSharedPractice(binding)
+        try await runRestoreCommand { store, access in
+            let prepared = try preparation(store)
+            try await sync.session.replacePracticeFromMac(in: store, preparation: prepared,
+                                                         discardUnsent: discardUnsent, access: access)
+        }
     }
 
     private func connect(_ opened: MacDevelopmentPracticeAdoption.Opened) async throws {

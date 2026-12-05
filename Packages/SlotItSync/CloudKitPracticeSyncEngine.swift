@@ -45,7 +45,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
     public init(binding: PracticeSyncBinding, store: any PracticeSyncEngineStore,
                 onEvent: @escaping @Sendable (PracticeSyncEngineEvent) -> Void = { _ in }) throws {
         let account = binding.account
-        guard account.environment == .development, !account.containerIdentifier.isEmpty,
+        guard !account.containerIdentifier.isEmpty,
+              account.environment == .development || account.developmentScope == nil,
               binding.generation.zone.ownerName == account.userRecordName,
               !account.userRecordName.isEmpty, account.userRecordName != CKCurrentUserDefaultName
         else { throw PracticeSyncError.wrongAccount }
@@ -53,7 +54,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         self.store = store
         self.onEvent = onEvent
         let containerIdentifier = account.containerIdentifier
-        self.transport = CloudKitPracticeSyncTransport(developmentContainerIdentifier: containerIdentifier)
+        self.transport = CloudKitPracticeSyncTransport(containerIdentifier: containerIdentifier, environment: account.environment,
+                                                       developmentScope: account.developmentScope)
         self.database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
         self.dataZone = CloudKitPracticeRecordCodec.zoneID(binding.generation.zone)
         self.controlZone = CloudKitPracticeRecordCodec.headID(for: account).zoneID

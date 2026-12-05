@@ -67,7 +67,7 @@ struct SlotItApp: App {
 
     @ViewBuilder
     private var standardWindow: some View {
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         if DevelopmentSyncHost.runsDevelopmentTrial {
             MacDevelopmentTrial(profileDraftGuard: profileUndoMenu.profileDraftGuard,
                                 checkedStartupSettings: $checkedStartupSettings, practice: $practice, openAttempt: $openAttempt)
@@ -347,9 +347,9 @@ struct CalendarWindow: View {
 let newerPracticeMessage = "Update SlotIt to open this practice."
 
 private var macPracticeURL: URL {
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     if DevelopmentSyncHost.runsDevelopmentTrial {
-        return DevelopmentSyncHost.directory.appending(path: "Practice.sqlite")
+        return DevelopmentSyncHost.macPracticeDirectory.appending(path: "Practice.sqlite")
     }
     #endif
     return URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory).appending(path: "Practice.sqlite")
@@ -373,8 +373,10 @@ private func openMacPractice() throws -> (store: PracticeStore, url: URL) {
 private actor MacPracticeLoader {
     func open() async throws -> sending (PracticeStore, PracticeReader, PracticeWorkspaceSnapshot) {
         let (store, url) = try openMacPractice()
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
-        if DevelopmentSyncHost.runsDevelopmentTrial { try MacDevelopmentTrial.prepareSample(store) }
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+        if DevelopmentSyncHost.runsDevelopmentTrial, !DevelopmentSyncHost.usesSharedPracticeSetup {
+            try MacDevelopmentTrial.prepareSample(store)
+        }
         #endif
         let reader = try PracticeReader(url: url)
         let snapshot = try await reader.read { try $0.workspaceSnapshot() }
@@ -908,7 +910,7 @@ final class CalendarPractice {
         return CalendarPractice(store: store, reader: reader, snapshot: snapshot)
     }
 
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     static func openDevelopmentAdoption(_ opened: MacDevelopmentPracticeAdoption.Opened) async throws -> CalendarPractice {
         let snapshot = try await opened.reader.read { try $0.workspaceSnapshot() }
         return CalendarPractice(store: opened.store, reader: opened.reader, snapshot: snapshot)
@@ -1668,7 +1670,7 @@ final class CalendarPractice {
         if before != after { pricingSettingsRevision += 1 }
     }
 
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     func refreshDevelopmentPricingSettings() {
         pricingSettingsRevision += 1
     }

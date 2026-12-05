@@ -1,7 +1,7 @@
 import Foundation
 import SlotItDomain
 import SlotItStore
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import SlotItSync
 #endif
 
@@ -68,7 +68,7 @@ final class PhonePractice {
         #if DEBUG
         guard !PhonePrepaidReviewLaunch.isRequested else { throw PracticeSyncError.invalidHead }
         #endif
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         if let workspace = try selectedDevelopmentSetupWorkspace() { return try openDevelopmentSetupLocal(workspace) }
         #endif
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -160,10 +160,11 @@ final class PhonePractice {
                              workspaceSelection: workspaceSelection, developmentLocation: developmentLocation)
     }
 
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     private static let developmentSetupDefaultsKey = "opensDevelopmentSetupWorkspace"
 
     private static let developmentSetupSelection: Result<PhoneSetupDevelopmentWorkspace?, any Error> = Result {
+        guard DevelopmentSyncHost.deployment.environment == .development else { return nil }
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "--development-setup-workspace") {
             let argument = arguments.index(after: index)
@@ -215,14 +216,15 @@ final class PhonePractice {
         guard download.binding == binding else { throw PracticeSyncError.headChanged }
         let directory = try downloadedDevelopmentDirectory(for: binding, setupWorkspace: setupWorkspace)
         _ = try developmentDatabaseExists(in: directory)
-        return try open(in: directory, zone: .current, isFake: true, clock: Date.init,
+        return try open(in: directory, zone: .current, isFake: binding.account.environment == .development, clock: Date.init,
                         developmentLocation: downloadLocation(original: binding, setupWorkspace: setupWorkspace),
                         downloadedBinding: binding, download: download)
     }
 
     static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample,
                                       location: DevelopmentLocation = .phoneFirst) -> PhonePractice {
-        PhonePractice(store: sample.store, reader: sample.reader, isFake: true, clock: Date.init,
+        PhonePractice(store: sample.store, reader: sample.reader,
+                      isFake: DevelopmentSyncHost.deployment.environment == .development, clock: Date.init,
                       workspaceSelection: nil, developmentLocation: location)
     }
 
@@ -232,7 +234,7 @@ final class PhonePractice {
         try requireSuccessor(selected, of: original)
         let directory = try downloadedDevelopmentDirectory(for: original, setupWorkspace: setupWorkspace)
         guard try developmentDatabaseExists(in: directory) else { return nil }
-        let practice = try open(in: directory, zone: .current, isFake: true, clock: Date.init,
+        let practice = try open(in: directory, zone: .current, isFake: selected.account.environment == .development, clock: Date.init,
                                 developmentLocation: downloadLocation(original: original, setupWorkspace: setupWorkspace))
         return (practice, try acceptedDevelopmentBinding(in: practice.store, selected: selected))
     }
@@ -281,7 +283,7 @@ final class PhonePractice {
     private static func validateDevelopmentBinding(_ binding: PracticeSyncBinding) throws {
         let account = binding.account
         let generation = binding.generation
-        guard account.environment == .development, account.containerIdentifier == DevelopmentPracticeSyncSession.containerIdentifier,
+        guard DevelopmentSyncHost.deployment.matches(account),
               !account.userRecordName.isEmpty, account.userRecordName == generation.zone.ownerName else {
             throw PracticeSyncError.wrongAccount
         }

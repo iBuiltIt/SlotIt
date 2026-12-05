@@ -69,7 +69,7 @@ public enum PracticeSyncRestoreForwardStep: Sendable {
 /// conditional CloudKit operations. These decisions never perform I/O.
 public enum PracticeSyncRestore {
     public static func claim(_ source: PracticeSyncBaseline, replacing binding: PracticeSyncBinding,
-                             using evidence: PracticeSyncRestoreEvidence, attemptID: UUID = UUID(),
+                             using evidence: PracticeSyncRestoreEvidence, discardUnsent: Bool = false, attemptID: UUID = UUID(),
                              zoneID: UUID = UUID()) throws -> PracticeSyncRestoreChange {
         guard evidence.account == binding.account else { throw PracticeSyncError.wrongAccount }
         guard evidence.practiceID == binding.practiceID else { throw PracticeSyncError.wrongPractice }
@@ -78,7 +78,9 @@ public enum PracticeSyncRestore {
         guard evidence.highestObservedGeneration < Int.max else { throw PracticeSyncRestoreError.generationExhausted }
         let zone = PracticeSyncZoneID(ownerName: binding.account.userRecordName, id: zoneID)
         guard !evidence.hasAllocated(zone) else { throw PracticeSyncRestoreError.zoneAlreadyAllocated }
-        let target = PracticeSyncGeneration(number: evidence.highestObservedGeneration + 1, zone: zone, baseline: source)
+        let cutoff = discardUnsent ? binding.generation.number : binding.generation.discardUnsentThroughGeneration
+        let target = PracticeSyncGeneration(number: evidence.highestObservedGeneration + 1, zone: zone, baseline: source,
+                                            discardUnsentThroughGeneration: cutoff)
         let attempt = PracticeSyncHead.Attempt(id: attemptID, target: target, prior: binding.generation)
         let head = PracticeSyncHead(account: binding.account, practiceID: binding.practiceID,
                                     phase: .staging(attempt), highestAllocatedGeneration: target.number)

@@ -15,11 +15,14 @@ public struct PracticeSyncAccount: Codable, Equatable, Hashable, Sendable {
     public let containerIdentifier: String
     public let environment: Environment
     public let userRecordName: String
+    public let developmentScope: UUID?
 
-    public init(containerIdentifier: String, environment: Environment, userRecordName: String) {
+    public init(containerIdentifier: String, environment: Environment, userRecordName: String,
+                developmentScope: UUID? = nil) {
         self.containerIdentifier = containerIdentifier
         self.environment = environment
         self.userRecordName = userRecordName
+        self.developmentScope = developmentScope
     }
 }
 
@@ -45,17 +48,21 @@ public struct PracticeSyncGeneration: Codable, Equatable, Sendable {
     public let zone: PracticeSyncZoneID
     public let baselineCount: Int
     public let baselineDigest: String
+    public let discardUnsentThroughGeneration: Int?
 
-    init(number: Int, zone: PracticeSyncZoneID, baseline: PracticeSyncBaseline) {
+    init(number: Int, zone: PracticeSyncZoneID, baseline: PracticeSyncBaseline,
+         discardUnsentThroughGeneration: Int? = nil) {
         self.number = number
         self.zone = zone
         self.baselineCount = baseline.operations.count
         self.baselineDigest = baseline.digest
+        self.discardUnsentThroughGeneration = discardUnsentThroughGeneration
     }
 
     var isValid: Bool {
         let digest = baselineDigest.utf8
         return number > 0 && zone.isValid && baselineCount >= 0 && digest.count == 64
+            && (discardUnsentThroughGeneration.map { $0 > 0 && $0 < number } ?? true)
             && digest.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 }
@@ -107,8 +114,12 @@ public struct PracticeSyncHead: Codable, Equatable, Sendable {
             guard attempt.target.isValid, attempt.target.number == highestAllocatedGeneration,
                   latestDisposition == nil else { throw PracticeSyncError.invalidHead }
             if let prior = attempt.prior {
-                guard prior.isValid, prior.number < attempt.target.number, prior.zone != attempt.target.zone
+                guard prior.isValid, prior.number < attempt.target.number, prior.zone != attempt.target.zone,
+                      attempt.target.discardUnsentThroughGeneration == prior.number
+                      || attempt.target.discardUnsentThroughGeneration == prior.discardUnsentThroughGeneration
                 else { throw PracticeSyncError.invalidHead }
+            } else if attempt.target.discardUnsentThroughGeneration != nil {
+                throw PracticeSyncError.invalidHead
             }
             return
         case .active(let generation):

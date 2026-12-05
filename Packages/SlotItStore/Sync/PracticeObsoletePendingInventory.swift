@@ -138,6 +138,18 @@ enum PracticeObsoletePendingInventory {
         try insert(Item(id: source.practiceID, record: .priorHistory(bytes)), sourceKey: encode(source), in: db)
     }
 
+    static func discardEarlierWork(through generation: Int, for binding: PracticeSyncBinding, in db: Database) throws {
+        guard db.isInsideTransaction else { throw PracticeSyncError.headChanged }
+        let keys = try Data.fetchAll(db, sql: "SELECT DISTINCT source_binding FROM \(table)")
+        let decoder = JSONDecoder()
+        for key in keys {
+            let source = try decoder.decode(PracticeSyncBinding.self, from: key)
+            guard source.account == binding.account, source.practiceID == binding.practiceID,
+                  source.generation.number <= generation else { continue }
+            try db.execute(sql: "DELETE FROM \(table) WHERE source_binding = ?", arguments: [key])
+        }
+    }
+
     /// Require the selected accepted copy. A source binding alone does not
     /// authorize access, even when its old generation still exists locally.
     static func items(from source: PracticeSyncBinding, accessedFrom current: PracticeSyncBinding,

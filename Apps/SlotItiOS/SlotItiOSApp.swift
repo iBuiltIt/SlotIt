@@ -1,6 +1,6 @@
 import SwiftUI
 import SlotItStore
-#if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+#if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import SlotItSync
 #endif
 
@@ -22,8 +22,8 @@ struct SlotItiOSApp: App {
 
     @ViewBuilder
     private var regularWorkspace: some View {
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
-        if !PhonePractice.requestsDevelopmentSetup, PhoneDevelopmentTrial.isSelected {
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+        if DevelopmentSyncHost.usesSharedPracticeSetup || (!PhonePractice.requestsDevelopmentSetup && PhoneDevelopmentTrial.isSelected) {
             PhoneDevelopmentTrial()
         } else {
             PhoneWorkspace()
@@ -39,7 +39,7 @@ private struct PhoneWorkspace: View {
     @State private var needsSetup = false
     @State private var openError: String?
     @State private var openAttempt = 0
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     @State private var setupWorkspace: PhoneSetupDevelopmentWorkspace?
     @State private var setupSync: DevelopmentSyncHost?
     @State private var showsConnectedWorkspace = false
@@ -47,7 +47,7 @@ private struct PhoneWorkspace: View {
 
     var body: some View {
         Group {
-            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
             if showsConnectedWorkspace, let setupWorkspace, let setupSync {
                 PhoneDevelopmentTrial(setupWorkspace: setupWorkspace, sync: setupSync, onOpenLocal: reopen)
             } else { localContent }
@@ -84,7 +84,7 @@ private struct PhoneWorkspace: View {
             let opened = try PhonePractice.open()
             if let selection = opened.workspaceSelection {
                 let route = try selection.route(local: opened.store)
-                #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+                #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
                 if let fixture = try PhonePractice.selectedDevelopmentSetupWorkspace() {
                     if setupWorkspace != fixture {
                         setupWorkspace = fixture
@@ -128,14 +128,14 @@ private struct PhoneWorkspace: View {
     private func setup(for practice: PhonePractice, context: PhonePracticeSetupContext) -> PhonePracticeSetupView {
         var actions = PhonePracticeSetupView.Actions(createLocal: {
             guard let selection = practice.workspaceSelection else { throw PracticeSyncError.initializationUnavailable }
-            #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+            #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
             try selection.createLocal(in: practice.store, forDevelopmentSetup: setupWorkspace != nil)
             #else
             try selection.createLocal(in: practice.store)
             #endif
             needsSetup = false
         }, didRestore: reopen)
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         if let workspace = setupWorkspace, let sync = setupSync {
             let connection = PhoneDevelopmentFirstConnection(session: sync.session, setupWorkspace: workspace)
             actions.checkCloud = {
@@ -166,13 +166,13 @@ private struct PhoneWorkspace: View {
     }
 
     private func settingsSetup(for practice: PhonePractice) -> (() -> PhonePracticeSetupView)? {
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         if setupWorkspace != nil { return { setup(for: practice, context: .local) } }
         #endif
         return nil
     }
 
-    #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     private func verifySetupAccount(_ sync: DevelopmentSyncHost) async throws -> DevelopmentPracticeSyncAccess {
         try await sync.verifyAccount()
         guard let access = sync.access else { throw PhonePracticeSetupFailure.signInRequired }
@@ -188,7 +188,7 @@ private struct PhoneWorkspace: View {
 
     private func reopen() {
         practice = nil
-        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         showsConnectedWorkspace = false
         #endif
         openAttempt += 1

@@ -15,11 +15,38 @@ extension PracticeStore {
         try preparePracticeReplacement(replacing: binding) { try $0.previewRestore(from: url) }
     }
 
+    /// Read a backup on a fresh device, before it opens the shared practice.
+    public static func previewPracticeReplacement(from url: URL, replacing binding: PracticeSyncBinding)
+        throws -> PracticeReplacementPreparation {
+        try replacementFromBackup(replacing: binding, now: Date.init) { try $0.previewRestore(from: url) }
+    }
+
+    public func prepareEmptyPracticeReplacement(replacing binding: PracticeSyncBinding) throws -> PracticeReplacementPreparation {
+        try requireReplacementBinding(binding)
+        let empty = try PracticeStore(inMemoryWith: timeZone, now: now)
+        let baseline = try empty.db.write { db in
+            try db.execute(sql: "UPDATE backup_state SET practice_id = ? WHERE id = 1", arguments: [binding.practiceID])
+            return try Self.captureInitialSyncSource(in: db).baseline
+        }
+        try requireReplacementBinding(binding)
+        let summary = PracticeBackupSummary(date: now(), clients: 0, bookings: 0, pending: 0,
+                                             payments: [:], remainingSessions: 0, linkedFiles: [])
+        return PracticeReplacementPreparation(binding: binding, baseline: baseline, summary: summary)
+    }
+
     func preparePracticeReplacement(replacing binding: PracticeSyncBinding,
                                     readPreview: (PracticeStore) throws -> PracticeRestorePreview)
         throws -> PracticeReplacementPreparation {
         try requireReplacementBinding(binding)
 
+        let preparation = try Self.replacementFromBackup(replacing: binding, now: now, readPreview: readPreview)
+        try requireReplacementBinding(binding)
+        return preparation
+    }
+
+    private static func replacementFromBackup(replacing binding: PracticeSyncBinding, now: @escaping () -> Date,
+                                              readPreview: (PracticeStore) throws -> PracticeRestorePreview)
+        throws -> PracticeReplacementPreparation {
         let temporary = try PracticeStore(inMemoryWith: .gmt, now: now)
         let preview = try readPreview(temporary)
         try temporary.restoreBackup(preview)
@@ -28,7 +55,6 @@ extension PracticeStore {
             return try Self.captureInitialSyncSource(in: db).baseline
         }
 
-        try requireReplacementBinding(binding)
         return PracticeReplacementPreparation(binding: binding, baseline: baseline, summary: preview.summary)
     }
 

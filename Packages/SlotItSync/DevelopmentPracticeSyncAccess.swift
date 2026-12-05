@@ -17,6 +17,29 @@ public enum DevelopmentPracticeSyncSessionError: Error, Equatable, Sendable {
     case entitlementUnavailable, verifiedAccountRequired, busy, syncOffline
 }
 
+public enum PracticeSyncDeployment: Sendable {
+    case development, customer
+
+    public var containerIdentifier: String {
+        switch self {
+        case .development: "iCloud.dev.slotit.SlotItDevelopment"
+        case .customer: "iCloud.dev.slotit.SlotIt"
+        }
+    }
+
+    public var environment: PracticeSyncAccount.Environment {
+        switch self {
+        case .development: .development
+        case .customer: .production
+        }
+    }
+
+    public func matches(_ account: PracticeSyncAccount) -> Bool {
+        account.containerIdentifier == containerIdentifier && account.environment == environment
+            && (environment == .development || account.developmentScope == nil)
+    }
+}
+
 /// The app may reopen a bound copy offline only with the same device identity
 /// seen throughout a successful CloudKit lookup for this account.
 struct DevelopmentPracticeSyncIdentity: Codable {
@@ -53,15 +76,16 @@ struct DevelopmentPracticeSyncIdentity: Codable {
         return [.networkFailure, .networkUnavailable, .serviceUnavailable, .accountTemporarilyUnavailable].contains(issue.code)
     }
 
-    static func canUseDevelopmentContainer(_ identifier: String) -> Bool {
+    static func canUseContainer(_ deployment: PracticeSyncDeployment) -> Bool {
         #if os(macOS)
         guard let task = SecTaskCreateFromSelf(nil),
               let containers = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil) as? [String],
               let environment = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-environment" as CFString, nil) as? String
         else { return false }
-        return containers.contains(identifier) && environment == "Development"
+        return containers.contains(deployment.containerIdentifier)
+            && environment == deployment.environment.rawValue.capitalized
         #else
-        // iOS hosts enable this session only in the signed development target.
+        // iOS uses the container and environment in the signed app’s profile.
         return true
         #endif
     }

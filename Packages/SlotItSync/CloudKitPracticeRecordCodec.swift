@@ -22,8 +22,8 @@ enum CloudKitPracticeRecordCodec {
     }
 
     static func headID(for account: PracticeSyncAccount) -> CKRecord.ID {
-        CKRecord.ID(recordName: Wire.head,
-                    zoneID: CKRecordZone.ID(zoneName: "SlotIt-Control", ownerName: account.userRecordName))
+        let zone = account.developmentScope.map { "SlotIt-Control-\($0.uuidString.lowercased())" } ?? "SlotIt-Control"
+        return CKRecord.ID(recordName: Wire.head, zoneID: CKRecordZone.ID(zoneName: zone, ownerName: account.userRecordName))
     }
 
     static func zoneID(_ zone: PracticeSyncZoneID) -> CKRecordZone.ID {

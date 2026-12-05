@@ -14,12 +14,16 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncRestoreTransport {
     private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Download")
     private static let recordsPerRequest = 100
     private let containerIdentifier: String
+    private let environment: PracticeSyncAccount.Environment
+    private let developmentScope: UUID?
     private let container: CKContainer
     private let database: CKDatabase
 
-    public init(developmentContainerIdentifier: String) {
-        self.containerIdentifier = developmentContainerIdentifier
-        let container = CKContainer(identifier: developmentContainerIdentifier)
+    public init(containerIdentifier: String, environment: PracticeSyncAccount.Environment, developmentScope: UUID? = nil) {
+        self.containerIdentifier = containerIdentifier
+        self.environment = environment
+        self.developmentScope = developmentScope
+        let container = CKContainer(identifier: containerIdentifier)
         self.container = container
         self.database = container.privateCloudDatabase
     }
@@ -30,7 +34,8 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncRestoreTransport {
         guard status == .available else { throw CloudKitPracticeSyncError.accountUnavailable(status) }
         let user = try await container.userRecordID().recordName
         guard !user.isEmpty, user != CKCurrentUserDefaultName else { throw PracticeSyncError.wrongAccount }
-        return PracticeSyncAccount(containerIdentifier: containerIdentifier, environment: .development, userRecordName: user)
+        return PracticeSyncAccount(containerIdentifier: containerIdentifier, environment: environment,
+                                   userRecordName: user, developmentScope: developmentScope)
     }
 
     public func head(for account: PracticeSyncAccount) async throws -> PracticeSyncHeadRevision? {

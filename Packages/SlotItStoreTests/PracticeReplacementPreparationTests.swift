@@ -5,6 +5,32 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeReplacementPreparationTests {
+    @Test func freshDeviceCanPreviewBackupWithoutOpeningTheSharedPractice() throws {
+        let fixture = try Fixture()
+        let file = try fixture.export()
+        let preview = try PracticeStore.previewPracticeReplacement(from: file, replacing: fixture.binding)
+        #expect(preview.baseline == fixture.source.baseline)
+        #expect(preview.summary.clients == 1)
+        let other = PracticeSyncBinding(account: fixture.binding.account, practiceID: UUID(), generation: fixture.binding.generation)
+        #expect(throws: PracticeSyncError.wrongPractice) {
+            try PracticeStore.previewPracticeReplacement(from: file, replacing: other)
+        }
+    }
+
+    @Test func startingOverPreparesAnEmptyReplacementWithoutEditingTheOpenPractice() throws {
+        let fixture = try Fixture()
+        let prepared = try fixture.current.prepareEmptyPracticeReplacement(replacing: fixture.binding)
+        let replacement = try fixture.makeStore()
+        let next = fixture.generation(2, baseline: prepared.baseline)
+        try replacement.importInitialSyncDownload(.init(binding: next, baseline: prepared.baseline, laterOperations: []))
+        #expect(prepared.summary.clients == 0 && prepared.summary.bookings == 0)
+        #expect(try replacement.clients().isEmpty)
+        #expect(try replacement.appointments().isEmpty)
+        #expect(try replacement.standingSlots().isEmpty)
+        #expect(try replacement.captureInitialSyncSource().practiceID == fixture.binding.practiceID)
+        #expect(try fixture.current.appointments() == [fixture.visit])
+    }
+
     @Test func preparesOnlyTheSelectedVerifiedBackup() throws {
         let fixture = try Fixture()
         let saved = try fixture.original.move(appointmentID: fixture.visit.id, to: fixture.time(minute: 600))
