@@ -50,6 +50,31 @@ extension PracticeStore {
         }
     }
 
+    public func restorePackagePurchaseEdit(id: UUID, to target: GroupPurchaseVersion, ifCurrent expected: GroupPurchaseVersion,
+                                           originalEdit: (before: GroupPurchaseVersion, after: GroupPurchaseVersion))
+        throws -> GroupPurchaseVersion {
+        guard originalEdit.before.purchase != nil, originalEdit.after.purchase != nil else {
+            return try revisePackagePurchase(id: id, to: target.purchase, ifCurrent: expected)
+        }
+        return try db.write { db in
+            let snapshot = try ledgerSnapshot(db)
+            let current = try snapshot.packagePurchaseVersion(id: id)
+            guard let receipt = snapshot.byID[id], case .groupPurchase(let original) = receipt.fact else {
+                throw GroupPurchaseEditError.changed
+            }
+            let corrections = snapshot.entries.compactMap { entry -> (UUID, GroupPurchaseRevision)? in
+                guard case .reviseGroupPurchase(let revision) = entry.fact, revision.purchaseID == id else { return nil }
+                return (entry.id, revision)
+            }
+            let revisions = Dictionary(uniqueKeysWithValues: corrections)
+            guard let restored = LedgerProjection.restoringPurchaseCorrection(target, from: expected, current: current,
+                original: .init(id: id, purchase: original, recordedAt: receipt.recordedAt), edit: originalEdit, revisions: revisions)
+            else { throw GroupPurchaseEditError.changed }
+            let revision = GroupPurchaseRevision(purchaseID: id, predecessors: current.headIDs, purchase: restored)
+            return try writePackagePurchaseRevision(revision, expected: current, id: UUID(), snapshot: snapshot, in: db)
+        }
+    }
+
     public func reviewPackagePurchaseConflict(id: UUID) throws -> PackagePurchaseConflictReview? {
         try db.read { try ledgerSnapshot($0).packagePurchaseConflict(id: id) }
     }

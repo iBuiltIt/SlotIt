@@ -16,6 +16,14 @@ public struct ClientProfileSnapshot: Equatable, Sendable {
     public let profile: ClientProfile
     public let fileLocations: [UUID: ClientFileLocation]
     let rawDetails: Data
+    let authoredRevisionID: UUID?
+
+    init(profile: ClientProfile, fileLocations: [UUID: ClientFileLocation], rawDetails: Data, authoredRevisionID: UUID? = nil) {
+        self.profile = profile
+        self.fileLocations = fileLocations
+        self.rawDetails = rawDetails
+        self.authoredRevisionID = authoredRevisionID
+    }
 }
 
 public enum PracticeOpenError: Error {
@@ -369,23 +377,56 @@ public final class PracticeStore {
         }
     }
 
-    public func restoreClientProfileEdit(_ target: ClientProfileSnapshot,
-                                         ifCurrent expected: ClientProfileSnapshot) throws -> ClientProfileSnapshot {
+    public func restoreClientProfileEdit(_ target: ClientProfileSnapshot, ifCurrent expected: ClientProfileSnapshot,
+                                         originalEdit: (before: ClientProfileSnapshot, after: ClientProfileSnapshot)? = nil)
+        throws -> ClientProfileSnapshot {
         let clientID = expected.profile.client.id
         guard target.profile.client.id == clientID else { throw ScheduleError.clientProfileChanged }
-        let profile = try makeProfile(clientID: clientID, name: target.profile.client.name,
-                                      details: target.profile.details)
-        try validateFileLocations(target.fileLocations, for: profile.details)
         return try db.write { db in
-            let current = try PracticeDataRecords.profile(for: clientID, in: db)
-            guard try clientProfileSnapshot(current, in: db) == expected else { throw ScheduleError.clientProfileChanged }
-            let saved = try updateClientProfile(profile, current: current, expectedRevisionID: current.revisionID,
-                                                fileLocations: target.fileLocations, retaining: target.rawDetails, in: db)
+            let current = try PracticeDataRecords.profileForDisplay(for: clientID, in: db)
+            let currentSnapshot = try clientProfileSnapshot(current, in: db)
+            let draft: ClientProfileConflictRecords.ReversalDraft
+            if let originalEdit {
+                draft = try ClientProfileConflictRecords.reversalDraft(to: target, from: expected, current: currentSnapshot,
+                                                                       original: originalEdit, in: db)
+            } else {
+                guard currentSnapshot == expected else { throw ScheduleError.clientProfileChanged }
+                draft = .init(name: target.profile.client.name, details: target.profile.details, raw: target.rawDetails,
+                              predecessor: nil, locations: target.fileLocations)
+            }
+            let profile = try makeProfile(clientID: clientID, name: draft.name, details: draft.details)
+            let saved: ClientProfile
+            if let parent = draft.predecessor {
+                // The other heads retain an unresolved field. This operation reverses the
+                // original edit on its authored branch while those exact options remain open.
+                let beforeReview = try ClientProfileConflictRecords.review(for: clientID, in: db)
+                let prior = try ClientProfileConflictRecords.historicalProfile(for: clientID, at: [parent], in: db)
+                let newArchive = profile.details.archivePeriods?.first {
+                    $0.restoredFrom == nil && !(prior.details.archivePeriods ?? []).contains($0)
+                }
+                let witness = try newArchive.map { try GroupOwnerArchiveWitness.capture(clientID, date: $0.archivedFrom, in: db) }
+                try PracticeDataRecords.append(profile, replacing: parent, retaining: draft.raw, ownerArchiveWitness: witness,
+                                               observing: parent, in: db)
+                try ClientProfileConflictRecords.refresh(clientID, validating: [profile.revisionID], in: db)
+                let afterReview = try ClientProfileConflictRecords.review(for: clientID, in: db)
+                guard beforeReview.fieldReviews.map(\.field) == afterReview.fieldReviews.map(\.field),
+                      beforeReview.fieldReviews.map(\.options) == afterReview.fieldReviews.map(\.options),
+                      beforeReview.wholeProfileAlternatives.map(\.revisionID) == afterReview.wholeProfileAlternatives.map(\.revisionID)
+                else { throw ScheduleError.clientProfileChanged }
+                try validateResolvedProfileOwner(clientID, in: db)
+                saved = afterReview.profile
+            } else {
+                saved = try updateClientProfile(profile, current: current, expectedRevisionID: current.revisionID,
+                                                fileLocations: [:], retaining: draft.raw, in: db)
+            }
             let retainedFiles = Set(saved.details.references.filter { $0.target == .desktopFile }.map(\.id))
-            for id in expected.fileLocations.keys where retainedFiles.contains(id) && target.fileLocations[id] == nil {
+            let savedLocations = draft.locations.filter { retainedFiles.contains($0.key) }
+            try validateFileLocations(savedLocations, for: saved.details)
+            try saveFileLocations(savedLocations, clientID: clientID, in: db)
+            for id in currentSnapshot.fileLocations.keys where savedLocations[id] == nil {
                 try deleteFileLocation(clientID: clientID, referenceID: id, in: db)
             }
-            return try clientProfileSnapshot(saved, in: db)
+            return try clientProfileSnapshot(saved, authoredRevisionID: draft.predecessor.map { _ in profile.revisionID }, in: db)
         }
     }
 
@@ -423,7 +464,8 @@ public final class PracticeStore {
         return try PracticeDataRecords.profileForDisplay(for: clientID, in: db)
     }
 
-    private func clientProfileSnapshot(_ profile: ClientProfile, in db: Database) throws -> ClientProfileSnapshot {
+    private func clientProfileSnapshot(_ profile: ClientProfile, authoredRevisionID: UUID? = nil,
+                                       in db: Database) throws -> ClientProfileSnapshot {
         var locations: [UUID: ClientFileLocation] = [:]
         for reference in profile.details.references where reference.target == .desktopFile {
             locations[reference.id] = try fileLocation(clientID: profile.client.id, referenceID: reference.id, in: db)
@@ -431,7 +473,7 @@ public final class PracticeStore {
         guard let raw = try Data.fetchOne(db, sql: "SELECT details FROM current_client WHERE client_id = ?",
                                           arguments: [profile.client.id])
         else { throw ScheduleError.clientUnavailable }
-        return ClientProfileSnapshot(profile: profile, fileLocations: locations, rawDetails: raw)
+        return ClientProfileSnapshot(profile: profile, fileLocations: locations, rawDetails: raw, authoredRevisionID: authoredRevisionID)
     }
 
     public func setClientArchived(_ archived: Bool, clientID: UUID, expectedRevisionID: UUID) throws -> ClientProfile {

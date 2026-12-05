@@ -49,6 +49,81 @@ import Testing
         try await restored.checkCaughtUp()
     }
 
+    @Test(arguments: [false, true])
+    func eitherPeerCanKeepTheOtherPlanAssignmentAfterOnePlanRetires(keepRetired: Bool) async throws {
+        let retired = SessionPricing.Plan(name: "Retired fake plan", prices: [.init(duration: 60, people: 1, cents: 4_500)])
+        let active = SessionPricing.Plan(name: "Active fake plan", prices: [.init(duration: 60, people: 1, cents: 5_500)])
+        let fixture = try await Fixture(additionalPlans: [retired, active])
+        let left = try fixture.edit(fixture.first) {
+            $0.soloPricingPlanID = retired.id
+            $0.email = Fixture.independentEmail
+        }
+        let right = try fixture.edit(fixture.second) {
+            $0.soloPricingPlanID = active.id
+            $0.nickname = "Example nickname"
+        }
+        let prior = try fixture.second.store.sessionPricing()
+        let pricing = SessionPricing(durations: [60], plans: [fixture.originalPlan, active], defaultPlanID: fixture.originalPlan.id)
+        let removed = try fixture.second.store.saveSessionPricing(pricing, expectedRevisionID: prior.revisionID)
+        let leftWire = try await fixture.upload(fixture.first)
+        let rightWire = try await fixture.upload(fixture.second)
+        #expect(leftWire.map(\.operation.id) == [left] && Set(rightWire.map(\.operation.id)) == [right, removed])
+        try await fixture.fetch([removed, right], on: fixture.first)
+        try await fixture.fetch([left], on: fixture.second)
+
+        let open = try fixture.first.store.clientProfileFieldReviews(for: fixture.clientID)
+        let field = try #require(open.first)
+        #expect(open.count == 1 && field.field == .pricePlan && field.observedHeads == [left, right])
+        #expect(Set(field.options.map(\.revisionID)) == [left, right])
+        #expect(field.options.first { $0.revisionID == left }?.value == retired.id.uuidString)
+        #expect(field.options.first { $0.revisionID == right }?.value == active.id.uuidString)
+        #expect(try fixture.second.store.clientProfileFieldReviews(for: fixture.clientID) == open)
+        try await fixture.checkCaughtUp()
+        let openBackup = try fixture.restoreLocal(from: fixture.first.store)
+        #expect(try openBackup.clientProfileFieldReviews(for: fixture.clientID) == open)
+
+        let chooser = keepRetired ? fixture.second : fixture.first
+        let receiver = keepRetired ? fixture.first : fixture.second
+        let source = keepRetired ? left : right
+        let selected = keepRetired ? retired.id : active.id
+        let choice = UUID()
+        try chooser.store.resolveClientProfileField(fixture.clientID, choosing: source, in: field, id: choice)
+        let pending = try await fixture.pending(chooser)
+        #expect(pending.map(\.operation.id) == [choice])
+        let proof = try PracticeProfileSyncWire.projectedRevision(#require(pending.first), zone: .gmt)
+        #expect(Set(proof.wire.parents) == [left, right] && proof.details.soloPricingPlanID == selected)
+        #expect(proof.wire.choice?.scope == .pricePlan && proof.wire.choice?.chosen == source)
+        #expect(Set(proof.wire.choice?.reviewed ?? []) == [left, right])
+        func checkSelection(_ store: PracticeStore) throws {
+            let profile = try store.clientProfile(id: fixture.clientID)
+            #expect(profile.details.soloPricingPlanID == selected && profile.details.email == Fixture.independentEmail)
+            #expect(profile.details.nickname == "Example nickname")
+            #expect(try store.clientProfileFieldReviews(for: fixture.clientID).isEmpty)
+            #expect(try store.packagePurchaseOffer(for: .personal(fixture.clientID)).plan?.id == (keepRetired ? nil : selected))
+            #expect(try store.soloPackages(clientID: fixture.clientID).balances[Fixture.package] == Fixture.originalBalance)
+        }
+        let backup = try fixture.restoreLocal(from: chooser.store)
+        #expect(try backup.prepareBackupExport().summary.pending == 1)
+        try checkSelection(backup)
+        #expect(try await fixture.upload(chooser) == pending)
+        try await fixture.fetch([choice, choice], on: receiver)
+        for peer in [chooser, receiver] { try checkSelection(peer.store) }
+        try await fixture.checkCaughtUp()
+
+        let restored = try await fixture.restore(from: backup)
+        let followup = try restored.edit(restored.second) { $0.notes = "Example follow-up" }
+        let edits = try await restored.upload(restored.second)
+        #expect(edits.map(\.operation.id) == [followup])
+        let edit = try PracticeProfileSyncWire.projectedRevision(#require(edits.first), zone: .gmt)
+        #expect(edit.wire.parents == [choice] && edit.details.notes == "Example follow-up")
+        try await restored.fetch([followup], on: restored.first)
+        for peer in [restored.first, restored.second] {
+            try checkSelection(peer.store)
+            #expect(try peer.store.clientProfile(id: fixture.clientID).details.notes == "Example follow-up")
+        }
+        try await restored.checkCaughtUp()
+    }
+
     private struct Alternative: Hashable {
         let id: UUID
         let value: String?
@@ -531,8 +606,8 @@ import Testing
         let original = try fixture.first.store.clientProfile(id: fixture.clientID)
         let archive = try fixture.first.store.editClientArchive(true, clientID: fixture.clientID,
                                                                expectedRevisionID: original.revisionID)
-        let undo = try fixture.first.store.restoreClientProfileEdit(archive.before, ifCurrent: archive.after)
-        let redo = try fixture.first.store.restoreClientProfileEdit(archive.after, ifCurrent: undo)
+        let undo = try fixture.first.store.restoreClientProfileEdit(archive.before, ifCurrent: archive.after, originalEdit: archive)
+        let redo = try fixture.first.store.restoreClientProfileEdit(archive.after, ifCurrent: undo, originalEdit: archive)
         let pendingArchive = try fixture.restoreLocal(from: fixture.first.store)
         #expect(try pendingArchive.prepareBackupExport().summary.pending == 3)
         #expect(try pendingArchive.clientProfile(id: fixture.clientID) == redo.profile)
@@ -561,8 +636,8 @@ import Testing
         let loaded = try restored.second.store.clientProfile(id: restored.clientID)
         let unarchived = try restored.second.store.editClientArchive(false, clientID: restored.clientID,
                                                                      expectedRevisionID: loaded.revisionID)
-        let undoRestore = try restored.second.store.restoreClientProfileEdit(unarchived.before, ifCurrent: unarchived.after)
-        let redoRestore = try restored.second.store.restoreClientProfileEdit(unarchived.after, ifCurrent: undoRestore)
+        let undoRestore = try restored.second.store.restoreClientProfileEdit(unarchived.before, ifCurrent: unarchived.after, originalEdit: unarchived)
+        let redoRestore = try restored.second.store.restoreClientProfileEdit(unarchived.after, ifCurrent: undoRestore, originalEdit: unarchived)
         let restoreIDs = [unarchived.after.profile.revisionID, undoRestore.profile.revisionID, redoRestore.profile.revisionID]
         let pendingRestore = try restored.restoreLocal(from: restored.second.store)
         #expect(try pendingRestore.prepareBackupExport().summary.pending == 3)
@@ -611,8 +686,8 @@ import Testing
         details.noCharge = nil
         let edit = try author.editClientProfile(clientID: before.client.id, expectedRevisionID: before.revisionID,
                                                  name: before.client.name, details: details, fileLocations: [:])
-        let undo = try author.restoreClientProfileEdit(edit.before, ifCurrent: edit.after)
-        let redo = try author.restoreClientProfileEdit(edit.after, ifCurrent: undo)
+        let undo = try author.restoreClientProfileEdit(edit.before, ifCurrent: edit.after, originalEdit: edit)
+        let redo = try author.restoreClientProfileEdit(edit.after, ifCurrent: undo, originalEdit: edit)
         #expect(edit.after.profile.details == details)
         #expect(undo.profile.details == before.details)
         #expect(redo.profile.details == details)
@@ -654,6 +729,121 @@ import Testing
         #expect(try recovered.first.store.clientProfile(id: recovered.clientID).details == details)
         try await checkProfileQueues(fixture)
         try await checkProfileQueues(recovered)
+    }
+
+    @Test(arguments: [false, true])
+    func profileUndoAndRedoPreserveReceivedIndependentFields(authorOnSecond: Bool) async throws {
+        let fixture = try await Fixture()
+        let local = authorOnSecond ? fixture.second : fixture.first
+        let remote = authorOnSecond ? fixture.first : fixture.second
+        let before = try local.store.clientProfile(id: fixture.clientID)
+        var draft = before.details
+        draft.phone = nil
+        let edit = try local.store.editClientProfile(clientID: fixture.clientID, expectedRevisionID: before.revisionID,
+            name: before.client.name, details: draft, fileLocations: [:])
+        let editID = edit.after.profile.revisionID
+        #expect(try await fixture.upload(local).map(\.operation.id) == [editID])
+        try await fixture.fetch([editID], on: remote)
+        let email = try fixture.edit(remote) { $0.email = Fixture.independentEmail }
+        #expect(try await fixture.upload(remote).map(\.operation.id) == [email])
+        try await fixture.fetch([email], on: local)
+
+        let undo = try local.store.restoreClientProfileEdit(edit.before, ifCurrent: edit.after, originalEdit: edit)
+        let undoID = undo.profile.revisionID
+        let undoRecords = try await fixture.upload(local)
+        let undoWire = try PracticeProfileSyncWire.projectedRevision(#require(undoRecords.first), zone: .gmt)
+        #expect(undoRecords.map(\.operation.id) == [undoID] && undoWire.wire.parents == [email])
+        #expect(undoWire.details.phone == before.details.phone && undoWire.details.email == Fixture.independentEmail)
+        try await fixture.fetch([undoID], on: remote)
+        let notes = try fixture.edit(remote) { $0.notes = "Notes saved before Redo" }
+        #expect(try await fixture.upload(remote).map(\.operation.id) == [notes])
+        try await fixture.fetch([notes], on: local)
+
+        let redo = try local.store.restoreClientProfileEdit(edit.after, ifCurrent: undo, originalEdit: edit)
+        let redoID = redo.profile.revisionID
+        let pending = try await fixture.pending(local)
+        let redoWire = try PracticeProfileSyncWire.projectedRevision(#require(pending.first), zone: .gmt)
+        #expect(pending.map(\.operation.id) == [redoID] && redoWire.wire.parents == [notes])
+        #expect(redoWire.details.phone == nil && redoWire.details.email == Fixture.independentEmail)
+        #expect(redoWire.details.notes == "Notes saved before Redo")
+        let backup = try fixture.restoreLocal(from: local.store)
+        #expect(try backup.prepareBackupExport().summary.pending == 1)
+        #expect(try backup.clientProfile(id: fixture.clientID) == redo.profile)
+        #expect(try await fixture.upload(local) == pending)
+        try await fixture.fetch([redoID, redoID], on: remote)
+        #expect(try remote.store.clientProfile(id: fixture.clientID) == redo.profile)
+        try await fixture.checkCaughtUp()
+
+        let restored = try await fixture.restore(from: backup)
+        let peerEdit = try restored.edit(restored.second) { $0.phone = "604-555-0199" }
+        #expect(try await restored.upload(restored.second).map(\.operation.id) == [peerEdit])
+        try await restored.fetch([peerEdit], on: restored.first)
+        #expect(throws: ScheduleError.clientProfileChanged) {
+            try restored.first.store.restoreClientProfileEdit(edit.before, ifCurrent: redo, originalEdit: edit)
+        }
+        #expect(try restored.first.store.clientProfile(id: fixture.clientID).details.phone == "604-555-0199")
+        #expect(try restored.first.store.clientProfile(id: fixture.clientID).details.email == Fixture.independentEmail)
+        try await restored.checkCaughtUp()
+    }
+
+    @Test(arguments: [false, true])
+    func profileUndoAndRedoKeepAnUnrelatedProfileReviewOpen(authorOnSecond: Bool) async throws {
+        let fixture = try await Fixture()
+        let local = authorOnSecond ? fixture.second : fixture.first
+        let remote = authorOnSecond ? fixture.first : fixture.second
+        let localNickname = try fixture.edit(local) { $0.nickname = "First nickname" }
+        let remoteNickname = try fixture.edit(remote) { $0.nickname = "Second nickname" }
+        let before = try local.store.clientProfile(id: fixture.clientID)
+        var draft = before.details
+        draft.phone = nil
+        let edit = try local.store.editClientProfile(clientID: fixture.clientID, expectedRevisionID: localNickname,
+            name: before.client.name, details: draft, fileLocations: [:])
+        let editID = edit.after.profile.revisionID
+        #expect(try await fixture.upload(local).map(\.operation.id) == [localNickname, editID])
+        #expect(try await fixture.upload(remote).map(\.operation.id) == [remoteNickname])
+        try await fixture.fetch([remoteNickname], on: local)
+        try await fixture.fetch([editID, localNickname], on: remote)
+        func checkReview(_ store: PracticeStore, phone: String?, heads: Set<UUID>) throws {
+            let review = try store.clientProfileReview(for: fixture.clientID)
+            #expect(review.profile.details.phone == phone && review.observedHeads == heads)
+            #expect(review.fieldReviews.map(\.field) == [.nickname])
+            #expect(Set(review.fieldReviews.flatMap(\.options).map(\.revisionID)) == [localNickname, remoteNickname])
+        }
+        try checkReview(local.store, phone: nil, heads: [editID, remoteNickname])
+        let undo = try local.store.restoreClientProfileEdit(edit.before, ifCurrent: edit.after, originalEdit: edit)
+        let undoReceipt = try #require(try await fixture.upload(local).first)
+        let undoID = undoReceipt.operation.id
+        let undoWire = try PracticeProfileSyncWire.projectedRevision(undoReceipt, zone: .gmt)
+        #expect(undoWire.wire.parents == [editID] && undoWire.details.phone == Fixture.originalPhone)
+        try await fixture.fetch([undoID], on: remote)
+        for peer in [local, remote] {
+            try checkReview(peer.store, phone: Fixture.originalPhone, heads: [undoID, remoteNickname])
+        }
+
+        let redo = try local.store.restoreClientProfileEdit(edit.after, ifCurrent: undo, originalEdit: edit)
+        let pending = try await fixture.pending(local)
+        let redoReceipt = try #require(pending.first)
+        let redoID = redoReceipt.operation.id
+        let redoWire = try PracticeProfileSyncWire.projectedRevision(redoReceipt, zone: .gmt)
+        #expect(redoWire.wire.parents == [undoID] && redoWire.details.phone == nil && pending.count == 1)
+        #expect(redo.profile.details.phone == nil)
+        let backup = try fixture.restoreLocal(from: local.store)
+        #expect(try backup.prepareBackupExport().summary.pending == 1)
+        try checkReview(backup, phone: nil, heads: [redoID, remoteNickname])
+        #expect(try await fixture.upload(local) == pending)
+        try await fixture.fetch([redoID, redoID], on: remote)
+        try checkReview(remote.store, phone: nil, heads: [redoID, remoteNickname])
+        try await fixture.checkCaughtUp()
+
+        let restored = try await fixture.restore(from: backup)
+        let field = try #require(try restored.second.store.clientProfileFieldReviews(for: fixture.clientID).first)
+        let choice = UUID()
+        try restored.second.store.resolveClientProfileField(fixture.clientID, choosing: remoteNickname, in: field, id: choice)
+        #expect(try await restored.upload(restored.second).map(\.operation.id) == [choice])
+        try await restored.fetch([choice], on: restored.first)
+        let profile = try restored.first.store.clientProfile(id: fixture.clientID)
+        #expect(profile.details.phone == nil && profile.details.nickname == "Second nickname")
+        try await restored.checkCaughtUp()
     }
 
     @Test(arguments: [false, true])

@@ -177,6 +177,106 @@ struct DevelopmentPurchaseHistorySyncTests {
         try await recovered.checkCaughtUp()
     }
 
+    @Test(arguments: [false, true])
+    func receiptShapeUndoAndRedoPreserveTheReceivedDate(authorOnSecond: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture(maximumPeople: 2)
+        let author = authorOnSecond ? fixture.second : fixture.first
+        let peer = authorOnSecond ? fixture.first : fixture.second
+        let plan = SessionPricing.Plan(id: fixture.originalPlan.id, name: fixture.originalPlan.name,
+            prices: [.init(duration: 60, people: 1, cents: 5_000), .init(duration: 60, people: 2, cents: 10_000)])
+        let settings = SessionPricing(durations: [60], maximumPeople: 2, plans: [plan], defaultPlanID: plan.id,
+                                      taxBasisPoints: 500, taxIncludedInPrice: false)
+        let pricing = try author.store.saveSessionPricing(settings, expectedRevisionID: author.store.sessionPricing().revisionID)
+        #expect(try await fixture.upload(author).map(\.operation.id) == [pricing])
+        try await fixture.fetch([pricing], on: peer)
+        let account = PackagePurchaseAccount.personal(fixture.clientID)
+        let offer = try author.store.packagePurchaseOffer(for: account)
+        let receiptID = UUID()
+        let ownPackage = GroupPackage(duration: 60, people: 1)
+        let largerPackage = GroupPackage(duration: 60, people: 2)
+        let initial = try #require(offer.quote(ownPackage, sessions: 2, date: "2026-11-01", planID: plan.id))
+        #expect(try author.store.recordPackagePurchase(initial, for: account, id: receiptID) == .recorded)
+        #expect(try await fixture.upload(author).map(\.operation.id) == [receiptID])
+        try await fixture.fetch([receiptID], on: peer)
+        let booked = try author.store.book(clientID: fixture.clientID,
+            at: .init(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60))
+        let booking = try #require(try await fixture.upload(author).first)
+        try await fixture.fetch([booking.operation.id], on: peer)
+        let attendance = AttendanceInput(.attended)
+        let paid = try #require(try author.store.previewAttendance(attendance, appointmentID: booked.id).proposed)
+        #expect(paid.packagePayment == .prepaid(receiptID))
+        let debitID = UUID()
+        try author.store.recordAttendance(attendance, appointmentID: booked.id, expectedBookingHeads: [booking.operation.id],
+                                          expectedDecision: paid, id: debitID)
+        #expect(try await fixture.upload(author).map(\.operation.id) == [debitID])
+        try await fixture.fetch([debitID], on: peer)
+
+        let before = try author.store.packagePurchaseVersion(id: receiptID)
+        let larger = try #require(initial.corrected(date: initial.date, package: largerPackage, sessions: initial.sessions,
+            planID: initial.planID, planName: initial.planName, suggestedPrice: 10_000, overrides: .init()))
+        let shaped = try author.store.revisePackagePurchase(id: receiptID, to: larger, ifCurrent: before)
+        let shapeOp = try #require(try await fixture.upload(author).first)
+        #expect(shaped.headIDs == [shapeOp.operation.id])
+        try await fixture.fetch([shapeOp.operation.id], on: peer)
+        func syncDate(_ date: String, from expected: GroupPurchaseVersion) async throws -> GroupPurchaseVersion {
+            let purchase = try #require(expected.purchase)
+            let changed = try #require(purchase.withReceiptDate(date))
+            let version = try peer.store.revisePackagePurchase(id: receiptID, to: changed, ifCurrent: expected)
+            let entry = try #require(try await fixture.upload(peer).first)
+            #expect(version.headIDs == [entry.operation.id])
+            try await fixture.fetch([entry.operation.id], on: author)
+            return version
+        }
+        let late = try await syncDate("2026-11-02", from: shaped)
+        let undone = try author.store.restorePackagePurchaseEdit(id: receiptID, to: before, ifCurrent: shaped,
+                                                                 originalEdit: (before, shaped))
+        let undoEntry = try #require(try await fixture.upload(author).first)
+        let undoQuote = try #require(initial.withReceiptDate("2026-11-02"))
+        #expect(undone == .init(purchase: undoQuote, headIDs: [undoEntry.operation.id]))
+        #expect(try PracticeLedgerSyncWire.decode(undoEntry).entry.fact == .reviseGroupPurchase(.init(
+            purchaseID: receiptID, predecessors: late.headIDs, purchase: undoQuote)))
+        try await fixture.fetch([undoEntry.operation.id], on: peer)
+        let later = try await syncDate("2026-11-03", from: undone)
+        let redone = try author.store.restorePackagePurchaseEdit(id: receiptID, to: shaped, ifCurrent: undone,
+                                                                 originalEdit: (before, shaped))
+        let redoQuote = try #require(larger.withReceiptDate("2026-11-03"))
+        let pending = try await fixture.pending(author)
+        let redo = try #require(pending.first)
+        #expect(pending.count == 1 && redone == .init(purchase: redoQuote, headIDs: [redo.operation.id]))
+        #expect(try PracticeLedgerSyncWire.decode(redo).entry.fact == .reviseGroupPurchase(.init(
+            purchaseID: receiptID, predecessors: later.headIDs, purchase: redoQuote)))
+        let sessions = Decimal(DevelopmentProfileCloudFixture.originalBalance + initial.sessions - 1)
+        func check(_ store: PracticeStore, version: GroupPurchaseVersion) throws {
+            #expect(try store.packagePurchaseVersion(id: receiptID) == version)
+            #expect(try store.reviewPackagePurchaseConflict(id: receiptID) == nil)
+            #expect(version.purchase?.taxBasisPoints == 500 && version.purchase?.currency == .canadianDollar)
+            let recorded = try store.attendanceReview(appointmentID: booked.id)
+            #expect(recorded.headIDs == [debitID] && recorded.decision == paid)
+            #expect(try store.ledgerHistory().filter { $0.id == debitID }.count == 1)
+            #expect(try store.soloPackages(clientID: fixture.clientID).balances[largerPackage] == 1)
+        }
+        let backup = try fixture.restoreLocal(from: author.store, expectedRemainingSessions: sessions)
+        #expect(try backup.prepareBackupExport().summary.pending == 1)
+        try check(backup, version: redone)
+        #expect(try await fixture.upload(author) == pending)
+        try await fixture.fetch([redo.operation.id, redo.operation.id], on: peer)
+        for side in [author, peer] { try check(side.store, version: redone) }
+        try await fixture.checkCaughtUp()
+
+        let restored = try await fixture.restore(from: backup, expectedRemainingSessions: sessions)
+        let price = try #require(redoQuote.corrected(date: redoQuote.date, package: redoQuote.package, sessions: redoQuote.sessions,
+            planID: redoQuote.planID, planName: redoQuote.planName, suggestedPrice: nil, overrides: .init(sessionPrice: 11_000)))
+        let edited = try restored.second.store.revisePackagePurchase(id: receiptID, to: price, ifCurrent: redone)
+        let change = try #require(try await restored.upload(restored.second).first)
+        try await restored.fetch([change.operation.id], on: restored.first)
+        #expect(throws: GroupPurchaseEditError.changed) {
+            try restored.first.store.restorePackagePurchaseEdit(id: receiptID, to: before, ifCurrent: redone,
+                                                                 originalEdit: (before, shaped))
+        }
+        try check(restored.first.store, version: edited)
+        try await restored.checkCaughtUp()
+    }
+
     @Test(arguments: [false, true], [false, true])
     func aReceiptDateMergesWithAnIndependentCorrectionToItsTerms(groupOwned: Bool, dateFromFirst: Bool) async throws {
         let fixture = try await DevelopmentProfileCloudFixture(maximumPeople: groupOwned ? 2 : 1)

@@ -156,6 +156,63 @@ import Testing
         try await checkCaughtUp(restored)
     }
 
+    @Test(arguments: [false, true])
+    func groupUndoAndRedoPreserveAlreadyReceivedDuration(authorOnSecond: Bool) async throws {
+        let fixture = try await Fixture()
+        let group = try await createGroup(in: fixture)
+        let author = authorOnSecond ? fixture.second : fixture.first
+        let peer = authorOnSecond ? fixture.first : fixture.second
+        var original: GroupEditReceipt?
+        let named = try author.store.updateGroupDefaults(groupID: group.id, expectedRevisionID: group.revisionID,
+            defaults: .init(duration: group.defaults.duration, name: "Revised group"), recording: { original = $0 })
+        let history = try #require(original)
+        let length = try edit(group, on: peer, defaults: .init(duration: 90, name: group.defaults.name))
+        #expect(try await fixture.upload(author).map(\.operation.id) == [named.revisionID])
+        #expect(try await fixture.upload(peer).map(\.operation.id) == [length.revisionID])
+        try await fixture.fetch([length.revisionID], on: author)
+        try await fixture.fetch([named.revisionID], on: peer)
+        #expect(try author.store.clientGroups().first?.defaults == .init(duration: 90, name: "Revised group"))
+
+        let undo = try author.store.restoreGroupEdit(history.before, ifCurrent: history.after, originalEdit: history)
+        #expect(undo.group.defaults == .init(duration: 90, name: group.defaults.name))
+        let undoPending = try #require(try await fixture.pending(author).first)
+        let undoWire = try PracticeGroupSync.Revision.decode(undoPending, zone: .gmt)
+        #expect(undoWire.parents == [named.revisionID, length.revisionID] && undoWire.defaults == undo.group.defaults)
+        let pendingUndo = try fixture.restoreLocal(from: author.store)
+        #expect(try pendingUndo.prepareBackupExport().summary.pending == 1)
+        #expect(try pendingUndo.clientGroups().first?.defaults == undo.group.defaults)
+        #expect(try await fixture.upload(author) == [undoPending])
+        try await fixture.fetch([undo.group.revisionID], on: peer)
+
+        let otherCurrent = try #require(try peer.store.clientGroups().first)
+        let shorter = try edit(otherCurrent, on: peer, defaults: .init(duration: 45, name: group.defaults.name))
+        #expect(try await fixture.upload(peer).map(\.operation.id) == [shorter.revisionID])
+        try await fixture.fetch([shorter.revisionID], on: author)
+        let redo = try author.store.restoreGroupEdit(history.after, ifCurrent: undo.revision, originalEdit: history)
+        #expect(redo.group.defaults == .init(duration: 45, name: "Revised group"))
+        let redoPending = try #require(try await fixture.pending(author).first)
+        let redoWire = try PracticeGroupSync.Revision.decode(redoPending, zone: .gmt)
+        #expect(redoWire.parents == [shorter.revisionID] && redoWire.defaults == redo.group.defaults)
+        let pendingRedo = try fixture.restoreLocal(from: author.store)
+        #expect(try pendingRedo.prepareBackupExport().summary.pending == 1)
+        #expect(try pendingRedo.clientGroups().first?.defaults == redo.group.defaults)
+        #expect(try await fixture.upload(author) == [redoPending])
+        try await fixture.fetch([redo.group.revisionID], on: peer)
+        #expect(try peer.store.clientGroups().first?.defaults == redo.group.defaults)
+        try await checkCaughtUp(fixture)
+
+        let recovered = try await fixture.restore(from: peer.store)
+        let current = try #require(try recovered.second.store.clientGroups().first)
+        let next = try edit(current, on: recovered.second, defaults: .init(duration: 45, name: "Newer group name"))
+        #expect(try await recovered.upload(recovered.second).map(\.operation.id) == [next.revisionID])
+        try await recovered.fetch([next.revisionID], on: recovered.first)
+        #expect(throws: ClientGroupError.groupChanged) {
+            try recovered.first.store.restoreGroupEdit(history.before, ifCurrent: redo.revision, originalEdit: history)
+        }
+        #expect(try recovered.first.store.clientGroups() == [next])
+        try await checkCaughtUp(recovered)
+    }
+
     private func createGroup(in fixture: Fixture) async throws -> ClientGroup {
         let pricing = try fixture.first.store.sessionPricing()
         let rates = SessionPricing(durations: [45, 60, 90], maximumPeople: 2, plans: [fixture.originalPlan])

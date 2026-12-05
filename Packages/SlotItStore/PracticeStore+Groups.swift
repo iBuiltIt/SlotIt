@@ -557,24 +557,51 @@ extension PracticeStore {
         return saved
     }
 
-    public func restoreGroupEdit(_ target: GroupEditReceipt.Revision, ifCurrent expected: GroupEditReceipt.Revision)
+    public func restoreGroupEdit(_ target: GroupEditReceipt.Revision, ifCurrent expected: GroupEditReceipt.Revision,
+                                 originalEdit: GroupEditReceipt? = nil)
         throws -> (group: ClientGroup, revision: GroupEditReceipt.Revision) {
         guard target.groupID == expected.groupID else { throw ClientGroupError.groupChanged }
         return try db.write { db in
             let current = try clientGroup(expected.groupID, in: db)
-            guard GroupEditReceipt.Revision(current) == expected else { throw ClientGroupError.groupChanged }
-            let memberIDs = Set(expected.memberIDs)
-            try validateNewMembers(target.memberIDs.filter { !memberIDs.contains($0) }, in: db)
-            if let ownerID = target.ownerID, ownerID != expected.ownerID { try validateNewMembers([ownerID], in: db) }
-            if target.defaults != expected.defaults || target.memberIDs != expected.memberIDs {
-                try target.defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: target.memberIDs.count)
+            let latest = GroupEditReceipt.Revision(current)
+            let defaults: GroupDefaults
+            let memberIDs: [UUID]
+            let ownerID: UUID?
+            if let originalEdit {
+                let before = originalEdit.before, after = originalEdit.after
+                guard before.groupID == current.id, after.groupID == current.id else { throw ClientGroupError.groupChanged }
+                let changesName = before.defaults.name != after.defaults.name
+                let changesDuration = before.defaults.duration != after.defaults.duration
+                let changesStructure = before.memberIDs != after.memberIDs || before.ownerID != after.ownerID ||
+                    before.defaults.planID != after.defaults.planID
+                guard !changesName || latest.defaults.name == expected.defaults.name,
+                      !changesDuration || latest.defaults.duration == expected.defaults.duration,
+                      !changesStructure || (latest.memberIDs == expected.memberIDs && latest.ownerID == expected.ownerID &&
+                                            latest.defaults.planID == expected.defaults.planID)
+                else { throw ClientGroupError.groupChanged }
+                defaults = .init(planID: changesStructure ? target.defaults.planID : latest.defaults.planID,
+                                 duration: changesDuration ? target.defaults.duration : latest.defaults.duration,
+                                 name: changesName ? target.defaults.name : latest.defaults.name)
+                memberIDs = changesStructure ? target.memberIDs : latest.memberIDs
+                ownerID = changesStructure ? target.ownerID : latest.ownerID
+            } else {
+                guard latest == expected else { throw ClientGroupError.groupChanged }
+                defaults = target.defaults
+                memberIDs = target.memberIDs
+                ownerID = target.ownerID
             }
-            let witness = try target.ownerID.flatMap { ownerID in
-                ownerID == expected.ownerID ? nil : try GroupOwnerEligibilityWitness.capture(ownerID: ownerID,
+            let currentMembers = Set(latest.memberIDs)
+            try validateNewMembers(memberIDs.filter { !currentMembers.contains($0) }, in: db)
+            if let ownerID, ownerID != latest.ownerID { try validateNewMembers([ownerID], in: db) }
+            if defaults != latest.defaults || memberIDs != latest.memberIDs {
+                try defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: memberIDs.count)
+            }
+            let witness = try ownerID.flatMap { ownerID in
+                ownerID == latest.ownerID ? nil : try GroupOwnerEligibilityWitness.capture(ownerID: ownerID,
                     on: AppointmentTime.dayKey(now(), in: sessionCalendar), for: current.id, in: db)
             }
-            try GroupRecords.appendRevision(target.defaults, groupID: current.id, predecessor: current.revisionID,
-                                            adding: target.memberIDs, replacingRoster: true, ownerID: target.ownerID,
+            try GroupRecords.appendRevision(defaults, groupID: current.id, predecessor: current.revisionID,
+                                            adding: memberIDs, replacingRoster: true, ownerID: ownerID,
                                             ownerEligibilityWitness: witness, in: db)
             let saved = try clientGroup(current.id, in: db)
             return (saved, .init(saved))

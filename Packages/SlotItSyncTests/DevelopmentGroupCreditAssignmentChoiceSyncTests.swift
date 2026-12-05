@@ -112,10 +112,11 @@ struct DevelopmentGroupCreditAssignmentChoiceSyncTests {
         let reopened = try comparison(on: fixture.first.store, in: initial, assignments: [used.operation.id, unused.operation.id])
         #expect(try fixture.second.store.groupCreditAssignmentConflicts() == [reopened])
         #expect(reopened.decisionIDs == [unsafe.operation.id] && reopened.useIDs == [debitID])
-        #expect(reopened.options.filter(\.canKeep).map(\.id) == [used.operation.id])
+        #expect(reopened.options.allSatisfy { $0.canKeep })
+        #expect(reopened.options.first { $0.id == unused.operation.id }?.visitsNeedingPayment.map(\.id) == [visit.id])
         for peer in [fixture.first, fixture.second] {
-            #expect(throws: GroupPurchaseEditError.sessionsInUse) {
-                try peer.store.resolveGroupCreditAssignment(reopened, keeping: unused.operation.id)
+            #expect(throws: GroupPurchaseEditError.changed) {
+                try peer.store.resolveGroupCreditAssignment(earlyReview, keeping: unused.operation.id)
             }
             let paid = try peer.store.attendanceReview(appointmentID: visit.id)
             #expect(paid.decision == debit && paid.headIDs == [debitID] && !paid.hasLedgerConflict)
@@ -124,17 +125,18 @@ struct DevelopmentGroupCreditAssignmentChoiceSyncTests {
 
         let open = try await fixture.restore(from: fixture.second.store, expectedRemainingSessions: 3)
         #expect(try open.first.store.groupCreditAssignmentConflicts() == [reopened])
-        let safe = try await decide(reopened, keeping: used.operation.id, on: open.second, in: open, remaining: 3)
+        let safe = try await decide(reopened, keeping: unused.operation.id, on: open.second, in: open, remaining: 4)
         try await open.fetch([safe.operation.id], on: open.first)
         #expect(try await open.upload(open.second) == [safe])
         #expect(try open.first.store.groupCreditAssignmentConflicts().isEmpty)
         let after = try open.first.store.attendanceReview(appointmentID: visit.id)
-        #expect(after.decision == debit && after.headIDs == [debitID] && !after.hasLedgerConflict)
+        #expect(after.decision?.kind == .attended && after.decision?.packagePayment == .needsPayment)
+        #expect(after.headIDs == [debitID] && !after.hasLedgerConflict)
         let log = try open.first.store.sessionLog(for: fixture.recipientID, includingCharges: true)
         #expect(log.filter { $0.id == .payment(visit.id, isGroupPayer: false) }.count == 1)
         try await open.checkCaughtUp()
 
-        let restored = try await open.restore(from: open.first.store, expectedRemainingSessions: 3)
+        let restored = try await open.restore(from: open.first.store, expectedRemainingSessions: 4)
         let onward = UUID()
         try restored.first.store.movePackageCredit(from: .group(initial.group.id), to: fixture.clientID,
             package: initial.independent, sessions: 1, expectedBalance: 1, id: onward)

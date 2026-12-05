@@ -367,8 +367,11 @@ enum PracticeRecurringAttendeeChanges {
             if let payer = picked.ownSessions, try canChooseCountedSibling(left.1, right.1, in: db) {
                 return choiceKeeping(picked, payer: payer, from: left, and: right, selected: selected)
             }
-            guard let range = try datedRange(for: left.1, and: right.1, in: db),
-                  range.earlier.endDate != range.baseEnd, range.later.endDate != range.baseEnd,
+            guard let range = try datedRange(for: left.1, and: right.1, in: db) else { return nil }
+            if range.laterPayerFollowsEarlierEnding, !range.shorteningKeepsTheLaterPayer, let payer = picked.ownSessions {
+                return choiceKeeping(picked, payer: payer, from: left, and: right, selected: selected)
+            }
+            guard range.earlier.endDate != range.baseEnd, range.later.endDate != range.baseEnd,
                   range.earlier.endDate != range.later.endDate,
                   let payer = range.earlier.ownSessions, range.later.ownSessions == payer
             else { return nil }
@@ -729,6 +732,13 @@ enum PracticeRecurringAttendeeChanges {
                 return mergedRevision(left, right, date: range.earlier.fromDate, ending: (nil, range.earlier.endDate),
                                       payer: range.basePayer)
             }
+            // Before the later payer cutoff, a shortening that still reaches
+            // that date leaves the shared plan intact. Start the merged suffix
+            // at the payer cutoff and keep only the surviving dated visits.
+            if range.shorteningKeepsTheLaterPayer, let payer = range.later.ownSessions {
+                return mergedRevision(left, right, date: range.later.fromDate, ending: (nil, range.earlier.endDate),
+                                      payer: payer)
+            }
             // An earlier payer-only edit and a later ending-only edit update
             // different parts of one dated range. The later endpoint cannot
             // remove visits before either author expected the change.
@@ -764,6 +774,16 @@ enum PracticeRecurringAttendeeChanges {
         let later: Change
         let baseEnd: String
         let basePayer: Bool
+
+        var laterPayerFollowsEarlierEnding: Bool {
+            earlier.endDate != baseEnd && earlier.ownSessions == basePayer && later.endDate == baseEnd &&
+                later.ownSessions.map { $0 != basePayer } == true
+        }
+
+        var shorteningKeepsTheLaterPayer: Bool {
+            guard laterPayerFollowsEarlierEnding, let end = earlier.endDate, let payerStarts = later.fromDate else { return false }
+            return payerStarts <= end && end < baseEnd
+        }
     }
 
     private static func datedRange(for left: Change, and right: Change, in db: Database) throws -> DatedRange? {

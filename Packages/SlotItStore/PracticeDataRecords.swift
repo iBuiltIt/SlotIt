@@ -85,14 +85,14 @@ enum PracticeDataRecords {
     }
 
     static func append(_ profile: ClientProfile, replacing predecessor: UUID? = nil, retaining rawDetails: Data? = nil,
-                       ownerArchiveWitness: GroupOwnerArchiveWitness? = nil,
+                       ownerArchiveWitness: GroupOwnerArchiveWitness? = nil, observing authoredParent: UUID? = nil,
                        in db: Database) throws {
         var parents: Set<UUID> = []
         var primary: UUID?
         let details: Data
         if let predecessor {
             let clientID = profile.client.id
-            parents = try RevisionStream.profile.headIDs(for: clientID, in: db)
+            parents = try authoredParent.map { [$0] } ?? RevisionStream.profile.headIDs(for: clientID, in: db)
             primary = parents.contains(predecessor) ? predecessor : parents.min { $0.uuidString < $1.uuidString }
             guard primary != nil,
                   let raw = try rawDetails ?? Data.fetchOne(db, sql: "SELECT details FROM current_client WHERE client_id = ?",
@@ -100,7 +100,7 @@ enum PracticeDataRecords {
             else { throw ScheduleError.clientProfileChanged }
             var authored = profile.details
             let current = try profileForDisplay(for: clientID, in: db)
-            if current.details.archivePeriods == authored.archivePeriods,
+            if authoredParent == nil, current.details.archivePeriods == authored.archivePeriods,
                let rawEligibility = try Row.fetchOne(db, sql: "SELECT * FROM \(PracticeGroupOwnerEligibilitySync.rawProfiles) WHERE client_id = ?",
                                                      arguments: [clientID]) {
                 authored.archivePeriods = try PracticeDataRecords.profile(rawEligibility).details.archivePeriods

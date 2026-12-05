@@ -287,7 +287,9 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         if let firstOverage = firstPayment.overageResolution, let secondOverage = secondPayment.overageResolution {
             guard firstOverage != secondOverage else { return [:] }
         } else if let firstDropIn = firstPayment.dropInResolution, let secondDropIn = secondPayment.dropInResolution {
-            guard firstDropIn != secondDropIn ||
+            let separateComplimentaryPlaces = firstDropIn == .noCharge && secondDropIn == .noCharge &&
+                original.purchaseID != nil && first.decision?.purchaseID == second.decision?.purchaseID
+            guard firstDropIn != secondDropIn || separateComplimentaryPlaces ||
                 (firstDropIn == .purchase && first.decision?.purchaseID != second.decision?.purchaseID) else { return [:] }
         }
         return [left.0: firstPayment, right.0: secondPayment]
@@ -342,7 +344,8 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
               roster == base.roster, scheduled == base.scheduled, bookingHeads == base.bookingHeads,
               let previous = base.decision, previous.purchaseID != nil else { return false }
         guard let decision else { return true }
-        return decision.purchaseID == previous.purchaseID && decision.payerID == previous.payerID
+        return decision.purchaseID == previous.purchaseID && decision.payerID == previous.payerID &&
+            decision.attendeePayments == previous.attendeePayments
     }
 
     fileprivate func matchesRecordedChoice(_ choice: Self) -> Bool {
@@ -350,12 +353,18 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
             roster == choice.roster && scheduled == choice.scheduled && bookingHeads == choice.bookingHeads && decision == choice.decision
     }
 
+    fileprivate func matchesRecordedPayerChoice(_ choice: Self) -> Bool {
+        soloHostID == nil && overageResolution == nil && dropInPaymentResolution == nil && keptDropInPaymentID == nil &&
+            reassignedPayer != true && reviewedMove == nil && decision?.needsPayment == true && decision?.payerID != nil &&
+            appointmentID == choice.appointmentID && roster == choice.roster && scheduled == choice.scheduled &&
+            bookingHeads == choice.bookingHeads && decision == choice.decision
+    }
+
     private var isPlainGroupCorrection: Bool {
         guard soloHostID == nil, overageResolution == nil, dropInPaymentResolution == nil, keptDropInPaymentID == nil,
               reassignedPayer != true else { return false }
         guard let decision else { return true }
-        return decision.overage == nil && decision.upgrade == nil &&
-            decision.attendeePayments.isEmpty && decision.noChargeGuestCount == 0
+        return decision.overage == nil && decision.upgrade == nil && decision.noChargeGuestCount == 0
     }
 
     fileprivate func mergingPaidPresence(with sibling: Self, from base: Self, heads: Set<UUID>) -> Self? {
@@ -371,6 +380,7 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
             .union(left.attendeeIDs.union(right.attendeeIDs).subtracting(previous.attendeeIDs))
         guard !people.isEmpty || guests > 0 else { return nil }
         let decision = GroupAttendanceDecision(attendeeIDs: people, purchaseID: previous.purchaseID, guestCount: guests,
+                                               attendeePayments: previous.attendeePayments,
                                                payerID: previous.payerID)
         return Self(appointmentID: appointmentID, roster: roster, scheduled: scheduled, bookingHeads: bookingHeads,
                     predecessors: heads, decision: decision)
@@ -385,6 +395,7 @@ public struct GroupAttendanceReview: Equatable, Sendable {
         public let overageResolution: GroupOverageResolution?
         public let purchase: GroupPackagePurchase?
         package let reservesPrepaidSession: Bool
+        public let isPayerChoice: Bool
 
         public var isPaymentChoice: Bool { dropInPaymentResolution != nil || overageResolution != nil }
     }
@@ -399,7 +410,7 @@ public struct GroupAttendanceReview: Equatable, Sendable {
 
     public var decision: GroupAttendanceDecision? { settled?.decision }
     public var recordedChoices: [RecordedChoice] { hasPackageConflict || hasPendingOperations ? [] : choices }
-    public var requiresPaymentChoice: Bool { recordedChoices.contains(where: \.isPaymentChoice) }
+    public var requiresPaymentChoice: Bool { recordedChoices.contains { $0.isPaymentChoice || $0.isPayerChoice } }
     public var needsReview: Bool { hasPendingOperations || hasAttendanceConflict || hasPackageConflict }
     public var blocksBookingEdit: Bool { decision != nil || needsReview }
 }
@@ -415,7 +426,8 @@ public struct GroupAttendanceProjection: Sendable {
 
     public init(entries: [LedgerEntry], purchases: [GroupPurchaseRecord], bookingRevisions: [UUID: BookingOperation],
                 personalPurchases: [UUID: [GroupPurchaseRecord]] = [:], existingSoloOutcomes: Set<UUID> = [],
-                reservedCredit: [UUID: Int] = [:], historicalPurchases: [UUID: [GroupPurchaseRecord]] = [:]) {
+                reservedCredit: [UUID: Int] = [:], historicalPurchases: [UUID: [GroupPurchaseRecord]] = [:],
+                heldAssignmentAttendance: Set<UUID> = []) {
         self.reservedCredit = reservedCredit
         let purchasesByID = Dictionary(uniqueKeysWithValues: purchases.map { ($0.id, $0) })
         let personalByID = Dictionary(uniqueKeysWithValues: personalPurchases.flatMap { owner, records in
@@ -515,19 +527,26 @@ public struct GroupAttendanceProjection: Sendable {
                 let previous = project(graph.commonAncestors(of: heads))
                 return (previous.id, previous.merged, true)
             }
-            func choiceOperations(at heads: Set<UUID>) -> [(UUID, GroupAttendanceOperation)] {
-                if let siblings = correctionSiblings(heads) { return siblings.corrections }
+            func choiceOperations(at heads: Set<UUID>) -> (candidates: [(UUID, GroupAttendanceOperation)], payer: Bool)? {
+                if let siblings = correctionSiblings(heads) { return (siblings.corrections, false) }
                 let ids = heads.sorted(by: ordered)
                 guard ids.count == 2, let first = byID[ids[0]], let second = byID[ids[1]],
                       first.predecessors == second.predecessors, let parents = graph.predecessors[ids[0]],
-                      parents.count > 1, parents == graph.predecessors[ids[1]], project(parents).conflict
-                else { return [] }
+                      parents == graph.predecessors[ids[1]] else { return nil }
+                let candidates = [(ids[0], first), (ids[1], second)]
+                if first.predecessors.count == 1, let id = first.predecessors.first, let base = byID[id], base.soloHostID == nil,
+                   first.bookingHeads == base.bookingHeads, second.bookingHeads == base.bookingHeads,
+                   first.reassignsUnpaidVisit(from: base), second.reassignsUnpaidVisit(from: base) {
+                    return (candidates, true)
+                }
                 // Both operations selected an existing alternative on the same
                 // review. Present the new authored heads as the choices.
-                let previous = choiceOperations(at: parents).map(\.1)
-                guard previous.contains(where: first.matchesRecordedChoice),
-                      previous.contains(where: second.matchesRecordedChoice) else { return [] }
-                return [(ids[0], first), (ids[1], second)]
+                guard parents.count > 1, project(parents).conflict, let previous = choiceOperations(at: parents) else { return nil }
+                let alternatives = previous.candidates.map(\.1)
+                let firstMatches = previous.payer ? first.matchesRecordedPayerChoice : first.matchesRecordedChoice
+                let secondMatches = previous.payer ? second.matchesRecordedPayerChoice : second.matchesRecordedChoice
+                guard alternatives.contains(where: firstMatches), alternatives.contains(where: secondMatches) else { return nil }
+                return (candidates, previous.payer)
             }
             let effect = project(graph.ready)
             let heads = history.heads(in: history.ready)
@@ -537,18 +556,20 @@ public struct GroupAttendanceProjection: Sendable {
                     return payments.sorted { ordered($0.key, $1.key) }.map { id, payment in
                         .init(id: id, decision: byID[id]?.decision, dropInPaymentResolution: payment.dropInResolution,
                               overageResolution: payment.overageResolution, purchase: payment.purchase,
-                              reservesPrepaidSession: payment.reservesPrepaidSession)
+                              reservesPrepaidSession: payment.reservesPrepaidSession, isPayerChoice: false)
                     }
                 }
-                return choiceOperations(at: graph.heads(in: graph.ready)).map { .init(id: $0.0, decision: $0.1.decision,
-                                                                                   dropInPaymentResolution: nil,
-                                                                                   overageResolution: nil, purchase: nil,
-                                                                                   reservesPrepaidSession: false) }
+                guard let alternatives = choiceOperations(at: graph.heads(in: graph.ready)) else { return [] }
+                return alternatives.candidates.map { id, operation in
+                    .init(id: id, decision: operation.decision, dropInPaymentResolution: nil, overageResolution: nil, purchase: nil,
+                          reservesPrepaidSession: false, isPayerChoice: alternatives.payer)
+                }
             }
             let displayedChoices = effect.conflict ? recordedChoices() : []
             let review = GroupAttendanceReview(settled: effect.merged ?? effect.id.flatMap { byID[$0] },
                                                headIDs: heads,
-                                               hasPendingOperations: history.ready.count != stream.count,
+                                               hasPendingOperations: history.ready.count != stream.count ||
+                                                   !heads.isDisjoint(with: heldAssignmentAttendance),
                                                hasAttendanceConflict: effect.conflict, settledID: effect.id, choices: displayedChoices)
             if stream.contains(where: { $0.operation.overageResolution != nil || $0.operation.dropInPaymentResolution == .upgrade }) {
                 var settledID = effect.id

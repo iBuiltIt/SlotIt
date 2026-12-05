@@ -5,21 +5,23 @@ import SlotItDomain
 struct GroupDisbandCredit: Codable, Equatable {
     enum Observation: Hashable {
         case operation(UUID)
-        case assignment(kept: UUID, compared: Set<UUID>)
+        case assignment(kept: Set<UUID>, compared: Set<UUID>)
     }
 
     private struct AssignmentChoice: Codable, Equatable {
         let id: UUID
         let kept: UUID
         let compared: [UUID]
+        let keptSet: [UUID]?
 
         init(id: UUID, choice: GroupCreditAssignmentDecision) {
             self.id = id
             kept = choice.keptAssignmentID
             compared = choice.assignmentIDs.sorted(by: GroupMetadataHistory.less)
+            keptSet = choice.keptAssignmentIDs.count > 1 ? choice.keptAssignmentIDs.sorted(by: GroupMetadataHistory.less) : nil
         }
 
-        var effect: Observation { .assignment(kept: kept, compared: Set(compared)) }
+        var effect: Observation { .assignment(kept: Set(keptSet ?? [kept]), compared: Set(compared)) }
     }
 
     let sources: [UUID]
@@ -140,6 +142,10 @@ struct GroupDisbandCredit: Codable, Equatable {
             return !ids.isEmpty && ids == Set(ids).sorted(by: GroupMetadataHistory.less) &&
                 Set(observedCredit).isDisjoint(with: ids) && choices.allSatisfy { choice in
                     choice.compared.contains(choice.kept) && choice.compared == Set(choice.compared).sorted(by: GroupMetadataHistory.less) &&
+                        (choice.keptSet.map { kept in
+                            kept.count > 1 && kept.first == choice.kept && kept == Set(kept).sorted(by: GroupMetadataHistory.less) &&
+                                Set(kept).isSubset(of: choice.compared)
+                        } ?? true) &&
                         Set(choice.compared).isSubset(of: Set(observedAllocations ?? assignments))
                 }
         } ?? true)

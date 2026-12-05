@@ -29,8 +29,10 @@ uses ordinary saves and the app adapter with fake CloudKit in isolated
 practices. Connected saves run without per-operation launch arguments.
 
 - The December 4 whole-package regression passed 940 tests in 118 suites.
-  The integrated checkpoint passed 90 compatible tests in 35 suites and
-  140 conflict tests in 48 suites.
+  The integrated adapter batches passed 97 compatible tests in 37 suites
+  and 165 conflict tests in 56 suites. The same application and Store
+  sources compiled on matching Mac and iPhone development targets,
+  including the three-visit review.
   The transfer coverage includes both directions and different package
   durations and headcounts. When a moved visit also competed for prepaid
   credit, either review could be saved first and the other stayed open.
@@ -67,17 +69,58 @@ practices. Connected saves run without per-operation launch arguments.
   keeps its original cancellation and confirmed paid visit. Either peer can
   select the other standing time without reviving an upcoming group proposal.
 - Either peer can keep the other’s exact claim to unspent group credit.
-  The owner’s decision is pending when both peers already assigned and
-  spent the same last session. The visits and payment history are recorded.
-  The decision is whether the visit set aside becomes attended with payment
-  due or requires replacement credit before settlement. An onward-transfer
-  case also preserves both original assignments and both downstream
-  transfers in recovery, with the competing assignment choices unavailable.
-- Calendar, attendance and ledger cases remain open in the matrix. It also
-  tracks native authoring for classified cancellations and refunds, which
-  the store can already save. Signed checks are representative. Legacy
-  history, older backups and mixed-version sync are release compatibility
-  work.
+  The owner approved keeping both visits and their payment history when
+  both peers spent the same last session. The visit whose assignment is
+  set aside stays attended with payment due. Focused adapter checks passed
+  for direct use and onward transfers funded entirely by the disputed
+  assignment, with pending restore, late delivery, opposing choices and
+  later payment. Purchases lists the released original charge separately
+  from the current payment due. Both development targets compiled the
+  updated review and history. Focused adapter checks also passed for a
+  separately paying drop-in and an ordinary group host. The owner approved
+  an exact visit choice in review when two paid visits compete for the
+  one unrelated session in a mixed onward transfer. Both peers can select
+  either paid visit with exact pending recovery and late delivery. The
+  recipient keeps the unrelated session, and the other visit becomes due
+  with its original charge visible in Purchases. The retained session
+  funded successive ordinary solo visits after each previous visit was
+  cleared, in either delivery order and after restore. Each spend named
+  the exact choice and Clear. Competing uses after either Clear reopened
+  review without a second debit. Three unspent requests for two sessions
+  previously lacked a selectable review. The adapter now verifies selecting
+  an exact compatible set from either peer, rejecting a stale choice, and
+  preserving the saved set and exact remainder through restore and disband.
+  Increasing the settled receipt preserved the chosen set and opened only
+  the newly added session for assignment. Either peer could also choose
+  between two later one-unit requests against the same last remainder.
+  The earlier selected assignment and its exact single debit survived
+  open, pending and settled restore and a further synced edit.
+- With three distinct one-unit assignments spent directly on solo visits,
+  either peer selected two exact charges. The set-aside visit stayed
+  attended with payment due, all three original charges remained in
+  history, and an independent debit stayed active. Open, pending and
+  settled restore and later repayment passed.
+- The flags-off payment editor verified exact competing changes to an
+  unpaid group payer and competing complimentary choices for a named
+  drop-in or an anonymous guest. Either peer kept the other’s effect.
+  The payer or named and guest counts appear on the existing review
+  choices. Existing prepaid charges, pending recovery, and a later
+  ordinary attendance save were preserved.
+- A separate visit can spend the unrelated unit that also funded a mixed
+  onward transfer. The owner approved explicitly choosing which visit
+  keeps that unit. If the original assignment also remains available,
+  the review can ask which transfer-funded visit uses it. The adapter
+  passed all seven choices from both peers, including a decision delivered
+  before the separate charge and opposing choices that reopened review.
+  Each retained unit funded one active debit, every set-aside visit
+  stayed attended with payment due, and all three original charges
+  survived open, pending and settled restore. A further edit synced
+  with empty queues. Both matching development targets compiled.
+- Calendar, attendance and ledger cases remain open in the matrix. The
+  owner confirmed that classified cancellations and refunds keep their
+  current screens. The existing store saves and conflict reviews are in
+  scope. Signed checks are representative. Legacy history, older backups
+  and mixed-version sync are release compatibility work.
 
 The signed recurring guest and older-build upgrade check passed. Spoken
 VoiceOver and the iOS 17 runtime check remain open.

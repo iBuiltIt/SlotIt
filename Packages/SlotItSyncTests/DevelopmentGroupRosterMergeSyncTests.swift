@@ -186,31 +186,245 @@ struct DevelopmentGroupRosterMergeSyncTests {
         try await recovered.checkCaughtUp()
     }
 
-    @Test func additionsWithAKnownDescendantStayHeld() async throws {
+    @Test(arguments: [false, true])
+    func eitherPeerCanChooseTheExactDescendantRosterWhenAdditionsExceedCapacity(keepDescendantOnSecond: Bool) async throws {
         let fixture = try await Fixture(maximumPeople: 4)
-        let ids = try makeClients(["Cameron Example", "Morgan Example", "Sidney Example"], in: fixture.first.store)
-        let group = try fixture.first.store.createClientGroup(memberIDs: [fixture.clientID, fixture.recipientID],
-                                                               defaults: .init(duration: 60))
-        let setup = try await fixture.upload(fixture.first)
-        try await fixture.fetch(setup.map(\.operation.id), on: fixture.second)
-        let left = try append([ids[0]], to: group, on: fixture.first.store)
-        let leftHead = try append([ids[2]], to: left, on: fixture.first.store)
-        let right = try append([ids[1]], to: group, on: fixture.second.store)
-        let firstEntries = try await fixture.upload(fixture.first)
-        let secondEntries = try await fixture.upload(fixture.second)
-        #expect(Set(firstEntries.map(\.operation.id)) == Set([left.revisionID, leftHead.revisionID]))
-        #expect(secondEntries.map(\.operation.id) == [right.revisionID])
-        try await fixture.fetch([right.revisionID], on: fixture.first)
-        try await fixture.fetch(firstEntries.map(\.operation.id), on: fixture.second)
-        #expect(try fixture.first.store.clientGroups() == [leftHead])
-        #expect(try fixture.second.store.clientGroups() == [right])
-        for (peer, expected) in [(fixture.first, [right.revisionID]), (fixture.second, firstEntries.map(\.operation.id))] {
-            #expect(try await fixture.pendingInventory(peer).isEmpty)
-            try fixture.checkRetained(firstEntries + secondEntries, on: peer)
-            let staged = try await peer.store.db.read { try PracticeBookingSyncEngineState.stagedReceipts(for: fixture.binding, in: $0) }
-            let ids = try staged.map { try JSONDecoder().decode(PracticeSyncStoredOperation.self, from: $0).operation.id }
-            #expect(Set(ids) == Set(expected))
+        let first = fixture.first
+        let second = fixture.second
+        let ids = try makeClients(["Cameron Example", "Morgan Example", "Sidney Example"], in: first.store)
+        let group = try first.store.createClientGroup(memberIDs: [fixture.clientID, fixture.recipientID],
+                                                       defaults: .init(duration: 60, name: "Example team"))
+        let booked = try first.store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time("2026-12-02"))
+        try first.store.setBookingConfirmation(true, for: booked)
+        let setup = try await fixture.upload(first)
+        try await fixture.fetch(setup.map(\.operation.id), on: second)
+        let session = try first.store.groupAttendanceSession(for: booked)
+        let attendance = try first.store.previewGroupAttendance([fixture.clientID], in: session)
+        let debitID = UUID()
+        _ = try first.store.saveGroupAttendance(attendance, in: session, id: debitID)
+        let paid = try await fixture.upload(first)
+        #expect(paid.map(\.operation.id) == [debitID])
+        let debit = try PracticeLedgerSyncWire.decode(#require(paid.first)).entry
+        try await fixture.fetch([debitID], on: second)
+        let bookedHistory = try first.store.bookingHistory(appointmentID: booked.id)
+        let oldPricing = try #require(try first.store.sessionPricing().revisionID)
+
+        let left = try append([ids[2]], to: group, on: first.store)
+        let descendant = try append([ids[0]], to: left, on: first.store)
+        let rename = try first.store.updateGroupDefaults(groupID: group.id, expectedRevisionID: descendant.revisionID,
+            defaults: .init(duration: 60, name: "Example renamed team"))
+        let rightSettings = SessionPricing(durations: [60], maximumPeople: 5, plans: [fixture.originalPlan])
+        let newPricing = try second.store.saveSessionPricing(rightSettings, expectedRevisionID: oldPricing)
+        #expect(try await fixture.upload(second).map(\.operation.id) == [newPricing])
+        let right = try append([ids[1]], to: group, on: second.store)
+        let leftReceipts = try await fixture.upload(first)
+        let rightReceipts = try await fixture.upload(second)
+        #expect(Set(leftReceipts.map(\.operation.id)) == [left.revisionID, descendant.revisionID, rename.revisionID])
+        #expect(rightReceipts.map(\.operation.id) == [right.revisionID])
+        for (expected, parent, capacity, pricing) in [(left, group.revisionID, 4, oldPricing),
+                 (descendant, left.revisionID, 4, oldPricing), (right, group.revisionID, 5, newPricing)] {
+            let receipt = try #require((leftReceipts + rightReceipts).first { $0.operation.id == expected.revisionID })
+            let proof = try PracticeGroupSync.Revision.decode(receipt, zone: .gmt)
+            #expect(proof.parents == [parent] && proof.members.map(\.clientID) == expected.members.map(\.id))
+            #expect(proof.rosterEvidence == .init(kind: .addition, pricingRevisionID: pricing, maximumPeople: capacity))
         }
+
+        try await fixture.fetch([descendant.revisionID, rename.revisionID], on: second)
+        #expect(try second.store.clientGroups() == [right])
+        try await fixture.fetch([right.revisionID], on: first)
+        #expect(try first.store.clientGroups() == [rename])
+        try await fixture.fetch([left.revisionID, descendant.revisionID], on: second)
+        try await fixture.fetch([newPricing, right.revisionID], on: first)
+        let review = try #require(try first.store.reviewGroupMetadata(for: group.id))
+        #expect(try second.store.reviewGroupMetadata(for: group.id) == review)
+        let field = try #require(review.fields.first)
+        #expect(review.fields.count == 1 && field.field == .members)
+        #expect(field.observedHeads == [rename.revisionID, right.revisionID])
+        #expect(Set(field.options.map(\.id)) == [descendant.revisionID, right.revisionID])
+        for option in field.options {
+            let candidate = option.id == descendant.revisionID ? descendant : right
+            #expect(option.value == .members(candidate.members.map(\.id)))
+        }
+        func checkPaid(_ store: PracticeStore) throws {
+            #expect(try store.bookingHistory(appointmentID: booked.id) == bookedHistory)
+            #expect(try store.bookingStates().first { $0.id == booked.id }?.group == group.roster)
+            let paidVisit = try store.groupAttendanceReviews()[booked.id]
+            #expect(paidVisit?.headIDs == [debitID] && paidVisit?.decision == attendance.operation.decision)
+            #expect(try store.ledgerHistory().filter { $0.id == debitID } == [debit])
+            #expect(try store.soloPackages(clientID: fixture.clientID).balances[Fixture.package] == 1)
+        }
+        for peer in [first, second] {
+            let current = try #require(try peer.store.clientGroups().first)
+            #expect(current.members == group.members && current.defaults.name == "Example renamed team")
+            try checkPaid(peer.store)
+            try fixture.checkRetained(leftReceipts + rightReceipts, on: peer)
+        }
+        try await fixture.checkCaughtUp()
+        let open = try fixture.restoreLocal(from: first.store, expectedRemainingSessions: 1)
+        #expect(try open.reviewGroupMetadata(for: group.id) == review)
+        try checkPaid(open)
+
+        let chooser = keepDescendantOnSecond ? second : first
+        let receiver = keepDescendantOnSecond ? first : second
+        let expected = keepDescendantOnSecond ? descendant : right
+        let choiceID = UUID()
+        try chooser.store.resolveGroupMetadata(group.id, choosing: expected.revisionID, in: field, id: choiceID)
+        let pending = try await fixture.pending(chooser)
+        #expect(pending.map(\.operation.id) == [choiceID])
+        let proof = try PracticeGroupSync.Revision.decode(#require(pending.first), zone: .gmt)
+        #expect(proof.parents == field.observedHeads && proof.metadataChoice?.source == expected.revisionID)
+        #expect(Set(proof.metadataChoice?.reviewed ?? []) == [descendant.revisionID, right.revisionID])
+        #expect(proof.members.map(\.clientID) == expected.members.map(\.id))
+        let backup = try fixture.restoreLocal(from: chooser.store, expectedRemainingSessions: 1)
+        #expect(try backup.prepareBackupExport().summary.pending == 1)
+        #expect(try backup.clientGroups().first?.members == expected.members)
+        try checkPaid(backup)
+        #expect(try await fixture.upload(chooser) == pending)
+        try await fixture.fetch([choiceID, choiceID], on: receiver)
+        for peer in [chooser, receiver] {
+            let current = try #require(try peer.store.clientGroups().first)
+            #expect(current.revisionID == choiceID && current.members == expected.members)
+            #expect(current.ownerID == group.ownerID && current.defaults.name == "Example renamed team")
+            #expect(try peer.store.reviewGroupMetadata(for: group.id) == nil)
+            try checkPaid(peer.store)
+        }
+        try await fixture.checkCaughtUp()
+        let restored = try await fixture.restore(from: backup, expectedRemainingSessions: 1)
+        let later = try restored.second.store.book(groupID: group.id, expectedRevisionID: choiceID, at: time("2026-12-17"))
+        let outbound = try await restored.upload(restored.second)
+        let booking = try PracticeBookingSyncWire.booking(#require(outbound.first))
+        #expect(outbound.count == 1 && booking.appointmentID == later.id && booking.group?.members.map(\.id) == expected.members.map(\.id))
+        try await restored.fetch([booking.id], on: restored.first)
+        #expect(try restored.first.store.appointments() == [booked, later])
+        try checkPaid(restored.first.store)
+        try await restored.checkCaughtUp()
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func eitherPeerCanChooseALateDescendantOrTheAlreadyMergedRoster(keepDescendant: Bool, mergeArrivesFirst: Bool) async throws {
+        let fixture = try await Fixture(maximumPeople: 4)
+        let author = fixture.first, merging = fixture.second
+        let ids = try makeClients(["Morgan Example", "Sidney Example", "Cameron Example"], in: author.store)
+        let original = try author.store.createClientGroup(memberIDs: [fixture.clientID, fixture.recipientID],
+                                                           defaults: .init(duration: 60, name: "Example team"))
+        let paid = try author.store.book(groupID: original.id, expectedRevisionID: original.revisionID, at: time("2026-12-02"))
+        try author.store.setBookingConfirmation(true, for: paid)
+        try await fixture.fetch(try await fixture.upload(author).map(\.operation.id), on: merging)
+        let session = try author.store.groupAttendanceSession(for: paid)
+        let attendance = try author.store.previewGroupAttendance([fixture.clientID], in: session)
+        let debitID = UUID()
+        _ = try author.store.saveGroupAttendance(attendance, in: session, id: debitID)
+        let debitReceipt = try #require(try await fixture.upload(author).first)
+        #expect(debitReceipt.operation.id == debitID)
+        let debit = try PracticeLedgerSyncWire.decode(debitReceipt).entry
+        try await fixture.fetch([debitID], on: merging)
+        let paidHistory = try author.store.bookingHistory(appointmentID: paid.id)
+
+        let originalPricing = try #require(try author.store.sessionPricing().revisionID)
+        let left = try append([ids[2]], to: original, on: author.store)
+        let leftEntry = try #require(try await fixture.upload(author).first)
+        let newSettings = SessionPricing(durations: [60], maximumPeople: 5, plans: [fixture.originalPlan])
+        let newPricing = try merging.store.saveSessionPricing(newSettings, expectedRevisionID: originalPricing)
+        #expect(try await fixture.upload(merging).map(\.operation.id) == [newPricing])
+        let right = try append([ids[1]], to: original, on: merging.store)
+        let rightEntry = try #require(try await fixture.upload(merging).first)
+        try await fixture.fetch([left.revisionID], on: merging)
+        let automatic = try #require(try await fixture.upload(merging).first)
+        let mergeID = automatic.operation.id
+        let merged = try #require(try merging.store.clientGroups().first)
+        let mergeProof = try PracticeGroupSync.Revision.decode(automatic, zone: .gmt)
+        #expect(merged.revisionID == mergeID && mergeProof.parents == [left.revisionID, right.revisionID])
+        #expect(mergeProof.rosterEvidence == .init(kind: .merge, pricingRevisionID: originalPricing, maximumPeople: 4))
+        #expect(merged.members.count == 4)
+        let bookedFromMerge = try merging.store.book(groupID: original.id, expectedRevisionID: mergeID, at: time("2026-12-16"))
+        try merging.store.setBookingConfirmation(true, for: bookedFromMerge)
+        let mergeBookingEntries = try await fixture.upload(merging)
+        let mergeBookingHistory = try merging.store.bookingHistory(appointmentID: bookedFromMerge.id)
+        #expect(try merging.store.reviewGroupMetadata(for: original.id) == nil)
+
+        let descendant = try append([ids[0]], to: left, on: author.store)
+        let rename = try author.store.updateGroupDefaults(groupID: original.id, expectedRevisionID: descendant.revisionID,
+            defaults: .init(duration: 60, name: "Example renamed team"))
+        let late = try await fixture.upload(author)
+        #expect(Set(late.map(\.operation.id)) == [descendant.revisionID, rename.revisionID])
+        let descendantReceipt = try #require(late.first { $0.operation.id == descendant.revisionID })
+        let leftProof = try PracticeGroupSync.Revision.decode(leftEntry, zone: .gmt)
+        let rightProof = try PracticeGroupSync.Revision.decode(rightEntry, zone: .gmt)
+        let descendantProof = try PracticeGroupSync.Revision.decode(descendantReceipt, zone: .gmt)
+        #expect(leftProof.rosterEvidence == .init(kind: .addition, pricingRevisionID: originalPricing, maximumPeople: 4))
+        #expect(rightProof.rosterEvidence == .init(kind: .addition, pricingRevisionID: newPricing, maximumPeople: 5))
+        #expect(descendantProof.rosterEvidence == leftProof.rosterEvidence && descendantProof.parents == [left.revisionID])
+        #expect(descendantProof.members.map(\.clientID) == original.members.map(\.id) + [ids[2], ids[0]])
+        if mergeArrivesFirst {
+            try await fixture.fetch([mergeID], on: author)
+            #expect(try author.store.clientGroups() == [rename])
+            try await fixture.fetch([newPricing, right.revisionID], on: author)
+            try await fixture.fetch([rename.revisionID, descendant.revisionID], on: merging)
+        } else {
+            try await fixture.fetch([newPricing, right.revisionID], on: author)
+            let early = try #require(try author.store.reviewGroupMetadata(for: original.id)?.fields.first)
+            #expect(Set(early.options.map(\.id)) == [right.revisionID, descendant.revisionID])
+            try await fixture.fetch([mergeID], on: author)
+            try await fixture.fetch([descendant.revisionID, rename.revisionID], on: merging)
+        }
+        try await fixture.fetch(mergeBookingEntries.map(\.operation.id), on: author)
+        let review = try #require(try merging.store.reviewGroupMetadata(for: original.id))
+        let field = try #require(review.fields.first)
+        #expect(try author.store.reviewGroupMetadata(for: original.id) == review)
+        #expect(review.fields.map(\.field) == [.members] && field.observedHeads == [rename.revisionID, mergeID])
+        #expect(Set(field.options.map(\.id)) == [descendant.revisionID, mergeID])
+        for (id, roster) in [(descendant.revisionID, descendant), (mergeID, merged)] {
+            #expect(field.options.first { $0.id == id }?.value == .members(roster.members.map(\.id)))
+        }
+        func checkHistory(_ store: PracticeStore) throws {
+            #expect(try store.bookingHistory(appointmentID: paid.id) == paidHistory)
+            #expect(try store.bookingHistory(appointmentID: bookedFromMerge.id) == mergeBookingHistory)
+            #expect(try store.bookingStates().first { $0.id == paid.id }?.group == original.roster)
+            #expect(try store.bookingStates().first { $0.id == bookedFromMerge.id }?.group == merged.roster)
+            #expect(try store.groupAttendanceReviews()[paid.id]?.headIDs == [debitID])
+            #expect(try store.groupAttendanceReviews()[paid.id]?.decision == attendance.operation.decision)
+            #expect(try store.ledgerHistory().filter { $0.id == debitID } == [debit])
+            #expect(try store.soloPackages(clientID: fixture.clientID).balances[Fixture.package] == 1)
+        }
+        for peer in [author, merging] { try checkHistory(peer.store) }
+        try await fixture.checkCaughtUp()
+        let open = try fixture.restoreLocal(from: author.store, expectedRemainingSessions: 1)
+        #expect(try open.reviewGroupMetadata(for: original.id) == review)
+        try checkHistory(open)
+
+        let chooser = keepDescendant ? merging : author
+        let receiver = keepDescendant ? author : merging
+        let selected = keepDescendant ? descendant : merged
+        let choice = UUID()
+        try chooser.store.resolveGroupMetadata(original.id, choosing: selected.revisionID, in: field, id: choice)
+        let pending = try await fixture.pending(chooser)
+        let choiceProof = try PracticeGroupSync.Revision.decode(try #require(pending.first), zone: .gmt)
+        #expect(pending.map(\.operation.id) == [choice] && choiceProof.parents == field.observedHeads)
+        #expect(choiceProof.metadataChoice?.source == selected.revisionID)
+        #expect(Set(choiceProof.metadataChoice?.reviewed ?? []) == [descendant.revisionID, mergeID])
+        #expect(choiceProof.members.map(\.clientID) == selected.members.map(\.id))
+        let backup = try fixture.restoreLocal(from: chooser.store, expectedRemainingSessions: 1)
+        #expect(try backup.prepareBackupExport().summary.pending == 1)
+        #expect(try await fixture.upload(chooser) == pending)
+        try await fixture.fetch([choice, choice], on: receiver)
+        for peer in [chooser, receiver] {
+            let resolved = try #require(try peer.store.clientGroups().first)
+            #expect(resolved.revisionID == choice && resolved.members == selected.members)
+            #expect(resolved.defaults.name == "Example renamed team" && resolved.ownerID == original.ownerID)
+            #expect(try peer.store.reviewGroupMetadata(for: original.id) == nil)
+            try checkHistory(peer.store)
+            try fixture.checkRetained([leftEntry, rightEntry, automatic] + late + pending, on: peer)
+        }
+        try await fixture.checkCaughtUp()
+        let recovered = try await fixture.restore(from: backup, expectedRemainingSessions: 1)
+        let further = try recovered.second.store.book(groupID: original.id, expectedRevisionID: choice, at: time("2026-12-18"))
+        let entries = try await recovered.upload(recovered.second)
+        let booked = try PracticeBookingSyncWire.booking(try #require(entries.first))
+        #expect(entries.count == 1 && booked.appointmentID == further.id && booked.group?.members.map(\.id) == selected.members.map(\.id))
+        try await recovered.fetch([booked.id], on: recovered.first)
+        #expect(try recovered.first.store.appointments() == [paid, bookedFromMerge, further])
+        try checkHistory(recovered.first.store)
+        try await recovered.checkCaughtUp()
     }
 
     @Test(arguments: [false, true])

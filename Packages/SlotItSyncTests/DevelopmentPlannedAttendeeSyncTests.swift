@@ -1,8 +1,17 @@
 import Foundation
+import GRDB
 import SlotItDomain
 @testable import SlotItStore
 @testable import SlotItSync
 import Testing
+
+private extension DevelopmentProfileCloudFixture.Peer {
+    @MainActor init(withoutTrialStreams peer: Self, binding: PracticeSyncBinding) {
+        store = peer.store
+        adapter = DevelopmentPracticeSyncStore(store: store, binding: binding, includesClientProfiles: false,
+                                               observedWriteAccess: { _ in }, hasAccess: { true })
+    }
+}
 
 @MainActor
 struct DevelopmentPlannedAttendeeSyncTests {
@@ -95,45 +104,99 @@ struct DevelopmentPlannedAttendeeSyncTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func aCombinedAttendeeSaveAndItsHistoryCarryEachExactRecurringEffect(planEnvelopeFirst: Bool) async throws {
-        let fixture = try await DevelopmentProfileCloudFixture(withThirdClient: true)
-        let author = planEnvelopeFirst ? fixture.first : fixture.second
-        let receiving = planEnvelopeFirst ? fixture.second : fixture.first
+    enum CompoundTarget: CaseIterable, Sendable {
+        case soloProposal, soloBooking, groupProposal, groupBooking
+
+        var hasGroup: Bool { self == .groupProposal || self == .groupBooking }
+        var isBooked: Bool { self == .soloBooking || self == .groupBooking }
+    }
+
+    struct CompoundCreation: Sendable {
+        let target: CompoundTarget
+        let named: Bool
+
+        static let cases = CompoundTarget.allCases.flatMap { target in
+            [CompoundCreation(target: target, named: false), CompoundCreation(target: target, named: true)]
+        }
+    }
+
+    @Test(arguments: CompoundCreation.cases, [false, true])
+    func aCombinedAttendeeSaveAndItsHistoryCarryEachExactRecurringEffect(creation: CompoundCreation,
+                                                                          planEnvelopeFirst: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture(withThirdClient: true, maximumPeople: 3)
+        let author = DevelopmentProfileCloudFixture.Peer(withoutTrialStreams: planEnvelopeFirst ? fixture.first : fixture.second,
+                                                        binding: fixture.binding)
+        let receiving = DevelopmentProfileCloudFixture.Peer(withoutTrialStreams: planEnvelopeFirst ? fixture.second : fixture.first,
+                                                           binding: fixture.binding)
         let third = try #require(fixture.thirdClientID)
         let time = try AppointmentTime(civilDate: "2026-12-07", minuteOfDay: 540, zone: .gmt, duration: 60)
-        let repeatSlot = try author.store.addStandingSlot(clientID: fixture.clientID, startingAt: time)
+        let recurringClient = creation.target.hasGroup ? third : fixture.recipientID
+        let repeating: (slot: StandingSlot, firstVisit: Appointment)
+        if creation.target.hasGroup {
+            let group = try author.store.createClientGroup(memberIDs: [fixture.clientID, fixture.recipientID],
+                                                           defaults: .init(duration: time.duration))
+            repeating = try author.store.bookRepeatingAppointment(groupID: group.id, expectedRevisionID: group.revisionID,
+                                                                   startingAt: time)
+        } else {
+            repeating = try author.store.bookRepeatingAppointment(clientID: fixture.clientID, startingAt: time)
+        }
+        let repeatSlot = repeating.slot
         let root = try await fixture.upload(author)
         try await fixture.fetch(root.map(\.operation.id), on: receiving)
-        let occurrence = try #require(repeatSlot.visit(on: time.start))
-        let target = PlannedAttendeesTarget.proposal(occurrence)
+        let originalBooking = try author.store.bookingHistory(appointmentID: repeating.firstVisit.id)
+        let target: PlannedAttendeesTarget
+        let exactTarget: PracticePlannedAttendeeSync.Target
+        let targetDate: String
+        let projectedDates: [String]
+        let fourthDate: String
+        if creation.target.isBooked {
+            let booked = try #require(originalBooking.first)
+            #expect(booked.kind == .create && booked.standingSlotID == repeatSlot.id && booked.group == repeatSlot.group?.roster)
+            target = .booking(repeating.firstVisit)
+            exactTarget = .booking(heads: [booked.id])
+            targetDate = time.civilDate
+            projectedDates = ["2026-12-07", "2026-12-14", "2026-12-21"]
+            fourthDate = "2026-12-28"
+        } else {
+            let secondTime = try AppointmentTime(civilDate: "2026-12-14", minuteOfDay: 540, zone: .gmt, duration: 60)
+            let occurrence = try #require(repeatSlot.visit(on: secondTime.start))
+            target = .proposal(occurrence)
+            exactTarget = .proposal(slotID: repeatSlot.id, civilDate: occurrence.civilDate)
+            targetDate = occurrence.civilDate
+            projectedDates = ["2026-12-14", "2026-12-21", "2026-12-28"]
+            fourthDate = "2027-01-04"
+        }
         let before = try author.store.reviewPlannedAttendees(for: target)
+        #expect(try receiving.store.reviewPlannedAttendees(for: target) == before)
         let recurringID = UUID()
-        let recurring = try author.store.previewScheduledDropIn(slotID: repeatSlot.id, person: .client(fixture.recipientID),
-            startDate: time.civilDate, ending: .visits(3), id: recurringID, usesOwnSessions: true)
-        let single = PlannedDropIn(id: UUID(), person: .client(third), usesOwnSessions: false)
+        let person: DropInPerson = creation.named ? .client(recurringClient) : .guest
+        let endDate = creation.named ? nil : projectedDates.last
+        let ending = endDate.map(ScheduledDropIn.Ending.through) ?? .visits(3)
+        let recurring = try author.store.previewScheduledDropIn(slotID: repeatSlot.id, person: person,
+            startDate: targetDate, ending: ending, id: recurringID, usesOwnSessions: creation.named)
+        let single = PlannedDropIn(person: creation.target.hasGroup && creation.named ? .guest : .client(third))
         let planID = UUID()
-        let away: Set<PlannedAttendeeID> = [.client(fixture.recipientID)]
+        let away: Set<PlannedAttendeeID> = [PlannedDropIn(id: recurringID, person: person).attendeeID]
         let history = try #require(try author.store.savePlannedAttendees(away, oneTimeDropIns: [single],
             recurringChanges: [recurring], review: before, id: planID))
         let after = try author.store.reviewPlannedAttendees(for: target)
         let initial = try await fixture.pending(author)
         #expect(Set(initial.map(\.operation.id)) == [planID, recurringID])
         let plan = try PracticePlannedAttendeeSync.Revision.decode(#require(initial.first { $0.operation.id == planID }))
-        #expect(plan.visitID == occurrence.id && plan.predecessorID == nil)
-        #expect(Set(plan.away) == away && plan.dropIns == [single])
+        #expect(plan.visitID == target.id && plan.target == exactTarget && plan.parents.isEmpty && plan.restoration == nil)
+        #expect(Set(plan.away) == away && plan.dropIns == [single] && plan.removedRecurring.isEmpty)
         let envelope = try #require(initial.first { $0.operation.id == recurringID })
-        guard case .plan(let savedRoot) = try PracticeRecurringAttendeeWire.decode(envelope, in: .gmt) else {
-            Issue.record("Expected the exact recurring attendee root")
-            return
-        }
-        #expect(savedRoot.seriesID == repeatSlot.id && savedRoot.clientID == fixture.recipientID && savedRoot.usesOwnSessions)
+        let savedRoot = PracticeRecurringAttendeeWire.Plan(seriesID: repeatSlot.id, groupID: repeatSlot.group?.id,
+            soloHostID: creation.target.hasGroup ? nil : fixture.clientID, clientID: creation.named ? recurringClient : nil,
+            startDate: targetDate, visitCount: creation.named ? 3 : nil, endDate: endDate, usesOwnSessions: creation.named)
+        #expect(try PracticeRecurringAttendeeWire.decode(envelope, in: .gmt) == .plan(savedRoot))
+        #expect(after.recurringPlans.map(\.id) == [recurringID] && after.away == away && after.oneTimeDropIns == [single])
+        #expect(after.recurringPlans.first?.visits.map(\.occurrenceDate) == projectedDates)
         let pendingCopy = try fixture.restoreLocal(from: author.store)
+        try checkCompoundPending(pendingCopy, initial)
         #expect(try pendingCopy.reviewPlannedAttendees(for: target) == after)
         #expect(try await fixture.upload(author) == initial)
-        for id in planEnvelopeFirst ? [planID, recurringID] : [recurringID, planID] {
-            try await fixture.fetch([id], on: receiving)
-        }
+        try await deliver([planID, recurringID], planEnvelopeFirst: planEnvelopeFirst, on: receiving, in: fixture)
         #expect(try receiving.store.reviewPlannedAttendees(for: target) == after)
         try await fixture.checkCaughtUp()
 
@@ -143,13 +206,19 @@ struct DevelopmentPlannedAttendeeSyncTests {
         let undoPlan = try #require(undo.first { $0.operation.recordType == PracticePlannedAttendeeSync.recordType })
         let undoRecurring = try #require(undo.first { $0.operation.recordType == PracticeRecurringAttendeeChanges.Kind.history.rawValue })
         #expect(undo.count == 2)
-        #expect(try PracticePlannedAttendeeSync.Revision.decode(undoPlan).predecessorID == planID)
+        let undoneRoster = try PracticePlannedAttendeeSync.Revision.decode(undoPlan)
+        #expect(undoneRoster.target == exactTarget && undoneRoster.parents == [planID])
+        #expect(undoneRoster.away.isEmpty && undoneRoster.dropIns.isEmpty && undoneRoster.restoration == .init(restoredID: nil))
         let hidden = try PracticeRecurringAttendeeChanges.Change.decode(undoRecurring, kind: .history, zone: .gmt)
-        #expect(hidden.schedule == recurringID && hidden.subject == "plan" && hidden.visible == false)
+        #expect(hidden == .init(schedule: recurringID, previous: nil, subject: "plan", visible: false))
+        #expect(undone == history.before && afterUndo.away == before.away)
+        #expect(afterUndo.oneTimeDropIns == before.oneTimeDropIns && afterUndo.recurringPlans == before.recurringPlans)
         let undoCopy = try fixture.restoreLocal(from: author.store)
+        try checkCompoundPending(undoCopy, undo)
         #expect(try undoCopy.reviewPlannedAttendees(for: target) == afterUndo)
         #expect(try await fixture.upload(author) == undo)
-        try await fixture.fetch([undoRecurring.operation.id, undoPlan.operation.id], on: receiving)
+        try await deliver([undoPlan.operation.id, undoRecurring.operation.id], planEnvelopeFirst: !planEnvelopeFirst,
+                          on: receiving, in: fixture)
         #expect(try receiving.store.reviewPlannedAttendees(for: target) == afterUndo)
 
         _ = try author.store.restorePlannedAttendees(history.after, ifCurrent: undone)
@@ -158,25 +227,65 @@ struct DevelopmentPlannedAttendeeSyncTests {
         let redoPlan = try #require(redo.first { $0.operation.recordType == PracticePlannedAttendeeSync.recordType })
         let redoRecurring = try #require(redo.first { $0.operation.recordType == PracticeRecurringAttendeeChanges.Kind.history.rawValue })
         #expect(redo.count == 2)
-        #expect(try PracticePlannedAttendeeSync.Revision.decode(redoPlan).predecessorID == undoPlan.operation.id)
+        let redoneRoster = try PracticePlannedAttendeeSync.Revision.decode(redoPlan)
+        #expect(redoneRoster.target == exactTarget && redoneRoster.parents == [undoPlan.operation.id])
+        #expect(Set(redoneRoster.away) == away && redoneRoster.dropIns == [single] && redoneRoster.restoration == .init(restoredID: planID))
         let visible = try PracticeRecurringAttendeeChanges.Change.decode(redoRecurring, kind: .history, zone: .gmt)
-        #expect(visible.previous == undoRecurring.operation.id && visible.visible == true)
+        #expect(visible == .init(schedule: recurringID, previous: undoRecurring.operation.id, subject: "plan", visible: true))
         let redoCopy = try fixture.restoreLocal(from: author.store)
+        try checkCompoundPending(redoCopy, redo)
         #expect(try redoCopy.reviewPlannedAttendees(for: target) == afterRedo)
         #expect(try await fixture.upload(author) == redo)
-        try await fixture.fetch([redoPlan.operation.id, redoRecurring.operation.id], on: receiving)
+        try await deliver([redoPlan.operation.id, redoRecurring.operation.id], planEnvelopeFirst: planEnvelopeFirst,
+                          on: receiving, in: fixture)
         #expect(try receiving.store.reviewPlannedAttendees(for: target) == afterRedo)
+        for peer in [author, receiving] {
+            try fixture.checkRetained(initial + undo + redo, on: peer)
+            #expect(try peer.store.bookingHistory(appointmentID: repeating.firstVisit.id) == originalBooking)
+        }
         try await fixture.checkCaughtUp()
 
-        let restored = try await fixture.restore(from: receiving.store)
-        let resumed = try restored.second.store.reviewPlannedAttendees(for: target)
+        let restored = try await fixture.restore(from: redoCopy)
+        let recoveredAuthor = DevelopmentProfileCloudFixture.Peer(withoutTrialStreams: restored.second, binding: restored.binding)
+        let recoveredReader = DevelopmentProfileCloudFixture.Peer(withoutTrialStreams: restored.first, binding: restored.binding)
+        let resumed = try recoveredAuthor.store.reviewPlannedAttendees(for: target)
         let resumedID = UUID()
-        try restored.second.store.savePlannedAttendees([], review: resumed, id: resumedID)
-        #expect(try await restored.upload(restored.second).map(\.operation.id) == [resumedID])
-        try await restored.fetch([resumedID], on: restored.first)
-        let final = try restored.first.store.reviewPlannedAttendees(for: target)
-        #expect(final.recurringPlans.map(\.id) == [recurringID] && final.oneTimeDropIns == [single] && final.away.isEmpty)
+        let revisionID = UUID()
+        let restoredPlan = try #require(resumed.recurringPlans.first)
+        let next = try recoveredAuthor.store.previewScheduledDropInEdit(restoredPlan, from: targetDate, ending: .visits(4),
+                                                                         id: revisionID)
+        try recoveredAuthor.store.savePlannedAttendees([], recurringChanges: [next], review: resumed, id: resumedID)
+        let further = try await restored.upload(recoveredAuthor)
+        #expect(Set(further.map(\.operation.id)) == [resumedID, revisionID])
+        let renewedRoster = try PracticePlannedAttendeeSync.Revision.decode(#require(further.first { $0.operation.id == resumedID }))
+        #expect(renewedRoster.target == exactTarget && renewedRoster.parents == [redoPlan.operation.id])
+        #expect(renewedRoster.away.isEmpty && renewedRoster.dropIns == [single] && renewedRoster.removedRecurring.isEmpty)
+        let renewedSchedule = try PracticeRecurringAttendeeChanges.Change.decode(
+            #require(further.first { $0.operation.id == revisionID }), kind: .revision, zone: .gmt)
+        #expect(renewedSchedule == .init(schedule: recurringID, previous: nil, fromDate: targetDate,
+                                         visitCount: 4, ownSessions: creation.named))
+        try await deliver([resumedID, revisionID], planEnvelopeFirst: !planEnvelopeFirst, on: recoveredReader, in: restored)
+        for peer in [recoveredAuthor, recoveredReader] {
+            let final = try peer.store.reviewPlannedAttendees(for: target)
+            #expect(final.recurringPlans.map(\.id) == [recurringID] && final.oneTimeDropIns == [single] && final.away.isEmpty)
+            #expect(final.recurringPlans.first?.visits.map(\.occurrenceDate) == projectedDates + [fourthDate])
+            #expect(final.recurringDropIns.first?.usesOwnSessions == creation.named)
+            #expect(try peer.store.bookingHistory(appointmentID: repeating.firstVisit.id) == originalBooking)
+            #expect(try peer.store.recurringAttendeeEditConflicts().isEmpty)
+            #expect(try peer.store.plannedAttendeeFieldConflicts(for: target.id).isEmpty)
+        }
         try await restored.checkCaughtUp()
+    }
+
+    private func checkCompoundPending(_ store: PracticeStore, _ expected: [PracticeSyncStoredOperation]) throws {
+        let ids = try store.db.read { db in
+            try Set(UUID.fetchAll(db, sql: """
+                SELECT op_id FROM planned_attendees_outbox
+                UNION ALL SELECT op_id FROM scheduled_drop_in_outbox
+                UNION ALL SELECT op_id FROM scheduled_drop_in_history_outbox
+                """))
+        }
+        #expect(ids == Set(expected.map(\.operation.id)))
     }
 
     @Test(arguments: [false, true])

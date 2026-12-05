@@ -99,8 +99,8 @@ struct DevelopmentStandingAttentionSyncTests {
         try await restored.checkCaughtUp()
     }
 
-    @Test(arguments: [false, true])
-    func eitherDeviceCanKeepTheOtherReminderDate(chooseOnFirst: Bool) async throws {
+    @Test(arguments: [false, true], [SessionAttention.Kind.needsAttendance, .attendanceReview])
+    func eitherDeviceCanKeepTheOtherReminderDate(chooseOnFirst: Bool, kind: SessionAttention.Kind) async throws {
         let fixture = try await DevelopmentProfileCloudFixture()
         let author = fixture.first
         let peer = fixture.second
@@ -111,11 +111,31 @@ struct DevelopmentStandingAttentionSyncTests {
         let booking = try author.store.book(clientID: fixture.clientID, at: time)
         let created = try await fixture.upload(author)
         try await fixture.fetch(created.map(\.operation.id), on: peer)
+        let outcomeHeads: Set<UUID>
+        if kind == .attendanceReview {
+            let bookingHead = try #require(created.first?.operation.id)
+            let attended = UUID(), didNotAttend = UUID()
+            for (device, input, id) in [(author, AttendanceInput(.attended), attended), (peer, AttendanceInput(.noShow), didNotAttend)] {
+                let preview = try device.store.previewAttendance(input, appointmentID: booking.id)
+                try device.store.recordAttendance(input, appointmentID: booking.id, expectedBookingHeads: [bookingHead],
+                                                  expectedDecision: preview.proposed, id: id)
+                #expect(try await fixture.upload(device).map(\.operation.id) == [id])
+            }
+            try await fixture.fetch([attended], on: peer)
+            try await fixture.fetch([didNotAttend], on: author)
+            outcomeHeads = [attended, didNotAttend]
+            for device in [author, peer] {
+                let attendance = try device.store.attendanceReview(appointmentID: booking.id)
+                #expect(attendance.hasLedgerConflict && attendance.headIDs == outcomeHeads)
+            }
+        } else {
+            outcomeHeads = []
+        }
 
         let (leftVisit, leftIssue) = try attention(on: author.store, client: fixture.clientID, visit: booking.id,
-                                                  day: time.start, asOf: asOf, kind: .needsAttendance)
+                                                  day: time.start, asOf: asOf, kind: kind)
         let (rightVisit, rightIssue) = try attention(on: peer.store, client: fixture.clientID, visit: booking.id,
-                                                    day: time.start, asOf: asOf, kind: .needsAttendance)
+                                                    day: time.start, asOf: asOf, kind: kind)
         try author.store.setSessionAttention(leftIssue, for: fixture.clientID, on: leftVisit, sleepUntil: early.start)
         try peer.store.setSessionAttention(rightIssue, for: fixture.clientID, on: rightVisit, sleepUntil: late.start)
         let left = try await fixture.upload(author)
@@ -129,7 +149,7 @@ struct DevelopmentStandingAttentionSyncTests {
         let review = try #require(reviews.first)
         #expect(reviews.count == 1)
         #expect(review.visitID == booking.id)
-        #expect(review.kind == .needsAttendance)
+        #expect(review.kind == kind)
         #expect(Set(review.options.map(\.id)) == [leftID, rightID])
         #expect(Set(review.options.compactMap(\.wakeDate)) == [early.civilDate, late.civilDate])
 
@@ -159,19 +179,19 @@ struct DevelopmentStandingAttentionSyncTests {
         #expect(choice.wakeDate == wakeDay.civilDate)
         let copy = try fixture.restoreLocal(from: chooser.store)
         let (_, savedIssue) = try attention(on: copy, client: fixture.clientID, visit: booking.id,
-                                           day: time.start, asOf: asOf, kind: .needsAttendance)
+                                           day: time.start, asOf: asOf, kind: kind)
         #expect(savedIssue.revisionID == decision)
         #expect(savedIssue.isSleeping(at: asOf))
         #expect(try await fixture.upload(chooser) == pending)
         try await fixture.fetch([decision], on: other)
         #expect(try other.store.sessionAttentionConflicts().isEmpty)
         let (_, syncedIssue) = try attention(on: other.store, client: fixture.clientID, visit: booking.id,
-                                            day: time.start, asOf: asOf, kind: .needsAttendance)
+                                            day: time.start, asOf: asOf, kind: kind)
         #expect(syncedIssue == savedIssue)
         try await fixture.checkCaughtUp()
         let restored = try await fixture.restore(from: chooser.store)
         let (restoredVisit, restoredIssue) = try attention(on: restored.second.store, client: fixture.clientID, visit: booking.id,
-                                                          day: time.start, asOf: asOf, kind: .needsAttendance)
+                                                          day: time.start, asOf: asOf, kind: kind)
         try restored.second.store.setSessionAttention(restoredIssue, for: fixture.clientID, on: restoredVisit, sleepUntil: nil)
         let further = try await restored.upload(restored.second)
         #expect(further.count == 1)
@@ -179,9 +199,13 @@ struct DevelopmentStandingAttentionSyncTests {
         #expect(try PracticeSessionAttentionSyncWire.decode(furtherEnvelope, zone: .gmt).predecessorID == decision)
         try await restored.fetch([furtherEnvelope.operation.id], on: restored.first)
         let (_, finalIssue) = try attention(on: restored.first.store, client: fixture.clientID, visit: booking.id,
-                                           day: time.start, asOf: asOf, kind: .needsAttendance)
+                                           day: time.start, asOf: asOf, kind: kind)
         #expect(finalIssue.revisionID == furtherEnvelope.operation.id)
         #expect(finalIssue.sleepUntil == nil)
+        for device in [restored.first, restored.second] {
+            let attendance = try device.store.attendanceReview(appointmentID: booking.id)
+            #expect(attendance.headIDs == outcomeHeads && attendance.hasLedgerConflict == (kind == .attendanceReview))
+        }
         try await restored.checkCaughtUp()
     }
 

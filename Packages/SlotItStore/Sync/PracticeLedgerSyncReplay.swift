@@ -316,6 +316,7 @@ enum PracticeLedgerSyncReplay {
             if let choice = outcome.chosenOperationID { ids.insert(choice) }
             if let choice = outcome.terminalClearChoice { ids.formUnion(choice.clearIDs) }
             if let payment = outcome.decision?.packagePayment?.purchaseID { ids.insert(payment) }
+            if let reuse = outcome.groupAssignmentReuse { ids.formUnion(reuse.dependencies) }
             if let billing = outcome.decision?.policyRevision { ids.insert(billing) }
             if let context = outcome.refundContext {
                 ids.formUnion(context.purchases)

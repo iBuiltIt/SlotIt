@@ -235,7 +235,10 @@ struct PhonePurchaseHistory: View {
     }
 
     private func detail(for item: PurchaseHistoryItem, date: String) -> String {
-        let count = item.sessions.map { value in value == 1 ? "1 session" : "\(value.formatted(.number.locale(locale))) sessions" }
+        let count = item.sessions.map { value in
+            if let original = item.originalTransferSessions { return "\(value) of \(original) sessions" }
+            return value == 1 ? "1 session" : "\(value.formatted(.number.locale(locale))) sessions"
+        }
         let package = item.package.map { phonePurchasePackageLabel($0, previousPeople: item.previousPeople) }
         return [date, count, package].compactMap { $0 }.joined(separator: " · ")
     }
@@ -271,6 +274,7 @@ private struct PurchaseHistoryItem: Identifiable {
     let date: String
     let title: String
     var sessions: Int?
+    var originalTransferSessions: Int?
     var package: GroupPackage?
     var previousPeople: Int?
     var amount: (units: Int, currency: BillingCurrency)?
@@ -308,8 +312,14 @@ private struct PurchaseHistoryItem: Identifiable {
             } else {
                 direction = "Transfer to \(move.recipientName)"
             }
-            title = entry.transferWasReleased ? "Released · \(direction)" : applied ? direction : "Needs review · \(direction)"
-            sessions = move.sessions
+            if let retained = entry.retainedTransferSessions {
+                title = "Partially released · \(direction)"
+                sessions = retained
+                originalTransferSessions = move.sessions
+            } else {
+                title = entry.transferWasReleased ? "Released · \(direction)" : applied ? direction : "Needs review · \(direction)"
+                sessions = move.sessions
+            }
             package = move.package
             showsNoPayment = true
         case .sessionUpgrade(let upgrade):
@@ -326,6 +336,10 @@ private struct PurchaseHistoryItem: Identifiable {
             title = "\(status) · \(name)"
             package = billed
             sessions = payment.purchaseID == nil ? nil : 1
+        case .releasedAssignmentCharge(let name, let billed, _):
+            title = "Released session charge · \(name)"
+            sessions = 1
+            package = billed
         case .visit, .groupVisit, .groupOverageAdjustment:
             return nil
         }

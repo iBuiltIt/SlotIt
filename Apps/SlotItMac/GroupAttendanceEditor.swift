@@ -367,7 +367,8 @@ struct GroupAttendanceEditor: View {
     }
 
     private func recordedChoiceTitle(_ choice: GroupAttendanceReview.RecordedChoice) -> String {
-        if let title = groupPaymentChoiceTitle(choice, among: session.review?.recordedChoices ?? []) { return title }
+        if let title = groupPaymentChoiceTitle(choice, among: session.review?.recordedChoices ?? [],
+                                               clientName: { practice.dropInName(.client($0)) }) { return title }
         guard let decision = choice.decision else { return "Clear attendance and return the session" }
         var people = decision.attendeeIDs.map { practice.dropInName(.client($0)) }.sorted()
         if let guests = decision.guestCount {

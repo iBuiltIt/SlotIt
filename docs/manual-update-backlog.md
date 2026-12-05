@@ -162,7 +162,28 @@ and pictures have been checked in bundled Help. Follow the
   sessions and blocks disbanding. Capture `mac-group-assignment-conflict.png`
   and `ios-group-assignment-conflict.png` with competing fake recipients and
   **Save Choice** visible. Refresh the disband pictures with the assignment
-  review message when that is the outstanding step.
+  review message when that is the outstanding step. Show the affected visit
+  and **Will Need Payment** when both assignments have already been used.
+  In [Purchases](../manual/purchases.md), show the original charge labeled
+  **Released session charge** beside the current **Needs Payment** entry.
+  Capture `mac-released-assignment-charge.png` and
+  `ios-released-assignment-charge.png`. The visit still appears in History.
+  Show **Keep Payment for This Visit** when a mixed onward transfer has one
+  remaining session and two paid visits. Capture
+  `mac-mixed-assignment-payment-choice.png` and
+  `ios-mixed-assignment-payment-choice.png` with both visits and saving enabled
+  after one visit is selected.
+  When a separate visit also used that session, show the three visits
+  and the original assignment choice. Capture
+  `mac-competing-mixed-assignment-payments.png` and
+  `ios-competing-mixed-assignment-payments.png` with the separate visit
+  selected and the choice for which visit uses the group session visible.
+  Show the session total and the selected assignments when three unspent
+  requests compete for two sessions. Capture
+  `mac-multiple-group-assignments.png` and `ios-multiple-group-assignments.png`.
+  Capture `mac-multiple-paid-group-assignments.png` and
+  `ios-multiple-paid-group-assignments.png` with the selected assignments
+  and the excluded visit in **Will Need Payment**.
 - When recurring end-date review enters the product build, add its route to
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from
@@ -185,6 +206,10 @@ and pictures have been checked in bundled Help. Follow the
   and how to compare two purchases or keep an applied session or waiver.
   Capture `mac-group-payment-choice.png` and `ios-group-payment-choice.png`
   with the purchased quantity, amount, date and exact choice visible.
+  Capture `mac-group-payer-choice.png` and `ios-group-payer-choice.png`
+  with both named payers, and `mac-complimentary-place-choice.png` and
+  `ios-complimentary-place-choice.png` with a named drop-in and an
+  anonymous guest as the competing choices.
 - When connected recurring guests enter the product build, add the Mac
   **Planned Attendees** route and the booked iPhone Day guest label to
   [Groups](../manual/groups.md). Capture `ios-synced-recurring-guest.png`

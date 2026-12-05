@@ -57,7 +57,20 @@ struct DevelopmentBookingOverlapSyncTests {
         try await fixture.fetch([reminder.operation.id], on: other)
         let synced = try #require(try other.store.sessionVisits(for: fixture.recipientID, projecting: [shared.start])
             .first { $0.id == unrecorded.id })
-        #expect(synced.attentionIssues(at: asOf).contains { $0.revisionID == reminder.operation.id && $0.isSleeping(at: asOf) })
+        let sleeping = try #require(synced.attentionIssues(at: asOf).first { $0.revisionID == reminder.operation.id })
+        #expect(sleeping.isSleeping(at: asOf))
+        try other.store.setSessionAttention(sleeping, for: fixture.recipientID, on: synced, sleepUntil: nil)
+        let wakePending = try await fixture.pending(other)
+        let wakeReceipt = try #require(wakePending.first)
+        let wakeWire = try PracticeSessionAttentionSyncWire.decode(wakeReceipt, zone: .gmt)
+        #expect(wakePending.count == 1 && wakeWire.parents == [reminder.operation.id] && wakeWire.wakeDate == nil)
+        let pendingWake = try fixture.restoreLocal(from: other.store, expectedRemainingSessions: 1)
+        let copied = try #require(try pendingWake.sessionVisits(for: fixture.recipientID, projecting: [shared.start])
+            .first { $0.id == unrecorded.id })
+        #expect(copied.attentionIssues(at: asOf).contains { $0.revisionID == wakeReceipt.operation.id && !$0.isSleeping(at: asOf) })
+        #expect(try await fixture.upload(other) == wakePending)
+        try await fixture.fetch([wakeReceipt.operation.id], on: payer)
+        #expect(try payer.store.reviewOverlappingBookings(around: paid.id) == review)
 
         let reason = "Fake booking overlapped the recorded visit"
         if cancel {
@@ -82,7 +95,7 @@ struct DevelopmentBookingOverlapSyncTests {
             #expect(try peer.store.ledgerHistory().filter { $0.id == debitID } == entries)
             #expect(try peer.store.bookingHistory(appointmentID: paid.id) == [booked])
             #expect(try peer.store.bookingStates().first { $0.id == unrecorded.id }?.phase == (cancel ? .cancelled : .scheduled))
-            try fixture.checkRetained(snooze, on: peer)
+            try fixture.checkRetained(snooze + wakePending, on: peer)
         }
         try await fixture.checkCaughtUp()
 

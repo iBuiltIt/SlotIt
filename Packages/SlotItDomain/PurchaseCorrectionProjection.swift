@@ -116,3 +116,46 @@ struct PurchaseCorrectionProjection {
         return options
     }
 }
+
+extension LedgerProjection {
+    package static func restoringPurchaseCorrection(_ target: GroupPurchaseVersion, from expected: GroupPurchaseVersion,
+                                                    current: GroupPurchaseVersion, original: GroupPurchaseRecord,
+                                                    edit: (before: GroupPurchaseVersion, after: GroupPurchaseVersion),
+                                                    revisions: [UUID: GroupPurchaseRevision]) -> GroupPackagePurchase? {
+        guard let from = edit.before.purchase, let to = edit.after.purchase,
+              let desired = target.purchase, let prior = expected.purchase, let live = current.purchase,
+              !edit.before.needsReview, !edit.after.needsReview, !target.needsReview, !expected.needsReview, !current.needsReview,
+              edit.after.headIDs.count == 1, let authorID = edit.after.headIDs.first,
+              let authored = revisions[authorID], authored.purchase == to && authored.keptRevisionID == nil,
+              authored.predecessors == edit.before.headIDs,
+              [from, to, desired, prior, live].allSatisfy({ $0.hasSameAccountAndTax(as: original.purchase) }) else { return nil }
+        let parents = revisions.mapValues(\.predecessors).merging([original.id: []]) { first, _ in first }
+        let ancestry = LedgerAncestry(parents)
+        guard expected.headIDs.isSubset(of: ancestry.ready), current.headIDs.isSubset(of: ancestry.ready) else { return nil }
+        let projection = PurchaseCorrectionProjection(original: original, revisions: revisions, ancestry: ancestry)
+        return projection.restoring(desired, from: prior, live: live, previousHeads: expected.headIDs, currentHeads: current.headIDs,
+                                    originalBefore: from, originalAfter: to)
+    }
+}
+
+private extension PurchaseCorrectionProjection {
+    func restoring(_ desired: GroupPackagePurchase, from expected: GroupPackagePurchase, live: GroupPackagePurchase,
+                   previousHeads: Set<UUID>, currentHeads: Set<UUID>, originalBefore: GroupPackagePurchase,
+                   originalAfter: GroupPackagePurchase) -> GroupPackagePurchase? {
+        let before = originalBefore.correctionValues
+        let after = originalAfter.correctionValues
+        let scope = Field.allCases.filter { before[$0] != after[$0] }
+        let desiredValues = desired.correctionValues
+        let expectedValues = expected.correctionValues
+        let reverses = scope.allSatisfy { desiredValues[$0] == before[$0] && expectedValues[$0] == after[$0] }
+        let repeats = scope.allSatisfy { desiredValues[$0] == after[$0] && expectedValues[$0] == before[$0] }
+        let expectedFrontier = fields.frontier(for: previousHeads)
+        let latestFrontier = fields.frontier(for: currentHeads)
+        var merged = live.correctionValues
+        guard !scope.isEmpty, reverses || repeats, compare(previousHeads)?.purchase == expected,
+              scope.allSatisfy({ merged[$0] == expectedValues[$0] && expectedFrontier[$0] == latestFrontier[$0] })
+        else { return nil }
+        for field in scope { merged[field] = desiredValues[field] }
+        return live.applyingCorrectionValues(merged)
+    }
+}

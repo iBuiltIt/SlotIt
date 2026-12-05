@@ -17,6 +17,24 @@ struct LedgerSnapshot {
     var groupCreditAssignmentConflicts: [GroupCreditAssignmentConflict] { groupCreditAssignments.conflicts }
     var groupCreditAssignmentHeldUnits: Int { groupCreditAssignments.heldFunding.values.reduce(0, +) }
     var releasedGroupCreditAssignments: Set<UUID> { groupCreditAssignments.released }
+    var releasedGroupAssignmentPayments: [UUID: Set<UUID>] { groupCreditAssignments.releasedPayments }
+    var partialGroupAssignmentTransferSessions: [UUID: Int] {
+        Dictionary(uniqueKeysWithValues: groupCreditAssignments.partialTransferFunding.keys.compactMap { id in
+            credits.records[id].map { (id, $0.purchase.sessions) }
+        })
+    }
+
+    func groupAssignmentReuse(for decision: AttendanceDecision?, appointmentID: UUID, id: UUID, clientID: UUID)
+        throws -> OutcomeOperation.GroupAssignmentReuse? {
+        guard let funding = decision?.packagePayment?.purchaseID,
+              groupCreditAssignments.reusablePartialTransfers.contains(funding) else { return nil }
+        guard let head = groupCreditAssignments.reuseHeads[funding], !hasPendingOutcome(head.appointmentID),
+              head.isCleared || head.appointmentID == appointmentID,
+              GroupCreditAssignmentDecision.matchesReuse(head.proof, entryID: id, appointmentID: appointmentID,
+                                                         funding: funding, clientID: clientID, in: byID)
+        else { throw AttendanceError.outcomeNeedsReview }
+        return head.proof
+    }
     func groupCreditAssignmentDecisionHeads(for purchaseID: UUID) -> Set<UUID> {
         groupCreditAssignments.decisionHeads[purchaseID, default: []]
     }
@@ -252,7 +270,11 @@ struct LedgerSnapshot {
                                            groupBookingRevisions: [UUID: BookingOperation],
                                            excluding: Set<UUID>, settlements: PrepaidSettlements,
                                            groupCreditAssignments: GroupCreditAssignmentProjection) -> CreditState {
-        let credits = PackageCreditProjection(entries: entries, purchases: purchases, excluding: excluding,
+        let creditEntries = groupCreditAssignments.partialTransferFunding.isEmpty ? entries : entries.map { entry in
+            guard let funding = groupCreditAssignments.partialTransferFunding[entry.id] else { return entry }
+            return GroupCreditAssignmentDecision.retainingMixedFunding(funding, in: entry) ?? entry
+        }
+        let credits = PackageCreditProjection(entries: creditEntries, purchases: purchases, excluding: excluding,
                                               held: groupCreditAssignments.heldFunding)
         let entryIDs = Set(entries.map(\.id))
         let historicalOutcomeIDs = history.isEmpty ? [] : Set(entries.flatMap { entry -> Set<UUID> in
@@ -260,16 +282,25 @@ struct LedgerSnapshot {
             return []
         })
         var waiting: Set<UUID> = []
-        let knownOutcomes = entries.filter { entry in
+        let knownOutcomes = entries.compactMap { raw -> LedgerEntry? in
+            let entry = if groupCreditAssignments.paymentDueOutcomes.contains(raw.id) {
+                GroupCreditAssignmentDecision.paymentDueOutcome(raw) ?? raw
+            } else {
+                raw
+            }
             guard case .outcome(let operation) = entry.fact, entry.clientID != nil,
-                  entry.clientID == bookingClients[operation.appointmentID] else { return false }
+                  entry.clientID == bookingClients[operation.appointmentID] else { return nil }
+            if groupCreditAssignments.heldSoloPayments.contains(entry.id) {
+                waiting.insert(operation.appointmentID)
+                return nil
+            }
             if settlements.inactiveTransferReleases.contains(entry.id) || settlements.direct.inactiveReleases.contains(entry.id) {
-                return false
+                return nil
             }
             if (operation.personalTransferSettlementID != nil && !settlements.releaseOutcomes.contains(entry.id)) ||
                 (operation.directPrepaidSettlementID != nil && !settlements.direct.effectiveReleases.contains(entry.id)) {
                 waiting.insert(operation.appointmentID)
-                return false
+                return nil
             }
             if let decision = operation.decision {
                 if let purchaseID = decision.packagePayment?.purchaseID,
@@ -279,14 +310,14 @@ struct LedgerSnapshot {
                        $0.purchase.package.duration == decision.scheduled.duration
                    }) != true {
                     waiting.insert(operation.appointmentID)
-                    return false
+                    return nil
                 }
                 if decision.chargedMissedVisit, decision.policyRevision.map(entryIDs.contains) != true {
                     waiting.insert(operation.appointmentID)
-                    return false
+                    return nil
                 }
             }
-            return true
+            return entry
         }
         let outcomes = LedgerProjection.outcomes(knownOutcomes, headcounts: headcounts)
         var personal: [UUID: [GroupPurchaseRecord]] = [:]
@@ -301,10 +332,22 @@ struct LedgerSnapshot {
                 group.append(record)
             }
         }
-        let shared = GroupAttendanceProjection(entries: entries, purchases: group, bookingRevisions: groupBookingRevisions,
+        var heldAssignmentAttendance: Set<UUID> = []
+        let groupEntries = entries.map { entry in
+            guard case .groupAttendance = entry.fact else { return entry }
+            let released = groupCreditAssignments.releasedPayments[entry.id, default: []]
+            let held = groupCreditAssignments.pendingSharedPayments[entry.id, default: []].filter { credits.records[$0] == nil }
+            let affected = released.union(held)
+            guard !affected.isEmpty,
+                  let update = GroupCreditAssignmentDecision.paymentDueSharedAttendance(entry, releasing: affected) else { return entry }
+            if !held.isEmpty { heldAssignmentAttendance.insert(entry.id) }
+            return update
+        }
+        let shared = GroupAttendanceProjection(entries: groupEntries, purchases: group, bookingRevisions: groupBookingRevisions,
                                                personalPurchases: personal,
                                                existingSoloOutcomes: Set(outcomes.filter { $0.value.decision != nil }.keys),
-                                               reservedCredit: credits.reserved, historicalPurchases: history)
+                                               reservedCredit: credits.reserved, historicalPurchases: history,
+                                               heldAssignmentAttendance: heldAssignmentAttendance)
         let incompatible = shared.incompatiblePurchases.union(outcomes.values.compactMap { outcome in
             guard let decision = outcome.decision, let id = decision.packagePayment?.purchaseID,
                   let package = credits.records[id]?.purchase.package else { return nil }

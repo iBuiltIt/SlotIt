@@ -1390,7 +1390,12 @@ struct PersonalPurchaseHistoryView: View {
             }
             .width(min: 150, ideal: 240)
             TableColumn("Sessions") { row in
-                Text(row.sessions.map { $0 == 1 ? "1 session" : "\($0.formatted(.number.locale(locale))) sessions" } ?? "—")
+                if let original = row.originalTransferSessions, let kept = row.sessions {
+                    Text("\(kept) of \(original)")
+                        .accessibilityLabel("\(kept) of \(original) sessions transferred")
+                } else {
+                    Text(row.sessions.map { $0 == 1 ? "1 session" : "\($0.formatted(.number.locale(locale))) sessions" } ?? "—")
+                }
             }
             .width(76)
             TableColumn("Duration") { row in
@@ -1482,6 +1487,7 @@ private struct PurchaseHistoryRow: Identifiable {
     let date: String
     let activity: String
     private(set) var sessions: Int?
+    private(set) var originalTransferSessions: Int?
     private(set) var package: GroupPackage?
     private(set) var amount: (minorUnits: Int, currency: BillingCurrency)?
     private(set) var receipt: GroupPackagePurchase?
@@ -1532,8 +1538,14 @@ private struct PurchaseHistoryRow: Identifiable {
             } else {
                 direction = "Transfer to \(move.recipientName)"
             }
-            activity = entry.transferWasReleased ? "Released · \(direction)" : applied ? direction : "Needs review · \(direction)"
-            sessions = move.sessions
+            if let retained = entry.retainedTransferSessions {
+                activity = "Partially released · \(direction)"
+                sessions = retained
+                originalTransferSessions = move.sessions
+            } else {
+                activity = entry.transferWasReleased ? "Released · \(direction)" : applied ? direction : "Needs review · \(direction)"
+                sessions = move.sessions
+            }
             package = move.package
         case .sessionCharge(let visit, let chargePackage, let payment, let needsReview):
             let status = if needsReview { "Charge needs review" }
@@ -1541,6 +1553,10 @@ private struct PurchaseHistoryRow: Identifiable {
                 else { "Session used" }
             activity = "\(status) · \(visit)"
             sessions = payment.purchaseID == nil ? nil : 1
+            package = chargePackage
+        case .releasedAssignmentCharge(let visit, let chargePackage, _):
+            activity = "Released session charge · \(visit)"
+            sessions = 1
             package = chargePackage
         case .visit, .groupVisit, .groupOverageAdjustment:
             return nil

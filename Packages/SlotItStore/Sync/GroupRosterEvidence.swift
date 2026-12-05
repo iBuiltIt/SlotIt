@@ -107,6 +107,45 @@ struct GroupRosterEvidence: Codable, Equatable {
         return siblings.added.count > siblings.capacity.maximumPeople - siblings.retained.count
     }
 
+    static func descendantAdditionsExceedCapacity(_ tips: Set<UUID>, in revisions: [UUID: PracticeGroupSync.Revision]) -> Bool {
+        guard tips.count == 2 else { return false }
+        let paths = tips.map { additionPath(from: $0, in: revisions) }
+        let left = Set(paths[0])
+        guard let common = paths[1].first(where: left.contains), let base = revisions[common] else { return false }
+        let branches = paths.map { Array($0.prefix(while: { $0 != common })) }
+        guard branches.allSatisfy({ !$0.isEmpty }), branches.contains(where: { $0.count > 1 }) else { return false }
+        let additions = branches.compactMap { branch -> [UUID]? in
+            guard let tip = branch.first.flatMap({ revisions[$0] }) else { return nil }
+            return tip.members.dropFirst(base.members.count).map(\.clientID)
+        }
+        guard additions.count == 2, Set(additions[0]).isDisjoint(with: additions[1]),
+              let capacity = branches.joined().compactMap({ revisions[$0]?.rosterEvidence?.maximumPeople }).min()
+        else { return false }
+        return additions.joined().count > capacity - base.members.count
+    }
+
+    static func mergedRosterAndLateAdditionExceedCapacity(_ tips: Set<UUID>, in revisions: [UUID: PracticeGroupSync.Revision]) -> Bool {
+        guard tips.count == 2,
+              let merged = tips.first(where: { revisions[$0]?.rosterEvidence?.kind == .merge }),
+              let mergeRevision = revisions[merged], mergeRevision.parents.count == 2,
+              mergeRevision.parents.allSatisfy({ revisions[$0]?.rosterEvidence?.kind == .addition }),
+              let late = tips.first(where: { $0 != merged }),
+              let advancedParent = additionPath(from: late, in: revisions).dropFirst().first(where: mergeRevision.parents.contains),
+              let otherParent = mergeRevision.parents.first(where: { $0 != advancedParent }) else { return false }
+        // Compare the authored branches for capacity. The accepted merge remains
+        // the exact roster to offer and may already be referenced by a booking.
+        return descendantAdditionsExceedCapacity([late, otherParent], in: revisions)
+    }
+
+    private static func additionPath(from tip: UUID, in revisions: [UUID: Revision]) -> [UUID] {
+        var path = [tip]
+        while let id = path.last, let revision = revisions[id], revision.rosterEvidence?.kind == .addition,
+              validatesOrdinaryEdit(revision, in: revisions), let parent = revision.predecessorID, !path.contains(parent) {
+            path.append(parent)
+        }
+        return path
+    }
+
     static func removesProposedOwner(_ parents: Set<UUID>, in revisions: [UUID: PracticeGroupSync.Revision]) -> Bool {
         let siblings = parents.compactMap { revisions[$0] }
         guard siblings.count == 2,

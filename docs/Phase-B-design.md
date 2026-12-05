@@ -1059,6 +1059,31 @@ Save **Keep Disband** explicitly once the balance reaches zero. **Keep Group**
 keeps the roster and its unassigned sessions, along with the unaffected
 bookings, payment history, and any separate disputes.
 
+When two offline assignments spend the same last group session, either
+device can choose which assignment supplies the session. The other visit
+stays attended with payment due. Retain both visits and their original
+payment records. Show the visits that will need payment before saving.
+An onward transfer funded entirely by the set-aside assignment loses
+that funding and keeps its original record. A newly received use of the
+set-aside assignment reopens review when the saved choice did not see it.
+If an onward transfer combined one disputed session with one unrelated
+session and paid for two visits, choose which visit keeps the unrelated
+session. The other visit stays attended with payment due. Keep the full
+original transfer and both original charges in payment history.
+If a separate visit also spent the unrelated unit, choose which visit
+keeps it in review. When the separate visit keeps that unit and the
+transfer still has the original assigned group session, choose which
+of the two transfer-funded visits keeps the group session. Visits
+whose payments are set aside stay attended with payment due. Retain
+all three visits and their original charges in history.
+If three or more assignments claim more sessions than one receipt holds,
+choose the exact assignments to keep within the available balance.
+Apply the same payment-due rule when distinct recipients have each
+spent a disputed unit on a solo visit. The other assignment and charge
+records stay in history. Any unassigned remainder stays with the group.
+When two later requests compete for the same last remainder, review
+those requests and keep the earlier settled assignments and their debits.
+
 #### Mac solo package purchases and sales tax
 
 Use the same form and quote rules as group purchases, with one person as

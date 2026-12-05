@@ -207,9 +207,19 @@ struct GroupMetadataHistory {
 
     private static func supportsRosterReview(_ writers: Set<UUID>, in revisions: [UUID: Revision]) -> Bool {
         GroupRosterEvidence.exceedsCapacity(writers, in: revisions) ||
+            GroupRosterEvidence.descendantAdditionsExceedCapacity(writers, in: revisions) ||
+            GroupRosterEvidence.mergedRosterAndLateAdditionExceedCapacity(writers, in: revisions) ||
             GroupRosterEvidence.removesProposedOwner(writers, in: revisions) ||
             supportsDisbandReview(writers, in: revisions) ||
             (writers.count > 1 && writers.allSatisfy { revisions[$0]?.metadataChoice?.field == .members })
+    }
+
+    var hasDescendantRosterReview: Bool {
+        GroupRosterEvidence.descendantAdditionsExceedCapacity(graph.frontier(for: heads)[.structure], in: revisions)
+    }
+
+    var hasMergedRosterDescendantReview: Bool {
+        GroupRosterEvidence.mergedRosterAndLateAdditionExceedCapacity(graph.frontier(for: heads)[.structure], in: revisions)
     }
 
     func hasDisbandRosterReview() -> Bool {

@@ -204,6 +204,19 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
     // Ordinary paid moves carry the complete comparison in the outcome record.
     package let reviewedPaidMove: ReviewedPaidMove?
     package let terminalClearChoice: TerminalClearChoice?
+    package let groupAssignmentReuse: GroupAssignmentReuse?
+
+    package struct GroupAssignmentReuse: Equatable, Codable, Sendable {
+        package let choiceID: UUID
+        package let clearID: UUID
+
+        package init(choiceID: UUID, clearID: UUID) {
+            self.choiceID = choiceID
+            self.clearID = clearID
+        }
+
+        package var dependencies: Set<UUID> { [choiceID, clearID] }
+    }
 
     package struct TerminalClearChoice: Equatable, Codable, Sendable {
         package let clearIDs: [UUID]
@@ -263,7 +276,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
                  personalTransferSettlementID: UUID? = nil, observedBookingHeads: Set<UUID>? = nil,
                  reviewedMoveClear: ReviewedMoveClear?, directPrepaidSettlementID: UUID? = nil,
                  reviewedPaidMove: ReviewedPaidMove? = nil, ordinaryDirectPrepaidRelease: Bool? = nil,
-                 terminalClearChoice: TerminalClearChoice? = nil) {
+                 terminalClearChoice: TerminalClearChoice? = nil, groupAssignmentReuse: GroupAssignmentReuse? = nil) {
         self.appointmentID = appointmentID
         self.decision = decision
         self.predecessors = predecessors
@@ -277,6 +290,7 @@ public struct OutcomeOperation: Equatable, Codable, Sendable {
         self.reviewedMoveClear = reviewedMoveClear
         self.reviewedPaidMove = reviewedPaidMove
         self.terminalClearChoice = terminalClearChoice
+        self.groupAssignmentReuse = groupAssignmentReuse
     }
 }
 

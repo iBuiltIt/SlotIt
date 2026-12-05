@@ -281,7 +281,7 @@ extension PracticeStore {
                 appliesPrepaidSession: false, appliesPersonalSessionFor: nil, useSmallerPackage: nil,
                 additionalOwnSessions: [], selfChargingMembers: nil, reassignPayerTo: nil, recordedChoiceID: recordedChoiceID)
         }
-        if session.review?.recordedChoices.contains(where: \.isPaymentChoice) == true ||
+        if session.review?.requiresPaymentChoice == true ||
             snapshot.groupAttendance.paymentHolds[session.id] != nil {
             throw AttendanceError.outcomeNeedsReview
         }

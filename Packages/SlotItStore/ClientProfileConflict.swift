@@ -241,6 +241,60 @@ enum ClientProfileConflictRecords {
         try History(clientID: clientID, in: db).project(heads, in: db).profile
     }
 
+    struct ReversalDraft {
+        let name: String
+        let details: ClientDetails
+        let raw: Data
+        let predecessor: UUID?
+        let locations: [UUID: ClientFileLocation]
+    }
+
+    static func reversalDraft(to target: ClientProfileSnapshot, from expected: ClientProfileSnapshot,
+                              current: ClientProfileSnapshot,
+                              original: (before: ClientProfileSnapshot, after: ClientProfileSnapshot),
+                              in db: Database) throws -> ReversalDraft {
+        let clientID = current.profile.client.id
+        guard [target, expected, original.before, original.after].allSatisfy({ $0.profile.client.id == clientID }) else {
+            throw ScheduleError.clientProfileChanged
+        }
+        let history = try History(clientID: clientID, in: db)
+        let heads = try RevisionStream.profile.headIDs(for: clientID, in: db)
+        let currentContext = history.context(at: heads)
+        let priorID = expected.authoredRevisionID ?? expected.profile.revisionID
+        let before = try Snapshot(original.before, in: db)
+        let after = try Snapshot(original.after, in: db)
+        let destination = try Snapshot(target, in: db)
+        let confirmed = try Snapshot(expected, in: db)
+        let live = try Snapshot(current, in: db)
+        let fields = before.editedFields(comparedTo: after)
+        let changes = Set(fields.flatMap(\.writtenFields))
+        let disputes = currentContext.disputes()
+        let priorContext = history.context(at: [priorID])
+        let reversesOriginal = fields.allSatisfy { destination.values[$0] == before.values[$0] && confirmed.values[$0] == after.values[$0] }
+        let repeatsOriginal = fields.allSatisfy { destination.values[$0] == after.values[$0] && confirmed.values[$0] == before.values[$0] }
+        guard reversesOriginal || repeatsOriginal,
+              let previousWrite = history.snapshots[priorID],
+              let firstWrite = history.snapshots[after.id], firstWrite.choice == nil,
+              fields.allSatisfy({ firstWrite.values[$0] == after.values[$0] &&
+                  previousWrite.values[$0] == confirmed.values[$0] && live.values[$0] == confirmed.values[$0] &&
+                  currentContext.frontier[$0] == priorContext.frontier[$0] }),
+              disputes.allSatisfy({ !changes.contains($0) }) else { throw ScheduleError.clientProfileChanged }
+        let locationKeys = Set(original.before.fileLocations.keys).union(original.after.fileLocations.keys).filter {
+            original.before.fileLocations[$0] != original.after.fileLocations[$0]
+        }
+        guard locationKeys.allSatisfy({ current.fileLocations[$0] == expected.fileLocations[$0] }) else {
+            throw ScheduleError.clientProfileChanged
+        }
+        var locations = current.fileLocations
+        for id in locationKeys { locations[id] = target.fileLocations[id] }
+        let overrides = Dictionary(uniqueKeysWithValues: changes.map { ($0, destination) })
+        let predecessor = disputes.isEmpty ? nil : priorID
+        let context = predecessor == nil ? currentContext : priorContext
+        guard context.disputes().isEmpty else { throw ScheduleError.clientProfileChanged }
+        let draft = try context.materialize(choosing: nil, overriding: overrides, in: db)
+        return .init(name: draft.name, details: draft.details, raw: draft.raw, predecessor: predecessor, locations: locations)
+    }
+
     static func archiveOrigin(for clientID: UUID, on date: String, at heads: Set<UUID>,
                               among witnesses: Set<UUID>, in db: Database) throws -> UUID? {
         let history = try History(clientID: clientID, in: db)
@@ -378,6 +432,27 @@ private extension ClientProfileConflictRecords {
         let choice: ClientProfileChoiceEvidence?
         let values: [Field: Value]
         let references: [UUID: ClientReference]
+
+        init(_ snapshot: ClientProfileSnapshot, in db: Database) throws {
+            id = snapshot.profile.revisionID
+            name = snapshot.profile.client.name
+            raw = snapshot.rawDetails
+            details = snapshot.profile.details
+            parents = []
+            choice = nil
+            references = Dictionary(uniqueKeysWithValues: details.references.map { ($0.id, $0) })
+            values = try Self.values(name: name, details: details, raw: raw, in: db)
+        }
+
+        func editedFields(comparedTo other: Snapshot) -> Set<Field> {
+            Set(values.keys).union(other.values.keys).filter { field in
+                switch field {
+                case .eligibility: false
+                case .reference(let id): (references[id] == nil) != (other.references[id] == nil)
+                default: values[field] != other.values[field]
+                }
+            }
+        }
 
         init(row: Row, relatedParents: [UUID], in db: Database) throws {
             id = row["id"]
@@ -538,6 +613,11 @@ private extension ClientProfileConflictRecords {
                     graph: projection, frontier: frontier).disputes()
         }
 
+        func context(at heads: Set<UUID>) -> Context {
+            Context(root: rootID, snapshots: snapshots, references: referenceIDs,
+                    graph: projection, frontier: projection.frontier(for: heads))
+        }
+
         func project(_ heads: Set<UUID>, choosing selected: (Field, UUID)? = nil,
                      revisionID: UUID? = nil, in db: Database) throws
             -> (profile: ClientProfile, raw: Data, frontier: Projection.Frontier) {
@@ -592,9 +672,10 @@ private extension ClientProfileConflictRecords {
             return fields
         }
 
-        func materialize(choosing selected: (Field, UUID)?, in db: Database) throws
+        func materialize(choosing selected: (Field, UUID)?, overriding: [Field: Snapshot] = [:], in db: Database) throws
             -> (name: String, details: ClientDetails, raw: Data) {
             func source(_ field: Field) throws -> Snapshot {
+                if let override = overriding[field] { return override }
                 let revision = selected.flatMap { $0.0.writtenFields.contains(field) ? $0.1 : nil } ??
                     graph.source(for: field, in: frontier, root: root)
                 guard let snapshot = snapshots[revision] else { throw PracticeRevisionConflict.headsChanged }

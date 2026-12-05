@@ -7,6 +7,60 @@ import Testing
 @MainActor
 struct DevelopmentCrossReceiptRefundSyncTests {
     @Test(arguments: [false, true])
+    func compatibleSessionAndMoneyOnlyRefundsKeepBothExactPayments(sessionRefundOnFirst: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let sessionsPeer = sessionRefundOnFirst ? fixture.first : fixture.second
+        let moneyPeer = sessionRefundOnFirst ? fixture.second : fixture.first
+        let receipt = UUID(), sessionsID = UUID(), moneyID = UUID()
+        let client = fixture.recipientID
+        let purchase = SessionPurchase(date: "2026-11-29", sessions: 3, amount: 18_000, listedRate: 6_000, note: "Three sessions")
+        try sessionsPeer.store.recordPurchase(purchase, clientID: client, id: receipt)
+        #expect(try await fixture.upload(sessionsPeer).map(\.operation.id) == [receipt])
+        try await fixture.fetch([receipt], on: moneyPeer)
+        let returnedSession = SessionRefund(purchaseID: receipt, date: "2026-12-02", sessions: 1, amount: 4_500,
+                                            note: "Returned a session", funding: .init(purchases: [receipt], charges: []))
+        let adjustment = SessionRefund(purchaseID: receipt, date: "2026-12-03", sessions: 0, amount: 900,
+                                        note: "Price adjustment")
+        for (peer, id, refund, balance) in [(sessionsPeer, sessionsID, returnedSession, 4), (moneyPeer, moneyID, adjustment, 5)] {
+            let preview = try peer.store.previewRefund(purchaseID: receipt, on: refund.date, sessions: refund.sessions, amount: refund.amount)
+            #expect(preview.remainingQuarterUnits == (3 - refund.sessions) * 4 && preview.returnedAmount == refund.amount)
+            try peer.store.refundPurchase(receipt, on: refund.date, sessions: refund.sessions, amount: refund.amount, note: refund.note, id: id)
+            let pending = try await fixture.pending(peer)
+            #expect(pending.map(\.operation.id) == [id])
+            #expect(try PracticeLedgerSyncWire.decode(#require(pending.first)).entry.fact == .refund(refund))
+            let restored = try fixture.restoreLocal(from: peer.store, expectedRemainingSessions: Decimal(balance))
+            #expect(try pendingLedgerIDs(on: restored) == [id])
+            #expect(try restored.refundState(purchaseID: receipt).applied == [id: refund])
+            #expect(try await fixture.upload(peer, acknowledge: false) == pending)
+        }
+        let heads = Set([sessionsID, moneyID])
+        try await fixture.fetch([moneyID, moneyID], on: sessionsPeer)
+        try await fixture.fetch([sessionsID], on: moneyPeer)
+        #expect(try await fixture.upload(sessionsPeer).map(\.operation.id) == [sessionsID])
+        #expect(try await fixture.upload(moneyPeer).map(\.operation.id) == [moneyID])
+        for peer in [sessionsPeer, moneyPeer] {
+            let state = try peer.store.refundState(purchaseID: receipt)
+            #expect(state.headIDs == heads && !state.needsResolution && !state.hasPendingOperations)
+            #expect(state.applied == [sessionsID: returnedSession, moneyID: adjustment])
+            #expect(try peer.store.sessionBalance(for: client).remainingQuarterUnits == 8)
+        }
+        try await fixture.checkCaughtUp()
+        let recovered = try await fixture.restore(from: sessionsPeer.store, expectedRemainingSessions: 4)
+        let following = UUID()
+        try recovered.second.store.refundPurchase(receipt, on: "2026-12-04", sessions: 0, amount: 1_200,
+                                                  note: "Later adjustment", id: following)
+        let later = try #require(try await recovered.upload(recovered.second).first)
+        #expect(later.operation.id == following)
+        #expect(try PracticeLedgerSyncWire.decode(later).entry.fact == .refund(.init(purchaseID: receipt,
+            date: "2026-12-04", sessions: 0, amount: 1_200, predecessors: heads, note: "Later adjustment")))
+        try await recovered.fetch([following], on: recovered.first)
+        let settled = try recovered.first.store.refundState(purchaseID: receipt)
+        #expect(settled.headIDs == [following] && settled.sessions == 1 && settled.amount == 6_600 && !settled.needsResolution)
+        #expect(try recovered.first.store.sessionBalance(for: client).remainingQuarterUnits == 8)
+        try await recovered.checkCaughtUp()
+    }
+
+    @Test(arguments: [false, true])
     func eitherPeerCanKeepTheRivalRefundAgainstTheSharedBalance(chooseOnFirst: Bool) async throws {
         let fixture = try await DevelopmentProfileCloudFixture()
         let first = fixture.first, second = fixture.second

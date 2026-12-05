@@ -184,7 +184,7 @@ enum PracticeGroupSync {
     static func applyReady(for binding: PracticeSyncBinding, in store: PracticeStore, db: Database) throws -> Int {
         let zone = store.timeZone
         let decoder = JSONDecoder()
-        var waiting = try Data.fetchAll(db, sql: """
+        var waiting: [StagedRevision] = try Data.fetchAll(db, sql: """
             SELECT envelope FROM practice_sync_received received
             WHERE NOT quarantined AND json_extract(CAST(envelope AS TEXT), '$.operation.recordType') = ?
               AND NOT EXISTS(SELECT 1 FROM client_group_revision WHERE id = received.op_id)
@@ -195,7 +195,8 @@ enum PracticeGroupSync {
             }
         var applied = 0
         while !waiting.isEmpty {
-            var held: [(id: UUID, revision: Revision)] = []
+            var held: [StagedRevision] = []
+            let pendingAdditions = waiting.filter { $0.revision.rosterEvidence?.kind == .addition }
             let parentsWithPendingEdits = Set(waiting.filter { $0.revision.rosterEvidence?.kind != .merge }.flatMap { $0.revision.parents })
             for item in waiting {
                 // A prior sibling in this batch may already have derived the
@@ -210,7 +211,8 @@ enum PracticeGroupSync {
                       try mergeParentPricingIsReady(for: revision, forSend: false, in: db),
                       try revision.ownerEligibilityWitness?.isReady(in: db) != false,
                       let materialization = try materialization(of: revision, id: item.id,
-                                                               parentsWithPendingEdits: parentsWithPendingEdits, in: db)
+                                                               parentsWithPendingEdits: parentsWithPendingEdits,
+                                                               pendingAdditions: pendingAdditions, in: db)
                 else {
                     held.append(item)
                     continue
@@ -224,6 +226,11 @@ enum PracticeGroupSync {
                 case .reviewRoster(let projectedID, let projected):
                     try insert(revision, id: item.id, replacingRoster: false, in: db)
                     try replaceRoster(projected, authoredBy: projectedID, in: db)
+                case .descendantRosterReview(let descendants, let projectedID, let projected):
+                    try insert(revision, id: item.id, replacingRoster: false, in: db)
+                    for child in descendants { try insert(child.revision, id: child.id, replacingRoster: false, in: db) }
+                    try replaceRoster(projected, authoredBy: projectedID, in: db)
+                    applied += descendants.count
                 }
                 if let disband = revision.disband {
                     try apply(disband, for: binding, in: store, db: db)
@@ -333,15 +340,19 @@ enum PracticeGroupSync {
         }
     }
 
+    private typealias StagedRevision = (id: UUID, revision: Revision)
+
     private enum Materialization {
         case revision(replacesRoster: Bool)
         case siblingRosterEdit(id: UUID, merge: Revision)
         case reviewRoster(id: UUID, revision: Revision)
+        case descendantRosterReview([StagedRevision], UUID, Revision)
     }
 
     /// A metadata sibling carries its observed roster for history. Only a
     /// compatible structural operation may replace the current roster.
     private static func materialization(of revision: Revision, id: UUID, parentsWithPendingEdits: Set<UUID>,
+                                        pendingAdditions: [StagedRevision],
                                         in db: Database) throws -> Materialization? {
         let currentHeads = try GroupRecords.headIDs(for: revision.groupID, in: db)
         if revision.parents.isEmpty {
@@ -356,15 +367,24 @@ enum PracticeGroupSync {
         next[id] = revision
         if let evidence = revision.rosterEvidence, evidence.kind != .merge,
            !GroupRosterEvidence.validatesOrdinaryEdit(revision, in: next) { throw PracticeSyncImportError.unsupportedPayload }
-        guard let observed = history.visibleStructure(for: revision.parents),
-              let current = history.visibleStructure(for: currentHeads)
-        else { return nil }
+        let observed = history.visibleStructure(for: revision.parents)
+        guard let current = history.visibleStructure(for: currentHeads),
+              observed != nil || revision.rosterEvidence?.kind == .merge else { return nil }
+        let projected = try GroupMetadataHistory(revisions: next)
+        if projected.hasMergedRosterDescendantReview {
+            // The merge's two authored parents have no single roster until the
+            // exact deterministic merge is admitted. Validate the full projection first.
+            guard let selected = projected.visibleStructureSource(for: projected.heads), let roster = next[selected]
+            else { return nil }
+            return roster.members == current.members ? .revision(replacesRoster: false) : .reviewRoster(id: selected, revision: roster)
+        }
+        guard let observed else { return nil }
         let changed = GroupMetadataHistory.Structure(revision)
         let competingSources = history.structureSources(for: currentHeads).union([id])
-        let projected = try GroupMetadataHistory(revisions: next)
         if revision.metadataChoice?.field == .members ||
             projected.hasDisbandRosterReview() ||
             GroupRosterEvidence.removesProposedOwner(competingSources, in: next) ||
+            projected.hasDescendantRosterReview ||
             (revision.rosterEvidence != nil && GroupRosterEvidence.exceedsCapacity(competingSources, in: next)) {
             guard let selected = projected.visibleStructureSource(for: projected.heads), let roster = next[selected]
             else { return nil }
@@ -374,6 +394,10 @@ enum PracticeGroupSync {
             guard projected.visibleStructure(for: projected.heads) != nil else { return nil }
             return .revision(replacesRoster: changed.members != observed.members && changed.members != current.members)
         }
+        if revision.rosterEvidence?.kind == .addition,
+           let review = try pendingDescendantReview(after: id, from: next, pending: pendingAdditions, in: db) {
+            return review
+        }
         guard currentHeads.count == 1, currentHeads.union([id]).isDisjoint(with: parentsWithPendingEdits),
               let merge = GroupRosterEvidence.merge(currentHeads.union([id]), in: next),
               try mergeParentPricingIsReady(for: merge.revision, forSend: false, adding: (id, revision), in: db)
@@ -382,6 +406,35 @@ enum PracticeGroupSync {
         let merged = try GroupMetadataHistory(revisions: next)
         guard merged.projectedStructure(for: merged.heads) != nil else { return nil }
         return .siblingRosterEdit(id: merge.id, merge: merge.revision)
+    }
+
+    private static func pendingDescendantReview(after startingID: UUID, from revisions: [UUID: Revision],
+                                                pending: [StagedRevision], in db: Database) throws -> Materialization? {
+        // Expose the final authored alternatives together. Applying the sibling alone could
+        // generate a merge the already received descendant does not observe.
+        var next = revisions
+        var suffix: [StagedRevision] = []
+        var parent = startingID
+        while true {
+            let children = pending.filter { $0.revision.predecessorID == parent && next[$0.id] == nil }
+            if children.isEmpty { break }
+            guard children.count == 1, let child = children.first,
+                  try clientsAreReady(child.revision, forSend: false, in: db),
+                  try child.revision.rosterEvidence?.isReady(forSend: false, in: db) == true,
+                  try child.revision.ownerEligibilityWitness?.isReady(in: db) != false
+            else { return nil }
+            next[child.id] = child.revision
+            guard GroupRosterEvidence.validatesOrdinaryEdit(child.revision, in: next)
+            else { throw PracticeSyncImportError.unsupportedPayload }
+            suffix.append(child)
+            parent = child.id
+        }
+        guard !suffix.isEmpty else { return nil }
+        let projected = try GroupMetadataHistory(revisions: next)
+        guard projected.hasDescendantRosterReview,
+              let selected = projected.visibleStructureSource(for: projected.heads), let roster = next[selected]
+        else { return nil }
+        return .descendantRosterReview(suffix, selected, roster)
     }
 
     static func authorChoice(_ choice: GroupMetadataChoice, for groupID: UUID, from history: GroupMetadataHistory,

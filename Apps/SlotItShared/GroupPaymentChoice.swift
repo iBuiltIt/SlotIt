@@ -2,7 +2,9 @@ import Foundation
 import SlotItDomain
 
 func groupPaymentChoiceTitle(_ choice: GroupAttendanceReview.RecordedChoice,
-                             among choices: [GroupAttendanceReview.RecordedChoice]) -> String? {
+                             among choices: [GroupAttendanceReview.RecordedChoice],
+                             clientName: (UUID) -> String) -> String? {
+    if choice.isPayerChoice, let payer = choice.decision?.payerID { return "Keep \(clientName(payer)) as Payer" }
     if let resolution = choice.overageResolution {
         switch resolution {
         case .applyPrepaidSession: return "Keep Applied Prepaid Session"
@@ -22,7 +24,12 @@ func groupPaymentChoiceTitle(_ choice: GroupAttendanceReview.RecordedChoice,
         let receipt = matchingLabel ? " · Receipt \((choice.decision?.purchaseID ?? choice.id).uuidString.prefix(8))" : ""
         return "Keep Buy & Apply (\(quantity) · \(amount) · \(quote.date)\(receipt))"
     case .noCharge:
-        return "Keep No Charge"
+        guard let decision = choice.decision, choices.contains(where: { $0.id != choice.id && $0.dropInPaymentResolution == .noCharge })
+        else { return "Keep No Charge" }
+        var names = decision.attendeePayments.compactMap { id, payment in payment == .noCharge ? clientName(id) : nil }.sorted()
+        let guests = decision.noChargeGuestCount
+        if guests > 0 { names.append(guests == 1 ? "1 guest" : "\(guests) guests") }
+        return "Keep No Charge for \(names.formatted(.list(type: .and)))"
     case .upgrade:
         guard let quote = choice.decision?.upgrade?.quote else { return nil }
         let amount = quote.currency.amount(quote.charge).formatted(.currency(code: quote.currency.code))

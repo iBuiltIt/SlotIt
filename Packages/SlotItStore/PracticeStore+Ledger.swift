@@ -23,6 +23,7 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
         case transaction(UUID)
         case visit(UUID)
         case payment(UUID, isGroupPayer: Bool)
+        case releasedAssignmentCharge(UUID, fundingID: UUID, isGroupPayer: Bool)
     }
 
     public enum Activity: Equatable, Sendable {
@@ -36,18 +37,21 @@ public struct SessionLogEntry: Identifiable, Equatable, Sendable {
         case groupOverageAdjustment(GroupOverageAdjustment)
         case sessionUpgrade(VisitSessionUpgrade)
         case sessionCharge(String, GroupPackage, GroupAttendeePayment, needsReview: Bool)
+        case releasedAssignmentCharge(String, GroupPackage, fundingID: UUID)
     }
 
     public let id: ID
     public let date: String
     public let activity: Activity
     public let transferWasReleased: Bool
+    public let retainedTransferSessions: Int?
 
-    init(id: ID, date: String, activity: Activity, transferWasReleased: Bool = false) {
+    init(id: ID, date: String, activity: Activity, transferWasReleased: Bool = false, retainedTransferSessions: Int? = nil) {
         self.id = id
         self.date = date
         self.activity = activity
         self.transferWasReleased = transferWasReleased
+        self.retainedTransferSessions = retainedTransferSessions
     }
 }
 
@@ -104,10 +108,12 @@ extension PracticeStore {
             for entry in snapshot.entries {
                 guard case .packageCreditMove(let move) = entry.fact,
                       move.recipientID == clientID || (move.sourceGroupID == nil && move.sourceID == clientID) else { continue }
+                let retained = snapshot.credits.records[entry.id]?.purchase.sessions
                 log.append((SessionLogEntry(id: .transaction(entry.id), date: move.date,
                                             activity: .packageCreditMove(move, applied: snapshot.credits.applied.contains(entry.id)),
                                             transferWasReleased: snapshot.releasedPersonalTransfers.contains(entry.id) ||
-                                                snapshot.releasedGroupCreditAssignments.contains(entry.id)),
+                                                snapshot.releasedGroupCreditAssignments.contains(entry.id),
+                                            retainedTransferSessions: retained == move.sessions ? nil : retained),
                             entry.recordedAt, entry.id.uuidString))
             }
             for (id, outcome) in snapshot.outcomes where snapshot.outcomeClients[id] == clientID {
@@ -146,6 +152,35 @@ extension PracticeStore {
                     log.append((chargeEntry(for: id, groupPayer: false, name: label, time: time, required: required,
                                             payment: payment, needsReview: review.needsReview, snapshot: snapshot),
                                 time.start, id.uuidString))
+                }
+            }
+            if includingCharges {
+                for (id, fundingIDs) in snapshot.releasedGroupAssignmentPayments {
+                    guard let original = snapshot.byID[id] else { continue }
+                    func appendRelease(_ fundingID: UUID?, name: String, time: AppointmentTime, groupPayer: Bool) {
+                        guard let fundingID, fundingIDs.contains(fundingID),
+                              let package = snapshot.byID[fundingID]?.packageRecord?.purchase.package else { return }
+                        let row = SessionLogEntry(id: .releasedAssignmentCharge(id, fundingID: fundingID, isGroupPayer: groupPayer),
+                            date: time.civilDate, activity: .releasedAssignmentCharge(name, package, fundingID: fundingID))
+                        log.append((row, original.recordedAt, id.uuidString + fundingID.uuidString + (groupPayer ? "-group" : "")))
+                    }
+                    switch original.fact {
+                    case .outcome(let outcome) where original.clientID == clientID:
+                        guard let decision = outcome.decision else { continue }
+                        appendRelease(decision.packagePayment?.purchaseID, name: "Solo",
+                                      time: decision.actual ?? decision.scheduled, groupPayer: false)
+                    case .groupAttendance(let operation):
+                        guard let decision = operation.decision else { continue }
+                        let name = operation.soloHostID == nil ? operation.roster.name : "Solo"
+                        let payer = decision.payerID ?? operation.soloHostID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID }
+                        if payer == clientID {
+                            appendRelease(decision.purchaseID, name: name, time: operation.scheduled, groupPayer: true)
+                        }
+                        appendRelease(decision.attendeePayments[clientID]?.purchaseID, name: name,
+                                      time: operation.scheduled, groupPayer: false)
+                    default:
+                        continue
+                    }
                 }
             }
             var calendar = Calendar(identifier: .gregorian)
@@ -874,10 +909,12 @@ extension PracticeStore {
             let impact = try correctionImpact(booking: booking, expectedHeads: expectedHeads,
                                               replacement: replacement, snapshot: snapshot)
             if let expectedImpact, impact != expectedImpact { throw AttendanceError.outcomeChanged }
+            let reuse = try snapshot.groupAssignmentReuse(for: impact.proposed, appointmentID: appointmentID, id: id, clientID: booking.clientID)
             let op = OutcomeOperation(appointmentID: appointmentID, decision: impact.proposed,
                                       predecessors: expectedHeads, note: note,
                                       refundContext: snapshot.debitContext(for: impact.proposed, clientID: booking.clientID),
-                                      observedBookingHeads: observedBookingHeads(for: impact.proposed, booking: booking))
+                                      observedBookingHeads: observedBookingHeads(for: impact.proposed, booking: booking),
+                                      reviewedMoveClear: nil, groupAssignmentReuse: reuse)
             try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(op)), in: db)
         }
     }
@@ -966,9 +1003,12 @@ extension PracticeStore {
             try requireCertainRecurringAttendees(for: booking, roster: .solo(client), in: db)
         }
         if let expectedDecision, expectedDecision != decision { throw AttendanceError.outcomeChanged }
+        let reuse = try snapshot.groupAssignmentReuse(for: decision, appointmentID: booking.id, id: id, clientID: booking.clientID)
         let operation = OutcomeOperation(appointmentID: booking.id, decision: decision, predecessors: current?.headIDs ?? [],
+                                         note: nil,
                                          refundContext: snapshot.debitContext(for: decision, clientID: booking.clientID),
-                                         observedBookingHeads: observedBookingHeads(for: decision, booking: booking))
+                                         observedBookingHeads: observedBookingHeads(for: decision, booking: booking),
+                                         reviewedMoveClear: nil, groupAssignmentReuse: reuse)
         let enrollTyped = standaloneFirstAttendance && booking.phase == .scheduled && booking.overlappingBookingIDs.isEmpty
             && snapshot.groupAttendance.reviews[booking.id] == nil && current == nil
         try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(operation)),

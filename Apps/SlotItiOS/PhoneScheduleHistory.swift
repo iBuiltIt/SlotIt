@@ -37,10 +37,10 @@ final class PhoneScheduleHistory {
     private enum Reversal {
         case booking
         case series(StandingEditReceipt)
-        case profile(UUID)
-        case group(UUID)
+        case profile(PhoneProfileEditReceipt)
+        case group(GroupEditReceipt)
         case pricing(PhonePricingEditReceipt)
-        case purchase(UUID)
+        case purchase(PhonePurchaseEditReceipt)
         case attendeePlan(UUID)
         case recurringAttendee(UUID)
     }
@@ -76,13 +76,13 @@ final class PhoneScheduleHistory {
         let id = receipt.before.profile.client.id
         guard receipt.after.profile.client.id == id else { return }
         record(receipt.title, resource: .profile(id), before: .profile(receipt.before), after: .profile(receipt.after),
-               reversal: .profile(id))
+               reversal: .profile(receipt))
     }
 
     func record(_ title: String, _ receipt: GroupEditReceipt) {
         let id = receipt.before.groupID
         guard receipt.after.groupID == id else { return }
-        record(title, resource: .group(id), before: .group(receipt.before), after: .group(receipt.after), reversal: .group(id))
+        record(title, resource: .group(id), before: .group(receipt.before), after: .group(receipt.after), reversal: .group(receipt))
     }
 
     func record(_ receipt: PhonePricingEditReceipt) {
@@ -92,7 +92,7 @@ final class PhoneScheduleHistory {
     func record(_ receipt: PhonePurchaseEditReceipt) {
         let id = receipt.purchaseID
         record(receipt.title, resource: .purchase(id), before: .purchase(receipt.before), after: .purchase(receipt.after),
-               reversal: .purchase(id))
+               reversal: .purchase(receipt))
     }
 
     func record(_ receipt: PhoneAttendeeEditReceipt) {
@@ -202,18 +202,19 @@ final class PhoneScheduleHistory {
             var versions = Self.versions(restored)
             versions[resource] = .series(target)
             return versions
-        case .profile(let id):
-            let resource = Resource.profile(id)
+        case .profile(let original):
+            let resource = Resource.profile(original.before.profile.client.id)
             guard case .profile(let target)? = destination[resource], case .profile(let current)? = expected[resource] else {
                 throw SavedBookingEditError.changed
             }
-            return [resource: .profile(try store.restoreClientProfileEdit(target, ifCurrent: current))]
-        case .group(let id):
-            let resource = Resource.group(id)
+            return [resource: .profile(try store.restoreClientProfileEdit(target, ifCurrent: current,
+                                                                         originalEdit: (original.before, original.after)))]
+        case .group(let original):
+            let resource = Resource.group(original.before.groupID)
             guard case .group(let target)? = destination[resource], case .group(let current)? = expected[resource] else {
                 throw SavedBookingEditError.changed
             }
-            let restored = try store.restoreGroupEdit(target, ifCurrent: current)
+            let restored = try store.restoreGroupEdit(target, ifCurrent: current, originalEdit: original)
             return [resource: .group(restored.revision)]
         case .pricing(let original):
             guard case .pricing(let target)? = destination[.pricing], case .pricing(let current)? = expected[.pricing] else {
@@ -221,12 +222,13 @@ final class PhoneScheduleHistory {
             }
             return [.pricing: .pricing(try store.restoreSessionPricing(target, ifCurrent: current,
                                                                        originalEdit: (original.before, original.after)))]
-        case .purchase(let id):
-            let resource = Resource.purchase(id)
+        case .purchase(let original):
+            let resource = Resource.purchase(original.purchaseID)
             guard case .purchase(let target)? = destination[resource], case .purchase(let current)? = expected[resource] else {
                 throw SavedBookingEditError.changed
             }
-            return [resource: .purchase(try store.revisePackagePurchase(id: id, to: target.purchase, ifCurrent: current))]
+            return [resource: .purchase(try store.restorePackagePurchaseEdit(id: original.purchaseID, to: target, ifCurrent: current,
+                                                                            originalEdit: (original.before, original.after)))]
         case .attendeePlan(let id):
             let resource = Resource.attendeePlan(id)
             guard case .attendeePlan(let target)? = destination[resource], case .attendeePlan(let current)? = expected[resource] else {

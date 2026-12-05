@@ -1060,7 +1060,7 @@ final class CalendarPractice {
         registerSessionEdit(name, resource: .group(receipt.before.groupID), before: receipt.before, after: receipt.after) {
             practice, target, expected in
             do {
-                let restored = try practice.store.restoreGroupEdit(target, ifCurrent: expected)
+                let restored = try practice.store.restoreGroupEdit(target, ifCurrent: expected, originalEdit: receipt)
                 practice.refreshGroup(restored.group)
                 return restored.revision
             } catch ClientGroupError.groupChanged {
@@ -1141,7 +1141,8 @@ final class CalendarPractice {
     private func recordProfileEdit(_ title: String, before: ClientProfileSnapshot, after: ClientProfileSnapshot) {
         registerSessionEdit(title, resource: .profile(before.profile.client.id), before: before, after: after) {
             practice, target, expected in
-            let restored = try practice.store.restoreClientProfileEdit(target, ifCurrent: expected)
+            let restored = try practice.store.restoreClientProfileEdit(target, ifCurrent: expected,
+                                                                       originalEdit: (before, after))
             practice.updateClient(restored.profile)
             return restored
         }
@@ -1406,7 +1407,8 @@ final class CalendarPractice {
 
     private func rememberPurchaseChange(_ title: String, id: UUID, before: GroupPurchaseVersion, after: GroupPurchaseVersion) {
         registerSessionEdit(title, resource: .purchase(id), before: before, after: after) { practice, target, current in
-            let saved = try practice.store.revisePackagePurchase(id: id, to: target.purchase, ifCurrent: current)
+            let saved = try practice.store.restorePackagePurchaseEdit(id: id, to: target, ifCurrent: current,
+                                                                       originalEdit: (before, after))
             practice.refreshGroupsAfterLedgerChange()
             practice.refreshPackageBalances()
             return saved

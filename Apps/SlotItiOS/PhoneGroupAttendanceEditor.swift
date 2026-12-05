@@ -171,7 +171,8 @@ struct PhoneGroupAttendanceEditor: View {
     }
 
     private func recordedChoiceTitle(_ choice: GroupAttendanceReview.RecordedChoice, context: Context) -> String {
-        if let title = groupPaymentChoiceTitle(choice, among: context.session.review?.recordedChoices ?? []) { return title }
+        if let title = groupPaymentChoiceTitle(choice, among: context.session.review?.recordedChoices ?? [],
+                                               clientName: { context.client($0).name }) { return title }
         guard let decision = choice.decision else { return "Clear attendance and return the session" }
         var people = decision.attendeeIDs.map { context.client($0).name }.sorted()
         if let guests = decision.guestCount {

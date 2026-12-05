@@ -70,6 +70,13 @@ extension PracticeStore {
             }
         case .outcome(let operation):
             try validateLedgerClient(entry, appointmentID: operation.appointmentID, in: db)
+            if let reuse = operation.groupAssignmentReuse {
+                guard reuse.dependencies.count == 2, !reuse.dependencies.contains(entry.id),
+                      operation.decision?.kind == .attended, operation.decision?.packagePayment?.purchaseID != nil,
+                      operation.chosenOperationID == nil, operation.personalTransferSettlementID == nil,
+                      operation.directPrepaidSettlementID == nil, operation.reviewedMoveClear == nil,
+                      operation.reviewedPaidMove == nil, operation.terminalClearChoice == nil else { throw AttendanceError.invalidEntry }
+            }
             if operation.terminalClearChoice != nil {
                 guard AttendanceMoveClearRecords.validTerminalChoiceShape(operation, id: entry.id)
                 else { throw AttendanceError.invalidEntry }
@@ -307,6 +314,9 @@ extension PracticeStore {
                 }
             }
         case .outcome(let operation):
+            if let reuse = operation.groupAssignmentReuse, reuse.dependencies.allSatisfy({ entries[$0] != nil }) {
+                guard GroupCreditAssignmentDecision.matchesReuse(entry, in: entries) else { throw AttendanceError.invalidEntry }
+            }
             if let settlementID = operation.personalTransferSettlementID, let settlementEntry = entries[settlementID] {
                 guard case .settlePersonalTransfer(let settlement) = settlementEntry.fact, settlement.releaseID == entry.id
                 else { throw AttendanceError.invalidEntry }
@@ -470,14 +480,14 @@ extension PracticeStore {
                 }
             }
             for (purchaseID, decisions) in move.assignmentDecisions {
-                var selected: Set<UUID> = []
+                var selected: Set<Set<UUID>> = []
                 for id in decisions {
                     guard id != entry.id else { throw AttendanceError.invalidEntry }
                     if let observed = entries[id] {
                         guard observed.clientID == nil, case .resolveGroupCreditAssignment(let decision) = observed.fact,
                               decision.purchaseID == purchaseID, decision.groupID == move.sourceGroupID
                         else { throw AttendanceError.invalidEntry }
-                        selected.insert(decision.keptAssignmentID)
+                        selected.insert(decision.keptAssignmentIDs)
                     }
                 }
                 guard selected.count <= 1 else { throw AttendanceError.invalidEntry }
@@ -594,7 +604,7 @@ extension PracticeStore {
         case (.reviseGroupPurchase(let lhs), .reviseGroupPurchase(let rhs)):
             return lhs.purchaseID == rhs.purchaseID
         case (.resolveGroupCreditAssignment(let lhs), .resolveGroupCreditAssignment(let rhs)):
-            return lhs.isSameContest(as: rhs)
+            return lhs.canFollow(rhs)
         case (.refund, .refund), (.refund, .resolveRefunds), (.resolveRefunds, .refund), (.resolveRefunds, .resolveRefunds):
             // All legacy receipts draw on one client's prepaid sessions.
             return true

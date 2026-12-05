@@ -7,6 +7,158 @@ import Testing
 @MainActor
 struct DevelopmentRecurringAttendeeCutoffSyncTests {
     @Test(arguments: [false, true])
+    func earlierShorteningKeepsALaterPayerOnlyOnSurvivingVisits(endingArrivesFirst: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let ending = fixture.first, paying = fixture.second
+        let slot = try await makeSeries(fixture)
+        let baseEnd = "2027-01-25", newEnd = "2027-01-18"
+        let earlyDate = "2026-12-21", payerDate = "2026-12-28"
+        let plan = try await publishPlan(in: fixture, slot: slot, person: .client(fixture.recipientID), ending: .through(baseEnd))
+        let oldPayer = endingArrivesFirst
+        let common: UUID?
+        if oldPayer {
+            let ancestor = UUID()
+            try edit(plan, on: ending, slot: slot, from: "2026-12-14", ending: .through(baseEnd), id: ancestor, own: true)
+            #expect(try await fixture.upload(ending).map(\.operation.id) == [ancestor])
+            try await fixture.fetch([ancestor], on: paying)
+            common = ancestor
+        } else {
+            common = nil
+        }
+        let late = try await fixture.anotherPeer()
+        let skipped = try #require(slot.visit(on: Self.date("2027-01-04")))
+        let removed = try #require(slot.visit(on: Self.date("2027-01-11")))
+        try late.store.cancelStandingVisit(slotID: slot.id, on: Self.date(skipped.civilDate),
+                                         reason: "Fake skipped repeat", expectedProposal: skipped)
+        let removalID = UUID()
+        try late.store.savePlannedAttendees([], removedRecurring: [plan],
+            review: late.store.reviewPlannedAttendees(for: .proposal(removed)), id: removalID)
+        let exceptions = try await fixture.upload(late)
+        let skip = try PracticeBookingSyncWire.booking(#require(exceptions.first { $0.operation.id != removalID }))
+        let removal = try PracticePlannedAttendeeSync.Revision.decode(#require(exceptions.first { $0.operation.id == removalID }))
+        #expect(exceptions.count == 2 && skip.isStandingSkip && skip.appointmentID == skipped.id)
+        #expect(removal.removedRecurring == [plan] && removal.visitID == removed.id)
+
+        let endingID = UUID(), payerID = UUID()
+        try edit(plan, on: ending, slot: slot, from: earlyDate, ending: .through(newEnd), id: endingID)
+        try edit(plan, on: paying, slot: slot, from: payerDate, ending: .through(baseEnd), id: payerID, own: !oldPayer)
+        let pendingEnding = try fixture.restoreLocal(from: ending.store)
+        let pendingPayer = try fixture.restoreLocal(from: paying.store)
+        #expect(try pendingEnding.prepareBackupExport().summary.pending == 1)
+        #expect(try pendingPayer.prepareBackupExport().summary.pending == 1)
+        #expect(try current(plan, in: pendingEnding, slot: slot).visits.last?.occurrenceDate == newEnd)
+        #expect(try current(plan, in: pendingPayer, slot: slot).usesOwnSessions(on: payerDate) == !oldPayer)
+
+        let endingBatch = try await fixture.upload(ending), payerBatch = try await fixture.upload(paying)
+        let endingReceipt = try #require(endingBatch.first)
+        let payerReceipt = try #require(payerBatch.first)
+        #expect(endingBatch.map(\.operation.id) == [endingID] && payerBatch.map(\.operation.id) == [payerID])
+        #expect(try command(endingReceipt) == .init(schedule: plan, previous: common, fromDate: earlyDate,
+                                                  endDate: newEnd, ownSessions: oldPayer))
+        #expect(try command(payerReceipt) == .init(schedule: plan, previous: common, fromDate: payerDate,
+                                                 endDate: baseEnd, ownSessions: !oldPayer))
+        try await fixture.fetch([skip.id, payerID, removalID], on: ending)
+        try await fixture.fetch([endingID, removalID, skip.id], on: paying)
+        let delivery = endingArrivesFirst ? [endingID, payerID] : [payerID, endingID]
+        for arrival in delivery { try await fixture.fetch([arrival], on: late) }
+
+        func checkMerged(_ store: PracticeStore, endsAt end: String) throws {
+            let current = try current(plan, in: store, slot: slot)
+            #expect(current.visits.first?.occurrenceDate == slot.firstTime.civilDate)
+            #expect(current.visits.last?.occurrenceDate == end)
+            #expect(!current.usesOwnSessions(on: slot.firstTime.civilDate))
+            #expect(current.usesOwnSessions(on: earlyDate) == oldPayer)
+            #expect(current.usesOwnSessions(on: payerDate) == !oldPayer && current.usesOwnSessions(on: end) == !oldPayer)
+            #expect(!current.visits.contains { $0.id == skipped.id })
+            #expect(current.visits.contains { $0.id == removed.id })
+            let applied = try store.plannedDropIns()
+            #expect(applied[removed.id] == nil && applied[skipped.id] == nil)
+            let firstNewPayerVisit = try #require(current.visits.first { $0.occurrenceDate == payerDate })
+            #expect(applied[firstNewPayerVisit.id]?.first?.usesOwnSessions == !oldPayer)
+        }
+        for peer in [ending, paying, late] {
+            try checkMerged(peer.store, endsAt: newEnd)
+            #expect(try peer.store.recurringAttendeeEditConflicts().isEmpty)
+            try fixture.checkRetained(endingBatch + payerBatch + exceptions, on: peer)
+            #expect(try await fixture.pendingInventory(peer).isEmpty)
+        }
+        try await fixture.checkCaughtUp()
+
+        let recovered = try await fixture.restore(from: late.store)
+        try checkMerged(recovered.second.store, endsAt: newEnd)
+        let next = UUID()
+        try edit(plan, on: recovered.second, slot: slot, from: removed.civilDate, ending: .through(removed.civilDate), id: next)
+        let nextBatch = try await recovered.pending(recovered.second)
+        let exact = try command(#require(nextBatch.first))
+        let parents = [endingID, payerID].sorted { $0.uuidString < $1.uuidString }
+        let combined = ScheduleIdentity.version5(namespace: plan,
+            name: "recurring-attendee-merge-v1/" + parents.map(\.uuidString).joined(separator: "/"))
+        #expect(nextBatch.map(\.operation.id) == [next] && exact.previous == combined)
+        #expect(exact.endDate == removed.civilDate && exact.ownSessions == !oldPayer)
+        let restoredPending = try recovered.restoreLocal(from: recovered.second.store)
+        #expect(try restoredPending.prepareBackupExport().summary.pending == 1)
+        try checkMerged(restoredPending, endsAt: removed.civilDate)
+        #expect(try await recovered.upload(recovered.second) == nextBatch)
+        try await recovered.fetch([next], on: recovered.first)
+        try checkMerged(recovered.first.store, endsAt: removed.civilDate)
+        try await recovered.checkCaughtUp()
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func aLaterPayerCanChooseAnExactPlanWhenTheEndingExtendsOrRemovesTheirRange(extends: Bool, keepPayer: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let ending = fixture.first, paying = fixture.second
+        let slot = try await makeSeries(fixture)
+        let baseEnd = "2027-01-11"
+        let earlyDate = "2026-12-14", payerDate = "2026-12-21"
+        let changedEnd = extends ? "2027-01-25" : earlyDate
+        let plan = try await publishPlan(in: fixture, slot: slot, person: .client(fixture.recipientID), ending: .through(baseEnd))
+        let endingID = UUID(), payerID = UUID()
+        try edit(plan, on: ending, slot: slot, from: earlyDate, ending: .through(changedEnd), id: endingID)
+        try edit(plan, on: paying, slot: slot, from: payerDate, ending: .through(baseEnd), id: payerID, own: true)
+        let endings = try await fixture.upload(ending)
+        let payments = try await fixture.upload(paying)
+        #expect(endings.map(\.operation.id) == [endingID] && payments.map(\.operation.id) == [payerID])
+        try await fixture.fetch([payerID], on: ending)
+        try await fixture.fetch([endingID], on: paying)
+        let conflicts = try ending.store.recurringAttendeeEditConflicts()
+        let review = try #require(conflicts.first)
+        #expect(conflicts.count == 1 && review.id == plan && review.date == earlyDate)
+        #expect(try paying.store.recurringAttendeeEditConflicts() == [review])
+        let endingOption = try #require(review.alternatives.first { $0.id == endingID })
+        let payerOption = try #require(review.alternatives.first { $0.id == payerID })
+        #expect(endingOption.effectiveDate == earlyDate && endingOption.ending == .through(changedEnd) && !endingOption.usesOwnSessions)
+        #expect(payerOption.effectiveDate == payerDate && payerOption.ending == .through(baseEnd) && payerOption.usesOwnSessions)
+
+        let chooser = keepPayer ? ending : paying
+        let receiver = keepPayer ? paying : ending
+        let selected = keepPayer ? payerOption : endingOption
+        let open = try await fixture.restore(from: chooser.store)
+        #expect(try open.second.store.recurringAttendeeEditConflicts() == [review])
+        let choiceID = try chooser.store.resolveRecurringAttendeeEdit(review, choosing: selected.id)
+        let queued = try await fixture.pending(chooser)
+        let saved = try command(#require(queued.first))
+        #expect(queued.map(\.operation.id) == [choiceID] && saved.selected == selected.id)
+        #expect(Set([saved.previous, saved.mergedWith].compactMap { $0 }) == [endingID, payerID])
+        #expect(saved.fromDate == selected.effectiveDate && saved.ownSessions == selected.usesOwnSessions)
+        #expect(saved.endDate == (keepPayer ? baseEnd : changedEnd))
+        let pending = try fixture.restoreLocal(from: chooser.store)
+        #expect(try pending.prepareBackupExport().summary.pending == 1)
+        #expect(try await fixture.upload(chooser) == queued)
+        try await fixture.fetch([choiceID, choiceID], on: receiver)
+        for store in [chooser.store, receiver.store, pending] {
+            let chosen = try current(plan, in: store, slot: slot)
+            #expect(chosen.visits.last?.occurrenceDate == saved.endDate)
+            #expect(!chosen.usesOwnSessions(on: earlyDate) && chosen.usesOwnSessions(on: payerDate) == keepPayer)
+        }
+        for peer in [chooser, receiver] {
+            #expect(try peer.store.recurringAttendeeEditConflicts().isEmpty)
+            try fixture.checkRetained(endings + payments + queued, on: peer)
+        }
+        try await fixture.checkCaughtUp()
+    }
+
+    @Test(arguments: [false, true])
     func earlierPayerAndLaterEndingCombineWithoutRestoringADatedSkip(shortening: Bool) async throws {
         let fixture = try await DevelopmentProfileCloudFixture()
         let payer = shortening ? fixture.second : fixture.first
