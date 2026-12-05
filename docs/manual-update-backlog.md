@@ -38,13 +38,19 @@ and pictures have been checked in bundled Help. Follow the
   `ios-repeating-schedule-review.png` with the full heading, both actions,
   and the booked-visit preservation message.
 - Add the iPhone blackout steps to [Day Calendar](../manual/day-calendar.md).
-  Capture `ios-blackout-review.png` with an affected fake booking and
-  `ios-blackout-cancel.png` with **Cancel Without Charge?**, the client,
-  and both actions. Keep `blackout-review.png` for the Mac workflow.
+  Explain that a blackout pauses overlapping visits, including confirmed
+  one-offs, and that shortening or removing it resumes eligible visits.
+  Retake `blackout-review.png` to show the new Mac review wording with a
+  booked visit and a standing repeat. Capture `ios-blackout-review.png`
+  with the same cases and `ios-blackout-cancel.png` with **Cancel Without
+  Charge?**, the client, and both actions. Show **Paused by blackout** on
+  both calendars and the original time lock after removing the block.
+  In [Follow-Up](../manual/follow-up.md), explain where to find paused
+  visits now that blackouts no longer create **Needs Attention** entries.
   Show how to open **Skipped Blackouts** for the selected day on both apps.
   Add `mac-skipped-blackout.png` and `ios-skipped-blackout.png` showing the
   **Restore Blackout** confirmation. Use a fake booked visit to show that
-  the restored time block leaves the visit on the calendar for review.
+  the restored time block pauses the visit again.
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.

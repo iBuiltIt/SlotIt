@@ -138,7 +138,7 @@ import Testing
     #expect(try practice.trainerBlockCounts() == [2, 2])
 }
 
-@Test func trainerBlockKeepsAConfirmedBookingHeldAfterItsTimePasses() throws {
+@Test func trainerBlockKeepsAConfirmedBookingPausedWithoutAttendanceFollowUp() throws {
     let practice = VacancyPractice()
     let store = try practice.open()
     let client = try store.addClient(name: "Avery Example")
@@ -154,9 +154,9 @@ import Testing
     #expect(try store.bookingStates().first?.phase == .confirmed)
 
     let later = try PracticeStore(url: practice.database, now: { original.end })
-    #expect(try later.sessionAttentionSummary().clientIDs == [client.id])
+    #expect(try later.sessionAttentionSummary().clientIDs.isEmpty)
     let row = try #require(try later.sessionVisits(for: client.id, projecting: []).first)
-    #expect(row.attentionIssues(at: original.end).map(\.kind) == [.blackout])
+    #expect(row.attentionIssues(at: original.end).isEmpty)
     #expect(row.blackouts.map(\.title) == ["Class"])
     #expect(throws: ScheduleError.trainerBlocked) {
         try later.recordAttendance(AttendanceInput(.attended), appointmentID: booked.id)
@@ -171,6 +171,75 @@ import Testing
     #expect(try later.bookingStates().first?.phase == .scheduled)
     #expect(try later.appointmentsNeedingTrainerBlockReview().isEmpty)
     #expect(try later.sessionAttentionSummary().clientIDs.isEmpty)
+}
+
+@Test func shorteningAndRemovingAHolidayResumesTheSameVisitsWithoutChangingCredit() throws {
+    let practice = VacancyPractice()
+    let store = try practice.open()
+    let client = try store.addClient(name: "Avery Example")
+    let firstDay = practice.dates[0]
+    let secondDay = practice.dates[1]
+    let firstTime = try practice.time(firstDay, at: 720)
+    let secondTime = try practice.time(secondDay, at: 720)
+    let recurring = try store.addStandingSlot(clientID: client.id, startingAt: firstTime)
+    let skipped = try store.addStandingSlot(clientID: client.id, startingAt: practice.time(firstDay, at: 900))
+    try store.cancelStandingVisit(slotID: skipped.id, on: secondTime.start, reason: "Client away")
+    let earlyBooking = try store.book(clientID: client.id, at: practice.time(firstDay, at: 1020, duration: 60))
+    let lateBooking = try store.book(clientID: client.id, at: practice.time(secondDay, at: 1020, duration: 60))
+    try store.confirm(appointmentID: lateBooking.id)
+    try store.recordPurchase(SessionPurchase(date: "2026-11-24", sessions: 2, amount: 18_000), clientID: client.id)
+
+    let originalStates = try store.bookingStates()
+    let originalBalances = try store.sessionBalances()
+    let dates = [firstTime.start, secondTime.start]
+    let originalRows = try store.sessionVisits(for: client.id, projecting: dates)
+    let lateRepeat = try #require(recurring.visit(on: secondTime.start))
+    let originalOneOff = try #require(originalRows.first { $0.id == lateBooking.id })
+    #expect(!originalOneOff.expectedCharges.isEmpty)
+
+    let holiday = try TrainerBlock(civilDate: firstDay, localMinutes: 0..<1440, zone: practice.zone,
+                                   title: "Holiday", lastDate: "2026-12-08")
+    let preview = try store.previewBlackout(holiday)
+    #expect(preview.impact.bookings == [earlyBooking, lateBooking])
+    #expect(preview.impact.proposals.contains(lateRepeat))
+    let saved = try store.saveBlackout(preview)
+    let secondBlock = try TrainerBlock(civilDate: firstDay, localMinutes: 1020..<1080, zone: practice.zone, title: "Closed")
+    let overlapping = try store.saveBlackout(store.previewBlackout(secondBlock))
+    let paused = try store.sessionVisits(for: client.id, projecting: dates)
+    for id in [earlyBooking.id, lateBooking.id, lateRepeat.id] {
+        let row = try #require(paused.first { $0.id == id })
+        #expect(!row.blackouts.isEmpty)
+        #expect(row.expectedCharges.isEmpty)
+        #expect(row.charges.isEmpty)
+        #expect(!row.wasRemoved)
+    }
+    #expect(try store.sessionAttentionSummary().clientIDs.isEmpty)
+    let holidayPeriod = DateInterval(start: firstTime.start, end: secondTime.start.addingTimeInterval(86_400))
+    let overview = try store.practiceOverview(in: holidayPeriod)
+    #expect(overview.visits.first { $0.id == lateBooking.id }?.status == .paused)
+    #expect(overview.totals.remaining == 0)
+    #expect(overview.totals.expected.isEmpty)
+    #expect(overview.issueCounts.isEmpty)
+
+    let shortened = try TrainerBlock(civilDate: firstDay, localMinutes: 0..<1440, zone: practice.zone,
+                                     title: "Holiday", lastDate: "2026-11-26")
+    let occurrence = try #require(saved.occurrence(on: firstTime.start))
+    let edited = try store.saveBlackout(store.previewBlackout(shortened, replacing: occurrence))
+    #expect(try store.appointmentsNeedingTrainerBlockReview() == [earlyBooking])
+    #expect(try store.projectedStandingVisits(on: secondTime.start) == [lateRepeat])
+    let rows = try store.sessionVisits(for: client.id, projecting: dates)
+    #expect(rows.first { $0.id == lateBooking.id } == originalOneOff)
+
+    try store.removeBlackout(try #require(edited.occurrence(on: firstTime.start)))
+    #expect(try store.appointmentsNeedingTrainerBlockReview() == [earlyBooking])
+    try store.removeBlackout(try #require(overlapping.occurrence(on: firstTime.start)))
+    let reopened = try practice.open()
+    #expect(try reopened.appointmentsNeedingTrainerBlockReview().isEmpty)
+    #expect(try reopened.bookingStates() == originalStates)
+    let resumedRows = try reopened.sessionVisits(for: client.id, projecting: dates)
+    #expect(resumedRows.sorted { $0.id.uuidString < $1.id.uuidString } ==
+            originalRows.sorted { $0.id.uuidString < $1.id.uuidString })
+    #expect(try reopened.sessionBalances() == originalBalances)
 }
 
 @Test func trainerBlockEditsAndSkipsRepeatsFromTheSelectedDate() throws {
@@ -265,7 +334,7 @@ import Testing
     #expect(try monthlyWeekday.occurrence(on: date("2027-02-08")) == nil)
 }
 
-@Test func trainerBlockGroupAttentionFollowsPlannedPeopleAndCancellationKeepsCredit() throws {
+@Test func trainerBlockPausesTheGroupWithoutRemindersAndCancellationKeepsCredit() throws {
     let practice = VacancyPractice()
     let store = try practice.open()
     let owner = try store.addClient(name: "Avery Example")
@@ -284,7 +353,7 @@ import Testing
     let ledger = try store.sessionBalances()
     let block = try TrainerBlock(civilDate: first.civilDate, localMinutes: 720..<780, zone: practice.zone, recurrence: .weekly)
     _ = try store.saveBlackout(store.previewBlackout(block))
-    #expect(try store.sessionAttentionSummary().clientIDs == [owner.id, member.id, dropIn.id])
+    #expect(try store.sessionAttentionSummary().clientIDs.isEmpty)
     let second = try store.saveTrainerBlock(civilDate: first.civilDate, localMinutes: 730..<740)
     let recurring = try #require(try store.trainerBlocks().first(where: { $0.id == block.id }))
     try store.removeBlackout(try #require(recurring.occurrence(on: first.start)))

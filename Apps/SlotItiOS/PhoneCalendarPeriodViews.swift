@@ -323,7 +323,7 @@ private struct PhoneCalendarRow: View {
         switch row {
         case .visit(let visit):
             Button { openDay(day, visit.visitID) } label: {
-                rowContent(title: visit.name, symbol: visit.status.icon) {
+                rowContent(title: visit.name, symbol: visit.status.icon, isPaused: visit.status.isPaused) {
                     Text(PhoneCalendarLabels.range(visit.time.start..<visit.time.end, calendar: calendar))
                     Text(visit.status.label).font(.subheadline)
                 }
@@ -351,10 +351,10 @@ private struct PhoneCalendarRow: View {
         }
     }
 
-    private func rowContent(title: String, symbol: String?, @ViewBuilder details: () -> some View) -> some View {
+    private func rowContent(title: String, symbol: String?, isPaused: Bool = false, @ViewBuilder details: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.headline)
+                Text(title).font(.headline).foregroundStyle(isPaused ? .secondary : .primary)
                 details()
             }
             .frame(maxWidth: .infinity, alignment: .leading)

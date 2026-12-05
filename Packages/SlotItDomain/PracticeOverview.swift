@@ -7,7 +7,7 @@ public struct PracticeOverview: Sendable {
     }
 
     public enum Status: Sendable {
-        case attended, scheduled, inProgress, awaitingAttendance, missed, cancelled, needsReview
+        case attended, scheduled, inProgress, awaitingAttendance, missed, cancelled, needsReview, paused
     }
 
     public enum Issue: CaseIterable, Hashable, Sendable {
@@ -66,7 +66,7 @@ public struct PracticeOverview: Sendable {
             case .scheduled, .inProgress:
                 totals.remaining = minutes(from: max(start, minute), to: end)
                 totals.elapsedInProgress = minutes(from: start, to: min(end, minute))
-            case .awaitingAttendance, .missed, .cancelled, .needsReview:
+            case .awaitingAttendance, .missed, .cancelled, .needsReview, .paused:
                 break
             }
             // Attribute the whole session value to its start date. Time can span periods.

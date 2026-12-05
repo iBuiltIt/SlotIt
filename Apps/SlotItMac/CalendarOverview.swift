@@ -195,23 +195,26 @@ private struct CalendarOverviewAppointment: Identifiable {
     let client: Client
     let group: GroupRoster?
     let isRepeating: Bool
+    let isPaused: Bool
 
-    init(_ appointment: Appointment, isRepeating: Bool) {
+    init(_ appointment: Appointment, isRepeating: Bool, isPaused: Bool) {
         id = appointment.id
         name = appointment.displayName
         time = appointment.time
         client = appointment.client
         group = appointment.group
         self.isRepeating = isRepeating
+        self.isPaused = isPaused
     }
 
-    init(_ visit: StandingVisit) {
+    init(_ visit: StandingVisit, isPaused: Bool) {
         id = visit.id
         name = visit.slot.displayName
         time = visit.time
         client = visit.slot.client
         group = visit.slot.group?.roster
         isRepeating = true
+        self.isPaused = isPaused
     }
 }
 
@@ -254,9 +257,13 @@ private struct CalendarOverviewDay: Identifiable {
     init(date: Date, practice: CalendarPractice, filter: CalendarOverviewFilter) {
         self.date = date
         let booked = practice.appointments(on: date).map {
-            CalendarOverviewAppointment($0, isRepeating: practice.repeatingBookingIDs.contains($0.id))
+            CalendarOverviewAppointment($0, isRepeating: practice.repeatingBookingIDs.contains($0.id),
+                                        isPaused: practice.isPausedByBlackout($0))
         }
-        let projected = practice.standingVisits(on: date).map(CalendarOverviewAppointment.init)
+        let projected = practice.standingVisits(on: date).map { visit in
+            let paused = visit.time.map { time in practice.trainerBlocks.contains { $0.overlaps(time) } } ?? false
+            return CalendarOverviewAppointment(visit, isPaused: paused)
+        }
         appointments = (booked + projected).filter(filter.matches).sorted {
             let left = $0.time?.start ?? .distantFuture
             let right = $1.time?.start ?? .distantFuture
@@ -332,7 +339,10 @@ private struct CalendarOverviewAppointmentRow: View {
     var body: some View {
         let time = appointment.time?.start.formatted(calendarOverviewClock(calendar))
         let details = time.map { "\($0), \(appointment.name)" } ?? "\(appointment.name), Needs a new time"
-        let label = appointment.isRepeating ? "\(details), Repeating appointment" : details
+        let label = [details, appointment.isRepeating ? "Repeating appointment" : nil,
+                     appointment.isPaused ? "Paused by blackout" : nil].compactMap { $0 }.joined(separator: ", ")
+        let tint = appointment.isPaused ? NSColor.secondaryLabelColor :
+            CalendarAppointmentStyle.color(repeating: appointment.isRepeating)
         Group {
             if style == .monthStacked {
                 ViewThatFits(in: .horizontal) {
@@ -340,7 +350,7 @@ private struct CalendarOverviewAppointmentRow: View {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 4) {
                             timeLabel(time)
-                            if appointment.isRepeating { CalendarRepeatIcon() }
+                            visitIcon
                         }
                         Text(appointment.name)
                             .lineLimit(1)
@@ -355,8 +365,7 @@ private struct CalendarOverviewAppointmentRow: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: style.height)
-        .background(Color(nsColor: CalendarAppointmentStyle.color(repeating: appointment.isRepeating)).opacity(0.14),
-                    in: .rect(cornerRadius: 5))
+        .background(Color(nsColor: tint).opacity(0.14), in: .rect(cornerRadius: 5))
         .clipped()
         .contentShape(Rectangle())
         .gesture(TapGesture(count: 2).onEnded { openVisit() }
@@ -377,8 +386,17 @@ private struct CalendarOverviewAppointmentRow: View {
     private func inlineRow(time: String?) -> some View {
         HStack(spacing: 4) {
             timeLabel(time)
-            if appointment.isRepeating { CalendarRepeatIcon() }
+            visitIcon
             Text(appointment.name).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var visitIcon: some View {
+        if appointment.isPaused {
+            Image(systemName: "pause.circle").foregroundStyle(.secondary).accessibilityHidden(true)
+        } else if appointment.isRepeating {
+            CalendarRepeatIcon()
         }
     }
 

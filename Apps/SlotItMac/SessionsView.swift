@@ -477,14 +477,8 @@ struct SessionsView: View {
 
     private func status(for row: SessionVisit, asOf now: Date, compact: Bool = false) -> String {
         let attention = row.attentionIssues(at: now)
-        var labels = attention.filter { !$0.isSleeping(at: now) }.map { issue in
-            if issue.kind == .blackout {
-                let names = Array(Set(row.blackouts.compactMap(\.title))).sorted()
-                let cause = names.isEmpty ? "Blackout" : "Blackout · \(names.joined(separator: ", "))"
-                return compact ? cause : "Needs a new time · \(cause)"
-            }
-            return attentionLabel(issue.kind)
-        }
+        var labels = attention.filter { !$0.isSleeping(at: now) }.map { attentionLabel($0.kind) }
+        if !row.blackouts.isEmpty { labels.append("Paused by blackout") }
         if filter == .all {
             for issue in attention where issue.isSleeping(at: now) {
                 if let date = issue.sleepUntil {
@@ -512,7 +506,7 @@ struct SessionsView: View {
         switch kind {
         case .bookingConflict: "Booking conflict"
         case .needsNewTime: "Needs a new time"
-        case .blackout: "Needs a new time · Blackout"
+        case .blackout: "Paused by blackout"
         case .attendanceReview: "Attendance needs review"
         case .needsPayment: "Needs Payment"
         case .overage: "Overage"

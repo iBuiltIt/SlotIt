@@ -23,7 +23,14 @@ struct SlotItiOSApp: App {
     @ViewBuilder
     private var regularWorkspace: some View {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-        if DevelopmentSyncHost.usesSharedPracticeSetup || (!PhonePractice.requestsDevelopmentSetup && PhoneDevelopmentTrial.isSelected) {
+        #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
+        let arguments = ProcessInfo.processInfo.arguments
+        let usesVerificationFixture = arguments.contains("--fake-practice") && arguments.contains("--verification-workspace")
+        #else
+        let usesVerificationFixture = false
+        #endif
+        if !usesVerificationFixture &&
+            (DevelopmentSyncHost.usesSharedPracticeSetup || (!PhonePractice.requestsDevelopmentSetup && PhoneDevelopmentTrial.isSelected)) {
             PhoneDevelopmentTrial()
         } else {
             PhoneWorkspace()

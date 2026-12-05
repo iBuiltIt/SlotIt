@@ -722,7 +722,7 @@ final class PhoneBookingTests: XCTestCase {
         title.typeText("Fake practice closure")
         let save = element("blackout.save", in: app)
         save.tap()
-        XCTAssertTrue(labelled("Affected Visits", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(labelled("Visits This Blackout Will Pause", in: app).waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(labelled("Avery Example", in: app).exists)
         keepScreenshot(app, named: "Blackout review with the affected booking")
         save.tap()
@@ -743,10 +743,55 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Cancel Without Charge?"].exists)
         keepScreenshot(app, named: "Blackout cancellation confirmation")
         cancel.tap()
-        XCTAssertTrue(labelled("No visits need a new time.", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(labelled("No visits overlap this blackout.", in: app).waitForExistence(timeout: 8), app.debugDescription)
         element("blackout.cancel", in: app).tap()
         XCTAssertTrue(blackout.waitForExistence(timeout: 8))
         XCTAssertTrue(element(visitID, in: app).waitForNonExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
+    func testRemovingBlackoutResumesTheSameLockedOneOff() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        element("day.next", in: app).tap()
+        XCTAssertTrue(element("day.today", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8), app.debugDescription)
+        let visitID = visit.identifier
+        let bookingID = String(visitID.dropFirst("day.visit.".count))
+
+        element("visit-actions-\(bookingID)", in: app).tap()
+        labelled("Lock Time", in: app).tap()
+        let locked = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", visitID, "Time locked")).firstMatch
+        XCTAssertTrue(locked.waitForExistence(timeout: 8), app.debugDescription)
+
+        element("day.schedule-actions", in: app).tap()
+        labelled("Add Blackout…", in: app).tap()
+        let save = element("blackout.save", in: app)
+        XCTAssertTrue(save.waitForExistence(timeout: 8), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(labelled("Visits This Blackout Will Pause", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        save.tap()
+        let paused = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", visitID, "Paused by blackout")).firstMatch
+        XCTAssertTrue(paused.waitForExistence(timeout: 8), app.debugDescription)
+
+        let blackout = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "day.blackout.")).firstMatch
+        XCTAssertTrue(blackout.waitForExistence(timeout: 8))
+        blackout.press(forDuration: 1)
+        labelled("Edit Blackout…", in: app).tap()
+        labelled("Remove Blackout", in: app).tap()
+        let confirm = app.sheets["Remove Blackout"].buttons["Remove Blackout"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(blackout.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(locked.waitForExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor

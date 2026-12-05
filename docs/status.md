@@ -1617,30 +1617,26 @@ The shorter-window walkthrough reached the ninth visit, and the scrollbar
 disappeared when the results fit.
 [Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
-### One-time and repeating blackouts
+### Reversible blackout pauses
 
-Owner-approved and ready to try in the isolated Mac build. From Calendar,
-choose **Block Time…** to add a timed or all-day blackout, an all-day date
-range, or a repeating blackout. Review affected visits before saving.
-Bumped bookings stay held, with a red dot on each affected client and a
-row in **Needs Attention**, even after the original time passes. Resolve
-them with **Move Visit…** or **Cancel Without Charge…**. Open a blackout
-to edit future repeats or skip a date.
+Owner-approved. **Block Time…** previews and pauses overlapping standing
+visits and dated bookings, including confirmed one-offs. Paused visits
+remain visible in Calendar and contribute no expected usage or attendance
+reminders. Shortening or removing the block resumes eligible visits at
+their original times with their time locks. A second blackout still
+applies. Saved moves, skips, cancellations, attendance and charges are
+preserved.
 
-Day reserves label space only for visits that overlap a timed blackout.
-The isolated Mac walkthrough checked full-width visits on both boundaries
-of a noon block and a narrowed visit during it.
-
-The Mac walkthrough used fake clients to verify a right-click start, the
-affected-visit review, the red dot and Session Log reason, moving a locked
-booking, and cancelling without charge from the blackout. It skipped
-December 2, kept the following weekly block, and edited its time and end
-date. An all-day range appeared on both dates and refused a new booking.
-The edited repeat survived relaunch, and the all-day label named the
-blackout in the accessibility tree.
-Store tests covered an elapsed hold, group and named drop-in attention,
-overlapping blocks, stale review, rollback, and daylight-saving boundaries.
-[Mac blackouts](Phase-B-design.md#mac-blackouts)
+The isolated Mac walkthrough used a fake confirmed one-off. The calendar
+showed **Paused by blackout** after saving. Removing the block returned the
+same 9 a.m. booking and its time lock. Starting a wider block at 10 a.m.
+instead of 9 a.m. also returned the locked booking. The 52 focused Swift
+checks passed, including a two-week blackout, an overlapping block, a
+manual skip, and unchanged booking and ledger records. The signed iPhone
+13 and Simulator both resumed the same locked one-off after blackout
+removal. The Simulator also verified explicit cancellation while the
+blackout stayed in place. See the [blackout contract](Phase-B-design.md#mac-blackouts)
+and [Help backlog](manual-update-backlog.md).
 
 ### Changing the repeat pattern
 

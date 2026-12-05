@@ -1577,8 +1577,9 @@ final class CalendarPractice {
         return draft
     }
 
-    func isBumpedByBlackout(_ appointment: Appointment) -> Bool {
-        visitAttendance[appointment.id] == nil && trainerBlocks.contains { $0.affectsBooking(at: appointment.time) }
+    func isPausedByBlackout(_ appointment: Appointment) -> Bool {
+        visitAttendance[appointment.id] == nil && !sharedAttendanceIDs.contains(appointment.id) &&
+            trainerBlocks.contains { $0.affectsBooking(at: appointment.time) }
     }
 
     func cancelBlackoutBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>? = nil) throws {

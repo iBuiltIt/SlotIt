@@ -451,6 +451,7 @@ struct PhoneClientHistoryView: View {
             }
             return phoneAttentionTitle(issue.kind)
         }
+        if !visit.blackouts.isEmpty { labels.append("Paused by blackout") }
         if visit.outcome == .noShow {
             labels.append("No-show")
         } else if visit.wasRemoved {
@@ -639,7 +640,7 @@ private func phoneAttentionTitle(_ kind: SessionAttention.Kind) -> String {
     switch kind {
     case .bookingConflict: "Booking conflict"
     case .needsNewTime: "Needs a new time"
-    case .blackout: "Blackout"
+    case .blackout: "Paused by blackout"
     case .attendanceReview: "Attendance needs review"
     case .needsPayment: "Needs Payment"
     case .overage: "Overage"

@@ -55,8 +55,7 @@ extension PracticeStore {
                 let issues = Set(rows.flatMap { $0.visit.issues })
                 var flags = Set<PracticeOverview.Issue>()
                 if !issues.isDisjoint(with: [.needsPayment, .overage]) { flags.insert(.payment) }
-                let needsReview = !issues.isDisjoint(with: [.bookingConflict, .attendanceReview, .needsNewTime]) ||
-                    !visit.blackouts.isEmpty
+                let needsReview = !issues.isDisjoint(with: [.bookingConflict, .attendanceReview, .needsNewTime])
                 if needsReview { flags.insert(.review) }
                 let status: PracticeOverview.Status
                 var earned: [BillingCurrency: Int] = [:]
@@ -88,6 +87,9 @@ extension PracticeStore {
                 } else if needsReview {
                     if case .proposal = visit.source { return nil }
                     status = .needsReview
+                } else if !visit.blackouts.isEmpty {
+                    if case .proposal = visit.source { return nil }
+                    status = .paused
                 } else if time.end <= cutoff {
                     guard case .booking = visit.source else { return nil }
                     status = .awaitingAttendance

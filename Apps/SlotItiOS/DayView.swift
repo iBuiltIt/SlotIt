@@ -145,6 +145,7 @@ struct DayView: View {
     private struct Cancellation {
         let appointment: Appointment
         let revisions: Set<UUID>
+        var fromBlackout = false
     }
 
     var body: some View {
@@ -223,10 +224,14 @@ struct DayView: View {
         .confirmationDialog("Cancel this visit?", isPresented: Binding(
             get: { cancellation != nil }, set: { if !$0 { cancellation = nil } }
         ), presenting: cancellation) { request in
-            Button("Cancel Visit", role: .destructive) { cancelVisit(request) }
+            Button(request.fromBlackout ? "Cancel Without Charge" : "Cancel Visit", role: .destructive) { cancelVisit(request) }
             Button("Keep Visit", role: .cancel) {}
         } message: { request in
-            Text("\(request.appointment.displayName) will keep the cancelled visit in History.")
+            if request.fromBlackout {
+                Text("Cancel \(request.appointment.displayName)’s visit. Their session balance stays the same.")
+            } else {
+                Text("\(request.appointment.displayName) will keep the cancelled visit in History.")
+            }
         }
         .confirmSequentialNoShowClear($sequentialNoShowClear, save: clearSequentialNoShow)
         .alert("Couldn’t clear attendance", isPresented: $clearAttendanceError) {
@@ -419,15 +424,17 @@ struct DayView: View {
             .accessibilityIdentifier(entry.id)
             .disabled(!writesEnabled)
         case .booked(let booking, let state):
+            let paused = currentDay?.pausedBookingIDs.contains(booking.id) == true
             let hasOverlap = state?.overlappingBookingIDs.isEmpty == false
             let offersNoteEdit = !hasOverlap && (!developmentSync || (state?.canEdit == true && developmentNoteAccess != nil))
             let roster = attendeeRoster(for: booking.id)
             let moveNeedsReview = offersAttendanceMoveReview && attendanceMoveReviews.contains(booking.id)
             let prepaidNeedsReview = hasPrepaidReview(for: booking.id)
             let soloAttendance = currentDay?.attendance?.solo[booking.id]
-            let connectedAccess = !hasOverlap && !moveNeedsReview && !prepaidNeedsReview && state?.canEdit == true &&
+            let connectedAccess = !paused && !hasOverlap && !moveNeedsReview && !prepaidNeedsReview && state?.canEdit == true &&
                 soloAttendanceTrialActions[booking.id] != nil ? soloAttendanceAccess : nil
             let status = if hasOverlap { "Time needs review" }
+                else if paused { "Paused by blackout" }
                 else if moveNeedsReview { "Moved visit needs review" }
                 else if prepaidNeedsReview { "Prepaid session needs review" }
                 else if soloAttendance?.hasLedgerConflict == true { "Attendance needs review" }
@@ -437,7 +444,7 @@ struct DayView: View {
             visitRow(entry, name: booking.displayName, status: status,
                      noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
                                      time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
-                     visitID: booking.id, roster: roster, group: booking.group) {
+                     visitID: booking.id, roster: roster, group: booking.group, isPaused: paused) {
                 if let connectedAccess {
                     trialAttendanceActions(for: booking, access: connectedAccess)
                 }
@@ -460,6 +467,12 @@ struct DayView: View {
                     if showsPracticeActions, !moveNeedsReview,
                        let shared = currentDay?.attendance?.shared[booking.id], shared.decision != nil, !shared.needsReview {
                         Button("Clear Attendance…") { visitSheet = VisitSheet(kind: .groupAttendance(.booking(booking))) }
+                    }
+                } else if paused, let state, state.canEdit {
+                    Button("Move Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveBooking(booking, resolvingBlackout: true))) }
+                    Button("Cancel Without Charge…", role: .destructive) {
+                        cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs),
+                                                    fromBlackout: true)
                     }
                 } else if let state, state.canEdit {
                     Button("Move Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveBooking(booking))) }
@@ -485,14 +498,18 @@ struct DayView: View {
                 }
             }
         case .standing(let visit, let needsNewTime):
+            let paused = visit.time.map { time in currentDay?.trainerBlocks.contains { $0.overlaps(time) } == true } ?? false
             let roster = attendeeRoster(for: visit.id)
             let request = needsNewTime || !showsPracticeActions ? nil : visit.time.map {
                 PhoneSessionNoteRequest(target: .proposal(visit), name: visit.slot.displayName,
                                         time: $0, note: currentDay?.notes.current[visit.id])
             }
-            visitRow(entry, name: visit.slot.displayName, status: needsNewTime ? "Needs a new time" : "Standing appointment",
+            let status = if paused { "Paused by blackout" }
+                else if needsNewTime { "Needs a new time" }
+                else { "Standing appointment" }
+            visitRow(entry, name: visit.slot.displayName, status: status,
                      noteRequest: request, visitID: visit.id, roster: roster, group: visit.slot.group?.roster,
-                     showsActions: showsPracticeActions) {
+                     showsActions: showsPracticeActions, isPaused: paused) {
                 if showsPracticeActions {
                     Button("Move This Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveProposal(visit))) }
                     Button("Edit This and Future Repeats…") { scheduleSheet = ScheduleSheet(kind: .edit(.revise(visit))) }
@@ -629,13 +646,13 @@ struct DayView: View {
 
     private func visitRow<Actions: View>(_ entry: PhoneDay.Entry, name: String, status: String,
                                         noteRequest: PhoneSessionNoteRequest?, visitID: UUID, roster: PhoneAttendeeRosterState,
-                                        group: GroupRoster?, showsActions: Bool = true,
+                                        group: GroupRoster?, showsActions: Bool = true, isPaused: Bool = false,
                                         @ViewBuilder actions: () -> Actions) -> some View {
         let previous = currentDay?.notes.previous[visitID]
         let current = currentDay?.notes.current[visitID]?.text
         return trailingRow {
             VStack(alignment: .leading, spacing: 4) {
-                entryLabel(name, time: entry.interval, status: status)
+                entryLabel(name, time: entry.interval, status: status, isPaused: isPaused)
                 if showsPracticeActions {
                     if let group, roster.status != .current || !roster.away.isEmpty || !roster.dropIns.isEmpty {
                         PhoneAttendeeRosterSummary(state: roster, group: group,
@@ -698,7 +715,8 @@ struct DayView: View {
         guard writesEnabled else { return }
         do {
             try practice.store.cancelUnrecordedBooking(request.appointment, expectedRevisionIDs: request.revisions,
-                                                       reason: "Cancelled by practice") {
+                                                       reason: request.fromBlackout ? "Time blocked" : "Cancelled by practice",
+                                                       requiringBlackout: request.fromBlackout) {
                 scheduleHistory?.record($0, title: "Cancel Visit")
             }
             didEdit()
@@ -740,9 +758,10 @@ struct DayView: View {
         }
     }
 
-    private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil, isAvailable: Bool = false) -> some View {
+    private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil, isAvailable: Bool = false,
+                            isPaused: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.headline).foregroundStyle(isAvailable ? Color.accentColor : .primary)
+            Text(name).font(.headline).foregroundStyle(isAvailable ? Color.accentColor : isPaused ? .secondary : .primary)
             Text(timeLabel(time)).foregroundStyle(isAvailable ? .primary : .secondary)
             if let status { Text(status).font(.subheadline).foregroundStyle(.secondary) }
         }

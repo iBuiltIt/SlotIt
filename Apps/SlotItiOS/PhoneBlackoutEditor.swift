@@ -172,7 +172,7 @@ struct PhoneBlackoutEditor: View {
                 Button(choice.rawValue, role: .destructive) { perform { try remove(choice) } }
                 Button("Keep Blackout", role: .cancel) {}
             } message: { _ in
-                Text("Eligible visits can return to their usual times. Saved moves and cancellations stay in place.")
+                Text("Visits still covered by another blackout stay paused. Other eligible visits resume at their booked or usual times.")
             }
         }
         .environment(\.calendar, practice.calendar)
@@ -260,7 +260,7 @@ struct PhoneBlackoutEditor: View {
             ($0.time?.start ?? .distantPast, $0.id.uuidString) < ($1.time?.start ?? .distantPast, $1.id.uuidString)
         }
         return Section {
-            if rows.isEmpty { Text("No visits need a new time.").foregroundStyle(.secondary) }
+            if rows.isEmpty { Text("No visits overlap this blackout.").foregroundStyle(.secondary) }
             ForEach(rows) { row in
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
@@ -273,10 +273,10 @@ struct PhoneBlackoutEditor: View {
                 }
             }
         } header: {
-            Text("Affected Visits")
+            Text(resolving ? "Paused Visits" : "Visits This Blackout Will Pause")
         } footer: {
-            if !resolving && !impact.bookings.isEmpty {
-                Text("Booked visits stay on the calendar until you move or cancel them.")
+            if !resolving && !rows.isEmpty {
+                Text("Paused visits stay on your calendar. Let anyone expecting a visit know you’ll be away.")
             }
             if !impact.proposals.isEmpty { Text("Shows standing appointments in the next 90 days.") }
         }

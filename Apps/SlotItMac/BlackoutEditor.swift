@@ -113,7 +113,7 @@ struct BlackoutEditor: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Eligible visits can return to their usual time. Saved moves and cancellations stay in place.")
+            Text("Visits still covered by another blackout stay paused. Other eligible visits resume at their booked or usual times.")
         }
         .saveError($error)
     }
@@ -200,14 +200,18 @@ struct BlackoutEditor: View {
     @ViewBuilder
     private func impactList(_ impact: BlackoutImpact, resolving: Bool) -> some View {
         if impact.bookings.isEmpty && impact.proposals.isEmpty {
-            Text("No visits need a new time.").foregroundStyle(.secondary)
+            Text("No visits overlap this blackout.").foregroundStyle(.secondary)
         } else {
             let count = impact.bookings.count
             let repeats = impact.proposals.count
             let affected = count + repeats
             let rows = (impact.bookings.map(BlackoutVisit.booking) + impact.proposals.map(BlackoutVisit.proposal))
                 .sorted { ($0.time?.start ?? .distantPast, $0.id.uuidString) < ($1.time?.start ?? .distantPast, $1.id.uuidString) }
-            Text(affected == 1 ? "1 visit needs a new time." : "\(affected) visits need a new time.")
+            if resolving {
+                Text(affected == 1 ? "1 paused visit" : "\(affected) paused visits")
+            } else {
+                Text(affected == 1 ? "This blackout will pause 1 visit." : "This blackout will pause \(affected) visits.")
+            }
             if !impact.proposals.isEmpty {
                 Text("Standing repeats shown for the next 90 days.").font(.caption).foregroundStyle(.secondary)
             }
@@ -227,8 +231,8 @@ struct BlackoutEditor: View {
                 .padding(.trailing, 12)
             }
             .frame(height: CGFloat(min(6, count + repeats)) * 46)
-            if !resolving && count > 0 {
-                Text("Booked visits stay on the calendar until you move or cancel them.")
+            if !resolving {
+                Text("Paused visits stay on your calendar. Let anyone expecting a visit know you’ll be away.")
                     .foregroundStyle(.secondary)
             }
         }

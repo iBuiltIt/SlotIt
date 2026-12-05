@@ -187,6 +187,7 @@ enum PhoneOverviewLabels {
         case .missed: "No show"
         case .cancelled: "Cancelled"
         case .needsReview: "Needs review"
+        case .paused: "Paused by blackout"
         }
         var status = [main]
         if visit.issues.contains(.payment) { status.append("Awaiting payment") }

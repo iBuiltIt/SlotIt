@@ -241,7 +241,6 @@ extension PracticeStore {
             for person in relevantPeople {
                 let isParticipant = attached.contains(person)
                 var issues = sharedIssues
-                if !blackouts.isEmpty && plannedIDs.contains(person) { issues.append(.blackout) }
                 if let decision, recordedPayer == person, case .open = decision.overage { issues.append(.overage) }
                 if (isParticipant && solo?.decision?.packagePayment == .needsPayment) ||
                     (recordedPayer == person && decision?.needsPayment == true) ||

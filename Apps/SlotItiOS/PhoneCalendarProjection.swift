@@ -51,8 +51,14 @@ struct PhoneCalendarProjection: Sendable {
             case booked(repeating: Bool, locked: Bool)
             case proposed
             case needsNewTime
+            case paused
             case needsReview
             case hold
+
+            var isPaused: Bool {
+                if case .paused = self { return true }
+                return false
+            }
 
             var label: String {
                 switch self {
@@ -61,6 +67,7 @@ struct PhoneCalendarProjection: Sendable {
                 case .booked(false, false): "Booked"
                 case .proposed: "Standing appointment"
                 case .needsNewTime: "Needs a new time"
+                case .paused: "Paused by blackout"
                 case .needsReview: "Time needs review"
                 case .hold: "Time held for review"
                 }
@@ -72,6 +79,7 @@ struct PhoneCalendarProjection: Sendable {
                 case .booked(false, true): "lock"
                 case .booked(false, false): nil
                 case .needsNewTime, .needsReview, .hold: "exclamationmark.circle"
+                case .paused: "pause.circle"
                 }
             }
         }
@@ -135,12 +143,14 @@ struct PhoneCalendarProjection: Sendable {
             }
         }
 
+        let pausedBookingIDs = Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
         for booking in try store.appointments() {
             let state = states[booking.id]
             let repeating = state?.heads.first?.standingSlotID != nil
             let locked = state?.phase == .confirmed
-            let status: Visit.Status = state?.overlappingBookingIDs.isEmpty == false
-                ? .needsReview : .booked(repeating: repeating, locked: locked)
+            let status: Visit.Status = if state?.overlappingBookingIDs.isEmpty == false { .needsReview }
+                else if pausedBookingIDs.contains(booking.id) { .paused }
+                else { .booked(repeating: repeating, locked: locked) }
             add(Visit(id: booking.id.uuidString, visitID: booking.id, name: booking.displayName,
                       clientNames: names(for: booking.group, solo: booking.client), time: booking.time, status: status))
         }
@@ -161,7 +171,8 @@ struct PhoneCalendarProjection: Sendable {
                 for visit in projections {
                     guard let time = visit.time else { continue }
                     add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
-                              clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client), time: time, status: status))
+                              clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client), time: time,
+                              status: blocks.contains { $0.overlaps(time) } ? .paused : status))
                 }
             }
         }

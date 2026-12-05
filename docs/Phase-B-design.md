@@ -409,7 +409,7 @@ Use fixed clocks and test both operation arrival orders for concurrent cases. Nu
 | ID | Exercise and expected result |
 | --- | --- |
 | A1 | **Standing stability and commitment (1, 5, 21).** View four weeks of Mon/Wed/Fri twice on both projections. Expect the same slots and occurrence IDs and an unchanged log. Explicitly commit one week. Change the client's preference and the standing start from next week. The confirmed dated visit retains its time and ID. Each later eligible uncommitted occurrence follows the effective standing revision. Changing weekday midweek previews both visits and requires explicit acceptance before committing the extra visit. Commit the same proposal offline on two stores. One logical booking. Different committed times for that same occurrence produce one held conflict. |
-| A2 | **Absence and withdrawal (2, 6).** Enter a four-Wednesday noon absence for client A. The eligible noon proposals vanish only for those dates. A committed noon appointment remains visible and occupied until moved or cancelled. Add a partial-day professional block cutting into the middle of a 90-minute visit. It creates review needs for the entire affected booking and rejects a new overlapping save. Withdraw the block and absence. Eligible projections return and prior explicit moves/cancellations remain. Repeat the block, skip one date, and edit from an earlier repeat. A bumped locked booking keeps its hold and attention after the original time passes. Explicitly move it or cancel it without charge. Check the red dots for all expected group clients. |
+| A2 | **Absence and blackout (2, 6).** Enter a four-Wednesday noon absence for client A. The eligible noon proposals vanish only for those dates, and a committed noon appointment keeps its hold. Add a partial-day practice blackout cutting into a 90-minute visit. It pauses the whole visit, including a confirmed one-off, and rejects a new overlapping save. Check that paused visits create no expected usage or attendance reminder. Shorten and remove the blackout. Eligible visits resume with their original time locks when the last overlapping block is gone. Explicit moves, skips, cancellations, and ledger history survive. Repeat the block, skip one date, and edit from an earlier repeat. Verify the remaining covered visits stay paused. |
 | A3 | **Move, confirm, cancel and reinstate (5, 16).** Confirm Stefan's Wednesday at 15:00, move it to Thursday at noon, and verify the old confirmation is historical and Wednesday does not regenerate. Reconfirm, then cancel. The slot is free and the record stays in history. Reinstate after checking collisions. A 90-minute slot touching another interval at its endpoint is allowed. A slot overlapping by one minute is refused. A cross-date move that leaves a separate standing visit on the destination day requires explicit acceptance even when the visits do not overlap. |
 | A4 | **Outcome and balance (7, 8, 9, 13).** Seed a ten-session purchase. Advance the clock past a visit and verify zero charge. Record a 90-minute attendance and expect 9. Record an on-time cancellation, professional cancellation and default no-show and expect 9. Correct the attendance to an uncharged outcome and expect 10, with both entries visible. Enable the proposed charge policy for a later no-show and expect 9 without any retroactive debit. Refund two eligible units and expect 7. Verify exact-date lookup uses actual time if supplied, with scheduled context retained. Repeat with no eligible prepaid package and expect attendance, **Needs Payment**, and zero debit until an eligible session is applied. |
 | A5 | **Causal convergence and correction (8, 17, 21).** Apply concurrent move/move, move/cancel, two distinct bookings claiming one slot, client active/inactive edits, and concurrent pattern revisions in both orders. Expect the specified holds, visible conflicts, suspended expansion and preserved histories. A resolve omitting a maximal competing op is refused. Deliver duplicate attended, conflicting units for the same reason, attended vs. uncharged no-show, and incompatible refunds/corrections. Verify one debit for duplicates and unresolved inconsistent effects held for review. Resolve schedule and ledger in both sequences and verify each affects its own projection. |
@@ -1401,28 +1401,27 @@ fits. Expand in civil time in the calendar time zone. Full-day boundaries follow
 local day through daylight-saving changes.
 
 Show affected dated bookings and the next 90 days of unbooked standing
-visits before saving. Recompute the review in the save transaction. Keep
-booked visits at their recorded times, held and marked **Needs a new
-time**, including locked visits and visits whose original time has passed.
-For unbooked standing visits, mark the affected occurrence and leave the
-underlying schedule in place. Completed visits keep their recorded
-outcomes and charges.
+visits before saving. Recompute the review in the save transaction. The
+blackout pauses eligible overlapping visits, including confirmed one-offs.
+Keep them visible at their recorded or usual times, marked **Paused by
+blackout**. Dated bookings retain their holds and time locks. Paused visits
+contribute no expected charges and create no blackout or attendance
+reminders. Completed visits keep their recorded outcomes and charges.
 
 Open a blackout to see affected visits. **Move Visit…** keeps the visit's
 identity, checks the new time, and clears an old time lock on a dated
 booking. **Cancel Without Charge…** saves a cancellation and preserves the
 prepaid balance. **Skip This Visit…** skips an unbooked occurrence. Use the
-series editor to change the underlying standing schedule. Show the same
-blackout issue in the expected clients' **Needs Attention**, including
-named drop-ins. One visit action resolves it across the group. The blackout
-issue stays awake until the conflict is cleared.
+series editor to change the underlying standing schedule. Find paused
+visits in the blackout details and in each client's **All Sessions**.
 
 Edit or remove a one-time blackout. For repeating blackouts, offer **Skip
 This Blackout**, **Edit This and Future Repeats**, and **End This and Future
 Repeats**. An edit from a selected date preserves earlier occurrences.
-Removing a block or occurrence clears the review if no other block
-still applies and restores eligible standing proposals. Explicitly moved
-and cancelled visits keep those changes. Save blackout operations and
+Shortening or removing a block resumes eligible visits if no other block
+still applies. Resume dated bookings with their original confirmation and
+restore eligible standing proposals. Explicitly moved, skipped, and
+cancelled visits keep those changes. Save blackout operations and
 their pending sync intent together.
 
 ### Schedule and renewal follow-up

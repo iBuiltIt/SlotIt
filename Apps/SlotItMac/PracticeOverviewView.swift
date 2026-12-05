@@ -328,6 +328,7 @@ private extension PracticeOverview.Status {
         case .missed: "No show"
         case .cancelled: "Cancelled"
         case .needsReview: "Needs review"
+        case .paused: "Paused by blackout"
         }
     }
 }

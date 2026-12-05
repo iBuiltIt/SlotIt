@@ -625,7 +625,7 @@ struct CalendarView: View {
                            correctAttendance: correctAttendance, reviewPayment: { paymentAppointment = $0 },
                            deleteBooking: requestDeletion, deleteProposal: { requestDeletion($0) },
                            newAppointment: addAppointment, openClients: openClients, blackouts: blackouts,
-                           blackoutBookings: Set(appointments.filter { practice.isBumpedByBlackout($0) }.map(\.id)),
+                           blackoutBookings: Set(appointments.filter { practice.isPausedByBlackout($0) }.map(\.id)),
                            blackoutProposals: Set(proposals.filter { preview in
                                preview.visit.time.map { time in practice.trainerBlocks.contains { $0.overlaps(time) } } ?? false
                            }.map(\.visit.id)),
@@ -1118,7 +1118,7 @@ private struct DayTimeline: View {
         var appointment: Appointment?
         var proposal: StandingVisit?
         var proposalIssue: ScheduleError?
-        var isBumped = false
+        var isPaused = false
         var name: String { appointment?.displayName ?? proposal?.slot.displayName ?? client.name }
         var group: GroupRoster? { appointment?.group ?? proposal?.slot.group?.roster }
         var roster: GroupRoster { group ?? .solo(client) }
@@ -1395,13 +1395,13 @@ private struct DayTimeline: View {
     private func placements(in bounds: DateInterval, timed: [TrainerBlock.Occurrence]) -> [Placement] {
         var cards = appointments.map {
             Card(id: $0.id, client: $0.client, time: $0.time, appointment: $0,
-                 isBumped: blackoutBookings.contains($0.id))
+                 isPaused: blackoutBookings.contains($0.id))
         }
         cards += proposals.compactMap { preview in
             let visit = preview.visit
             guard let time = visit.time else { return nil }
             return Card(id: visit.id, client: visit.slot.client, time: time, proposal: visit,
-                        proposalIssue: preview.issue, isBumped: blackoutProposals.contains(visit.id))
+                        proposalIssue: preview.issue, isPaused: blackoutProposals.contains(visit.id))
         }
         cards.sort { $0.time.start != $1.time.start ? $0.time.start < $1.time.start : $0.id.uuidString < $1.id.uuidString }
         var placements: [Placement] = []
@@ -1477,21 +1477,21 @@ private struct DayTimeline: View {
         let outcome = attendance[card.id]
         let confirmed = confirmedIDs.contains(card.id)
         let scheduleConflict = conflictIDs.contains(card.id)
-        let canEdit = !confirmed && outcome == nil && !card.isBumped && !scheduleConflict
+        let canEdit = !confirmed && outcome == nil && !card.isPaused && !scheduleConflict
         let repeats = card.proposal != nil || bookedStandingStarts[card.id].map { $0.slot.deletedOn == nil } == true
-        let canOpenEditor = !scheduleConflict && outcome == nil && (canEdit || repeats || card.isBumped)
+        let canOpenEditor = !scheduleConflict && outcome == nil && (canEdit || repeats || card.isPaused)
         let canDelete = !scheduleConflict && (outcome == nil || repeats)
         let blackoutVisit = card.proposal.map(BlackoutVisit.proposal) ?? .booking(appointment)
         let editDate = {
             selectedID = card.id
-            if card.isBumped { moveBlackoutVisit(blackoutVisit) }
+            if card.isPaused { moveBlackoutVisit(blackoutVisit) }
             else if let visit = card.proposal { editOccurrence(visit) }
             else { edit(appointment) }
         }
         let remove = {
             selectedID = card.id
             if scheduleConflict { reviewConflict(.booking(card.id)) }
-            else if card.isBumped { cancelBlackoutVisit(blackoutVisit) }
+            else if card.isPaused { cancelBlackoutVisit(blackoutVisit) }
             else if let visit = card.proposal { deleteProposal(visit) }
             else { deleteBooking(appointment) }
         }
@@ -1511,7 +1511,7 @@ private struct DayTimeline: View {
             } else if scheduleConflict {
                 face.gesture(TapGesture(count: 2).onEnded { reviewConflict(.booking(card.id)) }
                     .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
-            } else if card.isBumped {
+            } else if card.isPaused {
                 face.gesture(TapGesture(count: 2).onEnded { editDate() }
                     .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
             } else {
@@ -1534,13 +1534,13 @@ private struct DayTimeline: View {
         .accessibilityActions {
             noteAction(for: card)
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button(card.isBumped ? "Move Visit" : "Edit Date & Time", action: editDate) }
+            if canOpenEditor { Button(card.isPaused ? "Move Visit" : "Edit Date & Time", action: editDate) }
             if canDelete { Button(removalTitle(for: card), action: remove) }
         }
         .contextMenu {
             noteAction(for: card)
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button(card.isBumped ? "Move Visit…" : "Edit Date & Time…", action: editDate) }
+            if canOpenEditor { Button(card.isPaused ? "Move Visit…" : "Edit Date & Time…", action: editDate) }
             Divider()
             Button(removalTitle(for: card), role: .destructive, action: remove)
                 .disabled(!canDelete)
@@ -1565,7 +1565,7 @@ private struct DayTimeline: View {
             guard card.appointment != nil, card.proposal == nil, let access = noteComparisonAccess else { return false }
             return access.allowsEdits && access.isAvailable()
         }
-        return card.proposal == nil || (card.proposalIssue == nil && !card.isBumped)
+        return card.proposal == nil || (card.proposalIssue == nil && !card.isPaused)
     }
 
     @ViewBuilder
@@ -1608,7 +1608,7 @@ private struct DayTimeline: View {
     }
 
     private func removalTitle(for card: Card) -> String {
-        if card.isBumped { return card.proposal == nil ? "Cancel Without Charge…" : "Skip This Visit…" }
+        if card.isPaused { return card.proposal == nil ? "Cancel Without Charge…" : "Skip This Visit…" }
         return "Delete…"
     }
 
@@ -1623,14 +1623,14 @@ private struct DayTimeline: View {
             if attendeeConflict {
                 Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.proposal(visit))) }
             }
-            if !soloAttendanceTrial.isScoped && !card.isBumped && !attendeeConflict &&
+            if !soloAttendanceTrial.isScoped && !card.isPaused && !attendeeConflict &&
                 !attendeePlansUnavailable && card.proposalIssue == nil {
                 visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
                                        corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
                                        openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance,
                                        prefersEditor: true)
             }
-            if !card.isBumped {
+            if !card.isPaused {
                 if !attendeeConflict {
                     Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
                 }
@@ -1658,7 +1658,7 @@ private struct DayTimeline: View {
                     .accessibilityIdentifier("review-prepaid-session")
             }
             #endif
-            let hasConnectedAction = !card.isBumped && !scheduleConflict && !moveReview && !prepaidReview &&
+            let hasConnectedAction = !card.isPaused && !scheduleConflict && !moveReview && !prepaidReview &&
                 soloAttendanceTrial.access?.isAvailable() == true && soloAttendanceTrialActions[appointment.id] != nil
             if !soloAttendanceTrial.isScoped && !hasConnectedAction && soloReview && !prepaidReview {
                 Button("Review Attendance Conflict…") { reviewConflict(.attendance(appointment.id)) }
@@ -1666,21 +1666,21 @@ private struct DayTimeline: View {
             if attendeeConflict {
                 Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.booking(appointment))) }
             }
-            let ordinaryAttendance = !card.isBumped && !scheduleConflict && !soloReview &&
+            let ordinaryAttendance = !card.isPaused && !scheduleConflict && !soloReview &&
                 !moveReview && !prepaidReview && !attendeeConflict && !attendeePlansUnavailable
             if hasConnectedAction {
                 trialAttendanceActions(for: appointment)
-            } else if !soloAttendanceTrial.isScoped && scheduleConflict && !card.isBumped && !moveReview,
+            } else if !soloAttendanceTrial.isScoped && scheduleConflict && !card.isPaused && !moveReview,
                       sharedAttendanceIDs.contains(appointment.id), let outcome,
                       outcome != .needsReview && outcome != .paymentConflict {
                 Button("Clear Attendance…") { openGroupAttendance(appointment, .attendance) }
             } else if !soloAttendanceTrial.isScoped && ordinaryAttendance {
                 attendanceActions(for: appointment)
-            } else if !soloAttendanceTrial.isScoped && !card.isBumped && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
+            } else if !soloAttendanceTrial.isScoped && !card.isPaused && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
                 Button("Review Payment…") { reviewPayment(appointment) }
             }
             let recurringSlot = bookedStandingStarts[appointment.id]?.slot
-            if !card.isBumped && !scheduleConflict {
+            if !card.isPaused && !scheduleConflict {
                 if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: recurringSlot, outcome: outcome) {
                     Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
                 }
@@ -1773,7 +1773,8 @@ private struct DayTimeline: View {
     private func bookingStatusLabels(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> [String] {
         let scheduling: String?
         if conflictIDs.contains(card.id) { scheduling = "Booking conflict" }
-        else if card.isBumped || card.proposalIssue != nil { scheduling = "Needs a new time" }
+        else if card.isPaused { scheduling = "Paused by blackout" }
+        else if card.proposalIssue != nil { scheduling = "Needs a new time" }
         else { scheduling = confirmed ? "Time locked" : nil }
         let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
         let plan = conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
@@ -1803,13 +1804,13 @@ private struct DayTimeline: View {
     }
 
     private func bookingSurface<Content: View>(for card: Card, @ViewBuilder content: () -> Content) -> some View {
-        let tint = CalendarAppointmentStyle.color(repeating: isRepeating(card))
+        let tint = card.isPaused ? NSColor.secondaryLabelColor : CalendarAppointmentStyle.color(repeating: isRepeating(card))
         return content()
             .background(
                 Color(nsColor: tint).opacity(0.17), in: RoundedRectangle(cornerRadius: 7)
             )
             .overlay(alignment: .leading) {
-                Capsule().fill(balanceTint(remaining(for: card), tint: tint)).frame(width: 3).padding(.vertical, 5)
+                Capsule().fill(card.isPaused ? Color(nsColor: tint) : balanceTint(remaining(for: card), tint: tint)).frame(width: 3).padding(.vertical, 5)
                     .allowsHitTesting(false)
             }
     }
@@ -1822,7 +1823,6 @@ private struct DayTimeline: View {
         var status = bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome)
         if isRepeating(card) { status.insert("Repeating appointment", at: 0) }
         var label = ([card.name] + status + [timeRange(card.time)]).joined(separator: ", ")
-        if card.isBumped { label += ", Overlaps a blackout" }
         switch card.proposalIssue {
         case .overlap(let name): label += ", Overlaps \(name)’s booking"
         case .standingOverlap(let name): label += ", Overlaps \(name)’s repeating visit"

@@ -7,6 +7,8 @@ struct PhoneDay: Sendable {
     let clients: [Client]
     let groups: [ClientGroup]
     let entries: [Entry]
+    let pausedBookingIDs: Set<UUID>
+    let trainerBlocks: [TrainerBlock]
     let skippedBlackouts: [TrainerBlock.Occurrence]
     let notes: CalendarSessionNotes
     let attendeePlans: DayAttendeePlans?
@@ -45,8 +47,10 @@ struct PhoneDay: Sendable {
         let blocks = trainerBlocks.compactMap { $0.occurrence(on: day.start) }
         let skippedBlackouts = trainerBlocks.compactMap { $0.skippedOccurrence(on: day.start) }
         let yesterday = calendar.date(byAdding: .day, value: -1, to: day.start)
-        let proposals = try store.projectedStandingVisits(on: [yesterday, day.start].compactMap { $0 }).flatMap { $0 }
-        let blockedProposals = try store.standingVisitsNeedingNewTime(on: day.start)
+        let projectionDates = [yesterday, day.start].compactMap { $0 }
+        let proposals = try store.projectedStandingVisits(on: projectionDates).flatMap { $0 }
+        let blockedProposals = try projectionDates.flatMap { try store.standingVisitsNeedingNewTime(on: $0) }
+        let pausedBookingIDs = Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
 
         var entries: [Entry] = bookings.compactMap { booking in
             let interval = booking.time.start..<booking.time.end
@@ -90,7 +94,7 @@ struct PhoneDay: Sendable {
         let attendeePlans = includesVisitDetails ? try? store.dayAttendeePlans() : nil
         let attendance = includesVisitDetails ? try? store.attendanceSnapshot() : nil
         return Self(date: day.start, clients: clients, groups: groups, entries: entries,
-                    skippedBlackouts: skippedBlackouts, notes: notes,
+                    pausedBookingIDs: pausedBookingIDs, trainerBlocks: trainerBlocks, skippedBlackouts: skippedBlackouts, notes: notes,
                     attendeePlans: attendeePlans, attendance: attendance)
     }
 
