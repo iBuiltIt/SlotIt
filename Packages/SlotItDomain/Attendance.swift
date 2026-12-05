@@ -408,6 +408,7 @@ public struct LedgerEntry: Identifiable, Equatable, Codable, Sendable {
         case settlePersonalTransfer(PersonalTransferSettlement)
         case settleDirectPrepaid(DirectPrepaidSettlement)
         case resolveGroupCreditAssignment(GroupCreditAssignmentDecision)
+        case settleGroupAssignmentReuse(GroupAssignmentReuseSettlement)
     }
 
     public let id: UUID

@@ -86,7 +86,8 @@ enum BookingRecords {
             try db.execute(sql: "INSERT INTO appointment_parent VALUES (?, ?)", arguments: [operation.id, parent])
         }
         if let heads = operation.observedOutcomeHeads {
-            guard operation.kind == .move, (operation.group == nil && !operation.observesSharedAttendanceClear) || !heads.isEmpty,
+            guard operation.kind.supportsAttendanceWitness(sharedClear: operation.observesSharedAttendanceClear),
+                  (operation.group == nil && !operation.observesSharedAttendanceClear) || !heads.isEmpty,
                   (operation.standingSlotID == nil) == (operation.occurrenceDate == nil)
             else { throw BookingError.invalidOperation }
             try db.execute(sql: "INSERT INTO \(AttendanceMoveRecords.contextTable) (booking_op_id, outcome_heads, shared_clear) VALUES (?, ?, ?)",

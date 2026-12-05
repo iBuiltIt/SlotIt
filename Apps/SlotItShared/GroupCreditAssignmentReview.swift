@@ -158,7 +158,7 @@ private struct GroupCreditAssignmentReview: View {
                                                     .foregroundStyle(.secondary)
                                             }
                                             if transfers > 0 {
-                                                Text(transfers == 1 ? "1 onward transfer will lose its funding" : "\(transfers) onward transfers will lose their funding")
+                                                Text(transferReleaseLabel(transfers, whenSetAside: multiple))
                                                     .foregroundStyle(.secondary)
                                             }
                                             if !option.mixedPaymentVisits.isEmpty {
@@ -319,6 +319,14 @@ private struct GroupCreditAssignmentReview: View {
             return count == 1 ? "1 visit will need payment if set aside" : "\(count) visits will need payment if set aside"
         }
         return count == 1 ? "1 visit will need payment" : "\(count) visits will need payment"
+    }
+
+    private func transferReleaseLabel(_ count: Int, whenSetAside: Bool) -> String {
+        if whenSetAside {
+            return count == 1 ? "1 onward transfer will lose its funding if set aside" :
+                "\(count) onward transfers will lose their funding if set aside"
+        }
+        return count == 1 ? "1 onward transfer will lose its funding" : "\(count) onward transfers will lose their funding"
     }
 
     @ViewBuilder

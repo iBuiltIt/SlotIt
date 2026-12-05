@@ -41,6 +41,7 @@ struct GroupAttendanceEditor: View {
         let scheduledGuests = session.scheduledDropIns.filter { $0.person == .guest }.prefix(savedGuests)
         _checkedScheduledGuests = State(initialValue: Set(scheduledGuests.map(\.id)))
         _guestCount = State(initialValue: savedGuests - scheduledGuests.count)
+        _clearing = State(initialValue: session.requiresClearingOverlappingBooking)
     }
 
     private var isCorrection: Bool { session.review?.blocksBookingEdit == true }
@@ -104,7 +105,7 @@ struct GroupAttendanceEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 if !reviewingPayment {
-                    Button("Save Attendance") { save() }
+                    Button(session.requiresClearingOverlappingBooking ? "Clear Attendance" : "Save Attendance") { save() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canSave)
                 }
@@ -128,15 +129,20 @@ struct GroupAttendanceEditor: View {
 
     private var title: String {
         if reviewingPayment { return "Review Payment" }
+        if session.requiresClearingOverlappingBooking { return "Clear Attendance" }
         return isCorrection ? "Edit Attendance" : "Record Attendance"
     }
 
     @ViewBuilder
     private var attendanceEditor: some View {
-        attendeeControls
-        if !clearing { dropInControls }
-        if isCorrection {
-            Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
+        if session.requiresClearingOverlappingBooking {
+            Text("Clear attendance before moving or canceling this overlapping visit.").foregroundStyle(.secondary)
+        } else {
+            attendeeControls
+            if !clearing { dropInControls }
+            if isCorrection {
+                Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
+            }
         }
         Divider()
         if let smaller = preview?.smallerPackage, !clearing {

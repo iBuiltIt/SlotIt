@@ -124,17 +124,121 @@ struct DevelopmentSelfPayingDropInSyncTests {
         try await restored.checkCaughtUp()
     }
 
+    @Test(arguments: [false, true])
+    func separateHostAndDropInPaymentsMergeAcrossRestore(hostAppliesOnFirst: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture(withThirdClient: true, maximumPeople: 3)
+        let first = fixture.first, second = fixture.second
+        let host = fixture.clientID, member = fixture.recipientID, guest = try #require(fixture.thirdClientID)
+        let group = try first.store.createClientGroup(memberIDs: [host, member], defaults: .init(duration: 60))
+        let hostAccount = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: host)
+        let smaller = GroupPackage(duration: 60, people: 2), full = GroupPackage(duration: 60, people: 3)
+        let personal = DevelopmentProfileCloudFixture.package
+        func buy(_ shape: GroupPackage, for account: PackagePurchaseAccount) throws -> UUID {
+            let offer = try first.store.packagePurchaseOffer(for: account)
+            let quote = try #require(offer.quote(shape, sessions: 2, date: "2026-12-01", planID: fixture.originalPlan.id))
+            let id = UUID()
+            #expect(try first.store.recordPackagePurchase(quote, for: account, id: id) == .recorded)
+            return id
+        }
+        let baseReceipt = try buy(smaller, for: hostAccount)
+        let time = try AppointmentTime(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let visit = try first.store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+        let setup = try await fixture.upload(first)
+        let booking = try #require(setup.first { $0.operation.recordType == PracticeBookingSyncWire.groupRecordType })
+        #expect(Set(setup.map(\.operation.id)) == [group.revisionID, baseReceipt, booking.operation.id])
+        try await fixture.fetch(setup.map(\.operation.id), on: second)
+        let initial = try first.store.groupAttendanceSession(for: visit)
+        let people: Set<UUID> = [host, member, guest]
+        let original = try first.store.previewGroupAttendance(people, guestCount: 1, useSmallerPackage: true,
+                                                                additionalOwnSessions: [guest], in: initial)
+        #expect(original.operation.decision?.purchaseID == baseReceipt && original.operation.decision?.overage == .open(coveredPeople: 2))
+        #expect(original.operation.decision?.attendeePayments == [guest: .needsPayment])
+        let recorded = UUID()
+        _ = try first.store.saveGroupAttendance(original, in: initial, id: recorded)
+        #expect(try await fixture.upload(first).map(\.operation.id) == [recorded])
+        try await fixture.fetch([recorded], on: second)
+        let fullReceipt = try buy(full, for: hostAccount)
+        let guestReceipt = try buy(personal, for: .personal(guest))
+        let credits = try await fixture.upload(first)
+        #expect(Set(credits.map(\.operation.id)) == [fullReceipt, guestReceipt])
+        try await fixture.fetch(credits.map(\.operation.id), on: second)
+
+        let applyingHost = hostAppliesOnFirst ? first : second
+        let applyingGuest = hostAppliesOnFirst ? second : first
+        let line = try #require(try applyingHost.store.reviewVisitPayment(for: visit).first(where: \.isHost))
+        guard case .overage(let groupPreview)? = line.settlement else { throw AttendanceError.invalidEntry }
+        try applyingHost.store.saveGroupOverages(groupPreview)
+        let groupRecords = try await fixture.pending(applyingHost)
+        let groupEntry = try #require(groupRecords.first)
+        guard case .groupAttendance(let groupOperation) = try PracticeLedgerSyncWire.decode(groupEntry).entry.fact else { throw AttendanceError.invalidEntry }
+        #expect(groupRecords.count == 1 && groupOperation.predecessors == [recorded] && groupOperation.bookingHeads == initial.bookingHeads)
+        #expect(groupOperation.overageResolution == .applyPrepaidSession && groupOperation.decision?.purchaseID == fullReceipt)
+        #expect(groupOperation.decision?.attendeePayments == [guest: .needsPayment])
+        let groupBackup = try fixture.restoreLocal(from: applyingHost.store, expectedRemainingSessions: 7)
+        #expect(try groupBackup.prepareBackupExport().summary.pending == 1)
+        #expect(try groupBackup.groupAttendanceReviews()[visit.id]?.decision == groupOperation.decision)
+
+        let guestLine = try personalLine(for: visit, on: applyingGuest.store)
+        guard case .shared(let guestSession, let guestPreview)? = guestLine.settlement else { throw AttendanceError.invalidEntry }
+        #expect(guestPreview.operation.predecessors == [recorded] && guestPreview.operation.decision?.purchaseID == baseReceipt)
+        #expect(guestPreview.operation.decision?.attendeePayments == [guest: .prepaid(guestReceipt)])
+        let guestID = UUID()
+        _ = try applyingGuest.store.saveGroupAttendance(guestPreview, in: guestSession, id: guestID)
+        let guestRecords = try await fixture.pending(applyingGuest)
+        #expect(guestRecords.map(\.operation.id) == [guestID])
+        #expect(try guestRecords.first.map { try PracticeLedgerSyncWire.decode($0).entry.fact } == .groupAttendance(guestPreview.operation))
+        let guestBackup = try fixture.restoreLocal(from: applyingGuest.store, expectedRemainingSessions: 6)
+        #expect(try guestBackup.prepareBackupExport().summary.pending == 1)
+        #expect(try guestBackup.groupAttendanceReviews()[visit.id]?.decision == guestPreview.operation.decision)
+        #expect(try await fixture.upload(applyingHost) == groupRecords)
+        #expect(try await fixture.upload(applyingGuest) == guestRecords)
+        if hostAppliesOnFirst {
+            try await fixture.fetch([guestID, guestID], on: applyingHost)
+            try await fixture.fetch([groupEntry.operation.id], on: applyingGuest)
+        } else {
+            try await fixture.fetch([groupEntry.operation.id, groupEntry.operation.id], on: applyingGuest)
+            try await fixture.fetch([guestID], on: applyingHost)
+        }
+        let heads: Set<UUID> = [groupEntry.operation.id, guestID]
+        let result = GroupAttendanceDecision(attendeeIDs: people, purchaseID: fullReceipt, guestCount: 1,
+            attendeePayments: [guest: .prepaid(guestReceipt)], payerID: host)
+        for peer in [first, second] {
+            #expect(try peer.store.groupAttendanceReviews()[visit.id]?.recordedChoices.isEmpty == true)
+            try checkPaid(on: peer.store, visit: visit, heads: heads, decision: result, host: host, guest: guest,
+                          groupReceipt: fullReceipt, dropInReceipt: guestReceipt, groupHeadcount: 3)
+            #expect(try peer.store.soloPackages(clientID: host).balances[smaller] == 2)
+            try fixture.checkRetained(credits + groupRecords + guestRecords, on: peer)
+        }
+        try await fixture.checkCaughtUp()
+
+        let restored = try await fixture.restore(from: first.store, expectedRemainingSessions: 6)
+        let live = try restored.second.store.groupAttendanceSession(for: visit)
+        let edit = try restored.second.store.previewGroupAttendance([host, guest], guestCount: 2, in: live)
+        let edited = GroupAttendanceDecision(attendeeIDs: [host, guest], purchaseID: fullReceipt, guestCount: 2,
+            attendeePayments: [guest: .prepaid(guestReceipt)], payerID: host)
+        #expect(edit.operation.predecessors == heads && edit.operation.decision == edited)
+        let editID = UUID()
+        _ = try restored.second.store.saveGroupAttendance(edit, in: live, id: editID)
+        let wire = try await restored.upload(restored.second)
+        #expect(wire.map(\.operation.id) == [editID])
+        #expect(try wire.first.map { try PracticeLedgerSyncWire.decode($0).entry.fact } == .groupAttendance(edit.operation))
+        try await restored.fetch([editID], on: restored.first)
+        try checkPaid(on: restored.first.store, visit: visit, heads: [editID], decision: edited, host: host, guest: guest,
+                      groupReceipt: fullReceipt, dropInReceipt: guestReceipt, groupHeadcount: 3)
+        try await restored.checkCaughtUp()
+    }
+
     private func personalLine(for visit: Appointment, on store: PracticeStore) throws -> VisitPaymentLine {
         let lines = try store.reviewVisitPayment(for: visit)
         return try #require(lines.first { !$0.isHost })
     }
 
     private func checkPaid(on store: PracticeStore, visit: Appointment, heads: Set<UUID>, decision: GroupAttendanceDecision,
-                           host: UUID, guest: UUID, groupReceipt: UUID, dropInReceipt: UUID) throws {
+                           host: UUID, guest: UUID, groupReceipt: UUID, dropInReceipt: UUID, groupHeadcount: Int = 2) throws {
         let attendance = try #require(try store.groupAttendanceReviews()[visit.id])
         #expect(attendance.headIDs == heads && attendance.decision == decision && !attendance.needsReview)
         #expect(try personalLine(for: visit, on: store).status == .covered)
-        #expect(try store.soloPackages(clientID: host).balances[GroupPackage(duration: 60, people: 2)] == 1)
+        #expect(try store.soloPackages(clientID: host).balances[GroupPackage(duration: 60, people: groupHeadcount)] == 1)
         #expect(try store.soloPackages(clientID: guest).balances[DevelopmentProfileCloudFixture.package] == 1)
         for (clientID, isHost, receiptID) in [(host, true, groupReceipt), (guest, false, dropInReceipt)] {
             let charges = try store.sessionLog(for: clientID, includingCharges: true)

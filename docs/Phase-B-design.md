@@ -1282,6 +1282,11 @@ and **No Charge for Drop-in** records the selected complimentary places and
 closes the overage. Separate personal charges stay in place. If the devices
 make opposite choices on the same review, offer both recorded choices again.
 
+When both devices saved an Upgrade with different collected amounts on the
+same visit, preserve both payments and count both in collected totals.
+Offer the two exact upgrades and amounts. Applying the selected upgrade
+uses one session for the visit. Keep both original records in history.
+
 The same review covers **Buy & Apply**, **Upgrade**, and **No Charge for
 Drop-in** when offered against the same initially unpaid visit. Keep the group
 payment open and any separate prepaid attendee’s debit in place during review.

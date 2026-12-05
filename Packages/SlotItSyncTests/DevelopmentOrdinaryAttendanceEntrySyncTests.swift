@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct DevelopmentOrdinaryAttendanceEntrySyncTests {
     enum FirstOutcome: CaseIterable, Sendable {
-        case noShow, noCharge, prepaid
+        case noShow, noCharge, prepaid, needsPayment
     }
 
     @Test(arguments: FirstOutcome.allCases, [false, true])
@@ -20,13 +20,20 @@ struct DevelopmentOrdinaryAttendanceEntrySyncTests {
             #expect(try await fixture.upload(author).map(\.operation.id) == [id])
             try await fixture.fetch([id], on: receiver)
         }
-        let visit = try author.store.book(clientID: fixture.clientID,
+        let clientID = outcome == .needsPayment ? fixture.recipientID : fixture.clientID
+        let visit = try author.store.book(clientID: clientID,
             at: .init(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60))
         let created = try #require(try await fixture.upload(author).first)
         try await fixture.fetch([created.operation.id], on: receiver)
         let input = AttendanceInput(outcome == .noShow ? .noShow : .attended)
         let preview = try #require(try author.store.previewAttendance(input, appointmentID: visit.id).proposed)
-        #expect(preview.packagePayment == (outcome == .prepaid ? .prepaid(fixture.purchaseID) : nil))
+        let payment: SoloPackagePayment? = switch outcome {
+        case .prepaid: .prepaid(fixture.purchaseID)
+        case .needsPayment: .needsPayment
+        case .noCharge, .noShow: nil
+        }
+        #expect(preview.packagePayment == payment)
+        if outcome == .needsPayment { #expect(preview.requiredPeople == 1 && preview.quarterUnits == 0) }
         if outcome == .noCharge { #expect(preview.noCharge == true) }
         let id = UUID()
         if authorFirst {
@@ -41,7 +48,7 @@ struct DevelopmentOrdinaryAttendanceEntrySyncTests {
         let pending = try await fixture.pending(author)
         let receipt = try #require(pending.first)
         #expect(pending.map(\.operation.id) == [id])
-        #expect(receipt.operation.recordType == (outcome == .prepaid
+        #expect(receipt.operation.recordType == (payment != nil
             ? PracticeLedgerSyncWire.ordinaryRecordType : PracticeLedgerSyncWire.recordType))
         #expect(try author.store.pendingTypedSoloAttendanceSyncOperations(for: fixture.binding).isEmpty)
         #expect(try ordinaryQueue(in: author.store, binding: fixture.binding) == pending)
@@ -56,7 +63,12 @@ struct DevelopmentOrdinaryAttendanceEntrySyncTests {
         #expect(try await fixture.upload(author, acknowledge: false) == pending)
         try await fixture.fetch([id, id], on: receiver)
         #expect(try await fixture.upload(author) == pending)
-        #expect(try receiver.store.attendanceReview(appointmentID: visit.id).decision == preview)
+        let recorded = try receiver.store.attendanceReview(appointmentID: visit.id)
+        #expect(recorded.decision == preview && recorded.headIDs == [id])
+        #expect(!recorded.hasPendingOutcome && !recorded.hasLedgerConflict)
+        if outcome == .needsPayment {
+            #expect(try receiver.store.soloPackages(clientID: clientID).balances[DevelopmentProfileCloudFixture.package, default: 0] == 0)
+        }
         try fixture.checkRetained(pending, on: receiver)
         try await fixture.checkCaughtUp()
 

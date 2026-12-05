@@ -109,6 +109,14 @@ public struct GroupCreditAssignmentDecision: Equatable, Codable, Sendable {
             return funding
         }
 
+        package var reuseRoots: [UUID: Set<UUID>] {
+            var roots: [UUID: Set<UUID>] = [:]
+            let unrelatedSource = unrelatedPaymentID == directPaymentID ? unrelatedFundingID : transferID
+            roots[unrelatedSource, default: []].insert(unrelatedPaymentID)
+            if let assignedPaymentID { roots[transferID, default: []].insert(assignedPaymentID) }
+            return roots
+        }
+
         package var releasedPayments: Set<UUID> {
             var retained: Set<UUID> = [unrelatedPaymentID]
             if let assignedPaymentID { retained.insert(assignedPaymentID) }
@@ -336,9 +344,9 @@ public struct GroupCreditAssignmentDecision: Equatable, Codable, Sendable {
             }
             guard !branchUses.isEmpty else { return releasedUses == nil }
             guard moves.allSatisfy({ $0.1.sessions == 1 }), Set(moves.map { $0.1.recipientID }).count == moves.count,
-                  let payments = Self.directAssignmentPayments(assignmentIDs, using: Self.useIndex(branchUses), entries: entries),
-                  Set(payments.values.map(\.id)) == Set(branchUses.map(\.id)) else { return false }
-            let releases = Set(payments.filter { !keptAssignmentIDs.contains($0.key) }.values.map(\.id))
+                  let branches = Self.aggregateAssignmentBranches(assignmentIDs, using: Self.useIndex(branchUses), entries: entries),
+                  Set(branches.values.flatMap(\.ids)) == Set(branchUses.map(\.id)) else { return false }
+            let releases = Set(branches.filter { !keptAssignmentIDs.contains($0.key) }.values.flatMap(\.ids))
             return releases == (releasedUses ?? [])
         }
         guard Set(moves.map { $0.1.recipientID }).count == 2,
@@ -436,22 +444,31 @@ public struct GroupCreditAssignmentDecision: Equatable, Codable, Sendable {
         return uses
     }
 
-    // A plain solo debit belongs to one exact recipient assignment. Overlapping
-    // visits, onward funding and specialized payment choices need other evidence.
-    package static func directAssignmentPayments(_ assignments: Set<UUID>, using uses: [UUID: Set<UUID>],
-                                                 entries: [UUID: LedgerEntry]) -> [UUID: LedgerEntry]? {
-        var payments: [UUID: LedgerEntry] = [:]
+    // Each assigned unit has a single chain of exact uses. A shared visit
+    // claiming two disputed units or a transfer with other funding needs its own choice.
+    package static func aggregateAssignmentBranches(_ assignments: Set<UUID>, using uses: [UUID: Set<UUID>],
+                                                      entries: [UUID: LedgerEntry]) -> [UUID: DownstreamUses]? {
+        var branches: [UUID: DownstreamUses] = [:]
+        var operationIDs: Set<UUID> = []
         var visits: Set<UUID> = []
         for id in assignments {
-            let branch = uses[id, default: []]
-            if branch.isEmpty { continue }
-            guard branch.count == 1, let debit = branch.first, let entry = entries[debit], let client = entry.clientID,
-                  client == entries[id]?.clientID, case .outcome(let outcome) = entry.fact,
-                  outcome.decision?.packagePayment == .prepaid(id), paymentDueOutcome(entry) != nil,
-                  visits.insert(outcome.appointmentID).inserted else { return nil }
-            payments[id] = entry
+            let branch = downstream(of: id, using: uses, entries: entries)
+            let sources = branch.transfers.union([id])
+            guard branch.canRelease, operationIDs.isDisjoint(with: branch.ids),
+                  sources.allSatisfy({ uses[$0, default: []].count <= 1 }) else { return nil }
+            for operationID in branch.attendance.union(branch.sharedAttendance.keys) {
+                let visit: UUID
+                switch entries[operationID]?.fact {
+                case .outcome(let outcome): visit = outcome.appointmentID
+                case .groupAttendance(let outcome): visit = outcome.appointmentID
+                default: return nil
+                }
+                guard visits.insert(visit).inserted else { return nil }
+            }
+            operationIDs.formUnion(branch.ids)
+            branches[id] = branch
         }
-        return payments
+        return branches
     }
 
     package static func mixedPaymentScope(of assignment: UUID, using users: [UUID: Set<UUID>],
@@ -492,38 +509,60 @@ public struct GroupCreditAssignmentDecision: Equatable, Codable, Sendable {
     }
 
     package static func matchesReuse(_ entry: LedgerEntry, in entries: [UUID: LedgerEntry]) -> Bool {
+        reuseOrigin(of: entry, in: entries) != nil
+    }
+
+    package static func reuseOrigin(of entry: LedgerEntry, in entries: [UUID: LedgerEntry]) -> UUID? {
         guard case .outcome(let outcome) = entry.fact, let reuse = outcome.groupAssignmentReuse,
               let decision = outcome.decision, decision.kind == .attended, let funding = decision.packagePayment?.purchaseID
-        else { return false }
-        return matchesReuse(reuse, entryID: entry.id, appointmentID: outcome.appointmentID, funding: funding,
-                            clientID: entry.clientID, in: entries)
+        else { return nil }
+        return reuseOrigin(reuse, entryID: entry.id, appointmentID: outcome.appointmentID, funding: funding,
+                           clientID: entry.clientID, in: entries)
     }
 
     package static func matchesReuse(_ reuse: OutcomeOperation.GroupAssignmentReuse, entryID: UUID, appointmentID: UUID,
                                      funding: UUID, clientID: UUID?, in entries: [UUID: LedgerEntry]) -> Bool {
+        reuseOrigin(reuse, entryID: entryID, appointmentID: appointmentID, funding: funding, clientID: clientID, in: entries) != nil
+    }
+
+    private static func reuseOrigin(_ reuse: OutcomeOperation.GroupAssignmentReuse, entryID: UUID, appointmentID: UUID,
+                                    funding: UUID, clientID: UUID?, in entries: [UUID: LedgerEntry]) -> UUID? {
         guard let clientID, entries[funding]?.clientID == clientID,
               let choiceEntry = entries[reuse.choiceID], choiceEntry.clientID == nil,
               case .resolveGroupCreditAssignment(let choice) = choiceEntry.fact,
-              let selected = choice.mixedPayment, selected.transferID == funding,
-              choice.matches(id: choiceEntry.id, in: entries),
-              case .outcome(let released)? = entries[selected.releasedPaymentID]?.fact,
-              appointmentID != released.appointmentID else { return false }
+              choice.matches(id: choiceEntry.id, in: entries) else { return nil }
+        let roots: Set<UUID>
+        var visited: Set<UUID> = [appointmentID]
+        if let allocation = choice.mixedPaymentAllocation, let retained = allocation.reuseRoots[funding] {
+            let originalVisits = allocation.reuseRoots.values.flatMap { $0 }.compactMap { id -> UUID? in
+                guard case .outcome(let outcome)? = entries[id]?.fact else { return nil }
+                return outcome.appointmentID
+            }
+            guard !originalVisits.contains(appointmentID) else { return nil }
+            roots = retained
+        } else if let selected = choice.mixedPayment, selected.transferID == funding,
+                  case .outcome(let released)? = entries[selected.releasedPaymentID]?.fact,
+                  appointmentID != released.appointmentID {
+            roots = [selected.keptPaymentID]
+            visited.insert(released.appointmentID)
+        } else {
+            return nil
+        }
 
-        var visited: Set<UUID> = [appointmentID, released.appointmentID]
         var link = reuse
-        // Every Clear names the exact payment it returned. Follow those records back to
-        // the visit kept by the group choice, without comparing recording dates.
+        // The exact Clear names its preceding charge. Trace that charge back to
+        // the original allocation, even when two units share a transfer ID.
         while link.dependencies.count == 2, !link.dependencies.contains(entryID),
               case .resolveGroupCreditAssignment(let ancestor)? = entries[link.choiceID]?.fact,
               ancestor.purchaseID == choice.purchaseID, ancestor.keptAssignmentID == choice.keptAssignmentID,
-              ancestor.mixedPayment == selected,
+              ancestor.mixedPayment == choice.mixedPayment, ancestor.mixedPaymentAllocation == choice.mixedPaymentAllocation,
               let payment = paymentCleared(by: link.clearID, funding: funding, in: entries),
               visited.insert(payment.operation.appointmentID).inserted {
-            if payment.id == selected.keptPaymentID { return true }
-            guard let earlier = payment.operation.groupAssignmentReuse else { return false }
+            if roots.contains(payment.id) { return payment.id }
+            guard let earlier = payment.operation.groupAssignmentReuse else { return nil }
             link = earlier
         }
-        return false
+        return nil
     }
 
     package static func paymentCleared(by clearID: UUID, funding: UUID, in entries: [UUID: LedgerEntry])
@@ -587,11 +626,19 @@ public struct GroupCreditAssignmentDecision: Equatable, Codable, Sendable {
     }
 
     package static func paymentDueOutcome(_ entry: LedgerEntry) -> LedgerEntry? {
+        paymentDueOutcome(entry, reused: false)
+    }
+
+    package static func paymentDueReuseOutcome(_ entry: LedgerEntry) -> LedgerEntry? {
+        paymentDueOutcome(entry, reused: true)
+    }
+
+    private static func paymentDueOutcome(_ entry: LedgerEntry, reused: Bool) -> LedgerEntry? {
         guard case .outcome(let operation) = entry.fact, let decision = operation.decision, decision.kind == .attended,
               decision.packagePayment?.purchaseID != nil, operation.personalTransferSettlementID == nil,
               operation.directPrepaidSettlementID == nil, operation.reviewedPaidMove == nil,
               operation.reviewedMoveClear == nil, operation.terminalClearChoice == nil, operation.chosenOperationID == nil,
-              operation.groupAssignmentReuse == nil
+              (operation.groupAssignmentReuse != nil) == reused
         else { return nil }
         let projected = OutcomeOperation(appointmentID: operation.appointmentID, decision: .init(releasingPrepaid: decision),
                                          predecessors: operation.predecessors, note: operation.note, refundContext: operation.refundContext,

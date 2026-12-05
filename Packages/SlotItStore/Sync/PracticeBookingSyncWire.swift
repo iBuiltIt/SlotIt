@@ -74,7 +74,8 @@ struct PracticeBookingSyncWire: Codable {
               (payload.group == nil) == (operation.recordType == recordType),
               payload.recordedAt.isFinite, Set(payload.predecessors).count == payload.predecessors.count,
               payload.observesSharedAttendanceClear.map({ $0 && payload.observedOutcomeHeads?.isEmpty == false }) ?? true,
-              payload.observedOutcomeHeads.map({ kind == .move && (payload.group == nil || !$0.isEmpty) &&
+              payload.observedOutcomeHeads.map({ kind.supportsAttendanceWitness(sharedClear: payload.observesSharedAttendanceClear == true) &&
+                  (payload.group == nil || !$0.isEmpty) &&
                   (payload.standingSlotID == nil) == (payload.occurrenceDate == nil) &&
                   Set($0).count == $0.count }) ?? true
         else { throw PracticeSyncImportError.unsupportedPayload }

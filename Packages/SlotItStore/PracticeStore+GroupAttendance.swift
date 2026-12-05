@@ -9,6 +9,7 @@ public struct GroupAttendanceSession: Equatable, Identifiable, Sendable {
     public let scheduledDropIns: [PlannedDropIn]
     public let plannedAway: Set<PlannedAttendeeID>
     public fileprivate(set) var standingVisit: StandingVisit?
+    public fileprivate(set) var requiresClearingOverlappingBooking = false
 
     public var id: UUID { appointment.id }
     public var roster: GroupRoster { review?.settled?.roster ?? appointment.group ?? .solo(appointment.client) }
@@ -48,7 +49,7 @@ extension PracticeStore {
     public func groupAttendanceSession(for appointment: Appointment) throws -> GroupAttendanceSession {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
-            let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, in: db)
+            let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, allowsClearingOverlap: true, in: db)
             guard session.review?.hasPendingOperations != true else { throw AttendanceError.outcomeNeedsReview }
             return session
         }
@@ -182,7 +183,7 @@ extension PracticeStore {
     private func liveGroupAttendanceSession(_ session: GroupAttendanceSession, snapshot: LedgerSnapshot, in db: Database)
         throws -> GroupAttendanceSession {
         if let visit = session.standingVisit { return try standingGroupAttendanceSession(for: visit, snapshot: snapshot, in: db) }
-        return try groupAttendanceSession(for: session.appointment, snapshot: snapshot, in: db)
+        return try groupAttendanceSession(for: session.appointment, snapshot: snapshot, allowsClearingOverlap: true, in: db)
     }
 
     private func standingGroupAttendanceSession(for selected: StandingVisit, snapshot: LedgerSnapshot? = nil,
@@ -197,11 +198,11 @@ extension PracticeStore {
     }
 
     func groupAttendanceSession(for appointment: Appointment, snapshot: LedgerSnapshot,
-                                bookings: [BookingState]? = nil, in db: Database) throws
+                                bookings: [BookingState]? = nil, allowsClearingOverlap: Bool = false, in db: Database) throws
         -> GroupAttendanceSession {
         let bookings = try bookings ?? bookingStates(in: db)
         guard let booking = bookings.first(where: { $0.id == appointment.id }),
-              booking.canEdit, booking.overlappingBookingIDs.isEmpty,
+              booking.canEdit,
               let time = booking.time, time.end <= now() else { throw AttendanceError.appointmentNotEligible }
         guard time == appointment.time, booking.group == appointment.group, booking.clientID == appointment.client.id else {
             throw AttendanceError.outcomeChanged
@@ -216,6 +217,12 @@ extension PracticeStore {
         }
         let roster = appointment.group ?? .solo(appointment.client)
         let review = snapshot.groupAttendance.reviews[booking.id]
+        let requiresClearingOverlap = !booking.overlappingBookingIDs.isEmpty
+        if requiresClearingOverlap {
+            guard allowsClearingOverlap, review?.decision != nil, review?.needsReview == false else {
+                throw AttendanceError.appointmentNotEligible
+            }
+        }
         if try groupAttendanceMoveReview(for: booking, snapshot: snapshot, in: db) != nil {
             throw AttendanceError.outcomeNeedsReview
         }
@@ -228,7 +235,8 @@ extension PracticeStore {
         }
         let planned = try plannedAttendance(for: booking, roster: roster, bookings: bookings, in: db)
         return GroupAttendanceSession(appointment: appointment, bookingHeads: booking.headIDs, review: review,
-                                      scheduledDropIns: planned.dropIns, plannedAway: planned.away)
+                                      scheduledDropIns: planned.dropIns, plannedAway: planned.away,
+                                      requiresClearingOverlappingBooking: requiresClearingOverlap)
     }
 
     func plannedAttendance(for booking: BookingState, roster: GroupRoster, bookings: [BookingState]? = nil, in db: Database)
@@ -249,6 +257,11 @@ extension PracticeStore {
                                 additionalOwnSessions: Set<UUID>, selfChargingMembers: Set<UUID>? = nil,
                                 reassignPayerTo: UUID? = nil, recordedChoiceID: UUID? = nil, db: Database) throws
         -> GroupAttendancePreview {
+        if session.requiresClearingOverlappingBooking {
+            guard attendees == nil, guestCount == 0, useSmallerPackage == nil, !appliesPrepaidSession,
+                  appliesPersonalSessionFor == nil, additionalOwnSessions.isEmpty, selfChargingMembers?.isEmpty != false,
+                  reassignPayerTo == nil, recordedChoiceID == nil else { throw AttendanceError.appointmentNotEligible }
+        }
         let roster = session.roster
         var affectedClients = Set(roster.members.map(\.id)).union(attendees ?? [])
         affectedClients.insert(session.appointment.client.id)

@@ -114,8 +114,8 @@ struct DevelopmentVisitPaymentEditorSyncTests {
         try await restored.checkCaughtUp()
     }
 
-    @Test(arguments: [false, true])
-    func eitherPeerCanKeepTheOtherNamedOrAnonymousNoCharge(keepNamed: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func eitherPeerCanKeepTheOtherNamedOrAnonymousNoCharge(keepNamed: Bool, initiallyUnpaid: Bool) async throws {
         let fixture = try await Fixture(withThirdClient: true, maximumPeople: 4)
         let first = fixture.first, second = fixture.second
         let host = fixture.clientID, member = fixture.recipientID, named = try #require(fixture.thirdClientID)
@@ -131,11 +131,12 @@ struct DevelopmentVisitPaymentEditorSyncTests {
         let visit = try await book(group, withReceipt: personalReceipt, for: selfPayer, in: fixture)
         let attendees = Set([host, member, named, selfPayer])
         let recorded = try first.store.groupAttendanceSession(for: visit)
-        let initial = try first.store.previewGroupAttendance(attendees, guestCount: 1, useSmallerPackage: true,
+        let initial = try first.store.previewGroupAttendance(attendees, guestCount: 1, useSmallerPackage: initiallyUnpaid ? nil : true,
             additionalOwnSessions: [selfPayer], in: recorded)
         let independent: [UUID: GroupAttendeePayment] = [selfPayer: .prepaid(personalReceipt)]
-        let baseline = GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: hostReceipt, guestCount: 1,
-            overage: .open(coveredPeople: 3), attendeePayments: independent, payerID: host)
+        let originalDebit = initiallyUnpaid ? nil : hostReceipt
+        let baseline = GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: originalDebit, guestCount: 1,
+            overage: initiallyUnpaid ? nil : .open(coveredPeople: 3), attendeePayments: independent, payerID: host)
         #expect(initial.operation.decision == baseline)
         let initialID = UUID()
         _ = try first.store.saveGroupAttendance(initial, in: recorded, id: initialID)
@@ -151,6 +152,7 @@ struct DevelopmentVisitPaymentEditorSyncTests {
         for (peer, id, clients, guests, decision) in [(first, namedID, Set([named]), 0, namedDecision),
                                                       (second, anonymousID, Set<UUID>(), 1, anonymousDecision)] {
             let line = try #require(try peer.store.reviewVisitPayment(for: visit).first(where: \.isHost))
+            #expect(line.status == (initiallyUnpaid ? .needsPayment : .overage))
             let payment = try #require(line.dropInPayment)
             #expect(payment.dropIns.map(\.id) == [named] && payment.billableGuests == 1 && payment.complimentaryPlaces == 1)
             try peer.store.saveDropInPayment(.noCharge(clients: clients, guests: guests), from: payment, id: id)
@@ -176,10 +178,12 @@ struct DevelopmentVisitPaymentEditorSyncTests {
         for (id, decision) in [(namedID, namedDecision), (anonymousID, anonymousDecision)] {
             let choice = try #require(review.recordedChoices.first { $0.id == id })
             #expect(choice.decision == decision && choice.dropInPaymentResolution == .noCharge)
+            #expect(choice.reservesPrepaidSession == initiallyUnpaid)
         }
         for peer in [first, second] {
-            try checkDebits(on: peer.store, visit: visit, host: host, hostReceipt: hostReceipt,
+            try checkDebits(on: peer.store, visit: visit, host: host, hostReceipt: originalDebit,
                             independent: selfPayer, personalReceipt: personalReceipt)
+            #expect(try peer.store.soloPackages(clientID: host).balances[hostPackage] == 1)
         }
         try await fixture.checkCaughtUp()
         let open = try fixture.restoreLocal(from: first.store, expectedRemainingSessions: 4)
@@ -232,6 +236,204 @@ struct DevelopmentVisitPaymentEditorSyncTests {
         try await restored.checkCaughtUp()
     }
 
+    enum ApplicationReview: CaseIterable, Sendable {
+        case noCharge, unpaidApplications, overageApplications, separatePaidRoots, separateUnpaidRoots
+    }
+
+    @Test(arguments: ApplicationReview.allCases, [false, true])
+    func eitherPeerCanKeepTheOtherApplicationOrNoCharge(payment: ApplicationReview, keepApplication: Bool) async throws {
+        let twoApplications = payment == .unpaidApplications || payment == .overageApplications
+        let separateRoots = payment == .separatePaidRoots || payment == .separateUnpaidRoots
+        let paidBase = payment == .overageApplications || payment == .separatePaidRoots
+        let fixture = try await Fixture(withThirdClient: true, maximumPeople: 3)
+        let applying = fixture.first, second = fixture.second
+        let host = fixture.clientID, member = fixture.recipientID, selfPayer = try #require(fixture.thirdClientID)
+        let group = try applying.store.createClientGroup(memberIDs: [host, member], defaults: .init(duration: 60))
+        let base = GroupPackage(duration: 60, people: 2), full = GroupPackage(duration: 60, people: 3)
+        let account = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: host)
+        let smallerReceipt = try buy(base, on: applying.store, account: account, fixture: fixture)
+        let separateReceipt = try buy(Fixture.package, on: applying.store, account: .personal(selfPayer), fixture: fixture)
+        let setup = try await fixture.upload(applying)
+        #expect(Set(setup.map(\.operation.id)) == [group.revisionID, smallerReceipt, separateReceipt])
+        try await fixture.fetch(setup.map(\.operation.id), on: second)
+        let time = try AppointmentTime(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let visit = try applying.store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+        let booking = try await fixture.upload(applying)
+        let book = try PracticeBookingSyncWire.booking(try #require(booking.first))
+        #expect(booking.count == 1 && book.appointmentID == visit.id && book.group == group.roster)
+        try await fixture.fetch([book.id], on: second)
+        let attendees: Set<UUID> = [host, member, selfPayer]
+        let originalSession = try applying.store.groupAttendanceSession(for: visit)
+        let separate: [UUID: GroupAttendeePayment] = [selfPayer: .prepaid(separateReceipt)]
+        let first = try applying.store.previewGroupAttendance(attendees, guestCount: 1, useSmallerPackage: paidBase ? true : nil,
+                                                               additionalOwnSessions: [selfPayer], in: originalSession)
+        let baseline = GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: paidBase ? smallerReceipt : nil,
+            guestCount: 1, overage: paidBase ? .open(coveredPeople: 2) : nil, attendeePayments: separate, payerID: host)
+        #expect(first.operation.decision == baseline && baseline.needsPayment == !paidBase)
+        let origin = UUID()
+        _ = try applying.store.saveGroupAttendance(first, in: originalSession, id: origin)
+        let firstRoot = try await fixture.upload(applying)
+        #expect(firstRoot.map(\.operation.id) == [origin])
+        #expect(try attendance(#require(firstRoot.first)) == first.operation)
+        let otherOrigin: UUID
+        var exactRoots = firstRoot
+        if separateRoots {
+            let peerSession = try second.store.groupAttendanceSession(for: visit)
+            let peerPreview = try second.store.previewGroupAttendance(attendees, guestCount: 1,
+                useSmallerPackage: paidBase ? true : nil, additionalOwnSessions: [selfPayer], in: peerSession)
+            #expect(peerPreview.operation == first.operation)
+            otherOrigin = UUID()
+            _ = try second.store.saveGroupAttendance(peerPreview, in: peerSession, id: otherOrigin)
+            let secondRoot = try await fixture.upload(second)
+            #expect(secondRoot.map(\.operation.id) == [otherOrigin])
+            #expect(try attendance(#require(secondRoot.first)) == first.operation)
+            exactRoots.append(contentsOf: secondRoot)
+        } else {
+            otherOrigin = origin
+            try await fixture.fetch([origin], on: second)
+        }
+        let fullReceipt = try buy(full, on: applying.store, account: account, fixture: fixture)
+        #expect(try await fixture.upload(applying).map(\.operation.id) == [fullReceipt])
+        let otherReceipt: UUID
+        if twoApplications {
+            otherReceipt = try buy(full, on: second.store, account: account, fixture: fixture, date: "2026-11-30")
+            #expect(try await fixture.upload(second).map(\.operation.id) == [otherReceipt])
+        } else {
+            otherReceipt = smallerReceipt
+            try await fixture.fetch([fullReceipt], on: second)
+        }
+
+        let applied = GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: fullReceipt, guestCount: 1,
+            attendeePayments: separate, payerID: host)
+        let other = GroupAttendanceDecision(attendeeIDs: attendees, purchaseID: otherReceipt, guestCount: 1,
+            attendeePayments: separate, payerID: host, noChargeGuestCount: twoApplications ? 0 : 1)
+        func apply(_ peer: Fixture.Peer, expected: GroupAttendanceDecision) async throws -> UUID {
+            let line = try #require(try peer.store.reviewVisitPayment(for: visit).first(where: \.isHost))
+            switch line.settlement {
+            case .overage(let overage)? where paidBase:
+                try peer.store.saveGroupOverages(overage)
+                let pending = try await fixture.pending(peer)
+                return try #require(pending.first).operation.id
+            case .shared(let session, let preview)? where !paidBase:
+                #expect(line.status == .needsPayment && preview.operation.decision == expected)
+                let id = UUID()
+                _ = try peer.store.saveGroupAttendance(preview, in: session, id: id)
+                return id
+            default:
+                throw AttendanceError.invalidEntry
+            }
+        }
+        let applyID = try await apply(applying, expected: applied)
+        let otherID: UUID
+        if twoApplications {
+            otherID = try await apply(second, expected: other)
+        } else {
+            let otherLine = try #require(try second.store.reviewVisitPayment(for: visit).first(where: \.isHost))
+            let dropIn = try #require(otherLine.dropInPayment)
+            #expect(otherLine.status == (paidBase ? .overage : .needsPayment) && dropIn.complimentaryPlaces == 1)
+            otherID = UUID()
+            try second.store.saveDropInPayment(.noCharge(clients: [], guests: 1), from: dropIn, id: otherID)
+        }
+        let otherResolution: DropInPaymentResolution? = twoApplications ? nil : .noCharge
+        var competing = [PracticeSyncStoredOperation]()
+        for (peer, id, decision, resolution) in [(applying, applyID, applied, nil), (second, otherID, other, otherResolution)] {
+            let pending = try await fixture.pending(peer)
+            #expect(pending.map(\.operation.id) == [id])
+            let operation = try attendance(try #require(pending.first))
+            #expect(operation == GroupAttendanceOperation(appointmentID: visit.id, roster: group.roster,
+                scheduled: time, bookingHeads: [book.id], predecessors: [id == applyID ? origin : otherOrigin], decision: decision,
+                overageResolution: (paidBase && (id == applyID || twoApplications)) ? .applyPrepaidSession : nil,
+                dropInPaymentResolution: resolution))
+            let copy = try fixture.restoreLocal(from: peer.store, expectedRemainingSessions: 6)
+            #expect(try copy.prepareBackupExport().summary.pending == 1)
+            #expect(try copy.groupAttendanceReviews()[visit.id]?.decision == decision)
+            #expect(try await fixture.upload(peer) == pending)
+            competing.append(contentsOf: pending)
+        }
+        if twoApplications {
+            try await fixture.fetch([otherID], on: applying)
+            #expect(try applying.store.groupAttendanceReviews()[visit.id]?.headIDs == [applyID])
+            #expect(try applying.store.ledgerHistory().allSatisfy { $0.id != otherID })
+            try await fixture.fetch([otherReceipt], on: applying)
+            try await fixture.fetch([fullReceipt], on: second)
+        }
+        if separateRoots {
+            // Exercise each dependency order before checking the same final fork.
+            try await fixture.fetch([otherID], on: applying)
+            #expect(try applying.store.ledgerHistory().allSatisfy { $0.id != otherID })
+            try await fixture.fetch([otherOrigin], on: applying)
+            try await fixture.fetch([origin], on: second)
+        }
+        try await fixture.fetch([otherID, otherID], on: applying)
+        try await fixture.fetch([applyID, applyID], on: second)
+        let heads: Set<UUID> = [applyID, otherID]
+        let openReview = try #require(try applying.store.groupAttendanceReviews()[visit.id])
+        #expect(try second.store.groupAttendanceReviews()[visit.id] == openReview)
+        #expect(openReview.headIDs == heads && openReview.decision == baseline && openReview.requiresPaymentChoice)
+        #expect(Set(openReview.recordedChoices.map(\.id)) == heads)
+        for (id, exact) in [(applyID, applied), (otherID, other)] {
+            let option = try #require(openReview.recordedChoices.first { $0.id == id })
+            #expect(option.reservesPrepaidSession == (!paidBase || twoApplications || id == applyID))
+            #expect(option.decision == exact)
+            #expect(option.appliesPrepaidSession == (!paidBase && (twoApplications || id == applyID)))
+            #expect(option.overageResolution == ((paidBase && (twoApplications || id == applyID)) ? .applyPrepaidSession : nil))
+            if twoApplications {
+                #expect(option.appliedReceipt?.date == (id == applyID ? "2026-12-01" : "2026-11-30"))
+            }
+        }
+        for peer in [applying, second] {
+            try checkDebits(on: peer.store, visit: visit, host: host, hostReceipt: paidBase ? smallerReceipt : nil,
+                            independent: selfPayer, personalReceipt: separateReceipt)
+            #expect(try peer.store.soloPackages(clientID: host).balances[base] == (payment == .unpaidApplications ? 2 : 1))
+            #expect(try peer.store.soloPackages(clientID: host).balances[full] == (twoApplications ? 2 : 1))
+        }
+        let open = try fixture.restoreLocal(from: applying.store, expectedRemainingSessions: (twoApplications && paidBase) ? 6 : (twoApplications ? 7 : 5))
+        #expect(try open.groupAttendanceReviews()[visit.id] == openReview)
+        try await fixture.checkCaughtUp()
+
+        let chooser = keepApplication ? second : applying, receiver = keepApplication ? applying : second
+        let keptID = keepApplication ? applyID : otherID
+        let kept = keepApplication ? applied : other
+        let settledRemaining: Decimal = twoApplications ? 8 : 6
+        let reviewSession = try chooser.store.groupAttendanceSession(for: visit)
+        let choice = try chooser.store.previewGroupAttendanceChoice(keptID, in: reviewSession)
+        #expect(choice.operation.predecessors == heads && choice.operation.keptDropInPaymentID == keptID && choice.operation.decision == kept)
+        let resolution = UUID()
+        _ = try chooser.store.saveGroupAttendance(choice, in: reviewSession, id: resolution)
+        let pending = try await fixture.pending(chooser)
+        #expect(pending.map(\.operation.id) == [resolution])
+        #expect(try attendance(try #require(pending.first)) == choice.operation)
+        let recovered = try fixture.restoreLocal(from: chooser.store, expectedRemainingSessions: settledRemaining)
+        #expect(try recovered.prepareBackupExport().summary.pending == 1)
+        #expect(try await fixture.upload(chooser) == pending)
+        try await fixture.fetch([resolution, resolution], on: receiver)
+        for store in [applying.store, second.store, recovered] {
+            let review = try #require(try store.groupAttendanceReviews()[visit.id])
+            #expect(review.headIDs == [resolution] && review.decision == kept && !review.needsReview)
+            try checkDebits(on: store, visit: visit, host: host, hostReceipt: kept.purchaseID,
+                            independent: selfPayer, personalReceipt: separateReceipt)
+            #expect(try store.soloPackages(clientID: host).balances[base] == (twoApplications || keepApplication ? 2 : 1))
+            #expect(try store.soloPackages(clientID: host).balances[full] == (twoApplications ? 3 : (keepApplication ? 1 : 2)))
+        }
+        for peer in [applying, second] { try fixture.checkRetained(exactRoots + competing + pending, on: peer) }
+        try await fixture.checkCaughtUp()
+
+        let restored = try await fixture.restore(from: recovered, expectedRemainingSessions: settledRemaining)
+        let followupSession = try restored.second.store.groupAttendanceSession(for: visit)
+        let next = try restored.second.store.previewGroupAttendance(attendees.subtracting([member]), guestCount: 2, in: followupSession)
+        #expect(next.operation.predecessors == [resolution] && next.operation.decision?.purchaseID == kept.purchaseID)
+        #expect(next.operation.decision?.attendeePayments == separate && next.operation.decision?.noChargeGuestCount == kept.noChargeGuestCount)
+        let nextID = UUID()
+        _ = try restored.second.store.saveGroupAttendance(next, in: followupSession, id: nextID)
+        let sent = try await restored.upload(restored.second)
+        #expect(sent.map(\.operation.id) == [nextID])
+        #expect(try attendance(try #require(sent.first)) == next.operation)
+        try await restored.fetch([nextID], on: restored.first)
+        try checkDebits(on: restored.first.store, visit: visit, host: host, hostReceipt: kept.purchaseID,
+                        independent: selfPayer, personalReceipt: separateReceipt)
+        try await restored.checkCaughtUp()
+    }
+
     private func book(_ group: ClientGroup, withReceipt personalReceipt: UUID, for attendee: UUID,
                       in fixture: Fixture) async throws -> Appointment {
         let time = try AppointmentTime(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60)
@@ -251,9 +453,10 @@ struct DevelopmentVisitPaymentEditorSyncTests {
         return visit
     }
 
-    private func buy(_ package: GroupPackage, on store: PracticeStore, account: PackagePurchaseAccount, fixture: Fixture) throws -> UUID {
+    private func buy(_ package: GroupPackage, on store: PracticeStore, account: PackagePurchaseAccount, fixture: Fixture,
+                     date: String = "2026-12-01") throws -> UUID {
         let offer = try store.packagePurchaseOffer(for: account)
-        let quote = try #require(offer.quote(package, sessions: 2, date: "2026-12-01", planID: fixture.originalPlan.id))
+        let quote = try #require(offer.quote(package, sessions: 2, date: date, planID: fixture.originalPlan.id))
         let id = UUID()
         #expect(try store.recordPackagePurchase(quote, for: account, id: id) == .recorded)
         return id

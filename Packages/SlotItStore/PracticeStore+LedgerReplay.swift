@@ -125,6 +125,14 @@ extension PracticeStore {
             guard entry.clientID != nil, !settlement.fundingEntries.contains(entry.id),
                   settlement.releaseID == DirectPrepaidSettlement.releaseID(for: entry.id)
             else { throw AttendanceError.invalidEntry }
+        case .settleGroupAssignmentReuse(let settlement):
+            guard let clientID = entry.clientID, settlement.hasValidIDs(id: entry.id) else { throw AttendanceError.invalidEntry }
+            for claim in settlement.claims {
+                let operations = try BookingRecords.operations(in: db, appointmentID: claim.visitID)
+                guard operations.contains(where: { $0.id == claim.bookingID && $0.kind == .create &&
+                    $0.clientID == clientID && $0.group == nil && $0.standingSlotID == nil })
+                else { throw AttendanceError.invalidEntry }
+            }
         case .resolveGroupCreditAssignment(let decision):
             guard entry.clientID == nil, decision.hasValidIDs(id: entry.id), try groupExists(decision.groupID, in: db)
             else { throw AttendanceError.invalidEntry }
@@ -377,6 +385,10 @@ extension PracticeStore {
             if required.allSatisfy({ entries[$0] != nil }) {
                 guard settlement.matches(id: entry.id, clientID: entry.clientID, in: entries) else { throw AttendanceError.invalidEntry }
             }
+        case .settleGroupAssignmentReuse(let settlement):
+            if settlement.dependencies.allSatisfy({ entries[$0] != nil }) {
+                guard settlement.matches(id: entry.id, clientID: entry.clientID, in: entries) else { throw AttendanceError.invalidEntry }
+            }
         case .resolveGroupCreditAssignment(let decision):
             if decision.dependencies.allSatisfy({ entries[$0] != nil }), decision.hasAssignmentWitnesses(in: entries) {
                 guard entry.clientID == nil, decision.matches(id: entry.id, in: entries) else { throw AttendanceError.invalidEntry }
@@ -582,6 +594,7 @@ extension PracticeStore {
         case .refund(let refund): refund.predecessors
         case .resolveRefunds(let resolution): resolution.predecessors
         case .settlePersonalTransfer(let settlement): settlement.predecessors
+        case .settleGroupAssignmentReuse(let settlement): settlement.predecessors
         case .resolveGroupCreditAssignment(let decision): decision.predecessors
         case .purchase, .groupPurchase, .packageCreditMove, .settleDirectPrepaid: []
         }
@@ -605,6 +618,8 @@ extension PracticeStore {
             return lhs.purchaseID == rhs.purchaseID
         case (.resolveGroupCreditAssignment(let lhs), .resolveGroupCreditAssignment(let rhs)):
             return lhs.canFollow(rhs)
+        case (.settleGroupAssignmentReuse(let lhs), .settleGroupAssignmentReuse(let rhs)):
+            return lhs.isSameContest(as: rhs)
         case (.refund, .refund), (.refund, .resolveRefunds), (.resolveRefunds, .refund), (.resolveRefunds, .resolveRefunds):
             // All legacy receipts draw on one client's prepaid sessions.
             return true

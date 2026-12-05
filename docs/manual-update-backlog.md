@@ -184,6 +184,9 @@ and pictures have been checked in bundled Help. Follow the
   Capture `mac-multiple-paid-group-assignments.png` and
   `ios-multiple-paid-group-assignments.png` with the selected assignments
   and the excluded visit in **Will Need Payment**.
+  Show the onward funding consequence on an excluded assignment that paid
+  for a visit. Capture `mac-multiple-paid-onward-assignment.png` and
+  `ios-multiple-paid-onward-assignment.png`.
 - When recurring end-date review enters the product build, add its route to
   [Groups](../manual/groups.md). Capture `ios-recurring-end-date-review.png`
   with two fake dates and the Save action. Explain that planned visits from
@@ -197,6 +200,15 @@ and pictures have been checked in bundled Help. Follow the
   `mac-clear-cancellation-outcome.png` with the calendar menu and net
   session change, and `ios-review-cancellation-outcome.png` with the
   cancellation and exact session return in the review.
+- In [Attendance and notes](../manual/attendance.md), show **Clear
+  Attendance** on a recorded group visit that overlaps another booking.
+  Capture `mac-clear-recorded-group-overlap.png` and
+  `ios-clear-recorded-group-overlap.png`. Show the original session
+  returning before the schedule review can move or cancel that visit.
+- In [Purchases](../manual/purchases.md), show **Review Competing Credit
+  Use** when two later visits used the same session returned by Clear.
+  Capture `mac-reused-session-review.png` and `ios-reused-session-review.png`
+  with both visits and the keep action. The settled assignment stays in place.
 - In [Attendance and notes](../manual/attendance.md), show **Keep Attendance
   Cleared** when a later offline move missed the earlier Clear. Capture
   `mac-keep-attendance-cleared.png` and `ios-keep-attendance-cleared.png`
@@ -204,6 +216,10 @@ and pictures have been checked in bundled Help. Follow the
 - In [Attendance and notes](../manual/attendance.md), show the **Review
   Payment** choices when Buy & Apply competes with Upgrade or No Charge,
   and how to compare two purchases or keep an applied session or waiver.
+  Show two applications with separate receipts, and two distinct paid
+  upgrades where both amounts remain collected. Capture
+  `mac-distinct-upgrade-payments.png` and `ios-distinct-upgrade-payments.png`
+  with both amounts visible.
   Capture `mac-group-payment-choice.png` and `ios-group-payment-choice.png`
   with the purchased quantity, amount, date and exact choice visible.
   Capture `mac-group-payer-choice.png` and `ios-group-payer-choice.png`

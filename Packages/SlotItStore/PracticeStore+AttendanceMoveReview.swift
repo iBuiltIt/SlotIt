@@ -275,7 +275,8 @@ enum AttendanceMoveRecords {
         }
         for booking in bookings.values {
             guard let observed = booking.observedOutcomeHeads else { continue }
-            guard booking.kind == .move, (booking.standingSlotID == nil) == (booking.occurrenceDate == nil)
+            guard booking.kind.supportsAttendanceWitness(sharedClear: booking.observesSharedAttendanceClear),
+                  (booking.standingSlotID == nil) == (booking.occurrenceDate == nil)
             else { throw PracticeBackupError.damaged }
             let shared = !observed.isEmpty && observed.allSatisfy { id in
                 matchesSharedClear(ledger[id], appointmentID: booking.appointmentID, group: booking.group,

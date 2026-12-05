@@ -449,6 +449,10 @@ struct DayView: View {
                 }
                 if hasOverlap {
                     Button("Review Booking Conflict…") { visitSheet = VisitSheet(kind: .bookingConflict(booking.id)) }
+                    if showsPracticeActions, !moveNeedsReview,
+                       let shared = currentDay?.attendance?.shared[booking.id], shared.decision != nil, !shared.needsReview {
+                        Button("Clear Attendance…") { visitSheet = VisitSheet(kind: .groupAttendance(.booking(booking))) }
+                    }
                 } else if let state, state.canEdit {
                     Button("Move Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveBooking(booking))) }
                         .disabled(state.phase == .confirmed)

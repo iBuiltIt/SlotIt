@@ -167,6 +167,10 @@ struct PrepaidSessionReviewAccess: Sendable {
     static func connected(_ attendance: SoloAttendanceTrialAccess) -> Self? {
         guard attendance.includesFirstSoloPrepaidAttendance else { return nil }
         return Self(review: { visit, heads, store in
+            if let reuse = try store.reviewGroupAssignmentReuseConflict(for: visit, expectedBookingHeads: heads,
+                                                                         binding: attendance.binding) {
+                return .reuse(reuse)
+            }
             if let transfer = try store.reviewPersonalTransferConflict(for: visit, expectedBookingHeads: heads,
                                                                        binding: attendance.binding) {
                 return .transfer(transfer)
@@ -180,6 +184,9 @@ struct PrepaidSessionReviewAccess: Sendable {
         }, isAvailable: attendance.isAvailable, save: { review, visit, id, store in
             try attendance.verify()
             switch review {
+            case .reuse(let bound):
+                guard bound.binding == attendance.binding else { throw PracticeSyncError.wrongAccount }
+                _ = try store.settleGroupAssignmentReuseConflict(bound, keeping: visit, id: id)
             case .transfer(let bound):
                 guard bound.binding == attendance.binding else { throw PracticeSyncError.wrongAccount }
                 _ = try store.settlePersonalTransferConflict(bound, keeping: visit, id: id)

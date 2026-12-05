@@ -6,6 +6,91 @@ import Testing
 
 @MainActor
 struct DevelopmentCrossReceiptRefundSyncTests {
+    @Test(arguments: [false, true], [false, true])
+    func concurrentMoneyOnlyRefundChoicesKeepTheIndependentRefund(agree: Bool, chooseOnFirst: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let first = fixture.first, second = fixture.second
+        let client = fixture.recipientID
+        let receipt = Receipt(date: "2026-11-28", total: 10_000)
+        let independent = Receipt(date: "2026-11-29", total: 8_000)
+        for source in [receipt, independent] {
+            try first.store.recordPurchase(source.purchase, clientID: client, id: source.id)
+        }
+        let purchases = try await fixture.upload(first).map(\.operation.id)
+        #expect(Set(purchases) == [receipt.id, independent.id])
+        try await fixture.fetch(purchases, on: second)
+        let prior = try first.store.refundPurchase(independent.id, on: "2026-12-01", sessions: 1, amount: 6_000)
+        #expect(try await fixture.upload(first).map(\.operation.id) == [prior])
+        try await fixture.fetch([prior], on: second)
+
+        let left = UUID(), right = UUID()
+        for (peer, id, amount) in [(first, left, 6_000), (second, right, 7_000)] {
+            try peer.store.refundPurchase(receipt.id, on: "2026-12-02", sessions: 0, amount: amount, id: id)
+            let queued = try await fixture.pending(peer)
+            #expect(queued.map(\.operation.id) == [id])
+            #expect(try PracticeLedgerSyncWire.decode(#require(queued.first)).entry.fact ==
+                    .refund(.init(purchaseID: receipt.id, date: "2026-12-02", sessions: 0,
+                                  amount: amount, predecessors: [prior])))
+            #expect(try await fixture.upload(peer) == queued)
+        }
+        try await fixture.fetch([right], on: first)
+        try await fixture.fetch([left], on: second)
+        let review = try first.store.reviewRefundConflict(purchaseID: receipt.id)
+        #expect(review.needsResolution && review.headIDs == [left, right])
+        #expect(review.appliedIDs == [prior] && Set(review.choices.map(\.id)) == [prior, left, right])
+        #expect(try second.store.reviewRefundConflict(purchaseID: receipt.id) == review)
+        let chosen = chooseOnFirst ? right : left
+        let resolver = chooseOnFirst ? first : second
+        let receiver = chooseOnFirst ? second : first
+        let alternative = agree ? chosen : (chooseOnFirst ? left : right)
+        try resolver.store.resolveRefunds(review, keeping: [prior, chosen])
+        try receiver.store.resolveRefunds(review, keeping: [prior, alternative])
+        let ownPending = try await fixture.pending(resolver)
+        let rivalPending = try await fixture.pending(receiver)
+        let own = try #require(ownPending.first), rival = try #require(rivalPending.first)
+        for (peer, envelope, keeping) in [(resolver, own, chosen), (receiver, rival, alternative)] {
+            guard case .resolveRefunds(let decision) = try PracticeLedgerSyncWire.decode(envelope).entry.fact else {
+                Issue.record("Expected a refund resolution")
+                return
+            }
+            #expect(decision.predecessors == [left, right] && decision.keeping == [prior, keeping])
+            let restored = try fixture.restoreLocal(from: peer.store, expectedRemainingSessions: 3)
+            #expect(try pendingLedgerIDs(on: restored) == [envelope.operation.id])
+            #expect(try restored.reviewRefundConflict(purchaseID: receipt.id).appliedIDs == [prior, keeping])
+            #expect(try await fixture.upload(peer) == [envelope])
+        }
+        try await fixture.fetch([own.operation.id, own.operation.id], on: receiver)
+        try await fixture.fetch([rival.operation.id], on: resolver)
+        let converged = try resolver.store.reviewRefundConflict(purchaseID: receipt.id)
+        #expect(try receiver.store.reviewRefundConflict(purchaseID: receipt.id) == converged)
+        #expect(converged.headIDs == [own.operation.id, rival.operation.id])
+        #expect(converged.needsResolution == !agree)
+        #expect(converged.appliedIDs == (agree ? [prior, chosen] : [prior]))
+        try await fixture.checkCaughtUp()
+        let restored = try await fixture.restore(from: resolver.store, expectedRemainingSessions: 3)
+        if !agree {
+            let reopened = try restored.first.store.reviewRefundConflict(purchaseID: receipt.id)
+            #expect(reopened == converged && Set(reopened.choices.map(\.id)) == [prior, left, right])
+            try restored.first.store.resolveRefunds(reopened, keeping: [prior, chosen])
+            let final = try await restored.upload(restored.first).map(\.operation.id)
+            #expect(final.count == 1)
+            try await restored.fetch(final, on: restored.second)
+        }
+        let adjustment = try restored.second.store.refundPurchase(independent.id, on: "2026-12-03", sessions: 0, amount: 500)
+        #expect(try await restored.upload(restored.second).map(\.operation.id) == [adjustment])
+        try await restored.fetch([adjustment], on: restored.first)
+        for peer in [restored.first, restored.second] {
+            let settled = try peer.store.refundState(purchaseID: receipt.id)
+            #expect(!settled.needsResolution && !settled.hasPendingOperations)
+            #expect(Set(settled.applied.keys) == [chosen] && settled.sessions == 0)
+            #expect(settled.amount == (chosen == left ? 6_000 : 7_000))
+            let other = try peer.store.refundState(purchaseID: independent.id)
+            #expect(Set(other.applied.keys) == [prior, adjustment] && other.sessions == 1 && other.amount == 6_500)
+            #expect(try peer.store.sessionBalance(for: client).remainingQuarterUnits == 4)
+        }
+        try await restored.checkCaughtUp()
+    }
+
     @Test(arguments: [false, true])
     func compatibleSessionAndMoneyOnlyRefundsKeepBothExactPayments(sessionRefundOnFirst: Bool) async throws {
         let fixture = try await DevelopmentProfileCloudFixture()

@@ -35,8 +35,10 @@ struct PracticeStandingCommandProjection {
     let suppressedBookingIDs: Set<UUID>
     let heldBookings: [BookingOperation]
     let mergedClockMinutes: [UUID: Int]
+    let mergedDurations: [UUID: Int]
     let mergedEndDates: [UUID: String]
     let slotAliases: [UUID: UUID]
+    private let aliasedEndDayOffsets: [UUID: Int]
 
     var suppressedJSON: String {
         get throws {
@@ -49,6 +51,15 @@ struct PracticeStandingCommandProjection {
         get throws {
             let mapped = Dictionary(uniqueKeysWithValues: slotAliases.map {
                 (Self.normalizedUUID($0.key), Self.normalizedUUID($0.value))
+            })
+            return String(decoding: try JSONEncoder().encode(mapped), as: UTF8.self)
+        }
+    }
+
+    var aliasedEndDayOffsetsJSON: String {
+        get throws {
+            let mapped = Dictionary(uniqueKeysWithValues: aliasedEndDayOffsets.map {
+                (Self.normalizedUUID($0.key), $0.value)
             })
             return String(decoding: try JSONEncoder().encode(mapped), as: UTF8.self)
         }
@@ -79,7 +90,9 @@ struct PracticeStandingCommandProjection {
         var suppressedBookings: Set<UUID> = []
         var held: [BookingOperation] = []
         var slotAliases: [UUID: UUID] = [:]
+        var aliasedEndDayOffsets: [UUID: Int] = [:]
         var mergedClockMinutes: [UUID: Int] = [:]
+        var mergedDurations: [UUID: Int] = [:]
         var mergedEndDates: [UUID: String] = [:]
         let groups = try GroupDisbandProjection(in: db)
 
@@ -93,21 +106,36 @@ struct PracticeStandingCommandProjection {
             var histories = orderedHeads.map { Self.applicableHistory(rootedAt: $0, in: graph) }
             let merge = try Self.compatibleReplacement(of: series, in: graph, zone: zone, db: db)
             var hasUnprovedDisband = false
-            if let merge, merge.splitDate != nil, let groupID = merge.groupID,
+            if let merge, (merge.splitDate != nil || merge.weekdayShift != nil), let groupID = merge.groupID,
                try GroupRecords.isDisbanded(groupID, in: db) {
                 let segments: Set<UUID> = [series, merge.canonical, merge.alternate]
                 let disbands = try Self.savedGroupDisbands(groupID, in: db)
-                let cutoff = Self.approvedGroupSplitCutoff(disbands, segments: segments,
-                    before: merge.clockFirstDate, suppressing: groups.suppressedEnds, zone: zone)
-                hasUnprovedDisband = cutoff == nil
-                if let cutoff {
-                    for id in segments { mergedEndDates[id] = cutoff }
-                } else if orderedHeads.count == 1, let head = orderedHeads.first, let choice = graph[head],
-                          Set(choice.parents) == merge.commands, let selected = choice.keeping,
-                          graph[selected]?.replacement?.id == merge.alternate,
-                          Self.clockShiftCrossesDisband(merge, series: series, disbands: disbands,
-                              suppressing: groups.suppressedEnds, zone: zone) {
-                    mergedEndDates[merge.alternate] = merge.clockFirstDate
+                let chosenSlot: UUID? = if orderedHeads.count == 1, let head = orderedHeads.first, let choice = graph[head],
+                                           Set(choice.parents) == merge.commands, let selected = choice.keeping {
+                    graph[selected]?.replacement?.id
+                } else { nil }
+                if let shift = merge.weekdayShift {
+                    let closure = Self.approvedWeekdayClosure(shift, series: series, disbands: disbands,
+                                                              suppressing: groups.suppressedEnds)
+                    hasUnprovedDisband = closure?.removedSameCycle != true
+                    if let closure {
+                        if closure.removedSameCycle || chosenSlot == merge.canonical {
+                            mergedEndDates[merge.canonical] = closure.shifted.date
+                        } else if chosenSlot == merge.alternate {
+                            mergedEndDates[merge.alternate] = closure.original.date
+                        }
+                    }
+                } else {
+                    let cutoff = Self.approvedGroupSplitCutoff(disbands, segments: segments,
+                        before: merge.clockFirstDate, suppressing: groups.suppressedEnds, zone: zone)
+                    hasUnprovedDisband = cutoff == nil
+                    if let cutoff {
+                        for id in segments { mergedEndDates[id] = cutoff }
+                    } else if chosenSlot == merge.alternate,
+                              Self.clockShiftCrossesDisband(merge, series: series, disbands: disbands,
+                                  suppressing: groups.suppressedEnds, zone: zone) {
+                        mergedEndDates[merge.alternate] = merge.clockFirstDate
+                    }
                 }
             }
             let canMerge = !hasUnprovedDisband && (merge.map { Self.canProject($0, in: histories, graph: graph) } ?? false)
@@ -121,6 +149,8 @@ struct PracticeStandingCommandProjection {
                     slotAliases[merge.alternate] = merge.canonical
                 }
                 mergedClockMinutes[merge.canonical] = merge.clockMinute
+                mergedDurations[merge.canonical] = merge.durationOverride
+                aliasedEndDayOffsets[merge.alternate] = merge.weekdayShift?.dayOffset
             }
             guard let first = histories.first else { throw PracticeSyncImportError.unsupportedPayload }
             let live = histories.reduce(into: Set<UUID>()) { $0.formUnion($1) }
@@ -132,7 +162,8 @@ struct PracticeStandingCommandProjection {
             let common = histories.dropFirst().reduce(first) { $0.intersection($1) }
             let competingHistories = histories.map { $0.subtracting(common) }
             if canMerge && competingHistories.filter({ !$0.isEmpty }).count < 2 { continue }
-            if try Self.equivalentEnds(competingHistories, in: graph, aliases: slotAliases) { continue }
+            if try Self.equivalentEnds(competingHistories, in: graph, aliases: slotAliases,
+                                       aliasDays: aliasedEndDayOffsets, zone: zone) { continue }
 
             let disputed = Set(competingHistories.joined()).compactMap { graph[$0] }
             let dates = disputed.map { min($0.effectiveDate, $0.replacement?.firstDate ?? $0.effectiveDate) }
@@ -154,8 +185,10 @@ struct PracticeStandingCommandProjection {
         suppressedBookingIDs = suppressedBookings.union(groups.suppressedBookings)
         heldBookings = held + groups.heldBookings
         self.mergedClockMinutes = mergedClockMinutes
+        self.mergedDurations = mergedDurations
         self.mergedEndDates = mergedEndDates
         self.slotAliases = slotAliases
+        self.aliasedEndDayOffsets = aliasedEndDayOffsets
     }
 
     private struct ReplacementMerge {
@@ -167,6 +200,26 @@ struct PracticeStandingCommandProjection {
         let clockFirstDate: String
         let splitDate: String?
         let groupID: UUID?
+        let durationOverride: Int?
+        let weekdayShift: WeekdayShift?
+    }
+
+    private struct WeekdayShift {
+        let original: StandingSlot
+        let shifted: StandingSlot
+        let dayOffset: Int
+    }
+
+    private struct WeekdayClosure: Equatable {
+        struct Cutoff: Equatable {
+            let cycle: Int
+            let date: String
+        }
+
+        let original: Cutoff
+        let shifted: Cutoff
+
+        var removedSameCycle: Bool { original.cycle == shifted.cycle }
     }
 
     private static func compatibleReplacement(of series: UUID, in graph: [UUID: PracticeStandingCommandWire],
@@ -190,7 +243,10 @@ struct PracticeStandingCommandProjection {
               (source["recurrence"] as String) == StandingRecurrence.weekly.rawValue else { return nil }
         let originalMinute: Int = source["minute_of_day"]
         let originalDuration: Int = source["duration"]
-        guard let clock = candidates.first(where: { $0.2.recurrence == .weekly && $0.2.duration == originalDuration && $0.2.minute != originalMinute }),
+        guard let clock = candidates.first(where: { _, _, slot in
+                  slot.recurrence == .weekly && slot.duration == originalDuration &&
+                      (slot.minute != originalMinute || slot.firstDate != slot.effectiveDate)
+              }),
               let independent = candidates.first(where: { _, _, slot in
                   guard slot.minute == originalMinute else { return false }
                   if slot.recurrence == .everyOtherWeek { return slot.duration == originalDuration }
@@ -203,11 +259,29 @@ struct PracticeStandingCommandProjection {
         let left = clock.2
         let right = independent.2
         guard left.clientID == right.clientID, left.groupID == right.groupID, left.handover == nil, right.handover == nil,
-              left.firstDate == left.effectiveDate, right.firstDate == right.effectiveDate,
+              right.firstDate == right.effectiveDate,
               candidates.allSatisfy({ _, wire, slot in
                   (wire.bookings ?? []).isEmpty && wire.ends.count == 1 &&
                     wire.ends.first?.standingID == series && wire.ends.first?.effectiveDate == slot.effectiveDate
               }) else { return nil }
+        if left.firstDate != left.effectiveDate {
+            // Keep the authored weekday slot as the visible address. A plain End
+            // authored on the other address still names the same weekly cycle.
+            guard left.effectiveDate == right.effectiveDate, left.firstCycle == right.firstCycle,
+                  right.recurrence == .weekly, right.duration < originalDuration,
+                  let offset = try sameWeekDayOffset(from: right.firstDate, to: left.firstDate, zone: zone) else { return nil }
+            let client = try PracticeStore.client(withID: left.clientID, in: db)
+            let originalTime = try AppointmentTime(civilDate: right.firstDate, minuteOfDay: right.minute,
+                                                   zone: zone, duration: right.duration)
+            let shiftedTime = try AppointmentTime(civilDate: left.firstDate, minuteOfDay: left.minute,
+                                                  zone: zone, duration: left.duration)
+            let shift = WeekdayShift(original: StandingSlot(id: right.id, client: client, firstTime: originalTime),
+                                     shifted: StandingSlot(id: left.id, client: client, firstTime: shiftedTime),
+                                     dayOffset: offset)
+            return .init(commands: [clock.0, independent.0], canonical: left.id, alternate: right.id,
+                         clockMinute: left.minute, originalMinute: originalMinute, clockFirstDate: left.firstDate,
+                         splitDate: nil, groupID: left.groupID, durationOverride: right.duration, weekdayShift: shift)
+        }
         let splitDate: String?
         if left.firstDate == right.firstDate {
             guard left.firstCycle == right.firstCycle else { return nil }
@@ -223,7 +297,51 @@ struct PracticeStandingCommandProjection {
         }
         return .init(commands: [clock.0, independent.0], canonical: right.id, alternate: left.id,
                      clockMinute: left.minute, originalMinute: originalMinute, clockFirstDate: left.firstDate,
-                     splitDate: splitDate, groupID: left.groupID)
+                     splitDate: splitDate, groupID: left.groupID, durationOverride: nil, weekdayShift: nil)
+    }
+
+    private static func sameWeekDayOffset(from before: String, to after: String, zone: TimeZone) throws -> Int? {
+        let calendar = StandingSlot.weekCalendar(in: zone)
+        let original = try AppointmentTime(civilDate: before, minuteOfDay: 720, zone: zone, duration: 1).start
+        let moved = try AppointmentTime(civilDate: after, minuteOfDay: 720, zone: zone, duration: 1).start
+        guard calendar.dateInterval(of: .weekOfYear, for: original)?.contains(moved) == true else { return nil }
+        return calendar.dateComponents([.day], from: original, to: moved).day
+    }
+
+    private static func approvedWeekdayClosure(_ shift: WeekdayShift, series: UUID, disbands: [GroupDisbandEffects],
+                                               suppressing: Set<UUID>) -> WeekdayClosure? {
+        let proofs = disbands.compactMap { disband -> WeekdayClosure? in
+            guard let original = firstUnstartedCutoff(of: shift.original, at: disband.recordedAt),
+                  let shifted = firstUnstartedCutoff(of: shift.shifted, at: disband.recordedAt),
+                  disband.ends.contains(where: { end in
+                      guard !suppressing.contains(end.id) else { return false }
+                      switch end.standingID {
+                      case shift.original.id: return end.effectiveDate == original.date
+                      case shift.shifted.id: return end.effectiveDate == shifted.date
+                      case series: return end.effectiveDate <= original.date
+                      default: return false
+                      }
+                  }) else { return nil }
+            return .init(original: original, shifted: shifted)
+        }
+        guard let first = proofs.first, proofs.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
+    private static func firstUnstartedCutoff(of slot: StandingSlot, at instant: Date) -> WeekdayClosure.Cutoff? {
+        let calendar = StandingSlot.weekCalendar(in: slot.firstTime.zone)
+        let today = calendar.startOfDay(for: instant)
+        guard let first = slot.nextOccurrence(onOrAfter: today), let visit = slot.visit(on: first), let time = visit.time
+        else { return nil }
+        let firstRemoved: Date
+        if time.start < instant {
+            guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: today),
+                  let later = slot.nextOccurrence(onOrAfter: tomorrow) else { return nil }
+            firstRemoved = later
+        } else {
+            firstRemoved = first
+        }
+        return .init(cycle: slot.cycleIndex(on: firstRemoved), date: AppointmentTime.dayKey(firstRemoved, in: calendar))
     }
 
     private static func savedGroupDisbands(_ groupID: UUID, in db: Database) throws -> [GroupDisbandEffects] {
@@ -366,13 +484,22 @@ struct PracticeStandingCommandProjection {
     }
 
     private static func equivalentEnds(_ histories: [Set<UUID>], in graph: [UUID: PracticeStandingCommandWire],
-                                       aliases: [UUID: UUID]) throws -> Bool {
+                                       aliases: [UUID: UUID], aliasDays: [UUID: Int], zone: TimeZone) throws -> Bool {
         let effects = try histories.map { ids -> EndSignature? in
             let records = ids.compactMap { graph[$0] }
             guard records.allSatisfy({ $0.kind == .end }) else { return nil }
-            return try EndSignature(cutoffs: Set(records.flatMap {
-                $0.ends.map { .init(standingID: aliases[$0.standingID] ?? $0.standingID, date: $0.effectiveDate) }
-            }), cancellations: Set(Self.bookings(in: records).map {
+            let calendar = StandingSlot.weekCalendar(in: zone)
+            let cutoffs = try records.flatMap(\.ends).map { end -> EndSignature.Cutoff in
+                var date = end.effectiveDate
+                if let offset = aliasDays[end.standingID] {
+                    let authored = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: zone, duration: 1).start
+                    guard let projected = calendar.date(byAdding: .day, value: offset, to: authored)
+                    else { throw PracticeSyncImportError.unsupportedPayload }
+                    date = AppointmentTime.dayKey(projected, in: calendar)
+                }
+                return .init(standingID: aliases[end.standingID] ?? end.standingID, date: date)
+            }
+            return try EndSignature(cutoffs: Set(cutoffs), cancellations: Set(Self.bookings(in: records).map {
                 .init(appointmentID: $0.appointmentID, predecessors: $0.predecessors, reason: $0.reason)
             }))
         }

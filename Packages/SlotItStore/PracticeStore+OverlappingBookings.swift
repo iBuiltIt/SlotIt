@@ -55,7 +55,7 @@ extension PracticeStore {
             let selected = try reviewedOverlappingBooking(appointmentID, in: review, db: db)
             let ledger = try ledgerSnapshot(db)
             try requireUnrecordedOutcome(selected.id, ledger: ledger)
-            try cancel(selected.state, reason: reason, checkedLedger: ledger, in: db)
+            try cancel(selected.state, reason: reason, checkedLedger: ledger, observingSharedClear: true, in: db)
         }
     }
 

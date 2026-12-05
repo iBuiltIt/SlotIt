@@ -901,9 +901,11 @@ public final class PracticeStore {
         let holds = Dictionary(uniqueKeysWithValues: work.conflicts.map { ($0.id, $0.firstHeldDate) })
         let omitted = try work.suppressedJSON
         let aliases = includingInactive ? "{}" : try work.aliasesJSON
+        let aliasOffsets = includingInactive ? "{}" : try work.aliasedEndDayOffsetsJSON
         return try Row.fetchAll(db, sql: """
             WITH suppressed(id) AS (SELECT value FROM json_each(?)),
-                 aliases(alias, canonical) AS (SELECT key, value FROM json_each(?)), inactive(effect_id) AS (
+                 aliases(alias, canonical) AS (SELECT key, value FROM json_each(?)),
+                 alias_offsets(alias, days) AS (SELECT key, value FROM json_each(?)), inactive(effect_id) AS (
                 SELECT operation.effect_id FROM standing_edit_operation operation
                 WHERE NOT operation.enabled AND \(PracticeStandingCommandProjection.normalizedID("operation.id")) NOT IN suppressed
                   AND NOT EXISTS(SELECT 1 FROM standing_edit_operation next
@@ -917,7 +919,10 @@ public final class PracticeStore {
                     WHERE deletion.series_id = COALESCE(edit.series_id, slot.id)
                       AND deletion.id NOT IN inactive
                       AND \(PracticeStandingCommandProjection.normalizedID("deletion.id")) NOT IN suppressed) AS deleted_on,
-                   (SELECT MIN(ending.effective_date) FROM standing_slot_end ending
+                   (SELECT MIN(CASE WHEN alias_offsets.days IS NULL THEN ending.effective_date
+                            ELSE date(ending.effective_date, printf('%+d days', alias_offsets.days)) END)
+                    FROM standing_slot_end ending
+                    LEFT JOIN alias_offsets ON alias_offsets.alias = \(PracticeStandingCommandProjection.normalizedID("ending.standing_id"))
                     WHERE (ending.standing_id = slot.id OR EXISTS (SELECT 1 FROM aliases
                         WHERE alias = \(PracticeStandingCommandProjection.normalizedID("ending.standing_id"))
                           AND canonical = \(PracticeStandingCommandProjection.normalizedID("slot.id"))))
@@ -936,11 +941,12 @@ public final class PracticeStore {
                 WHERE member.group_id = COALESCE(slot.group_id, revision.group_id) AND member.client_id = ?
               ))
             ORDER BY slot.first_date, slot.minute_of_day, slot.id
-            """, arguments: [omitted, aliases, includingInactive, clientID, clientID, clientID]).map { row in
+            """, arguments: [omitted, aliases, aliasOffsets, includingInactive, clientID, clientID, clientID]).map { row in
                 let id: UUID = row["id"]
                 let mergedMinute = includingInactive ? nil : work.mergedClockMinutes[id]
+                let mergedDuration = includingInactive ? nil : work.mergedDurations[id]
                 let time = try AppointmentTime(civilDate: row["first_date"], minuteOfDay: mergedMinute ?? row["minute_of_day"],
-                                               zone: timeZone, duration: row["duration"])
+                                               zone: timeZone, duration: mergedDuration ?? row["duration"])
                 let groupID: UUID? = row["owner_group_id"]
                 let seriesID: UUID? = row["series_id"]
                 let rootDate: String? = row["series_first_date"]

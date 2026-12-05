@@ -119,7 +119,7 @@ enum PracticeLedgerSyncOutbox {
                 return PracticeLedgerSyncWire.personalPurchaseRevisionType
             }
             return PracticeLedgerSyncWire.ordinaryRecordType
-        case .packageCreditMove, .settlePersonalTransfer, .resolveGroupCreditAssignment:
+        case .packageCreditMove, .settlePersonalTransfer, .resolveGroupCreditAssignment, .settleGroupAssignmentReuse:
             return PracticeLedgerSyncWire.ordinaryRecordType
         case .billing(let revision):
             if case .sessionPricing = revision.change { return nil }

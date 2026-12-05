@@ -19,6 +19,10 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
         case create, move, confirm, unconfirm, cancel, skipProposal, restoreProposal, withdraw, reinstate, resolve, resolveCancellation
 
         public var isConfirmationChange: Bool { self == .confirm || self == .unconfirm }
+
+        package func supportsAttendanceWitness(sharedClear: Bool) -> Bool {
+            self == .move || (self == .cancel && sharedClear)
+        }
     }
 
     public let id: UUID

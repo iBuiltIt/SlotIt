@@ -15,6 +15,7 @@ struct LedgerSnapshot {
     let directPrepaidChoices: DirectPrepaidChoiceProjection
     private let groupCreditAssignments: GroupCreditAssignmentProjection
     var groupCreditAssignmentConflicts: [GroupCreditAssignmentConflict] { groupCreditAssignments.conflicts }
+    var groupAssignmentReuseContests: [GroupCreditAssignmentProjection.ReuseContest] { groupCreditAssignments.reuseContests }
     var groupCreditAssignmentHeldUnits: Int { groupCreditAssignments.heldFunding.values.reduce(0, +) }
     var releasedGroupCreditAssignments: Set<UUID> { groupCreditAssignments.released }
     var releasedGroupAssignmentPayments: [UUID: Set<UUID>] { groupCreditAssignments.releasedPayments }
@@ -27,11 +28,13 @@ struct LedgerSnapshot {
     func groupAssignmentReuse(for decision: AttendanceDecision?, appointmentID: UUID, id: UUID, clientID: UUID)
         throws -> OutcomeOperation.GroupAssignmentReuse? {
         guard let funding = decision?.packagePayment?.purchaseID,
-              groupCreditAssignments.reusablePartialTransfers.contains(funding) else { return nil }
-        guard let head = groupCreditAssignments.reuseHeads[funding], !hasPendingOutcome(head.appointmentID),
-              head.isCleared || head.appointmentID == appointmentID,
-              GroupCreditAssignmentDecision.matchesReuse(head.proof, entryID: id, appointmentID: appointmentID,
-                                                         funding: funding, clientID: clientID, in: byID)
+              groupCreditAssignments.reuseRequiresClear.contains(funding) else { return nil }
+        let heads = groupCreditAssignments.reuseHeads[funding, default: []]
+        let available = heads.filter { !hasPendingOutcome($0.appointmentID) }
+        let head = available.first(where: { !$0.isCleared && $0.appointmentID == appointmentID }) ??
+            available.filter(\.isCleared).min(by: { $0.proof.clearID.uuidString < $1.proof.clearID.uuidString })
+        guard let head, GroupCreditAssignmentDecision.matchesReuse(head.proof, entryID: id, appointmentID: appointmentID,
+                                                                    funding: funding, clientID: clientID, in: byID)
         else { throw AttendanceError.outcomeNeedsReview }
         return head.proof
     }
@@ -165,9 +168,10 @@ struct LedgerSnapshot {
                 guard let selected = group.min(by: { $0.entry.id.uuidString < $1.entry.id.uuidString }),
                       group.allSatisfy({ $0.choice.kept == selected.choice.kept && $0.choice.released == selected.choice.released })
                 else { continue }
-                if selected.choice.released.transferID != selected.choice.purchaseID {
-                    excludedTransfers.insert(selected.choice.released.transferID)
-                }
+                let choice = selected.choice
+                let keptTransfers = choice.kept.transferPath(from: choice.purchaseID)
+                let releasedTransfers = choice.released.transferPath(from: choice.purchaseID)
+                excludedTransfers.formUnion(Set(releasedTransfers).subtracting(keptTransfers))
                 historicalOutcomes.insert(selected.choice.released.attendanceID)
                 releaseOutcomes.formUnion(group.map(\.choice.releaseID))
             }
@@ -285,6 +289,8 @@ struct LedgerSnapshot {
         let knownOutcomes = entries.compactMap { raw -> LedgerEntry? in
             let entry = if groupCreditAssignments.paymentDueOutcomes.contains(raw.id) {
                 GroupCreditAssignmentDecision.paymentDueOutcome(raw) ?? raw
+            } else if groupCreditAssignments.paymentDueReusedOutcomes.contains(raw.id) {
+                GroupCreditAssignmentDecision.paymentDueReuseOutcome(raw) ?? raw
             } else {
                 raw
             }

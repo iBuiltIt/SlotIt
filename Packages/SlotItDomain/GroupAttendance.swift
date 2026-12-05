@@ -209,11 +209,56 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         }
     }
 
+    private struct UpgradeCashAmount: Hashable {
+        let currency: BillingCurrency
+        let charge: Int
+    }
+
+    private var upgradeCashAmount: UpgradeCashAmount? {
+        guard dropInPaymentResolution == .upgrade, let quote = decision?.upgrade?.quote else { return nil }
+        return .init(currency: quote.currency, charge: quote.charge)
+    }
+
+    private struct UpgradeCashBase: Hashable {
+        let attendanceID: UUID
+        let receiptID: UUID
+    }
+
+    fileprivate static func competingUpgradeCash(in operations: [UUID: Self], ready: Set<UUID>,
+                                                  ordered: (UUID, UUID) -> Bool) -> (recorded: Set<UUID>, alternatives: Set<UUID>) {
+        let roots = ready.filter { operations[$0]?.predecessors.isEmpty == true }.sorted(by: ordered)
+        let upgrades = ready.compactMap { id -> (id: UUID, base: UpgradeCashBase, amount: UpgradeCashAmount)? in
+            guard let operation = operations[id], let amount = operation.upgradeCashAmount,
+                  operation.predecessors.count == 1, let initialID = operation.predecessors.first,
+                  let initial = operations[initialID], let receiptID = operation.decision?.purchaseID,
+                  operation.bookingHeads == initial.bookingHeads, operation.decision?.payerID == initial.decision?.payerID,
+                  operation.settlesDropInPayment(from: initial) else { return nil }
+            let origin = roots.first { operations[$0] == initial } ?? initialID
+            return (id, .init(attendanceID: origin, receiptID: receiptID), amount)
+        }
+        var recorded: Set<UUID> = []
+        var alternatives: Set<UUID> = []
+        for siblings in Dictionary(grouping: upgrades, by: \.base).values {
+            let amounts = Dictionary(grouping: siblings, by: \.amount)
+            guard amounts.count > 1 else { continue }
+            // Keep one immutable cash entry for each different recorded amount.
+            // Equal amounts retain the existing single payment behavior.
+            alternatives.formUnion(siblings.map(\.id))
+            for copies in amounts.values {
+                if let id = copies.map(\.id).min(by: ordered) { recorded.insert(id) }
+            }
+        }
+        return (recorded, alternatives)
+    }
+
     fileprivate struct RecordedPayment {
         let dropInResolution: DropInPaymentResolution?
         let overageResolution: GroupOverageResolution?
         let purchase: GroupPackagePurchase?
         let reservesPrepaidSession: Bool
+        let appliesPrepaidSession: Bool
+
+        var isApplication: Bool { appliesPrepaidSession || overageResolution == .applyPrepaidSession }
     }
 
     fileprivate static func paidAlternatives(at heads: Set<UUID>, in operations: [UUID: Self],
@@ -225,9 +270,9 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
             let candidates = frontier.compactMap { id in operations[id].map { (id, $0) } }
             guard candidates.count == 2 else { return [:] }
             let first = candidates[0].1, second = candidates[1].1
-            guard first.predecessors == second.predecessors else { return [:] }
             if first.keptDropInPaymentID != nil, second.keptDropInPaymentID != nil {
-                guard first.hasValidKeptDropInPaymentLink, second.hasValidKeptDropInPaymentLink else { return [:] }
+                guard first.predecessors == second.predecessors, first.hasValidKeptDropInPaymentLink,
+                      second.hasValidKeptDropInPaymentLink else { return [:] }
                 laterSelections.append(candidates)
                 frontier = first.predecessors
                 continue
@@ -254,8 +299,10 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
     private static func originalPaidAlternatives(_ left: (UUID, Self), _ right: (UUID, Self), in operations: [UUID: Self],
                                                   ledger: [UUID: LedgerEntry]) -> [UUID: RecordedPayment] {
         let first = left.1, second = right.1
-        guard first.predecessors.count == 1, first.decision != second.decision,
-              let baseID = first.predecessors.first, let base = operations[baseID],
+        guard first.predecessors.count == 1, second.predecessors.count == 1, first.decision != second.decision,
+              let firstBaseID = first.predecessors.first, let base = operations[firstBaseID],
+              let secondBaseID = second.predecessors.first, let otherBase = operations[secondBaseID],
+              firstBaseID == secondBaseID || (base.predecessors.isEmpty && base == otherBase),
               base.soloHostID == nil, let original = base.decision else { return [:] }
         switch original.overage {
         case .open where original.purchaseID != nil:
@@ -268,28 +315,46 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         func payment(_ id: UUID, _ candidate: Self) -> RecordedPayment? {
             guard candidate.appointmentID == base.appointmentID, candidate.bookingHeads == base.bookingHeads,
                   candidate.decision?.payerID == base.decision?.payerID, candidate.soloHostID == nil,
-                  let purchaseID = candidate.decision?.purchaseID else { return nil }
+                  let decision = candidate.decision, let purchaseID = decision.purchaseID else { return nil }
             if let resolution = candidate.overageResolution {
                 guard candidate.dropInPaymentResolution == nil, candidate.resolvesOverage(from: base) else { return nil }
                 return .init(dropInResolution: nil, overageResolution: resolution, purchase: nil,
-                             reservesPrepaidSession: resolution == .applyPrepaidSession)
+                             reservesPrepaidSession: resolution == .applyPrepaidSession, appliesPrepaidSession: false)
             }
-            guard let resolution = candidate.dropInPaymentResolution, candidate.settlesDropInPayment(from: base) else { return nil }
+            guard let resolution = candidate.dropInPaymentResolution else {
+                // An ordinary application on an unpaid visit writes the same
+                // attendance and payer with one newly applied receipt.
+                guard original.needsPayment, candidate.roster == base.roster, candidate.scheduled == base.scheduled,
+                      candidate.keptDropInPaymentID == nil, candidate.reviewedMove == nil, candidate.reassignedPayer != true,
+                      decision.attendeeIDs == original.attendeeIDs, decision.guestCount == original.guestCount,
+                      decision.attendeePayments == original.attendeePayments,
+                      decision.noChargeGuestCount == original.noChargeGuestCount,
+                      decision.overage == nil, decision.upgrade == nil else { return nil }
+                return .init(dropInResolution: nil, overageResolution: nil, purchase: nil,
+                             reservesPrepaidSession: true, appliesPrepaidSession: true)
+            }
+            guard candidate.settlesDropInPayment(from: base) else { return nil }
             if resolution == .purchase {
                 guard let application = ledger[id], let receipt = ledger[purchaseID], receipt.matchesPaymentApplication(application),
                       case .groupPurchase(let terms) = receipt.fact else { return nil }
-                return .init(dropInResolution: resolution, overageResolution: nil, purchase: terms, reservesPrepaidSession: true)
+                return .init(dropInResolution: resolution, overageResolution: nil, purchase: terms,
+                             reservesPrepaidSession: true, appliesPrepaidSession: false)
             }
             guard original.needsPayment || purchaseID == original.purchaseID else { return nil }
-            return .init(dropInResolution: resolution, overageResolution: nil, purchase: nil, reservesPrepaidSession: original.needsPayment)
+            return .init(dropInResolution: resolution, overageResolution: nil, purchase: nil,
+                         reservesPrepaidSession: original.needsPayment, appliesPrepaidSession: false)
         }
         guard let firstPayment = payment(left.0, first), let secondPayment = payment(right.0, second) else { return [:] }
-        if let firstOverage = firstPayment.overageResolution, let secondOverage = secondPayment.overageResolution {
+        if firstPayment.isApplication && secondPayment.isApplication {
+            guard first.decision?.purchaseID != second.decision?.purchaseID else { return [:] }
+        } else if let firstOverage = firstPayment.overageResolution, let secondOverage = secondPayment.overageResolution {
             guard firstOverage != secondOverage else { return [:] }
         } else if let firstDropIn = firstPayment.dropInResolution, let secondDropIn = secondPayment.dropInResolution {
             let separateComplimentaryPlaces = firstDropIn == .noCharge && secondDropIn == .noCharge &&
-                original.purchaseID != nil && first.decision?.purchaseID == second.decision?.purchaseID
-            guard firstDropIn != secondDropIn || separateComplimentaryPlaces ||
+                first.decision?.purchaseID == second.decision?.purchaseID
+            let separateUpgradeAmounts = first.decision?.purchaseID == second.decision?.purchaseID &&
+                first.upgradeCashAmount != nil && second.upgradeCashAmount != nil && first.upgradeCashAmount != second.upgradeCashAmount
+            guard firstDropIn != secondDropIn || separateComplimentaryPlaces || separateUpgradeAmounts ||
                 (firstDropIn == .purchase && first.decision?.purchaseID != second.decision?.purchaseID) else { return [:] }
         }
         return [left.0: firstPayment, right.0: secondPayment]
@@ -367,6 +432,27 @@ public struct GroupAttendanceOperation: Equatable, Codable, Sendable {
         return decision.overage == nil && decision.upgrade == nil && decision.noChargeGuestCount == 0
     }
 
+    fileprivate func mergingAttendeeApplication(_ sibling: Self, from base: Self, heads: Set<UUID>) -> Self? {
+        guard overageResolution == .applyPrepaidSession, resolvesOverage(from: base),
+              soloHostID == nil, bookingHeads == base.bookingHeads,
+              sibling.soloHostID == nil, sibling.bookingHeads == base.bookingHeads, sibling.roster == base.roster,
+              sibling.scheduled == base.scheduled, sibling.dropInPaymentResolution == nil, sibling.overageResolution == nil,
+              sibling.keptDropInPaymentID == nil, sibling.reassignedPayer != true, sibling.reviewedMove == nil,
+              let before = base.decision, let host = decision, let attendee = sibling.decision,
+              attendee.attendeeIDs == before.attendeeIDs, attendee.guestCount == before.guestCount,
+              attendee.purchaseID == before.purchaseID, attendee.payerID == before.payerID, attendee.overage == before.overage,
+              attendee.noChargeGuestCount == before.noChargeGuestCount, attendee.upgrade == before.upgrade,
+              Set(attendee.attendeePayments.keys) == Set(before.attendeePayments.keys) else { return nil }
+        let changes = attendee.attendeePayments.filter { before.attendeePayments[$0.key] != $0.value }
+        guard changes.count == 1, let change = changes.first, before.attendeePayments[change.key] == .needsPayment,
+              let receipt = change.value.purchaseID, receipt != host.purchaseID else { return nil }
+        let combined = GroupAttendanceDecision(attendeeIDs: host.attendeeIDs, purchaseID: host.purchaseID,
+            guestCount: host.guestCount ?? 0, attendeePayments: attendee.attendeePayments, payerID: host.payerID,
+            noChargeGuestCount: host.noChargeGuestCount)
+        return Self(appointmentID: appointmentID, roster: roster, scheduled: scheduled, bookingHeads: bookingHeads,
+                    predecessors: heads, decision: combined)
+    }
+
     fileprivate func mergingPaidPresence(with sibling: Self, from base: Self, heads: Set<UUID>) -> Self? {
         // Combine attendance only. A business decision about the payment must keep its own history.
         guard matchesPaidCorrectionBase(base), sibling.matchesPaidCorrectionBase(base),
@@ -394,10 +480,12 @@ public struct GroupAttendanceReview: Equatable, Sendable {
         public let dropInPaymentResolution: DropInPaymentResolution?
         public let overageResolution: GroupOverageResolution?
         public let purchase: GroupPackagePurchase?
+        public let appliedReceipt: GroupPackagePurchase?
         package let reservesPrepaidSession: Bool
         public let isPayerChoice: Bool
+        public let appliesPrepaidSession: Bool
 
-        public var isPaymentChoice: Bool { dropInPaymentResolution != nil || overageResolution != nil }
+        public var isPaymentChoice: Bool { dropInPaymentResolution != nil || overageResolution != nil || appliesPrepaidSession }
     }
 
     public let settled: GroupAttendanceOperation?
@@ -436,10 +524,14 @@ public struct GroupAttendanceProjection: Sendable {
         var operations: [(id: UUID, operation: GroupAttendanceOperation)] = []
         var paymentEntries: [UUID: LedgerEntry] = [:]
         for entry in entries {
-            if entry.paymentApplicationID != nil { paymentEntries[entry.id] = entry }
-            if case .groupAttendance(let operation) = entry.fact {
+            switch entry.fact {
+            case .groupPurchase:
+                paymentEntries[entry.id] = entry
+            case .groupAttendance(let operation):
                 operations.append((entry.id, operation))
                 if operation.dropInPaymentResolution == .purchase { paymentEntries[entry.id] = entry }
+            default:
+                break
             }
         }
         let predecessorIDs = historicalPurchases.isEmpty ? [] : Set(operations.flatMap { $0.operation.predecessors })
@@ -482,7 +574,7 @@ public struct GroupAttendanceProjection: Sendable {
             return unmatched
         }
         var resolutions: [UUID: [UUID]] = [:]
-        var upgrades: [UUID] = []
+        var upgrades: Set<UUID> = []
         var projected = Dictionary(grouping: operations, by: { $0.operation.appointmentID }).mapValues { stream in
             let ready = stream.filter { item in
                 let operation = item.operation
@@ -505,14 +597,18 @@ public struct GroupAttendanceProjection: Sendable {
             let graph = history.coalescingAttendance(orderedBy: ordered, equivalent: equivalent) { id, representative in
                 representatives[id] = representative
             }
-            func correctionSiblings(_ heads: Set<UUID>)
-                -> (baseID: UUID, base: GroupAttendanceOperation, corrections: [(UUID, GroupAttendanceOperation)])? {
+            typealias SiblingEdits = (baseID: UUID, base: GroupAttendanceOperation, corrections: [(UUID, GroupAttendanceOperation)])
+            func siblingEdits(_ heads: Set<UUID>) -> SiblingEdits? {
                 let ids = heads.sorted(by: ordered)
                 guard ids.count == 2, let first = byID[ids[0]], let second = byID[ids[1]],
                       let parents = graph.predecessors[ids[0]], parents.count == 1, parents == graph.predecessors[ids[1]],
-                      let baseID = parents.first, let base = byID[baseID],
-                      first.matchesPaidCorrectionBase(base), second.matchesPaidCorrectionBase(base) else { return nil }
+                      let baseID = parents.first, let base = byID[baseID] else { return nil }
                 return (baseID, base, [(ids[0], first), (ids[1], second)])
+            }
+            func correctionSiblings(_ heads: Set<UUID>) -> SiblingEdits? {
+                guard let siblings = siblingEdits(heads), siblings.corrections.allSatisfy({ $0.1.matchesPaidCorrectionBase(siblings.base) })
+                else { return nil }
+                return siblings
             }
             func project(_ ids: Set<UUID>) -> (id: UUID?, merged: GroupAttendanceOperation?, conflict: Bool) {
                 let heads = graph.heads(in: ids)
@@ -523,6 +619,13 @@ public struct GroupAttendanceProjection: Sendable {
                                                                               from: siblings.base, heads: heads),
                    unmatchedPurchases(combined, includeHistory: false).isEmpty {
                     return (siblings.baseID, combined, false)
+                }
+                if let siblings = siblingEdits(heads),
+                   let host = siblings.corrections.first(where: { $0.1.overageResolution == .applyPrepaidSession }),
+                   let attendee = siblings.corrections.first(where: { $0.0 != host.0 }),
+                   let combined = host.1.mergingAttendeeApplication(attendee.1, from: siblings.base, heads: heads),
+                   unmatchedPurchases(combined, includeHistory: false).isEmpty {
+                    return (host.0, combined, false)
                 }
                 let previous = project(graph.commonAncestors(of: heads))
                 return (previous.id, previous.merged, true)
@@ -554,15 +657,25 @@ public struct GroupAttendanceProjection: Sendable {
                 let payments = GroupAttendanceOperation.paidAlternatives(at: heads, in: byID, ledger: paymentEntries)
                 if !payments.isEmpty {
                     return payments.sorted { ordered($0.key, $1.key) }.map { id, payment in
-                        .init(id: id, decision: byID[id]?.decision, dropInPaymentResolution: payment.dropInResolution,
-                              overageResolution: payment.overageResolution, purchase: payment.purchase,
-                              reservesPrepaidSession: payment.reservesPrepaidSession, isPayerChoice: false)
+                        let decision = byID[id]?.decision
+                        let appliedReceipt: GroupPackagePurchase?
+                        if payment.isApplication, let purchaseID = decision?.purchaseID,
+                           case .groupPurchase(let terms) = paymentEntries[purchaseID]?.fact {
+                            appliedReceipt = terms
+                        } else {
+                            appliedReceipt = nil
+                        }
+                        return .init(id: id, decision: decision, dropInPaymentResolution: payment.dropInResolution,
+                                     overageResolution: payment.overageResolution, purchase: payment.purchase,
+                                     appliedReceipt: appliedReceipt, reservesPrepaidSession: payment.reservesPrepaidSession,
+                                     isPayerChoice: false, appliesPrepaidSession: payment.appliesPrepaidSession)
                     }
                 }
                 guard let alternatives = choiceOperations(at: graph.heads(in: graph.ready)) else { return [] }
                 return alternatives.candidates.map { id, operation in
-                    .init(id: id, decision: operation.decision, dropInPaymentResolution: nil, overageResolution: nil, purchase: nil,
-                          reservesPrepaidSession: false, isPayerChoice: alternatives.payer)
+                    .init(id: id, decision: operation.decision, dropInPaymentResolution: nil, overageResolution: nil,
+                          purchase: nil, appliedReceipt: nil, reservesPrepaidSession: false, isPayerChoice: alternatives.payer,
+                          appliesPrepaidSession: false)
                 }
             }
             let displayedChoices = effect.conflict ? recordedChoices() : []
@@ -572,12 +685,14 @@ public struct GroupAttendanceProjection: Sendable {
                                                    !heads.isDisjoint(with: heldAssignmentAttendance),
                                                hasAttendanceConflict: effect.conflict, settledID: effect.id, choices: displayedChoices)
             if stream.contains(where: { $0.operation.overageResolution != nil || $0.operation.dropInPaymentResolution == .upgrade }) {
+                let competing = GroupAttendanceOperation.competingUpgradeCash(in: byID, ready: history.ready, ordered: ordered)
+                upgrades.formUnion(competing.recorded)
                 var settledID = effect.id
                 while let id = settledID, let operation = byID[id] {
                     if operation.overageResolution != nil {
                         resolutions[operation.appointmentID, default: []].append(id)
                     }
-                    if operation.dropInPaymentResolution == .upgrade { upgrades.append(id) }
+                    if operation.dropInPaymentResolution == .upgrade && !competing.alternatives.contains(id) { upgrades.insert(id) }
                     if operation.keepsRecordedDropInPayment(in: byID, ledger: paymentEntries) {
                         settledID = operation.keptDropInPaymentID
                     } else {
@@ -588,7 +703,7 @@ public struct GroupAttendanceProjection: Sendable {
             return review
         }
         settledOverageResolutions = resolutions
-        settledUpgrades = upgrades
+        settledUpgrades = upgrades.sorted { $0.uuidString < $1.uuidString }
         paymentHolds = projected.compactMapValues { review in
             let receipts = Set(review.choices.compactMap { $0.reservesPrepaidSession ? $0.decision?.purchaseID : nil })
             return receipts.isEmpty ? nil : receipts

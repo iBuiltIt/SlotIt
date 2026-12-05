@@ -13,14 +13,27 @@ struct DevelopmentAttendanceMoveChoiceSyncTests {
         var transferred: Bool { self == .datedTransferred || self == .standingTransferred }
     }
 
-    @Test(arguments: [false, true], [false, true])
-    func aMovedNoShowKeepsItsExactChargeOrClearsIt(standingAndCharged: Bool, keep: Bool) async throws {
+    enum UnpaidOrMissed: CaseIterable, Sendable {
+        case datedNoShow, standingChargedNoShow, datedNoCharge, standingNeedsPayment
+
+        var standing: Bool { self == .standingChargedNoShow || self == .standingNeedsPayment }
+        var charged: Bool { self == .standingChargedNoShow }
+        var attendance: AttendanceKind { self == .datedNoShow || charged ? .noShow : .attended }
+    }
+
+    @Test(arguments: UnpaidOrMissed.allCases, [false, true])
+    func aMovedUnpaidOrMissedVisitKeepsItsExactOutcomeOrClearsIt(outcome: UnpaidOrMissed, keep: Bool) async throws {
         let fixture = try await DevelopmentProfileCloudFixture()
         let recording = keep ? fixture.first : fixture.second
         let moving = keep ? fixture.second : fixture.first
-        let clientID = fixture.clientID
+        let clientID = outcome == .standingNeedsPayment ? fixture.recipientID : fixture.clientID
+        if outcome == .datedNoCharge {
+            let profile = try fixture.edit(recording) { $0.noCharge = true }
+            #expect(try await fixture.upload(recording).map(\.operation.id) == [profile])
+            try await fixture.fetch([profile], on: moving)
+        }
         let fundingID = UUID()
-        _ = try recording.store.recordPurchase(.init(date: "2026-12-01", sessions: 2, amount: 17_000), clientID: clientID, id: fundingID)
+        _ = try recording.store.recordPurchase(.init(date: "2026-12-01", sessions: 2, amount: 17_000), clientID: fixture.clientID, id: fundingID)
         try recording.store.setPracticeBilling(.init(visitRate: 8_500, allowsNoShowCharge: true))
         let financial = try await fixture.upload(recording)
         let settings = try #require(financial.first { $0.operation.id != fundingID })
@@ -29,7 +42,7 @@ struct DevelopmentAttendanceMoveChoiceSyncTests {
 
         let originalTime = try time(540)
         let original: Appointment
-        if standingAndCharged {
+        if outcome.standing {
             let slot = try recording.store.addStandingSlot(clientID: clientID, startingAt: originalTime)
             let root = try await fixture.upload(recording)
             #expect(root.count == 1)
@@ -43,9 +56,13 @@ struct DevelopmentAttendanceMoveChoiceSyncTests {
         let move = try moving.store.previewBookingMove(appointmentID: original.id, to: time(660))
         let moved = try #require(try moving.store.saveBookingMove(move).first)
         let change = try #require(try await fixture.upload(moving).first).operation.id
-        let input = AttendanceInput(.noShow, chargeMissedVisit: standingAndCharged)
+        let input = AttendanceInput(outcome.attendance, chargeMissedVisit: outcome.charged)
         let expected = try #require(try recording.store.previewAttendance(input, appointmentID: original.id).proposed)
-        #expect(expected.policyRevision == settings.operation.id && expected.value == (standingAndCharged ? 8_500 : 0))
+        #expect(expected.policyRevision == (outcome == .datedNoCharge ? nil : settings.operation.id))
+        #expect(expected.value == (outcome.charged || outcome == .standingNeedsPayment ? 8_500 : 0))
+        #expect(expected.quarterUnits == (outcome.charged ? 4 : 0))
+        #expect(expected.packagePayment == (outcome == .standingNeedsPayment ? .needsPayment : nil))
+        if outcome == .datedNoCharge { #expect(expected.noCharge == true) }
         let outcomeID = UUID()
         try recording.store.recordAttendance(input, appointmentID: original.id, expectedBookingHeads: [booking],
                                               expectedDecision: expected, id: outcomeID)
@@ -53,28 +70,33 @@ struct DevelopmentAttendanceMoveChoiceSyncTests {
         guard case .outcome(let originalOutcome) = try PracticeLedgerSyncWire.decode(payment).entry.fact else {
             throw AttendanceError.invalidEntry
         }
-        #expect(payment.operation.id == outcomeID && payment.operation.recordType == PracticeLedgerSyncWire.ordinaryRecordType)
+        let firstType = outcome == .datedNoCharge ? PracticeLedgerSyncWire.recordType : PracticeLedgerSyncWire.ordinaryRecordType
+        #expect(payment.operation.id == outcomeID && payment.operation.recordType == firstType)
         #expect(originalOutcome.observedBookingHeads == [booking])
-        #expect(originalOutcome.refundContext == (standingAndCharged ? .init(purchases: [fundingID], appliedRefunds: []) : nil))
+        #expect(originalOutcome.refundContext == (outcome.charged ? .init(purchases: [fundingID], appliedRefunds: []) : nil))
         try await fixture.fetch([change], on: recording)
         try await fixture.fetch([outcomeID], on: moving)
         let review = try #require(try moving.store.attendanceMoveReview(appointmentID: original.id))
         #expect(try recording.store.attendanceMoveReview(appointmentID: original.id) == review)
         #expect(review.outcomeHeads == [outcomeID] && review.bookingHeads == [change] && review.recordedAttendance == expected)
         #expect(try moving.store.canSettleAttendanceAfterMove(review))
-        let recoveredOpen = try fixture.restoreLocal(from: moving.store, expectedRemainingSessions: standingAndCharged ? 3 : 4)
+        let recoveredOpen = try fixture.restoreLocal(from: moving.store, expectedRemainingSessions: outcome.charged ? 3 : 4)
         #expect(try recoveredOpen.attendanceMoveReview(appointmentID: original.id) == review)
 
         let settledID = UUID()
-        try moving.store.settleAttendanceAfterMove(review, keepingAttendance: keep, note: keep ? nil : "Cleared the no-show", id: settledID)
+        try moving.store.settleAttendanceAfterMove(review, keepingAttendance: keep, note: keep ? nil : "Cleared the recorded attendance", id: settledID)
         let receipt = try await fixture.pending(moving)
         #expect(receipt.map(\.operation.id) == [settledID])
         guard case .outcome(let choice) = try PracticeLedgerSyncWire.decode(#require(receipt.first)).entry.fact else {
             throw AttendanceError.invalidEntry
         }
         #expect(choice.predecessors == [outcomeID] && choice.decision == (keep ? expected : nil))
+        #expect(receipt.map(\.operation.recordType) == [PracticeLedgerSyncWire.ordinaryRecordType])
+        #expect(choice.reviewedPaidMove?.keepsAttendance == keep)
+        #expect(choice.reviewedPaidMove?.comparison.bookingHeads == [change])
+        #expect(choice.reviewedPaidMove?.comparison.competingMoveIDs == [change])
         #expect(choice.refundContext == (keep ? originalOutcome.refundContext : nil))
-        let remaining: Decimal = keep && standingAndCharged ? 3 : 4
+        let remaining: Decimal = keep && outcome.charged ? 3 : 4
         let pending = try fixture.restoreLocal(from: moving.store, expectedRemainingSessions: remaining)
         #expect(try pending.attendanceReview(appointmentID: original.id).headIDs == [settledID])
         #expect(try await fixture.upload(moving) == receipt)
@@ -85,7 +107,7 @@ struct DevelopmentAttendanceMoveChoiceSyncTests {
             #expect(try peer.store.appointments().first?.time == moved.time)
             #expect(try peer.store.ledgerHistory().filter { $0.id == outcomeID }.map(\.fact) == [.outcome(originalOutcome)])
             let debit = try debitOrigins(in: peer.store, visitID: original.id)
-            let expectedDebit: [Set<UUID>] = keep && standingAndCharged ? Array(repeating: [outcomeID], count: 4) : []
+            let expectedDebit: [Set<UUID>] = keep && outcome.charged ? Array(repeating: [outcomeID], count: 4) : []
             #expect(debit == expectedDebit)
         }
         try await fixture.checkCaughtUp()

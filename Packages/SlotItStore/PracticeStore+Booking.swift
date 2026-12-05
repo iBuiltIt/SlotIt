@@ -930,7 +930,8 @@ extension PracticeStore {
     @discardableResult
     func appendBooking(_ appointment: Appointment, kind: BookingOperation.Kind, after predecessors: Set<UUID> = [],
                        occurrence: StandingVisit? = nil, inheriting parent: BookingOperation? = nil,
-                       reason: String? = nil, chosenOperationID: UUID? = nil, publishIndependently: Bool = true,
+                       reason: String? = nil, chosenOperationID: UUID? = nil, observingSharedClear: Bool = false,
+                       publishIndependently: Bool = true,
                        in db: Database) throws -> BookingOperation {
         let standing = try PracticeStandingCommandProjection(zone: timeZone, in: db)
         guard try !PracticeBookingSync.heldOperations(in: db).contains(where: { $0.appointmentID == appointment.id }),
@@ -950,7 +951,7 @@ extension PracticeStore {
         let standingSlotID = occurrence?.slot.id ?? parent?.standingSlotID
         var observedOutcomeHeads: Set<UUID>? = nil
         var observesSharedAttendanceClear = false
-        if savedKind == .move {
+        if savedKind == .move || observingSharedClear {
             let snapshot = try ledgerSnapshot(db)
             if let review = snapshot.groupAttendance.reviews[appointment.id], !review.needsReview,
                review.settled != nil, review.decision == nil, !review.headIDs.isEmpty,
@@ -960,7 +961,7 @@ extension PracticeStore {
                }) {
                 observedOutcomeHeads = review.headIDs
                 observesSharedAttendanceClear = true
-            } else if group == nil {
+            } else if savedKind == .move, group == nil {
                 observedOutcomeHeads = snapshot.outcomes[appointment.id]?.headIDs ?? []
             }
         }
@@ -1288,7 +1289,7 @@ extension PracticeStore {
     }
 
     @discardableResult
-    func cancel(_ current: BookingState, reason: String, checkedLedger: LedgerSnapshot? = nil,
+    func cancel(_ current: BookingState, reason: String, checkedLedger: LedgerSnapshot? = nil, observingSharedClear: Bool = false,
                 publishIndependently: Bool = true, in db: Database) throws -> BookingOperation? {
         if current.phase == .cancelled { return nil }
         let ledger = try checkedLedger ?? ledgerSnapshot(db)
@@ -1299,6 +1300,7 @@ extension PracticeStore {
         let client = try Self.client(withID: current.clientID, in: db)
         return try appendBooking(Appointment(id: current.id, client: client, time: time, group: current.group), kind: .cancel,
                                  after: current.headIDs, inheriting: current.heads.first, reason: reason,
+                                 observingSharedClear: observingSharedClear,
                                  publishIndependently: publishIndependently, in: db)
     }
 

@@ -6,9 +6,9 @@ import Testing
 
 @MainActor
 struct DevelopmentOriginalAndTransferredCreditSyncTests {
-    @Test(arguments: [false, true])
-    func eitherPeerCanKeepTheOthersClaimToTheOriginalSession(keepTransferred: Bool) async throws {
-        let contest = try await makeContest()
+    @Test(arguments: [false, true], [false, true])
+    func eitherPeerCanKeepTheOthersClaimToTheOriginalSession(keepTransferred: Bool, onward: Bool) async throws {
+        let contest = try await makeContest(onward: onward)
         let fixture = contest.fixture
         let first = fixture.first, second = fixture.second
         let directClaim = contest.direct, transferredClaim = contest.transferred
@@ -39,6 +39,8 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
         let choiceID = UUID()
         let choice = try chooser.store.settlePersonalTransferConflict(latest, keeping: kept.visitID, id: choiceID)
         #expect(choice.kept.attendanceID == kept.id && choice.released.attendanceID == released.id)
+        let transferredPath = (keepTransferred ? choice.kept : choice.released).transferPath(from: fixture.purchaseID)
+        #expect(transferredPath == contest.transferPath)
         #expect(try chooser.store.settlePersonalTransferConflict(latest, keeping: kept.visitID, id: choiceID) == choice)
         let queued = try await active.pending(chooser)
         #expect(Set(queued.map(\.operation.id)) == [choiceID, choice.releaseID])
@@ -50,6 +52,7 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
         #expect(try pendingIDs(in: pending) == [choiceID, choice.releaseID])
         try checkSettlement(on: pending, fixture: active, kept: kept, released: released,
                             choice: choice, transferID: transferID, keepTransferred: keepTransferred)
+        try checkTransferPath(contest.transferPath, on: pending, isKept: keepTransferred)
 
         #expect(try await active.upload(chooser, acknowledge: false) == queued)
         let partial = keepTransferred ? choiceID : choice.releaseID
@@ -61,6 +64,7 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
         for peer in [chooser, receiver] {
             try checkSettlement(on: peer.store, fixture: active, kept: kept, released: released,
                                 choice: choice, transferID: transferID, keepTransferred: keepTransferred)
+            try checkTransferPath(contest.transferPath, on: peer.store, isKept: keepTransferred)
             #expect(try pendingIDs(in: peer.store).isEmpty)
             try active.checkRetained(queued, on: peer)
         }
@@ -79,6 +83,7 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
         for peer in [restored.first, restored.second] {
             try checkSettlement(on: peer.store, fixture: restored, kept: kept, released: released,
                                 choice: choice, transferID: transferID, keepTransferred: keepTransferred)
+            try checkTransferPath(contest.transferPath, on: peer.store, isKept: keepTransferred)
             #expect(try peer.store.soloPackages(clientID: third).balances[DevelopmentProfileCloudFixture.package] == 1)
         }
         try await restored.checkCaughtUp()
@@ -165,6 +170,7 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
         let fixture: DevelopmentProfileCloudFixture
         let direct: Claim
         let transferred: Claim
+        let transferPath: [UUID]
         let transferID: UUID
     }
 
@@ -175,11 +181,12 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
         let decision: AttendanceDecision
     }
 
-    private func makeContest() async throws -> Contest {
+    private func makeContest(onward: Bool = false) async throws -> Contest {
         let fixture = try await DevelopmentProfileCloudFixture(initialBalance: 1, withThirdClient: true)
         let first = fixture.first, second = fixture.second
         let original = try first.store.book(clientID: fixture.clientID, at: time(540))
-        let moved = try first.store.book(clientID: fixture.recipientID, at: time(660))
+        let recipient = onward ? try #require(fixture.thirdClientID) : fixture.recipientID
+        let moved = try first.store.book(clientID: recipient, at: time(660))
         let bookings = try await fixture.upload(first)
         #expect(bookings.count == 2)
         try await fixture.fetch(bookings.map(\.operation.id), on: second)
@@ -195,13 +202,25 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
             throw PracticeSyncImportError.unsupportedPayload
         }
         #expect(transfer.allocations == [fixture.purchaseID: 1])
-        let transferred = try record(moved, on: second.store, fundingID: transferID)
+        let terminalID = onward ? UUID() : transferID
+        if onward {
+            try second.store.movePackageCredit(from: .personal(fixture.recipientID), to: recipient,
+                package: DevelopmentProfileCloudFixture.package, sessions: 1, expectedBalance: 1, id: terminalID)
+            let onwardTransfer = try #require(try await fixture.upload(second).first)
+            #expect(onwardTransfer.operation.id == terminalID)
+            guard case .packageCreditMove(let move) = try PracticeLedgerSyncWire.decode(onwardTransfer).entry.fact else {
+                throw PracticeSyncImportError.unsupportedPayload
+            }
+            #expect(move.allocations == [transferID: 1])
+        }
+        let path = onward ? [transferID, terminalID] : [transferID]
+        let transferred = try record(moved, on: second.store, fundingID: terminalID)
         #expect(try await fixture.upload(second).map(\.operation.id) == [transferred.id])
         try await fixture.fetch([transferred.id], on: first)
-        try await fixture.fetch([transferID], on: first)
+        for id in path.reversed() { try await fixture.fetch([id], on: first) }
         try await fixture.fetch([direct.id], on: second)
         try await fixture.checkCaughtUp()
-        return Contest(fixture: fixture, direct: direct, transferred: transferred, transferID: transferID)
+        return Contest(fixture: fixture, direct: direct, transferred: transferred, transferPath: path, transferID: terminalID)
     }
 
     private func recordIndependentCharge(in fixture: DevelopmentProfileCloudFixture) async throws -> (client: UUID, claim: Claim) {
@@ -295,16 +314,26 @@ struct DevelopmentOriginalAndTransferredCreditSyncTests {
         #expect(paid.headIDs == [kept.id] && paid.decision == kept.decision)
         #expect(unpaid.headIDs == [choice.releaseID] && unpaid.decision?.kind == .attended && unpaid.decision?.packagePayment == .needsPayment)
         #expect(!paid.hasLedgerConflict && !paid.hasPendingOutcome && !unpaid.hasLedgerConflict && !unpaid.hasPendingOutcome)
-        let charges = try [fixture.clientID, fixture.recipientID].flatMap { client in
+        let clients = [fixture.clientID, fixture.recipientID] + [fixture.thirdClientID].compactMap { $0 }
+        let contestVisits: Set<UUID> = [kept.visitID, released.visitID]
+        let charges = try clients.flatMap { client in
             try store.sessionLog(for: client, includingCharges: true).filter { entry in
-                if case .sessionCharge(_, _, .prepaid, _) = entry.activity { return true }
+                if case .sessionCharge(_, _, .prepaid, _) = entry.activity,
+                   case .payment(let visitID, _) = entry.id { return contestVisits.contains(visitID) }
                 return false
             }
         }
         #expect(charges.map(\.id) == [.payment(kept.visitID, isGroupPayer: false)])
-        for clientID in [fixture.clientID, fixture.recipientID] {
-            let row = try #require(try store.sessionLog(for: clientID).first { $0.id == .transaction(transferID) })
-            #expect(row.transferWasReleased == !keepTransferred)
+    }
+
+    private func checkTransferPath(_ path: [UUID], on store: PracticeStore, isKept: Bool) throws {
+        for id in path {
+            let raw = try #require(try store.ledgerHistory().first { $0.id == id })
+            guard case .packageCreditMove(let move) = raw.fact else { throw PracticeSyncImportError.unsupportedPayload }
+            for clientID in [move.sourceID, move.recipientID] {
+                let row = try #require(try store.sessionLog(for: clientID).first { $0.id == .transaction(id) })
+                #expect(row.transferWasReleased == !isKept)
+            }
         }
     }
 

@@ -103,6 +103,319 @@ struct DevelopmentLateMixedGroupAssignmentSyncTests {
         try await restored.checkCaughtUp()
     }
 
+    enum ReuseRoute: CaseIterable, Sendable {
+        case personal, assignedTransfer, personalTransfer, twoUnitTransfer
+
+        var selection: PaymentChoice {
+            switch self {
+            case .personal, .assignedTransfer: .init(true, .direct, .earlierTransfer)
+            case .personalTransfer: .init(false, .earlierTransfer)
+            case .twoUnitTransfer: .init(true, .earlierTransfer)
+            }
+        }
+    }
+
+    @Test(arguments: ReuseRoute.allCases, [true, false])
+    func ordinaryClearAndReusePreserveTheSelectedPayment(route: ReuseRoute, deliverPaymentFirst: Bool) async throws {
+        let open = try await prepareOpenReview()
+        let scenario = open.scenario
+        let selection = selectedVisits(route.selection, in: open)
+        let original = route == .personal ? open.directVisit : scenario.transferVisits[0]
+        let funding = route == .personal ? scenario.independentID : scenario.transfer.id
+        let (settled, choiceID) = try await restoreApproved(open, selecting: selection)
+        let clearID = try await clear(original, on: settled.first, in: settled)
+        #expect(try settled.first.store.prepareBackupExport().summary.remainingSessions == selection.remainingSessions + 1)
+        if !deliverPaymentFirst { try await settled.fetch([clearID], on: settled.second) }
+        let next = try await recordReuse(clientID: original.appointment.client.id, minute: 900, funding: funding,
+            on: settled.first, in: settled)
+        try checkReuse(next, choiceID: choiceID, clearID: clearID)
+        let pending = try settled.restoreLocal(from: settled.first.store, expectedRemainingSessions: selection.remainingSessions)
+        try checkAfterReuse(open, selecting: selection, cleared: original, spending: next, funding: funding, on: pending)
+        let pendingIDs = try await pending.db.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM ledger_outbox") }
+        #expect(pendingIDs == [next.payment.id])
+        #expect(try await settled.pending(settled.first).map(\.operation.id) == [next.payment.id])
+        #expect(try await settled.upload(settled.first).map(\.operation.id) == [next.payment.id])
+        try await settled.fetch([next.payment.id, next.bookingID], on: settled.second)
+        if deliverPaymentFirst {
+            #expect(try snapshot(settled.second.store).byID[next.payment.id] == nil)
+            try await settled.fetch([clearID], on: settled.second)
+        }
+        for peer in [settled.first, settled.second] {
+            try checkAfterReuse(open, selecting: selection, cleared: original, spending: next, funding: funding, on: peer.store)
+        }
+        try await settled.checkCaughtUp()
+        let recovered = try await settled.restore(from: settled.second.store, expectedRemainingSessions: selection.remainingSessions)
+        for peer in [recovered.first, recovered.second] {
+            try checkAfterReuse(open, selecting: selection, cleared: original, spending: next, funding: funding, on: peer.store)
+        }
+        let independent = try recovered.edit(recovered.second) { $0.email = DevelopmentProfileCloudFixture.independentEmail }
+        #expect(try await recovered.upload(recovered.second).map(\.operation.id) == [independent])
+        try await recovered.fetch([independent], on: recovered.first)
+        #expect(try recovered.first.store.clientProfile(id: recovered.clientID).details.email ==
+                DevelopmentProfileCloudFixture.independentEmail)
+        try await recovered.checkCaughtUp()
+    }
+
+    @Test(arguments: [ReuseRoute.personal, .assignedTransfer], [true, false])
+    func eitherPeerSettlesCompetingOrdinaryReuses(route: ReuseRoute, firstChooses: Bool) async throws {
+        let open = try await prepareOpenReview()
+        let scenario = open.scenario
+        let selection = selectedVisits(route.selection, in: open)
+        let original = route == .personal ? open.directVisit : scenario.transferVisits[0]
+        let funding = route == .personal ? scenario.independentID : scenario.transfer.id
+        let otherFunding = route == .personal ? scenario.transfer.id : scenario.independentID
+        let (settled, choiceID) = try await restoreApproved(open, selecting: selection)
+        let clearID = try await clear(original, on: settled.first, in: settled)
+        try await settled.fetch([clearID], on: settled.second)
+
+        let first = try await recordReuse(clientID: original.appointment.client.id, minute: 900, funding: funding, on: settled.first, in: settled)
+        let second = try await recordReuse(clientID: original.appointment.client.id, minute: 1020, funding: funding, on: settled.second, in: settled)
+        for visit in [first, second] { try checkReuse(visit, choiceID: choiceID, clearID: clearID) }
+        try await settled.upload(settled.first)
+        try await settled.upload(settled.second)
+        try await settled.fetch([second.payment.id, second.bookingID], on: settled.first)
+        try await settled.fetch([first.bookingID, first.payment.id], on: settled.second)
+        let openBalance = selection.remainingSessions + 1
+        let restored = try await settled.restore(from: settled.first.store, expectedRemainingSessions: openBalance)
+        for peer in [settled.first, settled.second, restored.first, restored.second] {
+            let state = try snapshot(peer.store)
+            #expect(state.groupCreditAssignmentConflicts.isEmpty)
+            let review = try #require(state.groupAssignmentReuseContests.first)
+            #expect(review.source.allocationID == choiceID && review.source.clearID == clearID)
+            #expect(Set(review.claims.map(\.paymentID)) == [first.payment.id, second.payment.id])
+            #expect(state.soloPackageClaims[funding, default: 0] == 0 && state.soloPackageClaims[otherFunding] == 1)
+            #expect(state.credits.reserved[funding] == 1 && state.partialGroupAssignmentTransferSessions == [scenario.transfer.id: 1])
+            #expect(state.releasedGroupAssignmentPayments == expectedReleases(open, selecting: selection))
+            let cleared = try peer.store.attendanceReview(appointmentID: original.appointment.id)
+            #expect(cleared.headIDs == [clearID] && cleared.decision == nil && !cleared.hasPendingOutcome)
+            for visit in [first, second] {
+                let held = try peer.store.attendanceReview(appointmentID: visit.appointment.id)
+                #expect(held.hasPendingOutcome && held.decision == nil && state.byID[visit.payment.id] == visit.payment)
+            }
+        }
+        try await settled.checkCaughtUp()
+        try await restored.checkCaughtUp()
+
+        let chooser = firstChooses ? restored.first : restored.second
+        let observer = firstChooses ? restored.second : restored.first
+        let kept = firstChooses ? second : first
+        let released = firstChooses ? first : second
+        let review = try #require(try chooser.store.reviewGroupAssignmentReuseConflict(for: released.appointment.id,
+            expectedBookingHeads: [released.bookingID], binding: restored.binding))
+        #expect(Set(review.claims.map(\.visitID)) == [kept.appointment.id, released.appointment.id])
+        #expect(try observer.store.reviewGroupAssignmentReuseConflict(for: kept.appointment.id,
+            expectedBookingHeads: [kept.bookingID], binding: restored.binding) == review)
+        let id = UUID()
+        let choice = try chooser.store.settleGroupAssignmentReuseConflict(review, keeping: kept.appointment.id, id: id)
+        #expect(choice.kept.paymentID == kept.payment.id && choice.released.paymentID == released.payment.id)
+        #expect(choice.source.allocationID == choiceID && choice.source.clearID == clearID && choice.source.fundingID == funding)
+        let pending = try restored.restoreLocal(from: chooser.store, expectedRemainingSessions: selection.remainingSessions)
+        let pendingIDs = try await pending.db.read { try UUID.fetchAll($0, sql: "SELECT op_id FROM ledger_outbox") }
+        #expect(pendingIDs == [id])
+        let wire = try #require(try await restored.upload(chooser).first)
+        #expect(wire.operation.id == id && wire.operation.recordType == PracticeLedgerSyncWire.ordinaryRecordType)
+        #expect(try PracticeLedgerSyncWire.decode(wire).entry.fact == .settleGroupAssignmentReuse(choice))
+        try await restored.fetch([id, id], on: observer)
+
+        let converged = try await restored.restore(from: observer.store, expectedRemainingSessions: selection.remainingSessions)
+        for store in [chooser.store, observer.store, pending, converged.first.store, converged.second.store] {
+            let state = try snapshot(store)
+            #expect(state.groupCreditAssignmentConflicts.isEmpty && state.groupAssignmentReuseContests.isEmpty)
+            #expect(state.soloPackageClaims[funding] == 1 && state.soloPackageClaims[otherFunding] == 1)
+            var releases = expectedReleases(open, selecting: selection)
+            releases[released.payment.id] = [funding]
+            #expect(state.releasedGroupAssignmentPayments == releases)
+            #expect(state.byID[kept.payment.id] == kept.payment && state.byID[released.payment.id] == released.payment)
+            let keptReview = try store.attendanceReview(appointmentID: kept.appointment.id)
+            let dueReview = try store.attendanceReview(appointmentID: released.appointment.id)
+            #expect(keptReview.decision?.packagePayment == .prepaid(funding) && !keptReview.hasPendingOutcome)
+            #expect(dueReview.decision?.kind == .attended && dueReview.decision?.packagePayment == .needsPayment && !dueReview.hasPendingOutcome)
+            for entry in open.rawEntries { #expect(state.byID[entry.id] == entry) }
+        }
+        try await restored.checkCaughtUp()
+        let later = try await clear(kept, on: converged.first, in: converged)
+        let next = try await recordReuse(clientID: kept.appointment.client.id, minute: 960, funding: funding,
+                                          on: converged.first, in: converged)
+        try checkReuse(next, choiceID: choiceID, clearID: later)
+        try await converged.upload(converged.first)
+        try await converged.fetch([next.payment.id, next.bookingID], on: converged.second)
+        #expect(try snapshot(converged.second.store).byID[next.payment.id] == nil)
+        try await converged.fetch([later], on: converged.second)
+        #expect(try converged.second.store.attendanceReview(appointmentID: next.appointment.id).decision?.packagePayment == .prepaid(funding))
+        #expect(try converged.second.store.attendanceReview(appointmentID: released.appointment.id).decision?.packagePayment == .needsPayment)
+        try await converged.checkCaughtUp()
+    }
+
+    @Test func opposingReuseChoicesReopenOnlyTheReturnedUnit() async throws {
+        let open = try await prepareOpenReview()
+        let funding = open.scenario.independentID
+        let selection = selectedVisits(.init(true, .direct, .earlierTransfer), in: open)
+        let (fixture, originalChoice) = try await restoreApproved(open, selecting: selection)
+        let late = try await fixture.anotherPeer()
+        let clearID = try await clear(open.directVisit, on: fixture.first, in: fixture)
+        try await fixture.fetch([clearID], on: fixture.second)
+        let client = open.directVisit.appointment.client.id
+        let first = try await recordReuse(clientID: client, minute: 900, funding: funding, on: fixture.first, in: fixture)
+        let second = try await recordReuse(clientID: client, minute: 1020, funding: funding, on: fixture.second, in: fixture)
+        try await fixture.upload(fixture.first)
+        try await fixture.upload(fixture.second)
+        try await fixture.fetch([second.payment.id, second.bookingID], on: fixture.first)
+        try await fixture.fetch([first.bookingID, first.payment.id], on: fixture.second)
+        let review = try #require(try fixture.first.store.reviewGroupAssignmentReuseConflict(for: first.appointment.id,
+            binding: fixture.binding))
+        let firstChoice = UUID(), secondChoice = UUID()
+        _ = try fixture.first.store.settleGroupAssignmentReuseConflict(review, keeping: first.appointment.id, id: firstChoice)
+        _ = try fixture.second.store.settleGroupAssignmentReuseConflict(review, keeping: second.appointment.id, id: secondChoice)
+        #expect(try await fixture.upload(fixture.first).map(\.operation.id) == [firstChoice])
+        #expect(try await fixture.upload(fixture.second).map(\.operation.id) == [secondChoice])
+        try await fixture.fetch([firstChoice, secondChoice], on: late)
+        #expect(try snapshot(late.store).byID[firstChoice] == nil)
+        try await fixture.fetch([first.bookingID, first.payment.id, second.bookingID, second.payment.id], on: late)
+        #expect(try snapshot(late.store).byID[firstChoice] == nil)
+        try await fixture.fetch([clearID], on: late)
+        let lateState = try snapshot(late.store)
+        #expect(lateState.byID[firstChoice] != nil && lateState.byID[secondChoice] != nil)
+        #expect(lateState.groupAssignmentReuseContests.first?.predecessorIDs == [firstChoice, secondChoice])
+        #expect(try await fixture.pendingInventory(late).isEmpty)
+        try await fixture.fetch([secondChoice], on: fixture.first)
+        try await fixture.fetch([firstChoice], on: fixture.second)
+        try await fixture.checkCaughtUp()
+
+        let restored = try await fixture.restore(from: fixture.first.store, expectedRemainingSessions: selection.remainingSessions + 1)
+        let reopened = try #require(try restored.first.store.reviewGroupAssignmentReuseConflict(for: second.appointment.id,
+            binding: restored.binding))
+        #expect(reopened.predecessorIDs == [firstChoice, secondChoice] && reopened.source.allocationID == originalChoice)
+        let before = try snapshot(restored.first.store)
+        #expect(before.releasedGroupAssignmentPayments == expectedReleases(open, selecting: selection))
+        #expect(before.soloPackageClaims[funding] == nil && before.credits.reserved[funding] == 1)
+        let finalID = UUID()
+        let final = try restored.first.store.settleGroupAssignmentReuseConflict(reopened, keeping: second.appointment.id, id: finalID)
+        #expect(final.predecessors == [firstChoice, secondChoice] && final.source.clearID == clearID)
+        #expect(try await restored.upload(restored.first).map(\.operation.id) == [finalID])
+        try await restored.fetch([finalID], on: restored.second)
+        for peer in [restored.first, restored.second] {
+            let state = try snapshot(peer.store)
+            #expect(state.groupAssignmentReuseContests.isEmpty && state.groupCreditAssignmentConflicts.isEmpty)
+            #expect(state.soloPackageClaims[funding] == 1)
+            #expect(state.releasedGroupAssignmentPayments[first.payment.id] == [funding])
+            #expect(state.byID[firstChoice] != nil && state.byID[secondChoice] != nil)
+            let kept = try peer.store.attendanceReview(appointmentID: second.appointment.id)
+            let due = try peer.store.attendanceReview(appointmentID: first.appointment.id)
+            #expect(kept.decision?.packagePayment == .prepaid(funding) && !kept.hasPendingOutcome)
+            #expect(due.decision?.packagePayment == .needsPayment && !due.hasPendingOutcome)
+        }
+        try await restored.checkCaughtUp()
+    }
+
+    @Test func competingAllocationsHoldAReuseOfEitherOriginalChoice() async throws {
+        let open = try await prepareOpenReview()
+        let scenario = open.scenario
+        let fixture = scenario.fixture
+        let first = fixture.first, second = fixture.second
+        let direct = selectedVisits(.init(true, .direct, .earlierTransfer), in: open)
+        let transfer = selectedVisits(.init(true, .earlierTransfer), in: open)
+        let directChoice = UUID(), transferChoice = UUID()
+        _ = try save(open.review, selecting: direct, on: first.store, id: directChoice)
+        _ = try save(open.review, selecting: transfer, on: second.store, id: transferChoice)
+        #expect(try await fixture.upload(first).map(\.operation.id) == [directChoice])
+        #expect(try await fixture.upload(second).map(\.operation.id) == [transferChoice])
+        let cleared = try await clear(open.directVisit, on: first, in: fixture)
+        let visit = try await recordReuse(clientID: open.directVisit.appointment.client.id, minute: 900,
+                                          funding: scenario.independentID, on: first, in: fixture)
+        try checkReuse(visit, choiceID: directChoice, clearID: cleared)
+        #expect(try await fixture.upload(first).map(\.operation.id) == [visit.payment.id])
+        try await fixture.fetch([visit.bookingID, visit.payment.id], on: second)
+        #expect(try snapshot(second.store).byID[visit.payment.id] == nil)
+        try await fixture.fetch([transferChoice], on: first)
+        try await fixture.fetch([cleared, directChoice], on: second)
+        for peer in [first, second] {
+            let state = try snapshot(peer.store)
+            #expect(state.groupCreditAssignmentConflicts.first?.decisionIDs == [directChoice, transferChoice])
+            #expect(state.soloPackageClaims[scenario.independentID, default: 0] == 0)
+            let review = try peer.store.attendanceReview(appointmentID: visit.appointment.id)
+            #expect(review.hasPendingOutcome && review.decision == nil && state.byID[visit.payment.id] == visit.payment)
+        }
+        try await fixture.checkCaughtUp()
+    }
+
+    private func restoreApproved(_ open: OpenReview, selecting selection: Selection) async throws
+        -> (DevelopmentProfileCloudFixture, UUID) {
+        let fixture = open.scenario.fixture
+        let choiceID = UUID()
+        _ = try save(open.review, selecting: selection, on: fixture.first.store, id: choiceID)
+        #expect(try await fixture.upload(fixture.first).map(\.operation.id) == [choiceID])
+        try await fixture.fetch([choiceID], on: fixture.second)
+        let settled = try await fixture.restore(from: fixture.second.store, expectedRemainingSessions: selection.remainingSessions)
+        return (settled, choiceID)
+    }
+
+    private func clear(_ visit: Visit, on peer: DevelopmentProfileCloudFixture.Peer,
+                       in fixture: DevelopmentProfileCloudFixture) async throws -> UUID {
+        let id = UUID()
+        try peer.store.correctAttendance(appointmentID: visit.appointment.id, expectedHeads: [visit.payment.id],
+            replacement: nil, note: "Cleared attendance", expectedBookingHeads: [visit.bookingID], id: id)
+        #expect(try await fixture.upload(peer).map(\.operation.id) == [id])
+        return id
+    }
+
+    private func checkReuse(_ visit: Visit, choiceID: UUID, clearID: UUID) throws {
+        guard case .outcome(let paid) = visit.payment.fact else { throw AttendanceError.invalidEntry }
+        #expect(paid.groupAssignmentReuse == .init(choiceID: choiceID, clearID: clearID))
+    }
+
+    private func expectedReleases(_ open: OpenReview, selecting selection: Selection) -> [UUID: Set<UUID>] {
+        let scenario = open.scenario
+        return Dictionary(uniqueKeysWithValues: open.visits.compactMap { visit -> (UUID, Set<UUID>)? in
+            guard selection.activeFunding[visit.payment.id] == nil else { return nil }
+            let funding = visit.payment.id == open.directVisit.payment.id ? scenario.independentID : scenario.transfer.id
+            return (visit.payment.id, [funding])
+        })
+    }
+
+    private func checkAfterReuse(_ open: OpenReview, selecting selection: Selection, cleared: Visit,
+                                 spending: Visit, funding: UUID, on store: PracticeStore) throws {
+        let scenario = open.scenario
+        let state = try snapshot(store)
+        #expect(state.groupCreditAssignmentConflicts.isEmpty)
+        #expect(state.soloPackageClaims[scenario.independentID, default: 0] == (selection.directVisitKeepsPayment ? 1 : 0))
+        #expect(state.soloPackageClaims[scenario.transfer.id, default: 0] == selection.transferSessions)
+        #expect(state.partialGroupAssignmentTransferSessions[scenario.transfer.id] == (selection.transferSessions == 1 ? 1 : nil))
+        let releases = expectedReleases(open, selecting: selection)
+        #expect(state.releasedGroupAssignmentPayments == releases)
+        for visit in open.visits where visit.payment.id != cleared.payment.id {
+            let active = selection.activeFunding[visit.payment.id]
+            let review = try store.attendanceReview(appointmentID: visit.appointment.id)
+            #expect(review.decision?.packagePayment == (active.map(SoloPackagePayment.prepaid) ?? .needsPayment))
+            if let originalFunding = releases[visit.payment.id]?.first {
+                let history = try store.sessionLog(for: visit.appointment.client.id, includingCharges: true)
+                #expect(history.filter {
+                    $0.id == .releasedAssignmentCharge(visit.payment.id, fundingID: originalFunding, isGroupPayer: false)
+                }.count == 1)
+            }
+        }
+        #expect(try store.attendanceReview(appointmentID: cleared.appointment.id).decision == nil)
+        #expect(try store.attendanceReview(appointmentID: spending.appointment.id).decision?.packagePayment == .prepaid(funding))
+        #expect(state.byID[spending.payment.id] == spending.payment)
+        for entry in open.rawEntries { #expect(state.byID[entry.id] == entry) }
+    }
+
+    private func recordReuse(clientID: UUID, minute: Int, funding: UUID, on peer: DevelopmentProfileCloudFixture.Peer,
+                             in fixture: DevelopmentProfileCloudFixture) async throws -> Visit {
+        let time = try AppointmentTime(civilDate: "2026-12-02", minuteOfDay: minute, zone: .gmt, duration: 60)
+        let appointment = try peer.store.book(clientID: clientID, at: time)
+        let booking = try #require(try await fixture.upload(peer).first)
+        let input = AttendanceInput(.attended)
+        let proposed = try #require(try peer.store.previewAttendance(input, appointmentID: appointment.id).proposed)
+        #expect(proposed.packagePayment == .prepaid(funding))
+        let id = UUID()
+        try peer.store.recordAttendance(input, appointmentID: appointment.id, expectedBookingHeads: [booking.operation.id],
+                                        expectedDecision: proposed, id: id)
+        let wire = try #require(try await fixture.pending(peer).first)
+        let payment = try PracticeLedgerSyncWire.decode(wire).entry
+        #expect(payment.id == id)
+        return .init(appointment: appointment, payment: payment, bookingID: booking.operation.id)
+    }
+
     @Test func differentUnrelatedVisitsReopenTheSameGroupChoice() async throws {
         let open = try await prepareOpenReview()
         let fixture = open.scenario.fixture

@@ -150,6 +150,9 @@ extension PracticeStore {
                 } else {
                     guard clients.contains(move.sourceID) else { continue }
                 }
+            case .settleGroupAssignmentReuse(let settlement) where staged[id]?.recordType == PracticeLedgerSyncWire.ordinaryRecordType:
+                guard settlement.bookingIDs.isSubset(of: bookingIDs),
+                      settlement.claims.allSatisfy({ soloAppointments.contains($0.visitID) }) else { continue }
             case .resolveGroupCreditAssignment(let decision) where staged[id]?.recordType == PracticeLedgerSyncWire.ordinaryRecordType:
                 guard groupIDs.contains(decision.groupID) else { continue }
             case .settleDirectPrepaid(let settlement) where staged[id]?.recordType == PracticeLedgerSyncWire.ordinaryRecordType:
@@ -198,7 +201,7 @@ extension PracticeStore {
                     if entry.clientID == nil { changedGroupCredit = true }
                 case .packageCreditMove(let move):
                     if move.sourceGroupID != nil { changedGroupCredit = true }
-                case .resolveGroupCreditAssignment:
+                case .resolveGroupCreditAssignment, .settleGroupAssignmentReuse:
                     changedGroupCredit = true
                 case .groupAttendance(let attendance):
                     if GroupDisbandCredit.releasedGroup(for: attendance, lookup: { known[$0] }) != nil {
@@ -331,6 +334,7 @@ enum PracticeLedgerSyncReplay {
         case .settleDirectPrepaid(let settlement):
             ids.formUnion(settlement.fundingEntries)
             ids.formUnion(settlement.predecessors)
+        case .settleGroupAssignmentReuse(let settlement): ids.formUnion(settlement.dependencies)
         case .resolveGroupCreditAssignment(let decision): ids.formUnion(decision.dependencies)
         case .groupAttendance(let attendance):
             if let review = attendance.reviewedMove { ids.insert(review.attendanceSourceID) }

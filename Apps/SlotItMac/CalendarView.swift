@@ -1670,6 +1670,10 @@ private struct DayTimeline: View {
                 !moveReview && !prepaidReview && !attendeeConflict && !attendeePlansUnavailable
             if hasConnectedAction {
                 trialAttendanceActions(for: appointment)
+            } else if !soloAttendanceTrial.isScoped && scheduleConflict && !card.isBumped && !moveReview,
+                      sharedAttendanceIDs.contains(appointment.id), let outcome,
+                      outcome != .needsReview && outcome != .paymentConflict {
+                Button("Clear Attendance…") { openGroupAttendance(appointment, .attendance) }
             } else if !soloAttendanceTrial.isScoped && ordinaryAttendance {
                 attendanceActions(for: appointment)
             } else if !soloAttendanceTrial.isScoped && !card.isBumped && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {

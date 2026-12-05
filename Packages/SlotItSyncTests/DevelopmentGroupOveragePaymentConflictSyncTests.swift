@@ -170,6 +170,204 @@ struct DevelopmentGroupOveragePaymentConflictSyncTests {
         try await settled.checkCaughtUp()
     }
 
+    enum UpgradeReview: CaseIterable, Sendable { case keepFirst, keepSecond, sameAmount }
+
+    @Test(arguments: UpgradeReview.allCases, [false, true])
+    func distinctUpgradePaymentsStayCollectedWhenEitherPeerChooses(keeping: UpgradeReview, separateRoots: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture(withThirdClient: true, maximumPeople: 3)
+        let first = fixture.first, second = fixture.second
+        let host = fixture.clientID, member = fixture.recipientID, selfPayer = try #require(fixture.thirdClientID)
+        let group = try first.store.createClientGroup(memberIDs: [host, member], defaults: .init(duration: 60))
+        let account = PackagePurchaseAccount.groupBuyer(groupID: group.id, clientID: host)
+        let package = GroupPackage(duration: 60, people: 2), personal = DevelopmentProfileCloudFixture.package
+        let smaller = UUID(), independent = UUID()
+        for (account, package, receipt) in [(account, package, smaller), (.personal(selfPayer), personal, independent)] {
+            let offer = try first.store.packagePurchaseOffer(for: account)
+            let quote = try #require(offer.quote(package, sessions: 2, date: "2026-12-01", planID: fixture.originalPlan.id))
+            #expect(try first.store.recordPackagePurchase(quote, for: account, id: receipt) == .recorded)
+        }
+        let refundable = UUID()
+        try first.store.recordPurchase(.init(date: "2026-11-29", sessions: 1, amount: 5_000), clientID: member, id: refundable)
+        let setup = try await fixture.upload(first)
+        #expect(Set(setup.map(\.operation.id)) == [group.revisionID, smaller, independent, refundable])
+        try await fixture.fetch(setup.map(\.operation.id), on: second)
+        let time = try AppointmentTime(civilDate: "2026-12-02", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let visit = try first.store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+        let booking = try await fixture.upload(first)
+        #expect(booking.count == 1)
+        try await fixture.fetch(booking.map(\.operation.id), on: second)
+        let session = try first.store.groupAttendanceSession(for: visit)
+        let attendees: Set<UUID> = [host, member, selfPayer]
+        let preview = try first.store.previewGroupAttendance(attendees, guestCount: 1, useSmallerPackage: true,
+                                                            additionalOwnSessions: [selfPayer], in: session)
+        let baseline = try #require(preview.operation.decision)
+        #expect(baseline.purchaseID == smaller && baseline.overage == .open(coveredPeople: 2))
+        let origin = UUID()
+        _ = try first.store.saveGroupAttendance(preview, in: session, id: origin)
+        let firstRoot = try await fixture.upload(first)
+        #expect(firstRoot.map(\.operation.id) == [origin])
+        #expect(try attendanceOperation(in: #require(firstRoot.first)) == preview.operation)
+        let otherOrigin: UUID
+        var roots = firstRoot
+        if separateRoots {
+            let otherSession = try second.store.groupAttendanceSession(for: visit)
+            let other = try second.store.previewGroupAttendance(attendees, guestCount: 1, useSmallerPackage: true,
+                                                                 additionalOwnSessions: [selfPayer], in: otherSession)
+            #expect(other.operation == preview.operation)
+            otherOrigin = UUID()
+            _ = try second.store.saveGroupAttendance(other, in: otherSession, id: otherOrigin)
+            let secondRoot = try await fixture.upload(second)
+            #expect(secondRoot.map(\.operation.id) == [otherOrigin])
+            #expect(try attendanceOperation(in: #require(secondRoot.first)) == preview.operation)
+            roots.append(contentsOf: secondRoot)
+        } else {
+            otherOrigin = origin
+            try await fixture.fetch([origin], on: second)
+        }
+
+        let original = fixture.originalPlan
+        let rates = original.prices.map { rate in
+            rate.people == 3 ? SessionPricing.Price(duration: rate.duration, people: 3, cents: 12_700) : rate
+        }
+        let changed = SessionPricing.Plan(id: original.id, name: original.name, prices: rates)
+        var pricing: UUID?
+        if keeping != .sameAmount {
+            pricing = try second.store.saveSessionPricing(.init(durations: [60], maximumPeople: 3, plans: [changed]),
+                                                          expectedRevisionID: second.store.sessionPricing().revisionID)
+            #expect(try await fixture.upload(second).map(\.operation.id) == pricing.map { [$0] })
+        }
+        let oldChoice = try hostPayment(for: visit, on: first.store)
+        let newChoice = try hostPayment(for: visit, on: second.store)
+        let oldQuote = try #require(oldChoice.upgrade), newQuote = try #require(newChoice.upgrade)
+        #expect(oldQuote.quote.charge == 3_000 && newQuote.quote.charge == (keeping == .sameAmount ? 3_000 : 4_700))
+        #expect(oldQuote.quote.date == newQuote.quote.date)
+        let paidDate = oldQuote.quote.date
+        let left = UUID(), right = UUID()
+        let balances: Decimal = 5
+        var alternatives: [UUID: GroupAttendanceOperation] = [:]
+        var raw: [PracticeSyncStoredOperation] = []
+        for (peer, review, id, quote) in [(first, oldChoice, left, oldQuote), (second, newChoice, right, newQuote)] {
+            try peer.store.saveDropInPayment(.upgrade, from: review, id: id)
+            let saved = try await fixture.pending(peer)
+            #expect(saved.map(\.operation.id) == [id])
+            let operation = try attendanceOperation(in: try #require(saved.first))
+            #expect(operation.predecessors == [id == left ? origin : otherOrigin] && operation.bookingHeads == session.bookingHeads)
+            #expect(operation.dropInPaymentResolution == .upgrade && operation.decision?.purchaseID == smaller)
+            #expect(operation.decision?.upgrade == quote && operation.decision?.attendeePayments == [selfPayer: .prepaid(independent)])
+            #expect(try peer.store.dailyValue(on: paidDate).paymentsCollected == quote.quote.charge)
+            #expect(try cashRows(on: peer.store, clientID: host) == [id: quote])
+            let pending = try fixture.restoreLocal(from: peer.store, expectedRemainingSessions: balances)
+            #expect(try pending.prepareBackupExport().summary.pending == 1)
+            #expect(try cashRows(on: pending, clientID: host) == [id: quote])
+            #expect(try pending.ledgerHistory().first { $0.id == id }?.fact == .groupAttendance(operation))
+            #expect(try await fixture.upload(peer) == saved)
+            raw.append(contentsOf: saved)
+            alternatives[id] = operation
+        }
+        let refundID = UUID()
+        let refund = SessionRefund(purchaseID: refundable, date: paidDate, sessions: 0, amount: 400, note: "Independent price correction")
+        try first.store.refundPurchase(refundable, on: refund.date, sessions: refund.sessions, amount: refund.amount,
+                                       note: refund.note, id: refundID)
+        let refunds = try await fixture.upload(first)
+        #expect(refunds.map(\.operation.id) == [refundID])
+        #expect(try PracticeLedgerSyncWire.decode(#require(refunds.first)).entry.fact == .refund(refund))
+        if separateRoots {
+            try await fixture.fetch([otherOrigin], on: first)
+            try await fixture.fetch([origin], on: second)
+        }
+        try await fixture.fetch((pricing.map { [$0] } ?? []) + [right, right], on: first)
+        try await fixture.fetch([left, refundID], on: second)
+        let heads: Set<UUID> = [left, right]
+        let bothCash = [left: oldQuote, right: newQuote]
+        let expectedCash = keeping == .sameAmount
+            ? [(left.uuidString < right.uuidString ? left : right): oldQuote] : bothCash
+        func check(on store: PracticeStore, heads: Set<UUID>, decision: GroupAttendanceDecision?, open: Bool) throws {
+            let review = try #require(try store.groupAttendanceReviews()[visit.id])
+            #expect(review.headIDs == heads && review.decision == decision && review.needsReview == open && !review.hasPendingOperations)
+            #expect(review.requiresPaymentChoice == open)
+            #expect(try cashRows(on: store, clientID: host) == expectedCash)
+            #expect(try store.dailyValue(on: paidDate).paymentsCollected == expectedCash.values.reduce(0) { $0 + $1.quote.charge } - refund.amount)
+            #expect(try store.refundState(purchaseID: refundable).applied == [refundID: refund])
+            #expect(try store.ledgerHistory().filter { if case .refund = $0.fact { true } else { false } }.map(\.id) == [refundID])
+            #expect(try store.soloPackages(clientID: host).balances[package] == 1)
+            #expect(try store.soloPackages(clientID: selfPayer).balances[personal] == 1)
+            for (owner, expected) in [(host, smaller), (selfPayer, independent)] {
+                let rows = try store.sessionLog(for: owner, includingCharges: true)
+                    .filter { $0.id == .payment(visit.id, isGroupPayer: owner == host) }
+                let row = try #require(rows.first)
+                #expect(rows.count == 1)
+                guard case .sessionCharge(_, _, .prepaid(let receipt), _) = row.activity else { throw AttendanceError.invalidEntry }
+                #expect(receipt == expected)
+            }
+        }
+        let beforeChoice = keeping == .sameAmount ? alternatives[left]?.decision : baseline
+        for peer in [first, second] {
+            try check(on: peer.store, heads: heads, decision: beforeChoice, open: keeping != .sameAmount)
+            try fixture.checkRetained(roots + raw + refunds, on: peer)
+        }
+        try await fixture.checkCaughtUp()
+
+        let recoveredOpen = try await fixture.restore(from: first.store, expectedRemainingSessions: balances)
+        for peer in [recoveredOpen.first, recoveredOpen.second] {
+            try check(on: peer.store, heads: heads, decision: beforeChoice, open: keeping != .sameAmount)
+        }
+        var resumed = recoveredOpen
+        var finalHeads = heads
+        var kept = try #require(beforeChoice)
+        if keeping != .sameAmount {
+            let chooser = keeping == .keepFirst ? recoveredOpen.second : recoveredOpen.first
+            let receiver = keeping == .keepFirst ? recoveredOpen.first : recoveredOpen.second
+            let selected = keeping == .keepFirst ? left : right
+            kept = try #require(alternatives[selected]?.decision)
+            let reviewSession = try chooser.store.groupAttendanceSession(for: visit)
+            let recordedChoices = try #require(reviewSession.review).recordedChoices
+            #expect(Set(recordedChoices.map(\.id)) == heads)
+            for choice in recordedChoices {
+                #expect(choice.isPaymentChoice && choice.dropInPaymentResolution == .upgrade && choice.decision == alternatives[choice.id]?.decision)
+            }
+            let choice = try chooser.store.previewGroupAttendanceChoice(selected, in: reviewSession)
+            #expect(choice.operation.predecessors == heads && choice.operation.keptDropInPaymentID == selected && choice.operation.decision == kept)
+            let resolution = UUID()
+            _ = try chooser.store.saveGroupAttendance(choice, in: reviewSession, id: resolution)
+            let queued = try await recoveredOpen.pending(chooser)
+            #expect(queued.map(\.operation.id) == [resolution])
+            #expect(try attendanceOperation(in: #require(queued.first)) == choice.operation)
+            let pendingChoice = try recoveredOpen.restoreLocal(from: chooser.store, expectedRemainingSessions: balances)
+            #expect(try pendingChoice.prepareBackupExport().summary.pending == 1)
+            finalHeads = [resolution]
+            try check(on: pendingChoice, heads: finalHeads, decision: kept, open: false)
+            #expect(try await recoveredOpen.upload(chooser) == queued)
+            try await recoveredOpen.fetch([resolution, resolution], on: receiver)
+            for peer in [chooser, receiver] {
+                try check(on: peer.store, heads: finalHeads, decision: kept, open: false)
+            }
+            try await recoveredOpen.checkCaughtUp()
+            resumed = try await recoveredOpen.restore(from: pendingChoice, expectedRemainingSessions: balances)
+        }
+        let laterSession = try resumed.second.store.groupAttendanceSession(for: visit)
+        let later = try resumed.second.store.previewGroupAttendance(attendees.subtracting([member]), guestCount: 2, in: laterSession)
+        let decision = try #require(later.operation.decision)
+        #expect(later.operation.predecessors == finalHeads && decision.upgrade == kept.upgrade && decision.attendeePayments == kept.attendeePayments)
+        let followup = UUID()
+        _ = try resumed.second.store.saveGroupAttendance(later, in: laterSession, id: followup)
+        let sent = try await resumed.upload(resumed.second)
+        #expect(sent.map(\.operation.id) == [followup])
+        #expect(try attendanceOperation(in: #require(sent.first)) == later.operation)
+        try await resumed.fetch([followup], on: resumed.first)
+        for peer in [resumed.first, resumed.second] {
+            try check(on: peer.store, heads: [followup], decision: decision, open: false)
+        }
+        try await resumed.checkCaughtUp()
+    }
+
+    private func cashRows(on store: PracticeStore, clientID: UUID) throws -> [UUID: VisitSessionUpgrade] {
+        let rows = try store.sessionLog(for: clientID, includingCharges: true)
+        return Dictionary(uniqueKeysWithValues: rows.compactMap { row in
+            guard case .sessionUpgrade(let upgrade) = row.activity, case .transaction(let id) = row.id else { return nil }
+            return (id, upgrade)
+        })
+    }
+
     private func hostPayment(for visit: Appointment, on store: PracticeStore) throws -> VisitDropInPayment {
         let lines = try store.reviewVisitPayment(for: visit)
         let host = try #require(lines.first { $0.isHost })

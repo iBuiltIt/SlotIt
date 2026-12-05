@@ -7,12 +7,23 @@ public struct PersonalTransferSettlement: Equatable, Codable, Sendable {
         public let visitID: UUID
         public let bookingHeads: Set<UUID>
         public let attendanceID: UUID
+        private let earlierTransfers: [UUID]?
 
-        package init(transferID: UUID, visitID: UUID, bookingHeads: Set<UUID>, attendanceID: UUID) {
+        package init(transferID: UUID, visitID: UUID, bookingHeads: Set<UUID>, attendanceID: UUID,
+                     earlierTransfers: [UUID] = []) {
             self.transferID = transferID
             self.visitID = visitID
             self.bookingHeads = bookingHeads
             self.attendanceID = attendanceID
+            self.earlierTransfers = earlierTransfers.isEmpty ? nil : earlierTransfers
+        }
+
+        package func transferPath(from purchaseID: UUID) -> [UUID] {
+            transferID == purchaseID ? [] : (earlierTransfers ?? []) + [transferID]
+        }
+
+        fileprivate func hasValidPath(from purchaseID: UUID) -> Bool {
+            earlierTransfers.map { !$0.isEmpty && transferID != purchaseID } ?? true
         }
     }
 
@@ -31,12 +42,17 @@ public struct PersonalTransferSettlement: Equatable, Codable, Sendable {
     }
 
     package var fundingEntries: Set<UUID> {
-        [purchaseID, kept.transferID, kept.attendanceID, released.transferID, released.attendanceID]
+        Set(kept.transferPath(from: purchaseID) + released.transferPath(from: purchaseID))
+            .union([purchaseID, kept.attendanceID, released.attendanceID])
     }
 
     package var hasDistinctFunding: Bool {
-        let sources: Set<UUID> = [kept.transferID, released.transferID]
-        return sources.count == 2 && fundingEntries.count == (sources.contains(purchaseID) ? 4 : 5)
+        let paths = [kept.transferPath(from: purchaseID), released.transferPath(from: purchaseID)]
+        return kept.transferID != released.transferID &&
+            kept.hasValidPath(from: purchaseID) && released.hasValidPath(from: purchaseID) &&
+            Set([purchaseID, kept.attendanceID, released.attendanceID]).count == 3 &&
+            paths.allSatisfy { Set($0).count == $0.count &&
+                Set($0).isDisjoint(with: [purchaseID, kept.attendanceID, released.attendanceID]) }
     }
 
     package var predecessors: Set<UUID> { comparedChoices ?? [] }
@@ -94,10 +110,16 @@ public struct PersonalTransferSettlement: Equatable, Codable, Sendable {
                   receipt.clientID == purchase.groupID else { return nil }
             clientID = purchase.groupID
         } else {
-            guard let transfer = entries[claim.transferID], case .packageCreditMove(let move) = transfer.fact,
-                  move.isValid, move.sourceID == purchase.groupID, move.sourceGroupID == nil, move.package == purchase.package,
-                  move.allocations == [purchaseID: 1], transfer.clientID == move.recipientID else { return nil }
-            clientID = move.recipientID
+            var source = purchaseID
+            var owner = purchase.groupID
+            for id in claim.transferPath(from: purchaseID) {
+                guard let transfer = entries[id], case .packageCreditMove(let move) = transfer.fact,
+                      move.isValid, move.sourceID == owner, move.sourceGroupID == nil, move.package == purchase.package,
+                      move.allocations == [source: 1], transfer.clientID == move.recipientID else { return nil }
+                source = id
+                owner = move.recipientID
+            }
+            clientID = owner
         }
         guard let outcome = entries[claim.attendanceID], outcome.clientID == clientID,
               case .outcome(let operation) = outcome.fact, operation.appointmentID == claim.visitID,

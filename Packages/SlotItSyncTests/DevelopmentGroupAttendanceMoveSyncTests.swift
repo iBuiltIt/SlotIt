@@ -47,7 +47,7 @@ struct DevelopmentGroupAttendanceMoveSyncTests {
     }
 
     private enum Overage: CaseIterable, Sendable {
-        case paymentDue, upgrade
+        case paymentDue, upgrade, waived, complimentary, applied, boughtAndApplied
     }
 
     @Test(arguments: [false, true], [false, true])
@@ -164,24 +164,80 @@ struct DevelopmentGroupAttendanceMoveSyncTests {
         let paid = UUID()
         _ = try recording.store.saveGroupAttendance(preview, in: session, id: paid)
         #expect(try await fixture.upload(recording).map(\.operation.id) == [paid])
+        let movePayment: VisitPaymentLine = try #require(try recording.store.reviewVisitPayment(for: original).first(where: \.isHost))
+        let full = GroupPackage(duration: original.time.duration, people: 3)
         let sourceID: UUID
         var upgrade: VisitSessionUpgrade?
-        if overage == .upgrade {
-            let payments = try recording.store.reviewVisitPayment(for: original)
-            let bill = try #require(payments.first { $0.isHost }?.dropInPayment)
+        var fullReceipt: LedgerEntry?
+        var expectedFunding = funding
+        var adjustmentIDs: [UUID] = []
+        switch overage {
+        case .paymentDue:
+            sourceID = paid
+        case .upgrade:
+            let bill = try #require(movePayment.dropInPayment)
             upgrade = try #require(bill.upgrade)
             sourceID = UUID()
             try recording.store.saveDropInPayment(.upgrade, from: bill, id: sourceID)
+        case .waived:
+            let waiver = try #require(movePayment.waiver)
+            try recording.store.saveGroupOverages(waiver)
+            let entries = try await fixture.upload(recording)
+            sourceID = try #require(entries.first).operation.id
+            #expect(entries.map(\.operation.id) == [sourceID])
+            adjustmentIDs = [sourceID]
+        case .complimentary:
+            let bill = try #require(movePayment.dropInPayment)
+            sourceID = UUID()
+            try recording.store.saveDropInPayment(.noCharge(clients: [], guests: 1), from: bill, id: sourceID)
+        case .applied, .boughtAndApplied:
+            let bill = try #require(movePayment.dropInPayment)
+            let account = PackagePurchaseAccount.groupBuyer(groupID: session.roster.id, clientID: fixture.clientID)
+            let offer = try overage == .applied ? recording.store.packagePurchaseOffer(for: account) : bill.offer
+            let quote = try #require(offer.quote(full, sessions: 2, date: "2026-12-02", planID: bill.pricingPlanID))
+            if overage == .boughtAndApplied {
+                sourceID = UUID()
+                try recording.store.saveDropInPayment(.purchase(quote), from: bill, id: sourceID)
+                let acquired = ScheduleIdentity.version5(namespace: sourceID, name: "visit-payment-purchase")
+                let entries = try await fixture.upload(recording)
+                #expect(Set(entries.map(\.operation.id)) == [sourceID, acquired])
+                let application = try #require(entries.first { $0.operation.id == sourceID })
+                let receipt = try #require(entries.first { $0.operation.id == acquired })
+                let purchase = try PracticeLedgerSyncWire.decode(receipt).entry
+                #expect(purchase.matchesPaymentApplication(try PracticeLedgerSyncWire.decode(application).entry))
+                fullReceipt = purchase
+                adjustmentIDs = [sourceID, acquired]
+            } else {
+                let acquired = UUID()
+                #expect(try recording.store.recordPackagePurchase(quote, for: account, id: acquired) == .recorded)
+                let purchaseEntries = try await fixture.upload(recording)
+                #expect(purchaseEntries.map(\.operation.id) == [acquired])
+                fullReceipt = try PracticeLedgerSyncWire.decode(try #require(purchaseEntries.first)).entry
+                let latest = try #require(try recording.store.reviewVisitPayment(for: original).first(where: \.isHost))
+                guard case .overage(let application)? = latest.settlement else { throw AttendanceError.invalidEntry }
+                try recording.store.saveGroupOverages(application)
+                let applied = try await fixture.upload(recording)
+                sourceID = try #require(applied.first).operation.id
+                #expect(applied.map(\.operation.id) == [sourceID])
+                adjustmentIDs = [sourceID, acquired]
+            }
+            #expect(fullReceipt?.fact == .groupPurchase(quote) && fullReceipt?.clientID == fixture.clientID)
+            expectedFunding = fullReceipt?.id
+        }
+        if sourceID != paid, adjustmentIDs.isEmpty {
             #expect(try await fixture.upload(recording).map(\.operation.id) == [sourceID])
-        } else {
-            sourceID = paid
+            adjustmentIDs = [sourceID]
         }
         try await fixture.fetch([move.operation.id], on: recording)
-        try await fixture.fetch(sourceID == paid ? [paid] : [sourceID, paid], on: moving)
+        try await fixture.fetch(adjustmentIDs + [paid], on: moving)
         let review = try #require(try moving.store.groupAttendanceMoveReview(appointmentID: original.id))
         #expect(try recording.store.groupAttendanceMoveReview(appointmentID: original.id) == review)
-        #expect(review.recordedDecision.purchaseID == funding && review.recordedDecision.upgrade == upgrade && review.priorID == sourceID)
-        let open = try fixture.restoreLocal(from: moving.store, expectedRemainingSessions: 3)
+        #expect(review.recordedDecision.purchaseID == expectedFunding && review.recordedDecision.upgrade == upgrade && review.priorID == sourceID)
+        #expect(review.recordedDecision.noChargeGuestCount == (overage == .complimentary ? 1 : 0))
+        #expect(review.recordedDecision.overage == (overage == .waived ? .waived(coveredPeople: 2) :
+            overage == .paymentDue ? .open(coveredPeople: 2) : nil))
+        let purchasedSessions = fullReceipt == nil ? 0 : 2
+        let open = try fixture.restoreLocal(from: moving.store, expectedRemainingSessions: Decimal(3 + purchasedSessions))
         #expect(try open.groupAttendanceMoveReview(appointmentID: original.id) == review)
 
         let choiceID = UUID()
@@ -194,7 +250,7 @@ struct DevelopmentGroupAttendanceMoveSyncTests {
         }
         #expect(pending.operation.id == choiceID && choice.predecessors == [sourceID])
         #expect(choice.decision == (keeping ? review.recordedDecision : nil))
-        let balance: Decimal = keeping ? 3 : 4
+        let balance = Decimal((keeping ? 3 : 4) + purchasedSessions)
         let restoredPending = try fixture.restoreLocal(from: moving.store, expectedRemainingSessions: balance)
         #expect(try await fixture.upload(moving) == changes)
         try await fixture.fetch([choiceID, choiceID], on: recording)
@@ -202,7 +258,14 @@ struct DevelopmentGroupAttendanceMoveSyncTests {
         for store in [moving.store, recording.store, restored.first.store, restored.second.store] {
             #expect(try store.groupAttendanceMoveReview(appointmentID: original.id) == nil)
             #expect(try store.groupAttendanceReviews()[original.id]?.decision == choice.decision)
-            #expect(try store.soloPackages(clientID: fixture.clientID).balances[package] == (keeping ? 1 : 2))
+            let credit = try store.soloPackages(clientID: fixture.clientID).balances
+            #expect(credit[package] == (keeping && fullReceipt == nil ? 1 : 2))
+            if let fullReceipt {
+                #expect(credit[full] == (keeping ? 1 : 2))
+                #expect(try store.ledgerHistory().filter { $0.id == fullReceipt.id } == [fullReceipt])
+                guard case .groupPurchase(let quote) = fullReceipt.fact else { throw AttendanceError.invalidEntry }
+                #expect(try store.dailyValue(on: quote.date).paymentsCollected == quote.charge)
+            }
             if let upgrade {
                 let history = try store.sessionLog(for: fixture.clientID, includingCharges: true)
                 let cash = history.filter { if case .sessionUpgrade = $0.activity { true } else { false } }

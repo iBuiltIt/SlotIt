@@ -29,10 +29,11 @@ uses ordinary saves and the app adapter with fake CloudKit in isolated
 practices. Connected saves run without per-operation launch arguments.
 
 - The December 4 whole-package regression passed 940 tests in 118 suites.
-  The integrated adapter batches passed 97 compatible tests in 37 suites
-  and 165 conflict tests in 56 suites. The same application and Store
-  sources compiled on matching Mac and iPhone development targets,
-  including the three-visit review.
+  The final integrated adapter batches passed 104 compatible tests in
+  42 suites and 175 conflict tests in 60 suites. The same application
+  and Store sources compiled on matching Mac and iPhone development
+  targets. This closes implementation acceptance for the ordinary
+  workflows in the matrix.
   The transfer coverage includes both directions and different package
   durations and headcounts. When a moved visit also competed for prepaid
   credit, either review could be saved first and the other stayed open.
@@ -116,11 +117,33 @@ practices. Connected saves run without per-operation launch arguments.
   stayed attended with payment due, and all three original charges
   survived open, pending and settled restore. A further edit synced
   with empty queues. Both matching development targets compiled.
-- Calendar, attendance and ledger cases remain open in the matrix. The
-  owner confirmed that classified cancellations and refunds keep their
+- The owner confirmed that classified cancellations and refunds keep their
   current screens. The existing store saves and conflict reviews are in
   scope. Signed checks are representative. Legacy history, older backups
   and mixed-version sync are release compatibility work.
+- The owner approved closing the remaining calendar, attendance and
+  ledger cases, including Clear and reuse after a three-visit choice.
+  Opposing money-only refund choices now have adapter evidence for open
+  and pending restore. Matching choices converged, opposing choices
+  offered the same two refunds, and a separate refund stayed applied.
+- The [signed ordinary attendance and credit review](#signed-ordinary-attendance-and-credit-review)
+  passed on matching Mac and iPhone development builds. A No-show and
+  Clear used no credit. An ordinary prepaid credit choice kept exactly
+  one debit and both visits, with empty outboxes in the verified backups.
+- Competing spends of the same returned unit now have an exact
+  visit credit review. Both choices retained the original three-visit
+  allocation and its payment audit. Open and pending restore, a later
+  Clear and another synced payment passed.
+- Either peer can choose between two paid Upgrades for the same visit.
+  Both distinct collected amounts remain in Purchases and Daily Value,
+  and the selected upgrade controls the visit’s effect and single
+  debit. Matching amounts coalesce. An independent refund and a separate
+  payer’s debit survived open and pending recovery and another correction.
+- Equivalent first attendance from both devices now supplies a common
+  basis for comparing later payment actions. Both original records
+  survive. The adapter passed either peer’s paid and unpaid choices,
+  late initial attendance, pending recovery and another correction.
+  Both complete batches and matching development builds passed.
 
 The signed recurring guest and older-build upgrade check passed. Spoken
 VoiceOver and the iOS 17 runtime check remain open.
@@ -1889,3 +1912,26 @@ The Mac backups before and after restore and the restored iPhone ledger
 have the same operation IDs and payloads. The two-session purchase funded
 one transfer, and one attendance entry used that transfer as its prepaid
 receipt. The restored Mac backup and iPhone store have empty pending queues.
+
+### Signed ordinary attendance and credit review
+
+On December 4, a fresh signed fake practice had a 9 a.m. Pacific booking
+for Harper Example. The iPhone saved **No-show** with zero charge. The Mac
+received it and cleared attendance. The iPhone returned the same visit
+to **Booked**. The verified Mac backup contained the original booking,
+the exact No-show and Clear, and empty exported outboxes.
+
+The Mac also recorded one prepaid session and booked separate 10 a.m.
+and noon visits. The iPhone recorded 10 a.m. attendance while its
+development connection was simulated offline, and the Mac recorded noon.
+After reconnection the iPhone chose the Mac’s noon payment in **Review
+Prepaid Session**. The Mac showed **Needs Payment** for 10 a.m. and
+**Attended** with the prepaid session for noon. Its verified backup kept
+both original charges, the exact choice and release, and empty outboxes.
+
+In a third pair of visits, the iPhone used Harper’s session directly at
+2 p.m. while offline. The Mac transferred that session to Quinn Example
+and recorded Quinn’s 4 p.m. visit. After reconnection the Mac chose the
+iPhone’s direct claim. The iPhone still showed both visits attended.
+The Mac showed payment due for Quinn. Its verified backup kept the exact
+transfer and both raw charges with one effective debit and empty outboxes.

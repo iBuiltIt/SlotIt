@@ -1312,6 +1312,11 @@ extension PracticeStore {
                 for heads in move.assignmentDecisions.values { required.formUnion(heads) }
             case .settleDirectPrepaid(let settlement):
                 required.formUnion(settlement.fundingEntries.union([settlement.releaseID]))
+            case .settleGroupAssignmentReuse(let settlement):
+                required.formUnion(settlement.dependencies)
+                guard settlement.claims.allSatisfy({ byID[$0.bookingID]?.appointmentID == $0.visitID }) else {
+                    throw PracticeBackupError.damaged
+                }
             case .resolveGroupCreditAssignment(let decision):
                 required.formUnion(decision.dependencies)
             case .settlePersonalTransfer(let settlement):

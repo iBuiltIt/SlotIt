@@ -29,6 +29,7 @@ struct PhoneGroupAttendanceDraft: Equatable {
         let savedGuestCount = saved?.guestCount ?? 0
         scheduledGuests = Set(planned.prefix(savedGuestCount).map(\.id))
         additionalGuests = savedGuestCount - scheduledGuests.count
+        clearing = session.requiresClearingOverlappingBooking
         personalMembers = Set(session.roster.members.compactMap { member -> UUID? in
             guard let payment = saved?.attendeePayments[member.id], payment != .noCharge else { return nil }
             return member.id

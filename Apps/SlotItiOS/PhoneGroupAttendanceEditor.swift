@@ -74,7 +74,7 @@ struct PhoneGroupAttendanceEditor: View {
                 }
                 if !reviewingPayment {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { save() }
+                        Button(context?.session.requiresClearingOverlappingBooking == true ? "Clear Attendance" : "Save") { save() }
                             .keyboardShortcut("s", modifiers: .command)
                             .disabled(!canSave)
                             .accessibilityIdentifier("save-group-attendance")
@@ -98,6 +98,7 @@ struct PhoneGroupAttendanceEditor: View {
 
     private var title: LocalizedStringKey {
         if reviewingPayment { return "Review Payment" }
+        if context?.session.requiresClearingOverlappingBooking == true { return "Clear Attendance" }
         return context?.isCorrection == true ? "Edit Attendance" : "Record Attendance"
     }
 
@@ -111,7 +112,7 @@ struct PhoneGroupAttendanceEditor: View {
             if let context, let draft {
                 recordedChoices(context)
                 if !reviewingPayment {
-                    if context.isCorrection { correctionSection }
+                    if context.isCorrection && !context.session.requiresClearingOverlappingBooking { correctionSection }
                     if !draft.clearing {
                         regularsSection(context, draft: draft)
                         dropInsSection(context, draft: draft)
@@ -137,7 +138,9 @@ struct PhoneGroupAttendanceEditor: View {
                 Text(time.start.formatted(style.weekday(.wide).month().day().hour().minute()))
                     .foregroundStyle(.secondary)
             }
-            if reviewingPayment {
+            if context?.session.requiresClearingOverlappingBooking == true {
+                Text("Clear attendance before moving or canceling this overlapping visit.").foregroundStyle(.secondary)
+            } else if reviewingPayment {
                 Text("Choose the payment to keep for this visit.").foregroundStyle(.secondary)
             } else if context?.session.review?.needsReview == true {
                 Text("Attendance needs review. Check who came before saving.")
@@ -433,7 +436,7 @@ struct PhoneGroupAttendanceEditor: View {
             guard !Task.isCancelled else { return }
             context = initial
             draft = PhoneGroupAttendanceDraft(session: initial.session)
-            if startWithDropIn { showingPicker = true }
+            if startWithDropIn && !initial.session.requiresClearingOverlappingBooking { showingPicker = true }
         } catch {
             guard !Task.isCancelled else { return }
             issue = message(for: error, fallback: "Couldn’t open attendance. Try again.")

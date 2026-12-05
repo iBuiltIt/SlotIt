@@ -69,6 +69,10 @@ enum PracticeLedgerSyncWire {
             guard type == ordinaryRecordType, record.entry.clientID == nil, decision.hasValidIDs(id: record.id)
             else { throw PracticeSyncImportError.unsupportedPayload }
         }
+        if case .settleGroupAssignmentReuse(let settlement) = record.entry.fact {
+            guard type == ordinaryRecordType, record.entry.clientID != nil, settlement.hasValidIDs(id: record.id)
+            else { throw PracticeSyncImportError.unsupportedPayload }
+        }
         if case .outcome(let operation) = record.entry.fact {
             guard operation.reviewedMoveClear == nil,
                   operation.reviewedPaidMove == nil || type == ordinaryRecordType
@@ -90,7 +94,7 @@ enum PracticeLedgerSyncWire {
             switch record.entry.fact {
             case .packageCreditMove(let move):
                 guard move.isValid, record.entry.clientID == move.recipientID else { throw PracticeSyncImportError.unsupportedPayload }
-            case .settlePersonalTransfer, .settleDirectPrepaid, .outcome:
+            case .settlePersonalTransfer, .settleDirectPrepaid, .settleGroupAssignmentReuse, .outcome:
                 guard record.entry.clientID != nil else { throw PracticeSyncImportError.unsupportedPayload }
             case .billing(let revision):
                 if case .sessionPricing = revision.change { throw PracticeSyncImportError.unsupportedPayload }
