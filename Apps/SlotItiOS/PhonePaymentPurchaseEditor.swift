@@ -61,7 +61,7 @@ struct PhonePaymentPurchaseEditor: View {
     @State private var error: String?
 
     private enum DiscountMode: String, CaseIterable {
-        case practice = "Practice discount"
+        case practice = "Default discount"
         case percentage = "Percentage"
         case amount = "Amount"
     }

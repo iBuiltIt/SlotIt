@@ -24,7 +24,7 @@ struct PhonePreservedWorkView: View {
                                 .accessibilityIdentifier("preserved-work.other")
                         }
                     } footer: {
-                        Text("SlotIt kept this work on this iPhone when it opened the restored practice.")
+                        Text("SlotIt kept this work on this iPhone when it opened the restored data.")
                     }
                 }
             }

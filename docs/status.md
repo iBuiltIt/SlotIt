@@ -14,6 +14,13 @@ Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
 
+The owner approved **Account** for shared settings and action labels for
+setup and recovery. iPhone uses **Settings > Account > Backup & Restore**.
+Mac uses **File > Back Up SlotIt Data…** and **File > Restore Backup…**.
+The isolated Mac walkthrough opened both file panels and verified the
+revised bundled Help, including the enlarged **Calendar time** picture.
+The iPhone Simulator Settings-to-backup test passed.
+
 The owner approved replacing the iPhone tabs and sync footer with a
 top-left menu on the same toolbar row as **Today**. Calendar, Clients,
 Overview and Settings are always available inside the workspace. Client follow-up badges use the Session Log’s awake
@@ -33,8 +40,8 @@ See the [iPhone scope](ios-scope-and-risks.md) and
 The owner approved removing the Mac sync footer. The connected workspace
 shows **Review Sync Issues** beside **Overview** when a conflict or recovery
 needs attention. The Clients dot still follows the Session Log. **Settings >
-iCloud** holds sync status and **Sync Now**. **File > Restore Practice…**
-starts a restore. In the signed Mac test practice, an elapsed fake visit
+iCloud** holds sync status and **Sync Now**. **File > Restore Backup…**
+starts a restore. In the signed Mac test workspace, an elapsed fake visit
 marked **Clients**, then competing phone-number edits added **Review Sync
 Issues**. Saving the choice on Mac cleared the sync button while **Clients**
 stayed marked. Recording a no-show cleared the Clients dot. **Sync Now**
@@ -44,9 +51,9 @@ connected File restore preview opened and cancelled. See the
 [Help backlog](manual-update-backlog.md).
 
 The owner approved iPhone History pull-to-refresh and live updates. In a
-connected practice, pulling down runs the same iCloud action as Settings’
+iCloud-connected workspace, pulling down runs the same iCloud action as Settings’
 **Sync Now** before reloading History. The open History reloads when the
-practice receives changes. On the signed test iPhone, the test visit
+data syncs. On the signed test iPhone, the test visit
 disappeared from **Needs Attention** after recording a no-show on Mac
 while History stayed open. The owner pulled down in History on the final
 signed test build, and **Last synced** showed 3:20 p.m. after the 3:19 p.m.
@@ -54,54 +61,54 @@ launch. The earlier automatic delivery delay for Rowan Toolbar Test
 remains unexplained.
 
 The owner approved configuring both existing App IDs and promoting the
-CloudKit schema for their private customer practice. Both App IDs now authorize
+CloudKit schema for their private SlotIt data. Both App IDs now authorize
 `iCloud.dev.slotit.SlotIt`. CloudKit Console confirmed deployment of the three
-practice record types and operation indexes to that container’s Production
+SlotIt record types and operation indexes to that container’s Production
 environment. Only schema definitions were copied from the development
 container. The 41 focused isolation, sync and restore tests passed.
 `./run.sh` selects the customer Release configuration. Both Mac launchers
 use the signing team from the ignored `private/apple-development-team` file
 or the `SLOTIT_DEVELOPMENT_TEAM` override. Both hardware builds
 were signed for production CloudKit with Xcode’s development push entitlement.
-The iPhone was updated in place and created an empty private practice. It
-showed a successful sync and saved its production practice binding. After
-macOS approved the newly signed build, the Mac found that practice, joined
-it using **Sync Existing Practice**, and showed **Last synced**. A second
-`./run.sh` reopened the synced calendar. The old local Mac practice was left
+The iPhone was updated in place and created an empty private workspace. It
+showed a successful sync and saved its production sync binding. After
+macOS approved the newly signed build, the Mac found the data.
+**Sync Existing SlotIt Data** opened it and showed **Last synced**. A second
+`./run.sh` reopened the synced calendar. The old local Mac data was left
 in place. These checks cover foreground sync on both devices. Public
 distribution is outside the approved scope.
 
-The owner approved a [shared test practice](building.md#try-the-shared-practice)
+The owner approved a [shared test workspace](building.md#try-the-shared-test-workspace)
 for trying customer setup, reinstall and restore with fake data. `./run-test.sh`
 opens the signed Mac verification app and `./run-test.sh --clean` removes its local
-copy. The practice has no name in the app. A fresh Mac checks iCloud and
-waits for **Sync Existing Practice**, **Restore Backup…**, or **Start Over…**.
-Starting over warns that the shared practice will be erased on all devices
+copy. A fresh Mac checks iCloud and offers **Sync Existing SlotIt Data**,
+**Restore Backup…**, or **Start Over…**.
+Starting over warns that the shared workspace will be erased on all devices
 and requires explicit confirmation. Backup preview works before opening the
-shared copy, and the connected **File > Restore Practice…** opens the same
+shared copy, and the connected **File > Restore Backup…** opens the same
 shared restore review. **SlotIt Test** opens the same private development
-practice on iPhone. Its dedicated App ID authorizes the development container
+workspace on iPhone. Its dedicated App ID authorizes the development container
 only, and it installs alongside live SlotIt. The signed iPhone 13 build
 showed a fake client saved through `./run-test.sh`. The live installation
 was verified in place using its device metadata. Both test builds offer to
-create the practice if iCloud has none. The
+set up SlotIt if there is no SlotIt data in iCloud. The
 local Mac app remains available from the Xcode scheme. Its normal bundle
 identifier lacks the development container entitlement. The older signed
 sample remains separate. An empty Mac could not import one of its records.
 
 The signed Mac clean run showed the startup warning and let the owner’s
 fake backup be previewed before sync. Cancelling the erase confirmation
-returned to setup. Choosing **Sync Existing Practice** reopened the existing
-booking, and **File > Restore Practice…** opened the shared restore review.
+returned to setup. Choosing **Sync Existing SlotIt Data** reopened the existing
+booking, and **File > Restore Backup…** opened the shared restore review.
 The 36 focused restore checks passed, including a verified empty replacement.
 
-The owner’s earlier December 5 Desktop backup has a different practice ID
-from the shared test practice. The connected restore currently refuses it.
-A backup from the shared test practice passes the identity check. Decide
-whether to offer explicit replacement from a verified backup of a different
-practice before changing this guard.
+The owner’s earlier December 5 Desktop backup has a different SlotIt data ID
+from the shared test workspace. The connected restore currently refuses it.
+A backup from the shared test workspace passes the identity check. Decide
+whether to offer explicit replacement from a verified backup with a different
+SlotIt data ID before changing this guard.
 
-The signed Mac created the shared practice. A clean iPhone 13 install opened
+The signed Mac created the shared workspace. A clean iPhone 13 install opened
 it without launch arguments and received a fake client. A shared restore removed the
 second client and an iPhone booking queued with simulated offline sync.
 The iPhone rejoined on launch. A fresh iPhone booking reached the Mac and
@@ -118,14 +125,14 @@ and one iPhone on the same Apple ID. Keep supported conflicts resolvable on
 either device. Use a sequential handoff with one offline device for signed
 conflict checks.
 
-### Shared practice sync
+### Sync coverage
 
-The owner gave Go on December 4 for [one sync mechanism for every saved practice record](Phase-B-design.md#complete-practice-sync-coverage).
+The owner gave Go on December 4 for [one sync mechanism for every saved SlotIt record](Phase-B-design.md#complete-slotit-sync-coverage).
 Compatible changes merge automatically. Either device can choose between
 competing values or effects. The [acceptance matrix](sync-acceptance-matrix.md)
 records commands, evidence and open cases. The [batch procedure](ios-development-plan.md#next-task-for-shared-conflict-resolution)
 uses ordinary saves and the app adapter with fake CloudKit in isolated
-practices. Connected saves run without per-operation launch arguments.
+workspaces. Connected saves run without per-operation launch arguments.
 
 - The December 4 whole-package regression passed 940 tests in 118 suites.
   The final integrated adapter batches passed 104 compatible tests in
@@ -155,7 +162,7 @@ practices. Connected saves run without per-operation launch arguments.
   passed on matching development builds. The restored Mac and iPhone each
   showed one session for Avery Example and zero for Robin Example. Robin’s
   visit had one exact debit funded by the transfer, both pending inventories
-  were empty, and a further note reached the restored practice.
+  were empty, and a further note reached the restored data.
 
 ### Current conflict rules and open acceptance
 
@@ -248,7 +255,7 @@ The signed recurring guest and older-build upgrade check passed. Spoken
 VoiceOver and the iOS 17 runtime check remain open.
 
 The signed fake recovery drill and first paid handoff passed. In the sample
-practice, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
+workspace, Taylor Example's December 3 visit at 3:30 p.m. Pacific shows
 **Attended**. The fake five-session purchase has four sessions left on both
 devices. Sharing the existing Mac pricing revision also cleared the iPhone's
 wait and applied all six held profile changes. The signed iPhone settled a
@@ -256,7 +263,7 @@ pricing conflict and the Mac verified a backup with the exact choice. See
 the [paid and pricing trial details](#paid-attendance-trial).
 
 The signed development build has launched on the owner’s iPhone 13. In the
-independent **Sample practice** trial, choose **Available** or **Add**, select a fake
+independent **Sample data** trial, choose **Available** or **Add**, select a fake
 client, and save a dated solo visit. The Simulator walkthrough verified
 date navigation, cancelling a draft, repeated Save, and reopening the
 same booking. The shared store checks verified overlap rejection, civil
@@ -303,18 +310,18 @@ long footer. The signed iPhone 13 scrolled Week and Month above the
 footer, switched between Calendar and Clients at both text sizes, and
 updated the sync time from **Sync Now** at the largest size. The iPhone
 returned to the shared December 4 sample at its regular text size.
-Day shows the current-time card only on the practice’s current date. On
-another date, the schedule moves up and still names the practice time zone
+Day shows the current-time card only on the current calendar date. On
+another date, the schedule moves up and still names the calendar time zone
 when it differs from the device. Simulator checks covered both dates and
 kept the return from Month to the selected booking working. The signed
 iPhone preserved both bookings and the time-zone label when the card was
-removed from December 4. Both updated signed apps reopened that practice.
+removed from December 4. Both updated signed apps reopened that workspace.
 The iPhone update also kept the exact booking and recurrence history,
-notes, ledger and accepted iCloud practice, with empty booking queues.
+notes, ledger and accepted copy in iCloud, with empty booking queues.
 The iPhone 13 also showed both arrows and the full Overview range at that
 size. Device Hub verified the booking and availability actions on the same
 trailing edge, readable client rows, and Help search with the software keyboard.
-The Day action menu’s accessibility label includes the visit’s practice-local
+The Day action menu’s accessibility label includes the visit’s calendar-local
 time. A largest-text Simulator check opened both actions for two visits with
 the same client and read a different time for each.
 The shared overlap review also names each visit's time in its action menu.
@@ -333,7 +340,7 @@ separate **Cancel Without Charge** confirmation. The full question and
 both actions are visible on the confirmation.
 
 The iPhone local workspace has Clients, Calendar, Overview, and Settings.
-The Simulator created an empty practice and reopened it after termination.
+The Simulator created an empty copy of SlotIt and reopened it after termination.
 It created and booked a pair, recorded attendance and found its unpaid
 visit in payment review. At Accessibility Medium, the attendance heading
 and actions remained readable and the switches shared a trailing edge.
@@ -413,8 +420,7 @@ resolved plan. Drafts and local file locations stay on their device.
 Group changes, recurring attendee authoring, and ledger-linked attention
 still need ordinary delivery.
 
-A signed iPhone-first trial created a fresh practice through **Create
-Practice**, added one fake client and booking, and published it from
+A signed iPhone-first trial created an empty workspace through **Set Up SlotIt**, added one fake client and booking, and published it from
 **Connect to iCloud**. The empty Mac discovered it and opened it through
 **Open iCloud Sample**. Both devices reopened the same booking after a
 restart. Their saved copies agreed on the client ID, booking ID, time and
@@ -424,8 +430,7 @@ devices returned to the established shared sample on December 4. This
 trial verifies first publication and initial download.
 
 In a separate signed trial, the iPhone opened the existing iCloud sample
-from **Connect to iCloud**, then returned through **Open This iPhone
-Practice**. Its original local booking was still present after restart.
+from **Connect to iCloud**, then returned through **Open This iPhone’s Data**. Its original local booking was still present after restart.
 The saved copies held separate client identities, and only the iCloud
 copy had an accepted sync binding. The iPhone returned to the shared sample.
 
@@ -469,7 +474,7 @@ competing first stops reach both peers. A different server payload under the
 same ID retains both exact records and leaves the local stop pending while
 unrelated changes replay. A closed source preview can prove one new unnamed
 solo plan against the verified baseline and settled tail of the current
-generation. It leaves the practice and pending queue unchanged. Checks hold
+generation. It leaves the data and pending queue unchanged. Checks hold
 a missing raw intent, changed standing scope and other unsent work. Verified
 initialization, download and replacement now retain device-only proof of
 the original solo standing slot and its owner, even with zero recurring
@@ -502,8 +507,8 @@ retry after upgrade, and the two delivery orders with a linked booking.
 The signed guest handoff and upgrade with unsent work passed. The Mac
 added one recurring Guest to Parker’s two Friday visits. It kept the
 original 2 p.m. booking. The older iPhone saved a separate 8 a.m. booking
-with sync paused in the app. On reconnect it showed **Update SlotIt to
-sync this practice. Your edits are saved here.** Its saved queue held the
+with sync paused in the app. On reconnect it asked for an update and
+reported that the edit was saved on this iPhone. The queue held the
 exact booking while it waited for the update. The updated signed iPhone
 cleared the hold, showed **1 planned guest** on the 2 p.m. booking, and
 uploaded the saved 8 a.m. booking automatically. The Mac fetched it via
@@ -520,7 +525,7 @@ the latest version on each branch, including an explicit clear and a later
 edit still waiting in the inbox. It reports missing or quarantined history
 when a choice would be unsafe. Both signed builds include **Compare Note
 Versions** in the booked visit’s Day menu for the verified development
-practice. The signed Mac opened the sheet from an existing fake booking.
+workspace. The signed Mac opened the sheet from an existing fake booking.
 The Simulator showed an edited note and a clear on the same leading edge.
 At Accessibility Medium and the largest accessibility text size, the title
 scrolls with the versions and **Done** and **Save** stay visible. Both
@@ -581,7 +586,7 @@ stays off by default. In the signed Mac Session Log, **Sleep Until** hid
 Robin’s attendance reminder and **Wake Now** brought it back. The signed
 iPhone received the exact snooze and its linked wake. The appointment
 history and ledger were unchanged.
-Weekly availability and practice hours save their exact revisions for
+Weekly availability and working hours save their exact revisions for
 local replay. Checks preserve the prior revision, stage missing dependencies,
 and hold competing changes for one weekday while applying independent
 weekdays. Existing bookings stay intact. These streams still need live
@@ -597,7 +602,7 @@ changes. Checks preserved both pending edits after an altered receipt and
 cleared them on an exact retry. The development adapter can opt in to the
 same queue and acknowledgement path under the verified binding. The apps
 leave sending disabled. Signed delivery and a native editor remain open.
-Dated practice blackouts preserve the author’s recorded time during replay
+Dated calendar blackouts preserve the author’s recorded time during replay
 so elapsed booking review stays consistent. The shared receiver and verified
 first download replay dated blackouts and withdrawals alongside bookings.
 Checks keep affected bookings visible, flag them for review, and retain the
@@ -615,7 +620,7 @@ Recurring and compound blackout delivery remain open.
 Both signed development apps carry the dedicated CloudKit container and
 development push entitlements. The Mac resumed first publication after a
 CloudKit owner alias caused a failed verification read. The iPhone
-downloaded the practice with its original booked visit and weekly standing
+downloaded the data with its original booked visit and weekly standing
 rule. The Mac later booked Robin Example at 10:15 a.m. on December 3. The
 iPhone received that booking and moved the same visit to 11:15 a.m. The
 signed Mac displayed the revised time. The iPhone initially retained a
@@ -648,7 +653,7 @@ was used. Standing rules and the iPhone ledger matched the original copy.
 The ordinary signed iPhone build was restored. While offline, the footer
 showed a generic sync error despite the available local calendar. Local
 checks now recognize specific connectivity failures after opening an
-accepted practice and keep the pending count visible for unknown sync
+accepted local copy and keep the pending count visible for unknown sync
 errors. Account, recovery, and data review messages take precedence.
 Both signed app builds compiled. On the signed iPhone 13, a cold reopen
 with Airplane Mode on and Wi-Fi off showed the local calendar and Offline.
@@ -657,19 +662,19 @@ An offline **Sync Now** retry kept that count visible. Returning to SlotIt
 after restoring the original network settings showed the new sync time,
 and the exact booking receipt was present with both booking queues empty.
 
-The owner approved iPhone-first practice setup and resolving all supported
+The owner approved iPhone-first SlotIt setup and resolving all supported
 conflicts on either device. The first signed sync trial remains Mac-led.
-The iPhone development setup can also start an empty practice through the
+The iPhone development setup can also start an empty copy of SlotIt through the
 normal Create screen and later offer to publish it from Settings. If a
-different cloud practice exists, opening it keeps the local copy in a
+different copy in iCloud exists, opening it keeps the local copy in a
 separate workspace. Local checks cover retry after interrupted Create,
-restoring a backup with the same practice ID, and reopening a publication
+restoring a backup with the same SlotIt data ID, and reopening a publication
 only under the verified owner account. The Simulator created and reopened
-an empty practice, including an ordinary relaunch without launch arguments,
+an empty copy of SlotIt, including an ordinary relaunch without launch arguments,
 then reached its iCloud connection choices from Settings.
 The Mac can verify and open a separately stored iCloud sample. An empty Mac
 checks again on activation and offers **Check iCloud Again**. The signed
-Mac reopened its original accepted practice after an update.
+Mac reopened its original accepted local copy after an update.
 The shared store can now review connected bookings that overlap after
 delivery, recheck every visible hold and the new time before saving, and
 move or cancel an eligible booking. A signed handoff staged a fake move
@@ -709,7 +714,7 @@ retained the exact profile receipt, and cleared both profile queues. The
 hidden Mac showed no receipt within ten minutes and asked to verify its
 account after activation. A signed diagnostic found the exact operation in
 iCloud while the Mac SDK fetch completed without visiting its data zone.
-On reopening, the signed fix fetched the verified active practice and
+On reopening, the signed fix fetched the verified active data and
 displayed Taylor without **Sync Now**. Repeating sync kept one profile.
 The fallback reads the verified baseline and later operations. Both fetch
 paths pause sends and checkpoint writes during replay. A failed apply holds
@@ -741,9 +746,9 @@ the confirmation and cleared both choices when the peer’s resolution arrived.
 The signed iPhone 13 verified the previous whole-profile comparison at the
 largest text size. The field-choice layout needs its large-text capture
 in the [manual update backlog](manual-update-backlog.md).
-The Mac hides the practice when account access changes and tries once per
+The Mac hides the local data when account access changes and tries once per
 activation to verify the saved account. A signed check with a simulated
-account notification reopened the same fake practice without a manual retry.
+account notification reopened the same workspace with fake data without a manual retry.
 The real sign-out and second-account checks remain open.
 An unsupported sync record now preserves the rejected record and the last
 accepted checkpoint. The development apps ask for an update. Checks cover
@@ -760,7 +765,7 @@ competing refund operations still need checks.
 
 Local ledger replay tests preserved exact payloads while staging out-of-order
 dependencies for solo attendance, legacy purchases, and refunds. Saving these
-edits in a connected practice enrolls the exact pending envelope with the
+edits in an iCloud-connected workspace enrolls the exact pending envelope with the
 ledger entry. Local checks cover rollback, dependency holds, exact receipts,
 and preservation of pending envelopes and raw ledger history after restore.
 Replaying attendance kept a single debit. A closed queue checks that a first
@@ -805,7 +810,7 @@ original outcomes and one exact choice per visit. The booked times stayed
 at 1 p.m., with zero charges and empty attendance queues. At the largest
 text size, the signed iPhone showed the review action first, kept both sheet
 controls visible while scrolling, and saved after scrolling the confirmation.
-The later signed Mac and iPhone update reopened the same fake practice.
+The later signed Mac and iPhone update reopened the same workspace with fake data.
 Both showed Jordan’s settled visit in Day. Device Hub showed the booked
 ellipsis and availability controls on the same trailing line. The iPhone
 store retained the exact bookings and both choices after migration, with
@@ -921,7 +926,7 @@ on all four booking IDs and times, the exact Clear and original No-show,
 the same balance, and the two earlier decisions. Forty-four focused tests
 passed for the final Clear and attendance replay, including missing
 dependencies, interrupted saves, exact retries, and verified copies.
-The Mac now keeps a foreground catch-up request for the selected practice
+The Mac now keeps a foreground catch-up request for the selected copy of SlotIt
 when a sync is already busy and runs it when that command finishes. The
 signed Mac build passed. Returning to a busy Mac still needs a signed check.
 Local replay also covers standalone personal package receipts from the
@@ -1074,7 +1079,7 @@ one CAD $160 receipt and the same two available sessions after **Sync Now**.
 Connected **Purchase History** opened that exact receipt on the signed
 iPhone and showed the saved price, quantity, and tax. Its details are
 read-only. Both builds are on Casey's sample client for the owner to try.
-The purchase save checks the accepted practice, buyer, and quote and enrolls
+The purchase save checks the accepted local copy, buyer, and quote and enrolls
 the exact receipt in the same transaction. Focused Store and adapter
 checks passed for stale pricing, account and restore holds, interrupted
 enrollment, exact retry, and duplicate delivery.
@@ -1088,7 +1093,7 @@ protection against incomplete backups, and replay when the plan arrives.
 The signed phone received Taylor's booking, kept all six profile revisions
 staged, and showed the pricing wait in the footer.
 
-In the existing fake practice, the signed Mac recorded five 60-minute
+In the existing workspace with fake data, the signed Mac recorded five 60-minute
 sessions for Taylor Example and sent the purchase with **Sync Now**. The
 signed iPhone received it and previewed **Uses 1 session** for Taylor's
 December 3 visit at 3:30 p.m. Pacific. The iPhone saved attendance and
@@ -1097,7 +1102,7 @@ store had one paid attendance, four remaining sessions, and an empty
 ledger outbox. The Mac used **Sync Now**, showed four sessions, and recorded
 one session deducted in History.
 
-The signed paid conflict check used a separate fake practice with one
+The signed paid conflict check used a separate test workspace with one
 unused prepaid session in its initial copy. With only SlotIt’s connection
 held, the iPhone recorded Parker’s December 3 visit at 9 a.m. Pacific as
 attended. The Mac recorded No-show. On reconnect, the iPhone compared both
@@ -1119,7 +1124,7 @@ version 11 preserves those receipts, the choice, and its payment release.
 Both signed targets built, and 30 focused tests passed, including either
 choice, arrival before the originals, exact acknowledgment, rollback,
 competing choices held for review, and portable restore. In a separate
-signed fake practice, the iPhone app saved the 9 a.m. visit while its
+signed workspace with fake data, the iPhone app saved the 9 a.m. visit while its
 connection was simulated offline and the Mac saved the 11 a.m. visit. Both
 showed the comparison after reconnection. The iPhone kept the 9 a.m. visit
 prepaid, and **Sync Now** on the Mac showed **Needs Payment** for 11 a.m.
@@ -1193,14 +1198,14 @@ sessions. Competing saved choices have local replay evidence.
 
 The signed Mac development build did not reopen the cached sample after an
 app-only iCloud lookup failure on cold launch. The error occurred before
-SlotIt began opening the local practice. A redacted probe found that macOS
+SlotIt began opening the local copy of SlotIt. A redacted probe found that macOS
 provided no local iCloud identity token and the app had no cached identity
-proof. The signed iPhone reopened its last accepted practice under the same
+proof. The signed iPhone reopened its last accepted local copy under the same
 simulated failure. Keep connected Mac cold launch offline open until a
 same-account check works with the intended Mac configuration.
 
 The shared backup tests verify the selected export copy before recording
-the backup date. Creating a local practice records the choice even if it
+the backup date. Creating a local copy of SlotIt records the choice even if it
 stays empty. Restoring a verified backup records that choice in the same
 transaction as the restore. The restore planner and mock-tested executor
 check the exact account and zone, journal the source and attempt, and
@@ -1208,7 +1213,7 @@ authorize retiring the prior generation only after confirmed cutover.
 Tests cover staged abort, lost acknowledgments, and recovery after losing
 the initiating Mac. A damaged target after cutover stays paused. Local
 preparation verifies the selected portable backup and checks the same
-practice and binding before and after building its replacement baseline
+SlotIt data ID and binding before and after building its replacement baseline
 in memory. Tests preserved the selected visit, note and recurring attendee
 plan. The development sync engine records verified restore evidence in one
 SQLite transaction. Both apps hold edits while that evidence is present.
@@ -1230,7 +1235,7 @@ allocation, and checks the attempt the owner reviewed before resuming or
 cancelling. Focused tests covered a lost abort receipt and cutover winning
 the race against abort.
 
-The iPhone development trial covers the practice while backgrounded and
+The iPhone development trial hides the workspace while backgrounded and
 while rechecking the account. Its open booking, move, and conflict editors
 recheck the restore pause at Save. Focused checks covered busy rechecks and
 account loss. The signed iPhone showed a blank app-switcher card for both
@@ -1241,7 +1246,7 @@ pause is still pending.
 
 The iPhone applies Data Protection after opening the database and during
 creation of migration recovery copies. A signed fake-workspace check on the
-iPhone 13 confirmed the practice directory, database, WAL, and SHM used
+iPhone 13 confirmed the SlotIt data directory, database, WAL, and SHM used
 protection until first user authentication at creation and after reopening.
 The migration recovery copy used the same class. The normal signed build
 was reinstalled and launched after the check. Access before the first
@@ -1249,13 +1254,13 @@ unlock after a restart remains unverified.
 
 Both development apps can reopen the original SQLite file after an in-place
 replacement, even if the app stopped before saving the new selection. The
-iPhone keeps the selected practice for each verified account. Fake-account
+iPhone keeps the selected copy of SlotIt for each verified account. Fake-account
 checks covered switching selections and keeping the previous account's copy.
 Both signed apps reopened the existing iCloud sample after the upgrade and
 the iPhone retained Casey Example with an empty booking outbox. The owner
 deferred the signed account-switch check.
 After a replacement, the iPhone can show **Preserved Work** for the verified
-practice. Local checks covered move, attendance, draft and other edit counts,
+copy of SlotIt. Local checks covered move, attendance, draft and other edit counts,
 duplicate records and account isolation. An isolated Simulator fixture with
 transport disabled resumed a local fake
 replacement while its saved selection still named the prior generation.
@@ -1268,7 +1273,7 @@ format remains open.
 The isolated Mac development app opens a verified portable backup through
 **Review Restore Backup**. The native walkthrough picked the fake backup,
 confirmed its three clients and two bookings, and closed the preview. The
-sheet can also save a verified copy of the current practice. Both signed
+sheet can also save a verified copy of the current SlotIt data. Both signed
 builds compile the replacement protocol. The Mac review offers Replace and
 the paused workspace offers attempt-specific Continue and Cancel. The signed
 Mac verified a backup of the current sample with six clients, 12 bookings
@@ -1276,18 +1281,18 @@ and empty queues. With the owner's approval, the signed Mac restored that
 backup and verified retirement of the previous development zone before
 publishing the replacement. The running signed iPhone used an app-only
 transport pause to queue a move and a zero-charge no-show. After the Mac
-finished, **Sync Now** on the iPhone opened the restored practice without
+finished, **Sync Now** on the iPhone opened the restored data without
 relaunch. It kept the original six client IDs and twelve booking IDs,
 including Casey's original time. The settled ledger and solo prepaid
 balances matched the pre-drill copy. The exact queued edits remained in the
 iPhone's old-generation inventory. The restored queue was empty and an
 old-bound receipt was rejected. The regular signed build reopened the
-restored practice and showed **Preserved Work** after reinstallation.
+restored data and showed **Preserved Work** after reinstallation.
 The signed drill exposed a duplicate count for the no-show under Other
 edits. The Store now counts the typed envelope and its ledger row as one
 attendance change. A focused run passed 30 tests, and the corrected Store
 reported one move and one attendance change from the captured iPhone copy.
-The updated signed iPhone reopened the restored practice, synced on launch,
+The updated signed iPhone reopened the restored data, synced on launch,
 and showed the two correct counts in Device Hub. The remaining signed
 recovery checks include returning during staging, first adoption on relaunch,
 a delayed obsolete write, and recovery after losing the initiating Mac.
@@ -1314,13 +1319,13 @@ and both dependency notices, searched bundled Help for “session note,”
 opened and enlarged the picture, and returned to the same section and
 Calendar. The note instructions and illustration still depict the Mac
 workflow. The iPhone Help pass remains open. A signed iPhone 13
-walkthrough opened a local fake practice with 30 clients, 36 standing
+walkthrough opened a local test workspace with 30 fake clients, 36 standing
 rules and 576 historical visits. It searched for a client, jumped from
 History to the selected booking, opened Week and Month, and cleared the
 recorded attendance. History showed one returned session. The saved copy
 kept all bookings and added exactly one correction. Year Overview showed
 532 worked hours and returned to the expanded subtotal after opening an
-August booking. A later signed Debug run measured the same practice on the
+August booking. A later signed Debug run measured the same dataset on the
 iPhone 13. Local opening took 137 ms and the first Clients load took 43 ms.
 Median screen-load times were 85 ms for seven Day loads, 62 ms for three
 History loads, and 82 ms for three Year Overview loads. The interval ran
@@ -1350,7 +1355,7 @@ Week, Month, Session Log or Overview to select and reveal it in Day.
 **⌘[** and **⌘]** retrace appointment jumps and date jumps from Year to
 Month and from Week or Month to Day. On today's date, the Day tab, **⌥1**,
 **⌘1**, and **Today** place the current time about a third of the way down
-the timeline. Day shows the full practice date. Day and Week show a red dot
+the timeline. Day shows the full calendar date. Day and Week show a red dot
 and dotted rule that refresh each minute. Week, Month and Year circle
 today's date in red.
 
@@ -1393,7 +1398,7 @@ pictures. The Navigate picture keeps the menu’s light colors and has
 transparent rounded corners. The walkthrough checked the new
 repeat and blackout controls, calendar jumps, Month overflow, the History
 jump, and the Overview totals.
-The original Mac fake practice is back in place.
+The original Mac test workspace is back in place.
 [Help backlog](manual-update-backlog.md)
 
 The owner approved smaller picture previews in Mac Help. The isolated
@@ -1408,14 +1413,14 @@ used two-person receipt, both sides of a credit transfer, and the new owner’s
 rate on a booked pair. A backup restored Sam’s moved visit, note and credit
 into an empty calendar.
 
-### Mac practice backup and restore
+### Mac backup and restore
 
 The owner approved the first R1 trial. In the isolated Mac app, **File >
-Back Up Practice…** writes and verifies a portable JSON snapshot. **File >
-Restore Practice…** previews it and recovers an empty local practice.
+Back Up SlotIt Data…** writes and verifies a portable JSON snapshot. **File >
+Restore Backup…** previews it and recovers an empty local copy of SlotIt.
 On a fresh installation, close the initial pricing settings without saving
-to reach the empty calendar. Populated-practice replacement and CloudKit
-recovery are future work. Linked documents need their own backup.
+to reach the empty calendar. For connected replacement, use the shared
+restore review. Linked documents need their own backup.
 [Local recovery contract](Phase-B-design.md#first-local-mac-recovery-trial)
 
 The offline walkthrough used a fresh workspace on the same Mac. Export and
@@ -1424,17 +1429,17 @@ restore agreed on 16 fake clients, 26 bookings, CAD 2,110.20 in net payments,
 pending intents matched the source, including moved visits, notes and transfers.
 After relaunch, the December 4 card showed both notes. Avery’s and Parker’s
 balances and both transfers matched, and a new note edit saved. Cancel kept the
-destination empty. A populated practice refused restore. The original fake
+destination empty. A copy of SlotIt with saved records refused restore. The original fake
 workspace is back in the verification app.
 
 ### Automatic migration backups
 
 The owner approved keeping three distinct, verified pre-migration backups
-per practice. Failed upgrades reuse the matching copy. The isolated Mac
+per SlotIt database. Failed upgrades reuse the matching copy. The isolated Mac
 walkthrough retried a failed upgrade three times and found one recovery
 file with no sidecars. The original review fixture’s three identical UUID
 backups and three sidecars reduced to one byte-identical copy. After
-clearing the test failure in the larger practice, **Try again** opened
+clearing the test failure in the larger database, **Try again** opened
 the calendar. All 26 bookings, 53 ledger operations and 149 pending edits
 matched the source. Store checks cover WAL-only changes, damaged copies,
 interrupted publication, concurrent retries and independent recovery from
@@ -1451,18 +1456,18 @@ The older profile kept its original address, single reference ID, label,
 profile revision and pending edit count. Store checks cover Undo and Redo
 with and without a previous local bookmark.
 
-### Opening a practice from another build
+### Opening data from another build
 
 The Mac app asks for an update when it finds an unfamiliar migration.
-The isolated app refused a newer practice on launch, retry and relaunch.
+The isolated app refused a copy of SlotIt data from a newer build on launch, retry and relaunch.
 Its database bytes, journal mode and backup files matched the originals.
-A known upgrade and a current practice both accepted profile edits. A phone
-change and cleared email survived export and restore into an empty practice,
+A database after a known upgrade and a current-format database both accepted profile edits. A phone
+change and cleared email survived export and restore into an empty copy of SlotIt,
 along with unfamiliar top-level and nested fields. The 38 recovered profile
 revisions and their pending rows matched the export source.
 [Local store contract](ADR-001-shared-engine-persistence-and-sync.md#local-store)
 
-### Practice Overview
+### Overview
 
 Owner-approved and ready to try in the isolated Mac build. Open **Overview**
 or press **⌥3**. **Day** lists sessions and **Week**, **Month**, and **Year**
@@ -1475,7 +1480,7 @@ The report shows worked and upcoming hours. **Expected total** sits below
 tax**. The isolated Mac walkthrough checked the wording and alignment at
 the default and minimum window widths. Transferring unused sessions preserves
 their exact pre-tax value until Overview rounds the charge for each visit.
-[Overview contract](Phase-B-design.md#mac-practice-overview)
+[Overview contract](Phase-B-design.md#mac-overview)
 
 A booked group visit uses the current owner’s rate for its group charge.
 In the isolated Mac walkthrough, Day and the expanded Week subtotal each
@@ -1590,9 +1595,9 @@ booked, moved, and projected repeats. An overflowing Month cell showed two
 rows and the full count of six. Enlarging the window showed all six, including
 earlier visits today. In the compact view, today dropped a visit as it ended,
 filled its place with the next visit, and kept the total at six. Tomorrow
-still showed its earliest visits. The fake practice’s booking, outbox, and
+still showed its earliest visits. The test workspace’s booking, outbox, and
 ledger counts matched before and after browsing. The original verification
-practice was restored.
+workspace was restored.
 
 The Month walkthrough used fake clients. It checked 29 dates in February
 2024, 28 in February 2026, and both directions across December 2026 and
@@ -1659,8 +1664,8 @@ Sunday week boundary across daylight saving, and recovery of Custom
 rules and skips from a backup.
 
 Older development databases have a constraint that rejects Custom
-appointments. Export the practice before resetting and restore into the
-empty practice with the new schema. The verification practice was restored
+appointments. Export the data before resetting and restore into the
+empty copy of SlotIt with the new schema. The verification workspace was restored
 with all saved records and pending edits matching the original.
 [Series editing](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up)
 
@@ -1794,7 +1799,7 @@ its overlap description.
 
 The owner accepted saving each client’s **Price plan** at creation. New
 clients start on the **Default price plan** chosen in Settings. Existing
-clients who followed the practice default receive their current plan as an
+clients who followed the default pricing plan receive their current plan as an
 assignment. **Edit Profile** can change that assignment. **Buy Sessions**
 quotes the current rates for the buyer’s plan and offers a one-off override.
 Group payment quotes use the current owner’s plan.
@@ -1833,11 +1838,11 @@ November 30 at 09:00.
 ### Day view appointment start
 
 When the Mac is in another time zone, the calendar header, appointment
-editor, and blackout editor identify the practice time zone. Dates and
-start times continue to use the practice clock. With a New York practice
+editor, and blackout editor identify the calendar time zone. Dates and
+start times continue to use the calendar clock. With a New York calendar
 on a Vancouver Mac, Day showed 00:30 and 03:30 on March 14. The move
 editor refused 02:30 in the spring gap and saved 01:15 on March 14.
-The extra label disappeared after returning to a matching practice zone.
+The extra label disappeared after returning to a matching calendar time zone.
 
 The owner confirmed the Day view change works as expected. Right-click
 empty time and choose **New Appointment…** to prefill the editable start
@@ -1857,7 +1862,7 @@ dates. Standing repeats are projected while upcoming or in progress.
 
 Red dots lead from **Clients** to the affected client and their **History**
 button. In **Needs Attention**, **Actions > Sleep Until…** defers the
-selected issue until the chosen date in the practice’s time zone. Shared
+selected issue until the chosen date in the calendar time zone. Shared
 group attendance sleeps for everyone on the visit. **All Sessions** shows
 the wake date and offers **Wake Now**.
 
@@ -1879,7 +1884,7 @@ Plan creation and initial stops have separate immutable operation IDs.
 The development receiver can keep competing stop dates and an explicit
 choice. The signed competing-dates trial remains open.
 
-If a restored practice contains competing attendee plans, Day marks the
+If restored data contains competing attendee plans, Day marks the
 affected visit **Attendee plan needs review**. Store checks cover opposite
 delivery orders, conflicting client profiles, unchanged neighboring visits,
 and explicit resolution against all current revisions. Resolving these
@@ -1933,19 +1938,19 @@ drop-in ready to try in the isolated Mac build.
   all 1,200 delivery orders of five local refund histories. It compares session
   balances, cash, applied refund IDs, pending and disputed states, and owner
   choices after each delivery. It also checks relaunch and duplicate replay.
-- At eight attended visits a day for 50 weeks, measured prepaid practices
+- At eight attended visits a day for 50 weeks, measured datasets with prepaid sessions
   used 2.59 MiB for a five-day week and 3.34 MiB for a seven-day week before
   visit notes. Day notes, correction choices, Session Log, Overview, attention,
   and workspace reads run on a background reader. A 2,802-booking Mac
   walkthrough verified attendance followed immediately by switching clients.
-  On a 2,803-appointment practice, the Mac also switched clients while the
+  With a dataset of 2,803 appointments, the Mac also switched clients while the
   reader was held, and a no-show removed the previous note from the next Day
   card despite a failed balance read.
   Day and balance views identify failed refreshes and offer retry while keeping
   the last information read successfully.
 - The universal Mac Release verification build and all 234 product tests
-  passed on December 2, including the opt-in representative practice check.
-  The current Release Store rerun passed on a fake practice with 30 clients,
+  passed on December 2, including the opt-in representative data check.
+  The current Release Store rerun passed on a test workspace with 30 fake clients,
   36 standing rules, and 576 historical visits. Warm Day and Week reads
   reached 31.93 ms and 42.53 ms at the 95th percentile. The check also
   recovered the migration snapshot and retried interrupted saves.
@@ -1954,9 +1959,9 @@ drop-in ready to try in the isolated Mac build.
   and retry, and a destination that gained saved work after preview.
   Store tests covered drop-in payment from both issue states, a stale rate quote, a duplicate save, and
   rollback between purchase and application. Sleep tests checked the
-  practice-midnight wake and a new payment issue while attendance was asleep.
+  wake at midnight in the calendar time zone and a new payment issue while attendance was asleep.
 - The iPhone app builds with an iOS 17 deployment target. The sample
-  practice ran in the iOS 27.2 Simulator. Signed development checks passed
+  workspace ran in the iOS 27.2 Simulator. Signed development checks passed
   booking and profile handoff, including a real offline booking conflict.
   The remaining signed sync and release checks are described above.
 - Development data is disposable. When the owner declares Release 1,
@@ -1970,9 +1975,9 @@ drop-in ready to try in the isolated Mac build.
   [Sync findings and archive](PoC-findings.md)
 - Release 1 needs a Developer ID-signed, notarized package and a clean
   install and replacement check. Use the tested local backup and restore.
-  Before enabling iCloud sync for real practices, verify signed account
+  Before enabling iCloud sync with real client data, verify signed account
   isolation, conflict handling, delivery, rotating-zone recovery, and
-  first sync from a populated Release 1 practice. Production schema
+  first sync from a Release 1 copy of SlotIt with saved records. Production schema
   promotion needs separate owner authorization.
   [Release acceptance](Phase-B-design.md#8-milestones-and-acceptance)
 
@@ -1996,7 +2001,7 @@ profile outboxes.
 ### Signed transfer, spend and restore
 
 On December 4, matching Mac and iPhone 13 development builds opened one
-fresh fake practice in a private development zone. On Mac, Avery Example
+fresh workspace with fake data in a private development zone. On Mac, Avery Example
 bought two 60-minute sessions and transferred one to Robin Example through
 **Transfer Sessions**. The iPhone received the credit, saved Robin’s
 December 4 8 a.m. Pacific visit and recorded **Attended**. The preview
@@ -2014,7 +2019,7 @@ receipt. The restored Mac backup and iPhone store have empty pending queues.
 
 ### Signed ordinary attendance and credit review
 
-On December 4, a fresh signed fake practice had a 9 a.m. Pacific booking
+On December 4, a fresh signed workspace with fake data had a 9 a.m. Pacific booking
 for Harper Example. The iPhone saved **No-show** with zero charge. The Mac
 received it and cleared attendance. The iPhone returned the same visit
 to **Booked**. The verified Mac backup contained the original booking,

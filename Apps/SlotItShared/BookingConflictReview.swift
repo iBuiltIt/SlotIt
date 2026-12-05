@@ -150,7 +150,7 @@ struct BookingConflictReview: View {
                 .listRowSeparator(.hidden)
             #endif
             if !writesEnabled() {
-                Text("Edits are paused while SlotIt checks this practice.")
+                Text("Edits are paused while SlotIt checks your data.")
                     .accessibilityIdentifier("booking-conflict.writes-paused")
             }
             if let message { Text(message).foregroundStyle(.secondary) }
@@ -453,9 +453,9 @@ func conflictReviewError(_ error: Error) -> String {
     case .overlap(let name): "The proposed time overlaps a visit with \(name). Choose another time or resolve that overlap."
     case .standingOverlap(let name): "The proposed time overlaps a standing visit with \(name). Choose another time."
     case .trainerBlocked: "The proposed time overlaps a blackout. Choose another time."
-    case .outsidePracticeHours: "Choose a time within practice hours."
+    case .outsidePracticeHours: "Choose a time within working hours."
     case .outsideClientAvailability, .clientInactive: "Choose a time when the client is available."
-    case .invalidTime: "Choose a valid date and time in the practice time zone."
+    case .invalidTime: "Choose a valid date and time in the calendar time zone."
     default: "Try again."
     }
 }

@@ -164,7 +164,7 @@ enum PhoneStandingFormatting {
         case ScheduleError.overlap(let client), ScheduleError.standingOverlap(let client):
             "This overlaps a visit for \(client). Choose a different time."
         case ScheduleError.outsidePracticeHours:
-            "This visit falls outside practice hours. Choose a different time."
+            "This visit falls outside working hours. Choose a different time."
         case ScheduleError.outsideClientAvailability:
             "A client is unavailable then. Choose a different time."
         case ScheduleError.trainerBlocked:

@@ -24,7 +24,7 @@ When a guest joins a pair, you may see **Buy & Apply 3-Person Session…**. That
 
 Suppose a guest joined a regular pair. The visit now needs a session for three if one person is paying for everyone. **Needs Payment** means that payer hasn’t used a session yet. **Overage** means a smaller session was used and the extra places still need a decision.
 
-In **Review Payment…**, choose what you agreed with the payer. The choices depend on who came, the credit available, and the practice’s rates.
+In **Review Payment…**, choose what you agreed with the payer. The choices depend on who came, the credit available, and your rates.
 
 ![Quinn’s payment review lists three people and an available two-person session, with choices to upgrade, buy a session, or cover the drop-in at no charge.](images/review-payment.png "The group usually comes as a pair. With a third person here, choose how you agreed to cover their visit.")
 
@@ -40,6 +40,6 @@ In **Review Payment…**, choose what you agreed with the payer. The choices dep
 
 ## Come back to a visit later
 
-If you’re waiting to hear from someone, choose **Actions → Sleep Until…** in **Needs Attention**. When there’s more than one issue, choose the one you want to put aside. Pick tomorrow or a later **Wake date** and choose **Sleep**. If it still needs attention, it returns on that date in the practice time zone.
+If you’re waiting to hear from someone, choose **Actions → Sleep Until…** in **Needs Attention**. When there’s more than one issue, choose the one you want to put aside. Pick tomorrow or a later **Wake date** and choose **Sleep**. If it still needs attention, it returns on that date in the calendar time zone.
 
 To find it sooner, choose **All Sessions**. You’ll see the wake date beside the visit. Choose **Actions → Wake Now** to put it back in **Needs Attention**. A shared attendance reminder sleeps for everyone on the visit. A payment reminder sleeps for the payer. A different issue can still show a red dot.

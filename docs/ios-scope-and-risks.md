@@ -4,7 +4,7 @@ Planning baseline, December 2, 2026. The owner considers the Mac app
 substantially feature-complete, with feedback from people running practices
 still to come. The working assumption for iPhone is **workflow parity with
 the current Mac app**, including occasional tasks such as editing prices and
-recovering a practice. Each workflow should preserve the Mac app’s results and
+recovering SlotIt data. Each workflow should preserve the Mac app’s results and
 safeguards and have a route suited to a phone. The
 [development plan](ios-development-plan.md) gives the build order and owner
 tryouts. The owner confirmed the Mac meets their daily-use needs and
@@ -14,8 +14,8 @@ remains a separate decision.
 
 There are no client records on the Mac to carry forward. The owner confirmed
 that the current development database can be wiped. Start with clean stores
-and fake practice data. Retaining or migrating today’s database is outside the
-iPhone work. Backup, recovery, and compatibility checks for future practice
+and fake data. Retaining or migrating today’s database is outside the
+iPhone work. Backup, recovery, and compatibility checks for future SlotIt
 records still apply when those records are supported.
 
 ## Repository and existing code
@@ -63,26 +63,26 @@ where **Sync Now** is also available.
 
 | Area | iPhone coverage to plan |
 | --- | --- |
-| Calendar and navigation | Day, Week, Month, and Year. Keep Today, a date picker, period paging, the practice clock, current-time cues, visit and blackout visibility, Week and Month client filtering, and Month overflow that exposes all visits. Jump from Year to Month to Day, and from a visit in Week, Month, History, or Overview to its selected Day card. Returning restores the relevant date, filter, expanded row, and reading position. Calendar and Overview retain separate dates. [Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) |
-| Dated bookings and moves | Book a solo or group visit from Calendar or a client, prefill the date and a chosen empty time, and make start and duration quick to edit. Preserve shorthand if the phone offers free-text time entry. Commit a projected repeat, move or cancel a booking, and restore it after checking the time again. **Lock Time** and **Unlock Time** record or withdraw confirmation for the dated slot on Mac. Preserve the review for displaced bookings and a second standing visit on the destination date. Use the practice zone and the store’s overlap, availability, midnight, and daylight-saving rules. [Calendar Help](../manual/day-calendar.md) |
-| Repeats and blackouts | Create standing appointments with the existing presets and custom weekdays and interval. Save the series and first booking together. Move or skip one occurrence, restore it, edit this and future repeats, or end the series. Show affected bookings and locks before saving. Create, edit, skip, or end one-time, multi-day, and recurring practice blackouts. Show affected booked and projected visits and the available move, cancel without charge, or skip actions. [Repeats and blackouts](../manual/day-calendar.md#change-the-repeating-schedule) |
+| Calendar and navigation | Day, Week, Month, and Year. Keep Today, a date picker, period paging, the calendar clock, current-time cues, visit and blackout visibility, Week and Month client filtering, and Month overflow that exposes all visits. Jump from Year to Month to Day, and from a visit in Week, Month, History, or Overview to its selected Day card. Returning restores the relevant date, filter, expanded row, and reading position. Calendar and Overview retain separate dates. [Calendar contract](Phase-B-design.md#mac-calendar-sessions-and-purchase-follow-up) |
+| Dated bookings and moves | Book a solo or group visit from Calendar or a client, prefill the date and a chosen empty time, and make start and duration quick to edit. Preserve shorthand if the phone offers free-text time entry. Commit a projected repeat, move or cancel a booking, and restore it after checking the time again. **Lock Time** and **Unlock Time** record or withdraw confirmation for the dated slot on Mac. Preserve the review for displaced bookings and a second standing visit on the destination date. Use the calendar time zone and the store’s overlap, availability, midnight, and daylight-saving rules. [Calendar Help](../manual/day-calendar.md) |
+| Repeats and blackouts | Create standing appointments with the existing presets and custom weekdays and interval. Save the series and first booking together. Move or skip one occurrence, restore it, edit this and future repeats, or end the series. Show affected bookings and locks before saving. Create, edit, skip, or end one-time, multi-day, and recurring calendar blackouts. Show affected booked and projected visits and the available move, cancel without charge, or skip actions. [Repeats and blackouts](../manual/day-calendar.md#change-the-repeating-schedule) |
 | Clients and references | Search Active and Archived, distinguish people with the same name, create and edit profiles, and archive or restore while keeping history. Carry over contact and address details, nickname, birthday, start date, notes, No Charge, default duration, and price-plan assignment. Keep available sessions, Purchases, History, group links, and labelled file and web references accessible from their existing contexts. Link and open web URLs. Phone handling of Mac file references needs a decision below. [Client Help](../manual/client-history.md) |
 | Groups and planned attendees | Create groups, set name and default duration, add and remove members, transfer eligible personal repeats, transfer ownership, and disband after reviewing booking and credit effects. Keep past groups and booked rosters, and assign any unallocated legacy group sessions. Plan a regular’s absence or named or unnamed drop-in for one visit or several repeats, choose the payer, review dates, and edit or stop the plan. Show a stale or disputed roster and the last successfully read data when available. [Group Help](../manual/groups.md) |
 | Attendance and notes | Record, correct, and clear solo, group, and drop-in attendance, including No Show and any prepaid, unpaid, or overage result. Preview whose session will be used, kept, or returned. Preserve payer, package eligibility, and recorded history. Add, edit, or clear the visit’s note, including booking a repeat with its note in one save. Show the current note and the previous eligible visit’s note and date. [Attendance and notes](../manual/attendance.md) |
 | History and follow-up | Show the searchable Session Log with History, Scheduled, Needs Attention, Skipped and Cancelled, and All Sessions. Preserve dated history, projected upcoming visits, participant-level charged and expected amounts, notes, and group context. Keep attention indicators, Sleep Until and Wake Now, and access to scheduling and payment actions. Review Payment can apply an eligible session, buy and apply, change the recorded payer where eligible, settle an overage, upgrade drop-in coverage, or include a drop-in without charge. [Session Log contract](Phase-B-design.md#personal-session-log) · [Payment review](Phase-B-design.md#review-payment) |
 | Purchases and pricing | Record purchases with the buyer’s plan or a one-off override. Show receipt terms, payments, available sessions by duration and headcount, and transfer history for both people. Correct or remove eligible receipts, transfer unused sessions, and preserve the effects of already-used or transferred credit. Include the Mac pricing settings for currency, durations, prices by headcount, plans and default, tax, and quantity discounts. Preserve saved receipt terms and handle locale-specific number entry. [Purchases](../manual/purchases.md) · [Pricing setup](../manual/practice-setup.md) |
-| Practice Overview | Show Day sessions and Week, Month, and Year totals by client and group, with expandable visits, worked and upcoming hours, actual and expected amounts, currencies, and missing-data or review states. Keep the visit jump and return path. Use the same forecast, exact credit values, and per-visit rounding. [Overview contract](Phase-B-design.md#mac-practice-overview) |
+| Overview | Show Day sessions and Week, Month, and Year totals by client and group, with expandable visits, worked and upcoming hours, actual and expected amounts, currencies, and missing-data or review states. Keep the visit jump and return path. Use the same forecast, exact credit values, and per-visit rounding. [Overview contract](Phase-B-design.md#mac-overview) |
 | Undo, drafts, and safe saves | Provide a discoverable route to the edits covered by Mac Undo and Redo. Preserve text editing, stale-edit and dependency checks, and explicit approval of destructive or multi-visit changes. Keep draft recovery, save failures, and refresh retry visible during navigation and across phone lifecycle events. [Undo contract](Phase-B-design.md#mac-keyboard-driving-and-undo--redo) · [Draft safeguards](Phase-B-design.md#mac-profile-draft-safeguards) |
-| Local recovery, Help, and About | Carry over the outcomes of verified export and empty-practice restore, with preview, pending-edit count, verification, and clear failure or retry states. Reuse the offline manual’s topics, search, links, and enlargeable pictures, with iPhone steps and images. Include version/build copying, terms, the full Unlicense, dependency notices, and the SlotIt icon. [Recovery](Phase-B-design.md#first-local-mac-recovery-trial) · [Help contract](help.md) · [About](status.md#about-slotit) · [App icon](status.md#mac-app-icons) |
+| Local recovery, Help, and About | Carry over the outcomes of verified export and restore into an empty copy of SlotIt, with preview, pending-edit count, verification, and clear failure or retry states. Reuse the offline manual’s topics, search, links, and enlargeable pictures, with iPhone steps and images. Include version/build copying, terms, the full Unlicense, dependency notices, and the SlotIt icon. [Recovery](Phase-B-design.md#first-local-mac-recovery-trial) · [Help contract](help.md) · [About](status.md#about-slotit) · [App icon](status.md#mac-app-icons) |
 
 ## Open issues and decisions
 
 ### First connection and recovery roles
 
-The owner approved creating a local practice on iPhone and later publishing
+The owner approved creating a local copy of SlotIt on iPhone and later publishing
 it so an empty Mac can open it. The first signed trial starts on Mac. First
-connection checks for an existing cloud practice and preserves both copies
-when they differ. The owner can choose to open the cloud practice or continue
+connection checks for an existing copy in iCloud and preserves both copies
+when they differ. The owner can choose to open the copy in iCloud or continue
 locally. Mac starts cloud Replace and iPhone adopts the verified replacement.
 The owner approved resolving every supported conflict on either device.
 [Earlier phone boundary](ADR-001-shared-engine-persistence-and-sync.md#ios-companion-boundary)
@@ -99,15 +99,15 @@ or warning. Keep explicit time editing alongside any drag gesture. Exercise
 VoiceOver, Dynamic Type, the software keyboard, and accessible alternatives
 to color for Calendar and attention indicators. A phone can be suspended or
 terminated without a Mac-style Quit prompt. Resume unfinished profiles and
-visit notes in the same practice after termination. Revalidate the saved
+visit notes in the same local copy of SlotIt after termination. Revalidate the saved
 revision before applying a resumed draft. Test interactive dismissal, double taps on Save, an
 interruption during a save, and returning to a visit from History or Overview.
 [Mac controls and shortcuts](../manual/quick-reference.md)
 
 ### Make the full product data set sync safely
 
-Use the [complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage)
-for every saved practice record, including records a workflow authors on
+Use the [complete SlotIt sync contract](Phase-B-design.md#complete-slotit-sync-coverage)
+for every saved SlotIt record, including records a workflow authors on
 only one platform. Cross-check the normal write paths, the store’s
 [backup stream inventory](../Packages/SlotItStore/PracticeStore+Backup.swift),
 and the outboxes. Track dependencies, stable IDs, duplicate handling,
@@ -143,16 +143,16 @@ uploaded an iPhone booking over cellular with Wi-Fi off. A separate
 radio-off booking survived relaunch, synced after reconnection, and reached
 the Mac when it reopened. Booking delivery in the background remains variable.
 The Mac checks for changes on activation, and both apps offer **Sync Now**.
-Agree on how much delay is usable before accepting sync for real practices.
+Agree on how much delay is usable before accepting sync with real client data.
 Measure passive delivery separately from activation or manual catch-up.
 Simulate quota and transport failures that are hard to reproduce on demand.
 [Current trial results](status.md#current-focus) · [Prototype evidence](PoC-findings.md#two-device-live-sync-test-2026-11-24)
 · [Signed checks D1–D4](Phase-B-design.md#signed-mac-and-iphone-cases)
 
-### Protect the practice through account changes and recovery
+### Protect SlotIt data through account changes and recovery
 
 Use an account-bound local store and iOS Data Protection for the database and
-sidecars. An existing verified practice can open and save offline, with
+sidecars. A verified local copy of SlotIt can open and save offline, with
 transmission paused until the account and generation are verified again.
 Positive restore evidence is different from a network failure. It makes the
 old projection stale and pauses writes while the phone verifies the active
@@ -164,7 +164,7 @@ running and a relaunched phone, including an unsent move and attendance,
 adoption without a deletion event, and loss of the initiating Mac. Verify
 local export and empty restore through the iOS document picker using fake
 data, including cancellation, unavailable destinations, and a destination
-practice that has gained a record since preview. Local Mac snapshots and the
+copy of SlotIt that has gained a record since preview. Local Mac snapshots and the
 archived prototype snapshots have different formats. Define the interchange
 contract for supported product builds before asking owners to rely on it.
 [Recovery contract](ADR-001-shared-engine-persistence-and-sync.md#backup-restore-export-and-import)
@@ -185,12 +185,12 @@ approved development identity, bundle IDs, and CloudKit container for signed
 development builds. Confirm sensitive fields land in encrypted
 values in the deployed development schema. Check that normal launch, search,
 calendar jumps, attendance, and Year Overview remain responsive on a supported
-phone at representative practice size. Use the existing fake-practice
+phone at a representative data size. Use the existing fake-practice
 harness and test both the oldest supported iOS version and a current one.
 Once a populated Mac release exists, exercise first sync from that release
-with a fake practice and compare IDs, bookings, attendance, and balances.
+with a workspace with fake data and compare IDs, bookings, attendance, and balances.
 Production schema promotion has its own owner approval. [Distribution and rollout](ADR-001-shared-engine-persistence-and-sync.md#distribution-decisions)
-· [Practice verification](building.md#representative-practice-verification)
+· [Representative data verification](building.md#representative-data-verification)
 
 ## Product work beyond this baseline
 
@@ -198,7 +198,7 @@ Email templates for reminders, contracts, and other owner messages are
 future work per the owner. The broader brief also describes formal invoice
 generation, a report builder, renewal reminders, and a combined absence and
 vacancy review. The existing Overview, contact data, attendance, and receipt
-history are part of parity. The store has logic for practice hours, client
+history are part of parity. The store has logic for working hours, client
 availability and absences, vacancy suggestions, refunds, actual attendance
 time, and bulk attendance. Adding editors for these store capabilities would
 be new product scope. Decide explicitly if any of that work should become a

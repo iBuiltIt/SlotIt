@@ -378,7 +378,7 @@ struct DayView: View {
             if zone != nil || showsSampleLabel {
                 VStack(alignment: .leading, spacing: 4) {
                     if let zone { Text(zone).textCase(nil) }
-                    if showsSampleLabel { Text("Sample practice") }
+                    if showsSampleLabel { Text("Sample data") }
                 }
             }
         }

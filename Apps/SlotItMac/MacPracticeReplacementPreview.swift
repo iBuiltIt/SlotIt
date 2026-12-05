@@ -31,7 +31,7 @@ struct MacPracticeReplacementPreview: View {
                 LabeledContent("Selected backup", value: file.lastPathComponent)
                     .accessibilityIdentifier("development.replacement-file")
             } else if file == nil {
-                Text("Choose a SlotIt backup from this practice to review.")
+                Text("Choose a backup made from your current SlotIt data.")
             }
 
             if let reviewed {
@@ -39,15 +39,15 @@ struct MacPracticeReplacementPreview: View {
                     VStack(alignment: .leading, spacing: 8) {
                         backupSummary(reviewed.summary)
                         Divider().padding(.vertical, 4)
-                        Text("This backup replaces your current practice on every device. Your other devices open it when they reconnect.")
+                        Text("This backup replaces your current SlotIt data on every device. Your other devices open the restored data when they reconnect.")
                         Toggle("Discard unsent changes and drafts from before this restore", isOn: $discardUnsent)
                             .disabled(replacing || replacementFailed)
                         if discardUnsent {
-                            Text("Each device permanently discards its old unsent changes when it opens the restored practice. This backup can’t contain changes that never left that device.")
+                            Text("Each device permanently discards its old unsent changes when it opens the restored data. This backup can’t contain changes that never left that device.")
                         } else {
-                            Text("Each device keeps its old unsent changes separately from the restored practice.")
+                            Text("Each device keeps its old unsent changes separately from the restored data.")
                         }
-                        Text("Linked documents stay on their devices. Relink a document if the restored practice needs access.")
+                        Text("Linked documents stay on their devices. Relink any document you want to open after restoring.")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -56,7 +56,7 @@ struct MacPracticeReplacementPreview: View {
             }
 
             if let backupDate {
-                Label("Current practice backup verified \(backupDate.formatted(date: .abbreviated, time: .shortened)).", systemImage: "checkmark.circle")
+                Label("Current data backup verified \(backupDate.formatted(date: .abbreviated, time: .shortened)).", systemImage: "checkmark.circle")
                     .foregroundStyle(.secondary)
             }
             if let errorMessage {
@@ -64,7 +64,7 @@ struct MacPracticeReplacementPreview: View {
                     .accessibilityIdentifier("development.replacement-error")
             }
             if replacing {
-                ProgressView("Replacing the practice…")
+                ProgressView("Replacing your data…")
                     .accessibilityIdentifier("development.replacement-progress")
             }
 
@@ -108,7 +108,7 @@ struct MacPracticeReplacementPreview: View {
         }
         .disabled(replacing)
         if reviewed != nil, store != nil {
-            Button("Back Up Current Practice…", action: exportCurrentPractice)
+            Button("Back Up Current Data…", action: exportCurrentPractice)
                 .disabled(replacing)
         }
     }
@@ -188,7 +188,7 @@ struct MacPracticeReplacementPreview: View {
         do {
             try verifySelection()
             let panel = NSSavePanel()
-            panel.title = "Back Up Current Practice"
+            panel.title = "Back Up Current Data"
             panel.prompt = "Save Backup"
             panel.nameFieldStringValue = "SlotIt pre-replacement backup.json"
             panel.allowedContentTypes = [.json]
@@ -203,7 +203,7 @@ struct MacPracticeReplacementPreview: View {
             backupDate = summary.date
             errorMessage = nil
         } catch {
-            errorMessage = message(for: error, fallback: "SlotIt couldn’t verify the current practice backup. Choose a location and try again.")
+            errorMessage = message(for: error, fallback: "SlotIt couldn’t verify the backup of your current data. Choose a location and try again.")
         }
     }
 
@@ -230,9 +230,9 @@ struct MacPracticeReplacementPreview: View {
 
     private func message(for error: Error, fallback: String) -> String {
         switch error {
-        case PracticeSyncError.wrongPractice: "Choose a backup from this practice."
-        case PracticeSyncError.wrongAccount: "Verify your iCloud account and open the review again."
-        case PracticeSyncError.headChanged: "The practice changed. Close this review and try again."
+        case PracticeSyncError.wrongPractice: "Choose a backup made from your current SlotIt data."
+        case PracticeSyncError.wrongAccount: "Verify your Apple Account and open the review again."
+        case PracticeSyncError.headChanged: "Your SlotIt data changed. Close this review and try again."
         case is PracticeSyncImportError: "This version of SlotIt couldn’t prepare the saved records in this backup."
         case let backupError as PracticeBackupError: backupError.errorDescription ?? fallback
         default: fallback

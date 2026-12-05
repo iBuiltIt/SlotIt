@@ -159,7 +159,7 @@ struct PhoneCalendarView<DayContent: View>: View {
             .keyboardShortcut(.leftArrow, modifiers: .option)
             .accessibilityIdentifier(pagingID("previous"))
         } date: {
-            DatePicker("Practice date", selection: Binding(get: { page.date }, set: selectDateAndReveal), displayedComponents: .date)
+            DatePicker("Calendar date", selection: Binding(get: { page.date }, set: selectDateAndReveal), displayedComponents: .date)
                 .labelsHidden()
                 .accessibilityIdentifier(pagingID("date"))
         } next: {

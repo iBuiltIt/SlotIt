@@ -270,7 +270,7 @@ struct ClientProfileConflictReview: View {
             guard let periods = option.archivePeriods, !periods.isEmpty else { return "No archive history" }
             return archiveText(periods)
         case .pricePlan:
-            guard let value, let id = UUID(uuidString: value) else { return "Use the practice’s default plan" }
+            guard let value, let id = UUID(uuidString: value) else { return "Use the default pricing plan" }
             return plans[id] ?? "Unavailable price plan (\(value.prefix(8)))"
         case .reference: return value ?? "Remove this reference"
         case .sessionLength: return value ?? "No default session length"

@@ -1,4 +1,4 @@
-# Set up your practice
+# Set up SlotIt
 
 When you first open SlotIt with no clients or prices, **Settings** opens for you. To come back later, choose **SlotIt → Settings…**. To sell Sam five one-hour visits, you’ll need a price for one person for 60 minutes.
 

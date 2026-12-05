@@ -456,10 +456,10 @@ final class PhoneBookingTests: XCTestCase {
         keepScreenshot(app, named: "Bundled Unlicense")
         element("about.close", in: app).tap()
 
-        labelled("Practice Backup", in: app).tap()
+        labelled("Backup & Restore", in: app).tap()
         XCTAssertTrue(element("backup.export", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("backup.import", in: app).exists)
-        keepScreenshot(app, named: "Practice Backup")
+        keepScreenshot(app, named: "Backup & Restore")
     }
 
     @MainActor

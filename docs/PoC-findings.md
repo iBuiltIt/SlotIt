@@ -59,16 +59,16 @@ initiator disappeared, both before and after the old zone was retired.
 A phone returning with unsent work quarantined obsolete edits. Competing
 restore attempts could publish only one binding. Aborting during staging
 preserved the prior generation and its outstanding edits. An interrupted
-or damaged replacement kept the previous local practice available for
+or damaged replacement kept the previous local copy of SlotIt available for
 inspection. A user purge or encryption-key reset requires confirmation
 from the affected account, including after relaunch. A previously bound
-practice with a missing head stays available for local export and pauses
+dataset with a missing head stays available for local export and pauses
 cloud writes. Previewing a restore pauses edits when the verified head shows
 staging, cutover or a new active generation. If a confirmed initial claim
 then disappears, preview and retry both preserve the local work and journal.
 A first setup interrupted before its claim reached the cloud can retry.
-After a verified initial abort, the device remembers the observed practice
-and highest generation. A missing or older head then pauses edits across
+After a verified initial abort, the device remembers the observed SlotIt data
+ID and highest generation. A missing or older head then pauses edits across
 relaunch. An upload that discovers staging during its final head check also
 pauses editing until the device verifies the outcome.
 

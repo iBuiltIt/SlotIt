@@ -194,7 +194,7 @@ struct ScheduleConflictButton: View {
             let title: String
             switch review.id.subject {
             case .practiceHours(let weekday):
-                title = "\(weekdayName(weekday)) practice hours"
+                title = "\(weekdayName(weekday)) working hours"
             case .clientAvailability(let id, let weekday):
                 let name = try store.clientProfile(id: id).client.name
                 let field = review.id.field == .preferredWindow ? "preferred time" : "availability"

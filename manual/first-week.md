@@ -8,6 +8,6 @@ SlotIt also helps you keep track of prepaid sessions. Say Sam buys five one-hour
 
 Before leaving, Sam asks, “How many do I have left?” **Available Sessions** on Sam’s card shows four. And when Sam asks, “Are we back to three next week?” you can look at next Wednesday together.
 
-[Set up your practice](practice-setup.md)
+[Set up SlotIt](practice-setup.md)
 
 [Add a client and book a visit](add-client-book-visit.md)

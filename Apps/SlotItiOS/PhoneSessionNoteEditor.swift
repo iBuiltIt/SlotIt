@@ -126,7 +126,7 @@ struct PhoneSessionNoteEditor: View {
         NavigationStack {
             Group {
                 if canEdit { noteForm }
-                else { ContentUnavailableView("Practice unavailable", systemImage: "lock") }
+                else { ContentUnavailableView("SlotIt data unavailable", systemImage: "lock") }
             }
             .navigationTitle("Visit Note")
             .navigationBarTitleDisplayMode(.inline)

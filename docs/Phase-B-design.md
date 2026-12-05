@@ -9,17 +9,17 @@ governs architecture.
 
 | Workflow | Mac | iPhone |
 | --- | --- | --- |
-| Set up the practice | Start with an empty local practice or recover an existing practice. Set practice zone and hours, add clients and standing slots, and review iCloud state. For a first connection, check for an existing remote practice before sending local data. | Create a local practice or open the practice on the same Apple ID. An empty Mac can open a practice published from iPhone. Browse and edit using the local copy. |
+| Set up SlotIt | Start with an empty local copy of SlotIt or recover an existing backup. Set calendar time zone and hours, add clients and standing slots, and review iCloud state. For a first connection, check for an existing copy in iCloud before sending local data. | Create a local copy of SlotIt or open the data synced with the same Apple Account. An empty Mac can open data uploaded from iPhone. Browse and edit using the local copy. |
 | Plan the day or week | Open to Today in the day timeline. Navigate by date and switch to week view. See standing proposals, scheduled and confirmed bookings, availability, conditions requiring attention, and cancellation history. From a client profile, add or retire multiple standing slots independently. | Open to Today in a day list, with a date picker and visible gaps, proposals, blocks, and holds. Tap for client name, available contact actions, appointment history for that booking, and balance. A desktop-only link is a labelled row. |
 | Handle an absence | Enter inclusive whole dates or a dated partial-day interval. Preview newly vacant proposals and affected bookings. For a professional block, review every affected booking. Move or cancel the bookings explicitly. Withdraw the exception from the same view. | See absences and booking conflicts in the day list. Make individual dated changes. Manage standing rules, absences, and working hours on the Mac. |
 | Book, confirm, move, or cancel | Use the calendar or an appointment detail form. Dragging opens the same validation and save path as the keyboard-accessible date/time form. Review affected dates before committing a selection. Record confirmation after agreement by phone, in person, or through another channel. | Use Add or tap a row for Choose time, Confirm, or Cancel. Show old and proposed times, duration, confirmation impact, and any charge consequence before save. Use a date/time picker for every move. |
 | Reconcile attendance | Open Unrecorded for a selected day. Review a preselected list of eligible past bookings and explicitly apply attendance. Change individual outcomes, enter actual time if needed, and correct prior entries from history. Enter purchases, refunds, and adjustments in the client ledger. | Record and correct attendance with the charge preview. Show the updated balance and sync state. Carry over supported purchase and payment edits and let the owner settle supported ledger disputes. |
-| Resolve and recover | Review schedule and ledger conflicts separately, with both intents and their effects. Export a snapshot, inspect its summary, and run Replace when needed. | Review supported conflicts through the same rules as the Mac. Export a verified backup through Files. Open the restored practice after a Mac-led replacement and keep unsent work available for recovery. |
+| Resolve and recover | Review schedule and ledger conflicts separately, with both intents and their effects. Export a snapshot, inspect its summary, and run Replace when needed. | Review supported conflicts through the same rules as the Mac. Export a verified backup through Files. Open the restored data after a Mac-led replacement and keep unsent work available for recovery. |
 
 The client profile provides a basic date-range attendance and ledger history on the Mac. It answers date lookup, counts, actual duration, purchases, and available units. The dedicated report, mail composition, and template workflows follow the initial vertical slices. Mac booked and confirmed cards show **Files** and **URLs** when the client has those references. Each button opens a single reference directly or lists multiple references by their profile names. The profile editor shows **Name** beside the filename or URL. Sync URL and labelled desktop-only reference metadata. Keep device-specific file access grants local. After moving to another Mac, relink missing files against the stable reference ID. The iPhone may open web URLs with the system browser.
 
 With the current local Mac store, opening the workspace at startup brings up
-**Settings** once per launch when the practice has no clients and no saved
+**Settings** once per launch when SlotIt has no clients and no saved
 pricing. Closing Settings leaves the calendar available. It opens again on
 the next launch if both conditions still hold. The first-connection iCloud
 lookup in the setup workflow applies when product sync is added.
@@ -68,7 +68,7 @@ conflicts again before committing a change.
 - Working hours default to 08:00–22:00 on all seven days. Expand proposals only for the requested date range. A candidate must fit inside working hours and the client's constraints for its whole duration. Treat existing bookings, holds, blocks, and valid standing proposals as occupied when offering space to another client. A collision between standing candidates is shown as unplaced until the owner fixes it. Keep tentative capacity visibly distinct from committed capacity.
 - A client absence removes intersecting uncommitted future proposals for that client. A new exception or working-hours change flags affected upcoming dated bookings for review while keeping their slots occupied. Withdrawing an exception restores eligible proposals and clears flags that depended on it. A committed cancellation or move persists. See [Mac blackouts](#mac-blackouts) for practice-wide blocks.
 - Standing changes take effect from a selected date and apply to uncommitted occurrences only. Keep prior versions for history. A weekday change previews the last old and first new occurrence. If a weekday change leaves both the old booked visit and a new proposal in the transition week, show both and require explicit acceptance before committing the additional visit. Apply the same review when a cross-date move leaves a separate standing visit for that client on the destination day, even if the times do not overlap. Retiring a slot or deactivating a client stops new proposals from the effective date. Future dated bookings stay visible for review. Completed and cancelled bookings keep their client and occurrence identity.
-- Use the practice's IANA zone and civil date/time even when a device travels. Use elapsed minutes for duration and half-open intervals for collision checks. Reject a nonexistent spring-forward start and show an unplaced proposal. Use the earlier instant in a repeated fall-back hour. Show the practice zone when it differs from the device zone. Keep the practice zone fixed after setup in the initial release. A later zone migration needs a rule for future patterns and historical bookings.
+- Use the calendar’s IANA time zone and civil date/time even when a device travels. Use elapsed minutes for duration and half-open intervals for collision checks. Reject a nonexistent spring-forward start and show an unplaced proposal. Use the earlier instant in a repeated fall-back hour. Show the calendar time zone when it differs from the device zone. Keep the calendar time zone fixed after setup in the initial release. A later zone migration needs a rule for future patterns and historical bookings.
 
 ### Dated lifecycle
 
@@ -84,7 +84,7 @@ conflicts again before committing a change.
 
 In the selected date range, consider eligible preferred or flexible appointments for a same-day move into a known vacancy. Check the whole interval, preserve other standing reservations, skip unresolved conflicts, and exclude confirmed visits from automatic suggestions. Rank first by an improvement in preferred-time fit, then by earlier end to the working day, then by earlier target start and stable IDs. Show both times and the reason. Accept specific dates after revalidation. Dismissal writes nothing. In the four-Wednesday absence example, each accepted noon move is a dated change for Stefan. His following Wednesday stays at 15:00. If the absent client returns early, keep the accepted move booked and show the returning client’s colliding proposal as unplaced. A known valid standing proposal blocks a new manual save to its time until the owner explicitly changes or cancels that occurrence. A dated booking takes precedence if a standing proposal reappears after the booking was saved.
 
-When booking or moving a visit across practice-local midnight, check each
+When booking or moving a visit across midnight in the calendar time zone, check each
 participant’s saved availability window for the part of the visit on each
 weekday. A weekday without a saved window imposes no restriction. A visit
 ending exactly at midnight needs availability only through the end of the
@@ -99,7 +99,7 @@ checks. Revalidate selected moves inside one transaction, roll back a stale
 batch, and reuse an unchanged accepted booking on retry.
 
 A whole-day absence uses inclusive civil dates. A partial-day absence or
-trainer block uses one practice-local date with an exclusive end, which can
+trainer block uses one calendar-local date with an exclusive end, which can
 be midnight. Overlap suppresses unbooked occurrences and flags dated
 bookings for review. An interval that touches only an endpoint remains
 eligible. Booked visits keep their time occupied. Withdrawing the last
@@ -124,21 +124,21 @@ uses the nickname when supplied and the first name otherwise. For older
 profiles the editor proposes a name split for review and puts the legacy
 address text in Line 1. The Active and Archived lists share a fixed-width
 sidebar and each filter by name or nickname as the owner types. The add
-button is available in Active. Archive takes effect on the practice-local date.
+button is available in Active. Archive takes effect on the calendar-local date.
 Restore reopens scheduling from the restoration date. Dates spent archived
 stay excluded from standing proposals. Archived clients remain accessible
 with their profile, [Session Log](#personal-session-log), and **Purchases**.
 Workspace navigation stays at the top of both views, including when empty.
 
-Practice hours default to 08:00–22:00 every day. A saved weekday can have
+Working hours default to 08:00–22:00 every day. A saved weekday can have
 split hours or be closed. The entire visit must fit the applicable hours,
 including across midnight. Standing proposals outside hours need a new time.
 Bookings affected by changed hours keep occupying their times and appear in
-the practice hours review list. Profile and hours edits append a revision
+the working hours review list. Profile and hours edits append a revision
 and a pending sync entry together. The additive migration takes a
 self-contained SQLite snapshot before upgrading existing stores.
 
-Cap batch booking at seven consecutive practice-local dates. Exclude
+Cap batch booking at seven consecutive calendar-local dates. Exclude
 confirmed visits from automatic move suggestions. The vacancy workflow can propose
 moves for unbooked occurrences or scheduled standing bookings still at their
 usual time. Acceptance rechecks confirmation and occupancy in the write
@@ -162,15 +162,15 @@ Keep schedule, confirmation, and outcome visible as distinct facts. A past appoi
 | --- | --- |
 | Attended | Use the recorded payer’s eligible session package by duration and billed headcount. Save **Needs Payment** when package credit is missing. No-charge attendees use zero credit. See [payer and package selection](#group-ownership-and-client-cards). |
 | On-time client cancellation or professional cancellation | Record the reason and zero debit. |
-| Late client cancellation or no-show | Classify explicitly. Default to zero debit. A practice setting can allow a one-session charge for either reason, and the trainer selects the charge on the individual visit. Capture the reported cancellation time when known. |
+| Late client cancellation or no-show | Classify explicitly. Default to zero debit. An account setting can allow a one-session charge for either reason, and the trainer selects the charge on the individual visit. Capture the reported cancellation time when known. |
 | Purchase or refund | Record the payment date, session count, actual amount, and optional listed rate and note. Use recorded currency and amounts in minor units. Preview the refund amount and remaining balance. Cap refunds at the original purchase's available amounts and the client's available prepaid sessions, and route incompatible concurrent refunds to review. |
 | Undo or correction | Append a linked correction that reverses the prior applied effect and, where needed, substitutes the correct outcome and charge. Show what changed, why, and the net balance effect. Never edit a historical entry or the balance field. |
 
 An outcome and its charge intent commit together locally, including zero-charge outcomes. A schedule cancellation alone never debits the ledger. Where the owner records a cancellation outcome during the same save, it is an explicit ledger decision with the observed appointment context. Use a single outcome operation carrying its charge intent so a remote device never applies half of that decision. Within the ledger stream, use the ADR debit key `appt:<id>:reason:<reason>` for initial debits. Identical concurrent decisions apply once. Incompatible reasons, including an attended/uncharged no-show pair, or differing quantities for the same key apply zero appointment debit until reviewed. Corrections and resolutions are causal successors with explicit links to the entries they settle, so reinstating a charge after a reversal does not reuse the original effect as a second debit. Store the policy version and quantity chosen at the time. A later policy revision applies prospectively. Genuine purchases have independent IDs, even when their values match. Attendance count and balance derive from settled outcomes and applied entries respectively.
 
-Daily value uses the applicable visit rate. The practice rate starts at zero
+Daily value uses the applicable visit rate. The default rate starts at zero
 until entered. A client rate overrides it. The unit-based ledger path
-resolves guest price and extra usage from visit, client, and practice terms
+resolves guest price and extra usage from visit, client, and account terms
 in that order. Extra usage can be zero, a quarter, a half, or one session.
 A charged missed visit uses the regular visit rate. Attendance keeps its observed schedule, actual time when
 provided, and the price and usage applied at recording. Daily value assigns
@@ -223,22 +223,22 @@ An already collected upgrade payment stays in the payment history.
 
 ## 4. Proposed production data model
 
-Use ADR-001's native SwiftUI apps, shared pure Swift domain, local GRDB/SQLite under Application Support, and private CloudKit operation sync through `CKSyncEngine`. The launch floors remain macOS 14 and iOS 17. Use one practice per Apple ID, with separate local account bindings and a dedicated production container. The approved restore design in §6 uses a stable private control zone and one active data generation at a time. Each restore attempt stages a fresh data zone. The PoC schema, container, harness, and adapter are disposable. [ADR-001 architecture and owner decisions](ADR-001-shared-engine-persistence-and-sync.md)
+Use ADR-001's native SwiftUI apps, shared pure Swift domain, local GRDB/SQLite under Application Support, and private CloudKit operation sync through `CKSyncEngine`. The launch floors remain macOS 14 and iOS 17. Use one SlotIt dataset per Apple Account, with separate local account bindings and a dedicated production container. The approved restore design in §6 uses a stable private control zone and one active data generation at a time. Each restore attempt stages a fresh data zone. The PoC schema, container, harness, and adapter are disposable. [ADR-001 architecture and owner decisions](ADR-001-shared-engine-persistence-and-sync.md)
 
 All synced business facts use an immutable record envelope with op UUID as record name, subject ID, kind, schema version, origin generation, authoring instant for display, causal predecessor IDs where applicable, and typed payload. Domain identifiers are opaque. Preserve unknown optional payload fields through import, migration, and export. Hold unsupported operations out of projection and expose a needs-update state if their semantics are required to interpret the subject. A receiver stages an op with missing dependencies until they arrive. A retry inserts by op ID. A same-ID payload mismatch goes to quarantine. Apply the log, outbox, and derived views in a single local transaction.
 
 | Fact or local projection | Identity and proposed fields |
 | --- | --- |
-| Practice/settings revision | Practice UUID, name, zone, locale display preferences shared by the practice, weekly working intervals, currency, default rate, balance warning and charging policy. Causal revision; unresolved competing settings suspend commands that depend on disputed settings. Installation view preferences stay local. |
+| Account settings revision | SlotIt data UUID, name, zone, shared locale display preferences, weekly working intervals, currency, default rate, balance warning and charging policy. Causal revision; unresolved competing settings suspend commands that depend on disputed settings. Installation view preferences stay local. |
 | Client revision and reference | Client UUID, display/contact fields, notes, start and inactive dates. References have a UUID, kind, label and URL or desktop-only locator metadata. Client deactivation is an effective-dated revision. The client links to zero or more patterns, appointments, and ledger entries. |
 | Pattern revision | Pattern UUID, client ID, effective range, weekday, civil start, zone, duration, flexibility, preferred windows and hard availability. Each revision carries the effective timeline for that slot, including retirement. |
-| Exception operation | Exception UUID, practice or client scope, civil start/end, zone, reason, action (set or withdraw), predecessors. Editing is a new set. Competing live intervals or withdraw-versus-edit show a conflict and conservatively block the union of applicable set intervals until resolved. |
+| Exception operation | Exception UUID, calendar-wide or client scope, civil start/end, zone, reason, action (set or withdraw), predecessors. Editing is a new set. Competing live intervals or withdraw-versus-edit show a conflict and conservatively block the union of applicable set intervals until resolved. |
 | Appointment operation | Appointment UUID, kind (create, move, cancel, reinstate, resolve), slot/cause, origin (manual or pattern ID and original civil date), optional exception reference and explanation. Manual UUIDv4. Generated UUIDv5 uses the standing series and its stable occurrence key. See [ADR-001’s domain boundary](ADR-001-shared-engine-persistence-and-sync.md#domain-boundary-needed-for-sync). |
 | Confirmation operation | Appointment ID, confirmed schedule effect (date, start, zone, duration and its op provenance), authoring time and optional channel. Identical concurrent confirmations coalesce for display. An unconfirm operation withdraws the confirmation operations it observed. A separately recorded agreement remains active when it was outside that set. A newly settled slot after a move or time dispute requires explicit confirmation of the current version unless that version was confirmed on the winning causal branch. Returning to a previously used slot does not revive an older confirmation. |
 | Outcome and ledger operations | Appointment and client IDs for attendance, classification, actual and observed scheduled time, charge reason, units and policy version. Purchase/refund/adjustment entries carry effective date, signed units, money in minor units where applicable, currency, reason and correction refs. A clear-outcome correction names the settled outcome decision it supersedes and has zero replacement debit. Resolves reference every current competing entry. |
 | Local only | Rebuilt appointment, confirmation, outcome, client balance and conflict projections. Outbox, account/zone binding, CloudKit system fields and serialized engine state, restore journal, accepted account and generation binding, acknowledged baseline metadata, quarantine, file-access grants, and redacted recent errors. Local derived balances can be discarded and rebuilt. |
 
-Store sensitive payload fields, including personal information, scheduling details, ledger data and reference targets, with `CKRecord.encryptedValues` from the first production schema. Leave the routing envelope minimal. Use additive schema changes and new local migration steps. Take a consistent pre-migration SQLite backup, including committed WAL contents, before migration. Protect the store and companions with device protection as set out in the ADR. Explain unlocked-device access, Apple recovery keys under standard protection, and the scope of Advanced Data Protection for encrypted CloudKit fields. The export is readable JSON and inherits protection from the owner's storage destination. Linked file contents stay outside the practice. [ADR-001 privacy and migration design](ADR-001-shared-engine-persistence-and-sync.md)
+Store sensitive payload fields, including personal information, scheduling details, ledger data and reference targets, with `CKRecord.encryptedValues` from the first production schema. Leave the routing envelope minimal. Use additive schema changes and new local migration steps. Take a consistent pre-migration SQLite backup, including committed WAL contents, before migration. Protect the store and companions with device protection as set out in the ADR. Explain unlocked-device access, Apple recovery keys under standard protection, and the scope of Advanced Data Protection for encrypted CloudKit fields. The export is readable JSON and inherits protection from the owner's storage destination. Linked file contents stay outside the SlotIt dataset. [ADR-001 privacy and migration design](ADR-001-shared-engine-persistence-and-sync.md)
 
 ## 5. Offline conflicts and sync visibility
 
@@ -250,20 +250,20 @@ conflict reviewable and resolvable on either device after reconnecting.
 - Commands use the local projection and save offline. Write the causal predecessors the authoring device has seen. Both devices reduce the same facts to the same result, independent of wall-clock timestamps and arrival order. Concurrent incompatible moves and move-versus-cancel produce one appointment with holds on both candidate intervals, including the interval the cancelling device observed. Identical schedule effects coalesce. Distinct appointment IDs that overlap remain visible and blocked for further booking. A hold occupies time while displaying the underlying intent instead of two confirmed appointments.
 - Show side-by-side changes with the prior slot, each device's intent, and related confirmation and outcome history. Pick a schedule intent or first settle it and then move to another free slot. Resolve against all known maximal predecessors. Recheck validation and surface a newly arrived competing intent. Schedule resolution never writes the ledger. Ledger resolution never clears a schedule conflict. For pattern and profile changes, keep compatible fields and ask about competing fields. Pause affected expansion when an unresolved choice changes its result. Preserve booked rows and history.
 - Display **Saved on this device** as soon as the transaction commits. Show pending count until server acknowledgement, last successful fetch, and conflict count. Distinguish Offline, Sync off, Unavailable (with reason), iCloud storage full, Sync stopped, and Restoring. An up-to-date indicator describes this device's last successful exchange. Offer Sync Now via the ADR adapter on each device. Recommend a foreground catch-up trigger on activation when sync is enabled. Test it separately from passive delivery. Coalesce fetches and let the engine schedule transient retries.
-- On Mac, show **Review Sync Issues** with a red dot beside **Overview** when a conflict or iCloud recovery needs attention. Keep the **Clients** dot driven by the Session Log. Show routine sync status, pending edits, and **Sync Now** in **Settings > iCloud**. Use **File > Restore Practice…** to start a restore.
-- On an ordinary offline launch or reconnect, an existing account-bound practice stays editable using its last accepted generation. Put new changes in that generation’s local outbox. Block transmission until the adapter verifies the bound account and active generation. A timeout, missing network, or incomplete ordinary fetch keeps sends paused and local edits available.
+- On Mac, show **Review Sync Issues** with a red dot beside **Overview** when a conflict or iCloud recovery needs attention. Keep the **Clients** dot driven by the Session Log. Show routine sync status, pending edits, and **Sync Now** in **Settings > iCloud**. Use **File > Restore Backup…** to start a restore.
+- On an ordinary offline launch or reconnect, an existing account-bound copy of SlotIt stays editable using its last accepted generation. Put new changes in that generation’s local outbox. Block transmission until the adapter verifies the bound account and active generation. A timeout, missing network, or incomplete ordinary fetch keeps sends paused and local edits available.
 - Enter **Restoring** and mark the old projection stale only with positive restore evidence, such as a head that names an in-progress restore or a newer generation. Keep the write pause across a relaunch until the head verifies either a completed abort back to the same active generation or a completed replacement that the device can adopt. A reported deletion or `zoneNotFound` triggers a head check and stops sends. An unexplained missing zone or encryption-key reset enters its own recovery state with local work retained. Record the trigger in diagnostics. [ADR-001 offline and recovery states](ADR-001-shared-engine-persistence-and-sync.md#offline-behavior-and-sync-states)
-- Sign-out hides the account-bound practice. Retain unsent edits in a protected account-bound store until explicit Export or Discard. The phone recovery prompt exposes the pending count. Require the original account to be reverified before opening or exporting its readable recovery snapshot. Label it as containing local pending work, let the owner choose the destination, and verify success before offering to discard the local copy. A different Apple ID opens a separate empty or downloaded practice and cannot send the prior account's ops. An unbound local practice can be uploaded after explicit choice and an empty-zone check. If the account already has a practice, offer to export the local one and open the cloud copy, or use explicit Replace on the Mac.
+- Sign-out hides the account-bound copy of SlotIt. Retain unsent edits in a protected account-bound store until explicit Export or Discard. The phone recovery prompt exposes the pending count. Require the original account to be reverified before opening or exporting its readable recovery snapshot. Label it as containing local pending work, let the owner choose the destination, and verify success before offering to discard the local copy. A different Apple Account opens a separate local store, either empty or downloaded from iCloud. It cannot send the prior account's operations. An unbound local copy of SlotIt can be uploaded after explicit choice and an empty-zone check. If the account already has SlotIt data, offer to export the local one and open the cloud copy, or use explicit Replace on the Mac.
 
-### Complete practice sync coverage
+### Complete SlotIt sync coverage
 
-Every saved SlotIt practice record and every operation that changes it must
+Every saved SlotIt SlotIt record and every operation that changes it must
 go through the same sync mechanism on Mac and iPhone. This includes every
-client and group field, practice settings and pricing, standing schedules
+client and group field, account settings and pricing, standing schedules
 and exceptions, dated bookings and confirmations, blackouts, rosters and
 drop-ins, attendance, notes, follow-up, and accounting. Purchases, credits,
 transfers, refunds, corrections, and conflict decisions are included. This
-applies to practice records created by a workflow on either platform.
+applies to SlotIt records created by a workflow on either platform.
 
 - Commit each saved change and its pending operation together. Use the
   shared path for outbound delivery, receipt, replay, acknowledgement,
@@ -283,7 +283,7 @@ applies to practice records created by a workflow on either platform.
   any hold. A later save builds on the merged changes it has seen.
 - Track completion against the full inventory of app write paths and stored
   records. Record derived views and device-private state separately. Resolve
-  any ambiguity about practice data with the owner before excluding it.
+  any ambiguity about SlotIt data with the owner before excluding it.
   A trial, one-way stream, backup-only stream, or subset of fields does not
   complete a record family. The name-and-phone slice is the first verified
   implementation of this contract. Full coverage includes the prepaid
@@ -313,24 +313,23 @@ applies to practice records created by a workflow on either platform.
 
 ## 6. Backup and restore
 
-**Export on Mac.** Write a consistent, versioned `slotit-snapshot` JSON file with practice identity, export time, source generation, app schema version, canonical operation hash and count, and original op IDs. Include committed local work still pending in the outbox and identify that count in the summary. Verify the written export by reading and hashing it. Show date, client and booking counts, ledger summary, and reference inventory. Record the date of last verified export. Import verifies format, hash, supported semantics, and operation dependencies, then dry-runs the projection before changing the practice. Local-only replacement can complete offline.
+**Export on Mac.** Write a consistent, versioned `slotit-snapshot` JSON file with SlotIt data identity, export time, source generation, app schema version, canonical operation hash and count, and original op IDs. Include committed local work still pending in the outbox and identify that count in the summary. Verify the written export by reading and hashing it. Show date, client and booking counts, ledger summary, and reference inventory. Record the date of last verified export. Import verifies format, hash, supported semantics, and operation dependencies, then dry-runs the projection before changing the local data. Local-only replacement can complete offline.
 
 ### First local Mac recovery trial
 
-**File > Back Up Practice…** saves the current practice. **File > Restore
-Practice…** previews the file and restores it into an empty local practice.
+**File > Back Up SlotIt Data…** saves the current SlotIt data. **File > Restore Backup…** previews the file and restores it into an empty local copy of SlotIt.
 Any saved business record, including pricing or hours alone, makes the
 destination occupied. Check again in the transaction that installs the
 reviewed records. Cancel, a failed check, or an interrupted transaction
-leaves the current practice available. A verified snapshot of an empty
-practice is valid.
+leaves the current SlotIt data available. A verified snapshot with no saved
+records is valid.
 
-Local format version 1 uses generation zero for an unbound practice.
+Local format version 1 uses generation zero for an unbound store.
 `content.tables` maps each record stream to named columns and rows. IDs
 are UUID strings, JSON payload columns carry their original UTF-8 text,
 and pending rows retain their stream and operation ID. Preserve local
 sequence where it affects the projected view. The file includes the
-practice time zone and an inventory of linked documents. Device file-access
+calendar time zone and an inventory of linked documents. Device file-access
 bookmarks stay on the source Mac.
 
 `operationCount` counts operation records across streams. `operationHash`
@@ -349,17 +348,17 @@ Replace. Offer a verified pre-restore export. Show the prior projection
 as stale until the app verifies an abort to the same generation or
 adopts the replacement. An export can recover pending local changes.
 
-When a fresh Mac finds an existing shared practice, it asks whether to
-sync, restore a backup, or start over before downloading the practice.
-The startup screen warns that starting over erases the current practice on
+When a fresh Mac finds an existing shared workspace, it asks whether to
+sync, restore a backup, or start over before downloading the data.
+The startup screen warns that starting over erases the current SlotIt data on
 all devices. After explicit confirmation, publish an empty replacement
 and discard old unsent work as part of the same restore protocol.
 
-The restored practice opens on each device without a review of individual
+The restored data opens on each device without a review of individual
 changes. Edits made after the backup that already synced are rolled back by
 the replacement. The owner needs one action to discard all unsent edits
-from the replaced practice on the other device. That action must leave
-edits made in the restored practice alone. Confirm the permanent discard
+from the replaced data on the other device. That action must leave
+edits made in the restored data alone. Confirm the permanent discard
 and explain that a backup made on the Mac cannot contain edits that never
 left the iPhone.
 
@@ -377,25 +376,25 @@ Settle these choices when their slices come up.
 ## 8. Milestones and acceptance
 
 Check each approved slice through its normal entry point and the relevant
-failure cases. Use the [representative practice harness](building.md#representative-practice-verification)
-when a change affects practice-scale performance or store recovery.
+failure cases. Use the [representative data harness](building.md#representative-data-verification)
+when a change affects performance with a representative volume of records or store recovery.
 
 The owner’s daily-use acceptance cleared the iPhone development gate.
 Use physical devices, fake clients, and the dedicated development
 environment for signed checks. Complete signed account isolation and
 recovery before advancing the signed sync milestone.
 
-Release 1 is the local Mac app for real practice records. Verify the
+Release 1 is the local Mac app for real client and booking records. Verify the
 distributed package on a clean Mac and check that replacing the app
-preserves a saved practice. Use device protection and verified exports for
+preserves the saved data. Use device protection and verified exports for
 local recovery. When the owner declares Release 1, retain a populated
 Release 1 database and a verified export made with fake clients. Use both
 to check future upgrades and recovery. Append a migration when a change
 affects a shipped database.
 
-Before enabling iCloud sync for real practices, finish the signed cases
-below. Include first sync from a populated Release 1 practice. The Mac
-publishes the existing practice with its original IDs, and the iPhone
+Before enabling iCloud sync with real client data, finish the signed cases
+below. Include first sync from a Release 1 copy of SlotIt with saved records. The Mac
+publishes the existing data with its original IDs, and the iPhone
 shows the same bookings and balances. Check account isolation, recovery,
 immutable operation transport, adoption without a deletion event, and
 independent schedule and ledger resolution. Compare background and
@@ -415,22 +414,22 @@ Use fixed clocks and test both operation arrival orders for concurrent cases. Nu
 | A4 | **Outcome and balance (7, 8, 9, 13).** Seed a ten-session purchase. Advance the clock past a visit and verify zero charge. Record a 90-minute attendance and expect 9. Record an on-time cancellation, professional cancellation and default no-show and expect 9. Correct the attendance to an uncharged outcome and expect 10, with both entries visible. Enable the proposed charge policy for a later no-show and expect 9 without any retroactive debit. Refund two eligible units and expect 7. Verify exact-date lookup uses actual time if supplied, with scheduled context retained. Repeat with no eligible prepaid package and expect attendance, **Needs Payment**, and zero debit until an eligible session is applied. |
 | A5 | **Causal convergence and correction (8, 17, 21).** Apply concurrent move/move, move/cancel, two distinct bookings claiming one slot, client active/inactive edits, and concurrent pattern revisions in both orders. Expect the specified holds, visible conflicts, suspended expansion and preserved histories. A resolve omitting a maximal competing op is refused. Deliver duplicate attended, conflicting units for the same reason, attended vs. uncharged no-show, and incompatible refunds/corrections. Verify one debit for duplicates and unresolved inconsistent effects held for review. Resolve schedule and ledger in both sequences and verify each affects its own projection. |
 | A6 | **Civil time (15).** Expand Wednesday 15:00 before and after DST in Europe/Amsterdam and see 15:00 locally in both weeks despite differing UTC offsets. Reject 02:30 in the spring-forward gap. Resolve 2026-11-01 01:30 in America/New_York to the earlier occurrence (UTC−04:00). A device zone change does not alter the intended appointment. |
-| A7 | **Durability and format (12, 14, 19, 21).** Interrupt a local write and retry, verifying that the ledger intent and outbox are atomic. Migrate an older database with an unknown optional field and round-trip it. Export pending work and restore original IDs on an empty install. Reject unsupported formats and corrupted hashes without altering the open practice. Run restore with an intentionally empty verified baseline and reject an unmarked empty fetch. Verify post-restore edits do not invalidate the baseline. Reject changed payloads with the same IDs and verify an identical digest across arrival orders and unknown optional-field round trips. |
+| A7 | **Durability and format (12, 14, 19, 21).** Interrupt a local write and retry, verifying that the ledger intent and outbox are atomic. Migrate an older database with an unknown optional field and round-trip it. Export pending work and restore original IDs on an empty install. Reject unsupported formats and corrupted hashes without altering the open database. Run restore with an intentionally empty verified baseline and reject an unmarked empty fetch. Verify post-restore edits do not invalidate the baseline. Reject changed payloads with the same IDs and verify an identical digest across arrival orders and unknown optional-field round trips. |
 | A8 | **Active booking with cancellation history (7, 8, 17).** Start with ten visits. Charge one for a late cancel while a peer moves the booking. Resolve to the move and expect an active booking, review flag, and balance 9. Exclude it from attendance and bulk reconciliation. Clear the outcome on Mac and expect 10, then record eligible attendance and expect 9. Repeat with explicit reinstatement and zero-charge cancellation. Deliver duplicate clears and differing corrections in both orders. Verify the reversal applies once after settlement. |
-| A9 | **Offline startup and restore state (13, 18, 19).** Launch an accepted practice offline and commit an edit. Simulate an ordinary head-check timeout. Keep edits available, outbox durable, and sends paused. Reconnect to the same generation and send once. Separately, observe an in-progress restore or newer-generation head. Verify stale read-only state across relaunch and quarantine old pending work on adoption. An unexplained missing head retains local work and pauses sends. |
+| A9 | **Offline startup and restore state (13, 18, 19).** Launch a verified local copy of SlotIt offline and commit an edit. Simulate an ordinary head-check timeout. Keep edits available, outbox durable, and sends paused. Reconnect to the same generation and send once. Separately, observe an in-progress restore or newer-generation head. Verify stale read-only state across relaunch and quarantine old pending work on adoption. An unexplained missing head retains local work and pauses sends. |
 | A10 | **Restore coordination (12, 14, 19).** Race two attempts against one head and require a single winning transition. Lose acknowledgements after staging, Cutover, retirement, or publication. Resume the matching attempt without changing IDs. Verify first-install behavior during initialization and after publication. Delay an old-zone request across cutover and verify it retains its full original record ID and cannot be retargeted. |
 | A11 | **Lost restore initiator (12, 14, 19).** Lose the initiator, journal and snapshot with a partial target and an intact old zone. Verify abort restores the prior binding and pending edits, and a delayed staging worker cannot retire that zone. Repeat for first setup and expect Uninitialized. Race abort and Cutover in both orders, including a lost acknowledgement, and verify only the winning transition takes effect. Losing the initiator after Cutover must allow a second Mac to finish from the verified staged baseline, both before and after old-zone retirement. A missing old zone before abort, or a missing or invalid target after Cutover, stays paused until authorized recovery. Verify a fresh attempt uses a new generation and zone ID. |
 
 ### Signed Mac and iPhone cases
 
-Use a dedicated test practice with fake clients and signed builds. Record versions, entitlement/environment, process continuity, network state, outbox acknowledgements, receiving fetch and apply events, and resulting op IDs. For real-offline cases isolate each device at the network level. On iPhone verify both Wi-Fi and cellular are disabled or blocked. Confirm pending outboxes and absence on the other device before reconnection. A log fixture complements a device result when a CloudKit event cannot be forced reliably.
+Use a dedicated test workspace with fake clients and signed builds. Record versions, entitlement/environment, process continuity, network state, outbox acknowledgements, receiving fetch and apply events, and resulting op IDs. For real-offline cases isolate each device at the network level. On iPhone verify both Wi-Fi and cellular are disabled or blocked. Confirm pending outboxes and absence on the other device before reconnection. A log fixture complements a device result when a CloudKit event cannot be forced reliably.
 
 | ID | Exercise and expected result |
 | --- | --- |
 | D1 | **No-relaunch workflow (16, 18).** Reproduce the [prototype delivery conditions](PoC-findings.md#two-device-live-sync-test-2026-11-24) using a saved dated move from iPhone to Mac, then a Mac edit to iPhone. Foreground the open Mac and restore iPhone Wi-Fi as in the recorded conditions. Expect the receiving device to show the same ID and intended slot, no extra booking, and unchanged standing rule. Save and sync a phone edit with the Mac off, then confirm the Mac fetches it when back. Verify in the development zone that each move appends an operation, the create remains unchanged, and projections have no upload mapping. Check that a sender acknowledgement does not claim remote delivery. |
 | D2 | **Passive and cellular delivery (18).** With Mac awake, app open and window backgrounded, send from iPhone and observe receiver logs for ten minutes without activating the Mac, making an explicit fetch, or relaunching. Record delivery time or time-out, then foreground and verify catch-up in the same process. Repeat in the other direction with iPhone Wi-Fi disabled, cellular data allowed, and the app in the foreground on a working cellular connection. Keep activation and manual refresh out of the observation window. Ten minutes is a test observation bound. Decide release implications against the owner's freshness requirement. |
 | D3 | **Real-offline conflicts and ledger (8, 17).** On disconnected devices move a 12:00 visit to 16:00 on Mac and cancel it on iPhone. Reconnect and expect a single unresolved appointment with holds at 12:00 and 16:00. Try to book a second person in either hold. Save must fail after both holds are visible. Test an unseen remote race separately and verify both bookings remain visible with an overlap flag. Resolve against both intents and verify convergence. Repeat separate runs with duplicate attended and attended vs. no-show. Verify one charge and no charge pending review respectively. Create both a schedule and ledger conflict on one booking and resolve each independently on real devices. Check the charged-cancellation case from A8 in the Mac ledger and iPhone day view. In a separate run, settle two offline attendance claims on the final prepaid session. Verify that one uses the session, both keep their attendance, and the other appears in payment review on both devices. |
-| D4 | **Availability, interruption, account, and mixed versions (13, 18).** Disconnect during a send, restart, and get one op and one dated row. Exercise an ordinary offline cold start, iCloud disabled or unavailable, and full quota. Use fault fixtures for errors that cannot be staged on hardware. Verify local saves survive relaunch and pending work catches up on the same generation once available. Reinstall after acknowledgement and recover the booking. Exercise real sign-out with an empty outbox, pending-work Export and Discard, and a second test Apple ID. Verify that only the original account can reopen or export its protected practice, cancelled or failed export preserves pending work, and no prior-account records appear on or upload to the other account. Exercise old and new signed builds exchanging an added optional field in both directions, preserving it through export. |
+| D4 | **Availability, interruption, account, and mixed versions (13, 18).** Disconnect during a send, restart, and get one op and one dated row. Exercise an ordinary offline cold start, iCloud disabled or unavailable, and full quota. Use fault fixtures for errors that cannot be staged on hardware. Verify local saves survive relaunch and pending work catches up on the same generation once available. Reinstall after acknowledgement and recover the booking. Exercise real sign-out with an empty outbox, pending-work Export and Discard, and a second test Apple ID. Verify that only the original account can reopen or export its protected SlotIt data, cancelled or failed export preserves pending work, and no prior-account records appear on or upload to the other account. Exercise old and new signed builds exchanging an added optional field in both directions, preserving it through export. |
 | D5 | **Restore across a reset (12, 14, 19).** Export S0, then sync a move and charge. Keep iPhone offline with an additional unsent move and an unsent attendance on a different booking that has no settled outcome. Restore S0 on Mac. Test an iPhone returning during the incomplete upload and a separate run reconnecting after completion without relying on a deletion event. Test both a running phone and a relaunch. Check that the previous projection is labelled stale until verified, obsolete sends are fenced, discarded work is quarantined, and schedule, IDs and balances match S0. Interrupt the initiator before manifest acknowledgement and after old-zone retirement. Resume the same attempt, verify IDs and balances, then apply a later edit and verify the baseline remains valid. In the development container delay a request bound to the old zone until after cutover. Verify the old zone stays retired and no write lands in the replacement zone. Exercise zone-not-found variants and competing head updates with fixtures. |
 | D6 | **Practical companion and desktop workflows (9, 13, 16).** With a local copy and no network, navigate to any date, inspect contacts, add and move a dated appointment using the picker, confirm, cancel and record an outcome. On Mac, do the same through the keyboard-accessible form and reconcile a day with an excluded no-show. Verify the charge previews, history and sync labels. Verify the client history view answers whether a person attended on a particular date. |
 | D7 | **Lost-initiator restore recovery (14, 19).** In the signed development environment, make the initiating Mac’s journal and source snapshot unavailable and recover using a clean Mac session on the same account. Before Cutover, abort a partially staged attempt with the old zone intact. Verify the iPhone resumes editing, sends pending work to the same generation once, and retains its schedule and balance. Resume a delayed staging worker and verify it cannot retire the active zone. In separate runs lose the initiator immediately after confirming Cutover and after retirement. Attempt abort and verify refusal, then finish from the cloud baseline alone. Verify the restored operation IDs and ledger balance on Mac and iPhone, and that obsolete pending work never reaches the target. |
@@ -443,11 +442,11 @@ Use a dedicated test practice with fake clients and signed builds. Record versio
 
 ## 9. Roadmap workflows
 
-### Mac practice Overview
+### Mac Overview
 
 Open **Overview** or press **⌥3**. Start in **Week** with today selected.
 **Day**, **Week**, **Month**, and **Year** share the selected date in Overview.
-The picker, **Today**, arrows, and **⌥←** / **⌥→** use the practice clock and
+The picker, **Today**, arrows, and **⌥←** / **⌥→** use the calendar clock and
 the same Sunday-first weeks as Calendar.
 
 - **Hours worked** uses recorded attendance and its actual time if supplied.
@@ -491,18 +490,18 @@ the same Sunday-first weeks as Calendar.
   picker, and next-day arrow on the left, followed by the weekday and date
   heading and **Today**. A date selection updates Day view immediately.
   Click outside the native calendar to close it. Each arrow moves one day
-  in the practice’s time zone, and **Today** returns to its current date.
+  in the calendar time zone, and **Today** returns to its current date.
 - When **Today** is pressed in Day, or Day opens on today's date with
-  **⌥1**, **⌘1**, or the **Day** tab, place the current practice time about
+  **⌥1**, **⌘1**, or the **Day** tab, place the current calendar time about
   a third of the way down the timeline as its bounds allow. Today includes
-  the full practice day so the marker works outside scheduled hours.
+  the full calendar day so the marker works outside scheduled hours.
   Day shows a red dot and dotted rule at the current time. Week puts the
   same marker between the entries that have started and those still to come
   in today's column. Week, Month, and Year circle today's date in red.
   The markers update each minute without following the clock with scrolling.
 - **Day**, **Week**, **Month**, and **Year** beside Calendar and Clients
   share the selected date. Day is the default. Week shows Sunday through
-  Saturday in the practice’s time zone. Month shows every date in its month
+  Saturday in the calendar time zone. Month shows every date in its month
   in a Sunday-first grid. Picking a date highlights it in Week and Month.
   The arrows and **⌥←** / **⌥→** page one visible period at a time.
   In Week or Month, double-click a date or focus it and press Return to open
@@ -582,7 +581,7 @@ the same Sunday-first weeks as Calendar.
   **Weekly**, **Biweekly**, **Monthly**, **Every 3 Months**, **Every 6 Months**,
   **Yearly**, and **Custom…**. Under **Monthly**, choose the date or the
   ordinal weekday of the first visit. That visit anchors the series in the
-  practice time zone.
+  calendar time zone.
   The first date for **Weekdays** must fall Monday through Friday. The first
   date for **Weekends** must fall Saturday or Sunday. Repeats every three
   or six months use the same day of the month. **Yearly** uses the same
@@ -596,7 +595,7 @@ the same Sunday-first weeks as Calendar.
   date, and all selected days in later active weeks use the same start time
   and duration. A skip affects one date. Changing future repeats from the
   middle of an active week preserves earlier visits in that week. Hourly
-  repeats are outside the practice scheduling scope.
+  repeats are outside the scheduling scope.
 - Use a bounded app-session history for checked Undo and Redo of saved edits.
   Text undo retains its normal behavior. Reversals append operations and check
   current revisions and dependent bookings or session uses before writing.
@@ -772,7 +771,7 @@ the visit. Payment and overage issues sleep for the affected account.
 Other awake issues still contribute to the dots and the filter. **All
 Sessions** shows the sleeping issue and wake date and offers **Wake Now**.
 If the issue is still open at the start of the selected date in the
-practice’s time zone, it returns to **Needs Attention**. Save Sleep and
+calendar time zone, it returns to **Needs Attention**. Save Sleep and
 Wake Now with their pending sync intent. These actions leave the booking,
 attendance, and ledger intact.
 
@@ -849,10 +848,10 @@ Appointment…**. Keep each booked date and its roster stable.
 
 Choose the **Default price plan** in **Settings > Pricing Plans**. **New
 Client** preselects that plan by name in **Price plan**, above **No Charge**.
-Saving assigns the practice default at that moment or the plan chosen in
-the form. Changing the practice default applies to new assignments. Change
+Saving assigns the default pricing plan at that moment or the plan chosen in
+the form. Changing the default pricing plan applies to new assignments. Change
 an existing assignment in **Edit Profile**. Existing clients who followed
-the practice default receive their current plan as a saved assignment.
+the default pricing plan receive their current plan as a saved assignment.
 Clients created before pricing is set receive a plan when the first default
 is saved. If a saved plan is removed from pricing, the profile shows
 **Unavailable** until a plan is chosen.
@@ -883,7 +882,7 @@ saved time, duration, and roster.
 Choose **Use this weekly schedule** in **Create Group…** on the solo
 client's card to bring its schedule into the group. The draft shows the weekly times, durations, and
 the start date. Create the group and transfer the schedule together. Before
-the next practice-local day, proposals remain solo. Starting that day,
+the next day in the calendar time zone, proposals remain solo. Starting that day,
 unbooked occurrences use the group roster at their original times and
 durations. Existing booked visits stay solo with their confirmation and
 attendance history. Moved visits and skipped dates keep their occurrence
@@ -955,8 +954,8 @@ Check both delete controls, cancel and confirm, and verify that Undo and
 Redo restore and remove the row and balance. Try deleting a used purchase
 and pressing Delete on a transfer row.
 
-In the Mac walkthrough, create two clients on the practice default and
-reassign one in **Edit Profile**. Change the practice default and create a
+In the Mac walkthrough, create two clients on the default pricing plan and
+reassign one in **Edit Profile**. Change the default pricing plan and create a
 third client. Check all three assignments. Add another client on the
 original plan and raise its rate by 20%. Check the new quotes for both
 clients on that plan and the original amount on an earlier receipt.
@@ -1373,7 +1372,7 @@ drop-in count, cash and session balances, and a retry after interruption.
   shifting another booking. Review every affected time and save all changes
   together. A confirmed visit stays fixed, and the whole insert is refused if
   it would displace one. Holds, recorded outcomes, trainer blocks, standing
-  reservations, practice hours, and client availability are checked before
+  reservations, working hours, and client availability are checked before
   any change is saved. Cross-date moves and duration edits use the single-visit
   rules. When the new date has another standing visit for a participant,
   show the proposed move and the other visit’s date and time, including a
@@ -1398,7 +1397,7 @@ that time.
 Blackouts belong to the practice's schedule. Any overlap blocks the whole
 visit. New bookings, moves, and vacancy suggestions must fit outside all
 blackouts. A visit ending at the block's start or starting at its end still
-fits. Expand in practice-local civil time. Full-day boundaries follow the
+fits. Expand in civil time in the calendar time zone. Full-day boundaries follow the
 local day through daylight-saving changes.
 
 Show affected dated bookings and the next 90 days of unbooked standing
@@ -1428,10 +1427,10 @@ their pending sync intent together.
 
 ### Schedule and renewal follow-up
 
-- A future combined review can show client absences and practice blackouts
+- A future combined review can show client absences and calendar blackouts
   with their affected visits and the existing dated resolution actions.
 - Give the trainer a way to find visits that need a new time and clients
-  below a configurable practice-wide renewal threshold. In an example with
+  below a configurable default renewal threshold. In an example with
   a threshold of five, a client with four sessions remaining needs follow-up.
 - For a schedule disruption, let the trainer review affected clients and
   prepare drafts using the relevant appointment details. For a renewal,

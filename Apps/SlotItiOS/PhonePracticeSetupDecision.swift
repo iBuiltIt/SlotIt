@@ -51,9 +51,9 @@ enum PhonePracticeSetupFailure: Error, Equatable, Sendable {
     var message: String {
         switch self {
         case .signInRequired: "Sign in to iCloud in Settings, then try again."
-        case .offline: "Connect to the internet to check your iCloud practice."
-        case .practiceChanging: "The iCloud practice is being set up or restored. Try again when it’s ready."
-        case .updateRequired: "Update SlotIt to open this iCloud practice."
+        case .offline: "Connect to the internet to check for your SlotIt data in iCloud."
+        case .practiceChanging: "SlotIt is setting up or restoring your data in iCloud. Try again when it’s ready."
+        case .updateRequired: "Update SlotIt to open your data from iCloud."
         }
     }
 }

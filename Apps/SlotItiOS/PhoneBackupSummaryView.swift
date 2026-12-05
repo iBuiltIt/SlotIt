@@ -41,7 +41,7 @@ struct PhoneBackupSummaryView: View {
         }
         if restoring {
             Section {
-                Text("Restore saves these records and pending edits into this practice.")
+                Text("Restore saves these records and pending edits on this iPhone.")
                     .foregroundStyle(.secondary)
             }
         }

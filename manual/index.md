@@ -2,7 +2,7 @@
 
 [1. Your first week with SlotIt](first-week.md)
 
-[2. Set up your practice](practice-setup.md)
+[2. Set up SlotIt](practice-setup.md)
 
 [3. Add a client and book a visit](add-client-book-visit.md)
 
@@ -20,6 +20,6 @@
 
 [10. See how your practice is doing](overview.md)
 
-[11. Back up and restore your practice](backup.md)
+[11. Back up and restore your data](backup.md)
 
 [Quick reference](quick-reference.md)

@@ -4,7 +4,7 @@ Approved for development December 2, 2026. The
 [scope and open issues](ios-scope-and-risks.md)
 set the baseline for Mac workflow parity. Build the native iPhone target in
 this repository using the shared domain and store. The Mac has no client
-records to migrate. Start with clean stores and fake practices. Email
+records to migrate. Start with clean stores and workspaces with fake data. Email
 templates and other features outside the scope baseline stay deferred.
 
 ## Decide before starting
@@ -26,7 +26,7 @@ product decisions in the product design and ADR.
 
 ## 1. Book a visit on the iPhone
 
-**Try.** Open SlotIt to Today in a fake practice. Tap an available time, book
+**Try.** Open SlotIt to Today in a workspace with fake data. Tap an available time, book
 a solo client from the sample list, and reopen the app offline to find the
 same booking. Try another booking that overlaps it and see how to choose a
 different time.
@@ -36,15 +36,15 @@ and an explicit date and time editor. Use this first tryout to judge whether
 the owner can see available time and reach the editor quickly enough.
 
 **Check.** Launch the normal iPhone target with the shared GRDB store. Check
-practice-local dates, keyboard and VoiceOver access to Save, and relaunch
+calendar-local dates, keyboard and VoiceOver access to Save, and relaunch
 after a save. Browsing writes nothing. A completed save keeps one booking and
 one pending sync operation, including after an interrupted write or repeated
 tap. Compare the booking and overlap results with the Mac and shared tests.
 [Local cases A3, A6, and A7](Phase-B-design.md#automated-domain-and-local-store-cases)
 
-## 2. Try one practice on both devices
+## 2. Try the same SlotIt data on both devices
 
-**Try.** Connect a disposable fake Mac practice, open it on a signed iPhone,
+**Try.** Connect a disposable Mac workspace with fake data, open it on a signed iPhone,
 and move one dated booking offline. Reconnect with the Mac off, then open the
 Mac and check the new time. Make a second edit on Mac and see it arrive on the
 open phone. Compare what each app says about saving locally, pending work,
@@ -57,10 +57,10 @@ usable when switching devices, including whether foreground catch-up or
 expectation against signed results before release.
 
 **Check.** Build the shared product transport around the approved account
-binding, practice head, and generation from the first upload. Start with the
+binding, data head, and generation from the first upload. Start with the
 records needed for this trial and map the remaining operation streams for
 later stages. The owner can try initial download before the two-way edit.
-Check the account and existing cloud practice before first publication.
+Check the account and existing copy in iCloud before first publication.
 Apply iOS Data Protection to the local database and sidecars, use encrypted
 fields for sensitive CloudKit payloads from first use, and verify interrupted
 publish and retry in development. Use the same booking ID on both devices
@@ -80,7 +80,7 @@ balance in History, and correct the outcome. Add a note and find it on the
 next eligible visit. Open Needs Attention, defer an issue, and wake it again.
 
 **Decision.** The owner chose to reopen an unfinished profile or note in the
-same practice after termination. Save submits it and checks the saved
+same local copy of SlotIt after termination. Save submits it and checks the saved
 revision. A labelled Mac-only reference stays visible. The phone opens
 HTTPS links and shows the address of an existing HTTP link. Opening or
 relinking the same document on iPhone would need its own decision.
@@ -102,7 +102,7 @@ started. Create a repeating appointment, move one occurrence, and change
 future repeats after reviewing booked dates and locks. Add a blackout, review
 the affected visits, and move or cancel one.
 
-**Decide first.** Confirm editing standing schedules and practice blackouts
+**Decide first.** Confirm editing standing schedules and calendar blackouts
 on iPhone. Agree on what the owner needs to see in a compact Week or Month
 cell, and what can open in a list. Keep an explicit time editor reachable by
 touch and VoiceOver. Treat dragging as a layout choice the owner can judge
@@ -131,7 +131,7 @@ a disputed roster before allowing an affected visit to be charged.
 
 **Check.** Cover membership changes, handover of personal repeats, ownership,
 disband with review, past groups, and assignment of any unallocated group
-credit in a supported practice. Check moved and skipped dates, ending a guest
+credit in a supported workspace. Check moved and skipped dates, ending a guest
 plan, and corrections to group attendance. Preserve booked rosters and
 recorded charges. Define and replay competing initial stop dates for the same
 attendee plan before importing those edits from another device. Keep a stale
@@ -159,7 +159,7 @@ an open quote after prices or available credit change, and reject a repeated
 or stale save. Compare worked and expected hours and amounts for all four
 Overview periods, including separate currencies and per-visit rounding.
 [Purchase and pricing Help](../manual/purchases.md) · [Payment review](Phase-B-design.md#review-payment)
-· [Overview contract](Phase-B-design.md#mac-practice-overview)
+· [Overview contract](Phase-B-design.md#mac-overview)
 
 ## 7. Settle competing edits
 
@@ -170,11 +170,11 @@ Repeat with the Mac as the final device. In a separate run, record different
 attendance on each device and follow the ledger review while keeping the
 booked time. Check that a separate edit syncs without review.
 
-**Decision.** The [complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage)
-applies to every saved practice record and its write paths. Both apps must
+**Decision.** The [complete SlotIt sync contract](Phase-B-design.md#complete-slotit-sync-coverage)
+applies to every saved SlotIt record and its write paths. Both apps must
 deliver edits through the shared sync mechanism and resolve conflicts.
 
-**Check.** Finish read and write transport for the full practice inventory.
+**Check.** Finish read and write transport for the full SlotIt record inventory.
 As each stream is added, replay out-of-order deliveries,
 duplicates, and stale resolutions before opening it to two-device trials.
 Check the update-required path for an unsupported operation and preservation
@@ -188,8 +188,8 @@ Compare IDs, balances, and open issues on both apps after convergence.
 
 ### Next task for shared conflict resolution
 
-Complete the migration for every saved practice record in the
-[complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage).
+Complete the migration for every saved SlotIt record in the
+[complete SlotIt sync contract](Phase-B-design.md#complete-slotit-sync-coverage).
 The [verified name-and-phone slice](status.md#signed-name-and-phone-walkthrough)
 is the starting implementation. Track each normal app command, operation and editable field in the
 [acceptance matrix](sync-acceptance-matrix.md). Keep the migration open until
@@ -209,10 +209,10 @@ the whole inventory meets the contract.
   List pricing fields and individual weekday windows as well. Track each
   entry from normal save through send, acknowledgement, application,
   review where applicable, and recovery. A product outbox row or baseline
-  record alone leaves that entry open. Inventory all saved practice data.
+  record alone leaves that entry open. Inventory all saved SlotIt data.
   Record derived views, unfinished local editor drafts, and device file
   grants as their own categories. Reference labels and web URLs are saved
-  practice data and belong in the matrix.
+  SlotIt data and belong in the matrix.
 - **Use one sync path.** Route the full inventory through the shared
   save-and-queue, send, receive, replay, acknowledgement, and recovery
   paths. Consolidate existing alternate pending and apply routes, including
@@ -261,7 +261,7 @@ the whole inventory meets the contract.
   other peer through the supported recovery and connection path. Include an
   automated personal transfer on one peer, spending it on the other, and
   restoring and comparing both balances, the transfer, and one debit.
-- **Finish on matching development builds with isolated fake practices.**
+- **Finish on matching development builds with isolated workspaces with fake data.**
   Use representative signed Mac–iPhone walkthroughs through the normal
   screens for changed behavior. Reuse existing signed evidence for the
   exact operations and normal paths it covers. A gated subset trial is
@@ -277,18 +277,18 @@ mechanism, that all editable fields and cross-record constraints follow
 the conflict contract, and that both apps can settle every actionable
 dispute. Keep unresolved entries visible in project status.
 
-## 8. Recover a practice and change accounts
+## 8. Recover SlotIt data and change Apple Accounts
 
 **Try.** Save a verified backup through Files and restore it into an empty
-fake practice. Then leave one unsent move and one unsent attendance on the
+workspace with fake data. Then leave one unsent move and one unsent attendance on the
 phone while restoring an earlier snapshot from Mac. Reconnect the phone and
-check that it shows the restored practice, with the old pending changes kept
+check that it shows the restored data, with the old pending changes kept
 apart for recovery. Sign out, switch to a second test Apple ID, and return to
 the original account to try the pending-work recovery choices.
 
-**Decision.** The owner approved starting a practice on iPhone and later
-publishing it so an empty Mac can open the same practice. Keep the first
-two-device trial Mac-led. If a different iCloud practice exists, preserve
+**Decision.** The owner approved setting up SlotIt on iPhone and later
+publishing it so an empty Mac can open the same data. Keep the first
+two-device trial Mac-led. If a different copy in iCloud exists, preserve
 both copies and ask which to open. Use the Mac-led cloud Replace protocol
 with phone adoption. Confirm the supported backup exchange versions and
 pending-work recovery choices when those checks run.
@@ -297,9 +297,9 @@ pending-work recovery choices when those checks run.
 a cancelled or failed export, damaged data, and a destination that gained
 records after preview. Check real sign-out, a second Apple ID, lost
 acknowledgements, reinstall, and mixed signed versions. Keep the previous
-practice private after sign-out and check that its work can be sent or
+local data private after sign-out and check that its work can be sent or
 exported only after the prescribed re-verification. If both devices can start
-locally, check the first-connection choice when a cloud practice already
+locally, check the first-connection choice when a copy in iCloud already
 exists. Test positive restore evidence and a returning phone both with and
 without relaunch or deletion events. A normal offline launch stays editable.
 Restore evidence pauses edits, and verified adoption fences obsolete writes
@@ -312,10 +312,10 @@ signed account and recovery checks before accepting product sync.
 ## 9. Try the release candidate as a practice owner
 
 **Try.** Install a clean build through the chosen distribution route. Open a
-fake practice from Mac, take the phone offline for a working day, and check
+workspace with fake data from Mac, take the phone offline for a working day, and check
 what caught up when you reconnect. Find an answer in offline Help, open an
 illustration, and return to the task. Update the installed build and check
-that the practice is still there. Use fake records for any pre-release trial
+that the data is still there. Use fake records for any pre-release trial
 with another practice owner.
 
 **Decide first.** Choose the distribution channel and supported phone and iOS
@@ -325,18 +325,18 @@ Approve the Help pass with platform-specific steps and pictures. Ask for
 production schema promotion separately after the signed checks pass.
 
 **Check.** Exercise the agreed parity workflows and failure paths on a real
-phone with representative practice data, including responsiveness, VoiceOver,
-Dynamic Type, and updating an installed practice. Verify the bundled manual,
+phone with representative SlotIt data, including responsiveness, VoiceOver,
+Dynamic Type, and upgrading an existing SlotIt database. Verify the bundled manual,
 About, copyable version/build, notices, and icon. Once a populated Mac
 Release 1 fixture exists, verify first sync from it using fake records and
 compare IDs, bookings, attendance, and balances. Before enabling iCloud for
-real practices, finish the signed release checks and smoke-test the promoted
-environment with fake records after approval. [Representative practice check](building.md#representative-practice-verification)
+real client data, finish the signed release checks and smoke-test the promoted
+environment with fake records after approval. [Representative data check](building.md#representative-data-verification)
 · [Bundled Help checks](help.md#build-and-check) · [Release acceptance](Phase-B-design.md#8-milestones-and-acceptance)
 
 ## Checks to carry through the stages
 
-- Use a fake practice through the normal app entry point. Reuse the shared
+- Use a workspace with fake data through the normal app entry point. Reuse the shared
   Swift tests, and run the Mac regression for shared behavior touched by the
   slice. Use `dev.slotit.KeyboardVerification` for Mac verification builds.
   Record which workflows passed on a simulator and which passed on signed

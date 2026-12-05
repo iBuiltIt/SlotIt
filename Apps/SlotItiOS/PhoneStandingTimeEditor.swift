@@ -84,7 +84,7 @@ struct PhoneStandingTimeEditor: View {
         NavigationStack {
             Form {
                 if !writesEnabled() {
-                    Text("Edits are paused while SlotIt checks this practice.")
+                    Text("Edits are paused while SlotIt checks your data.")
                         .accessibilityIdentifier("standing.writes-paused")
                 }
                 if let review {

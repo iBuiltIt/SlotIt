@@ -20,7 +20,7 @@ When typing in a field, **⌘A** selects its text, **⌘X** cuts, **⌘C** copie
 
 ## Calendar
 
-**⌘1** opens Day, **⌘2** opens Week, **⌘3** opens Month, and **⌘4** opens Year. These keys also open the chosen Calendar view from Clients and other practice screens. In Overview they change the report period.
+**⌘1** opens Day, **⌘2** opens Week, **⌘3** opens Month, and **⌘4** opens Year. These keys also open the chosen Calendar view from Clients and other screens. In Overview they change the report period.
 
 **⌘N** starts an appointment on the selected date. **⇧⌘N** creates a client. To start with a particular time filled in, right-click an empty spot in Day and choose **New Appointment…**.
 

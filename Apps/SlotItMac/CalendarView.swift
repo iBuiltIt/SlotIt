@@ -40,7 +40,7 @@ struct PracticeTimeZoneLabel: View {
 
     var body: some View {
         if let zone {
-            Text("Practice time (\(zone.identifier))")
+            Text("Calendar time (\(zone.identifier))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

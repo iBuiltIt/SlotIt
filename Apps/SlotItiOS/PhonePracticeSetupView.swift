@@ -31,19 +31,19 @@ struct PhonePracticeSetupView: View {
 
         var progress: String {
             switch self {
-            case .creating: "Creating practice…"
+            case .creating: "Setting up SlotIt…"
             case .checking: "Checking iCloud…"
-            case .opening: "Opening the iCloud practice…"
-            case .publishing: "Publishing this practice…"
+            case .opening: "Opening your data from iCloud…"
+            case .publishing: "Uploading your SlotIt data…"
             }
         }
 
         var failure: String {
             switch self {
-            case .creating: "Couldn’t create a practice on this iPhone. Try again."
+            case .creating: "Couldn’t set up SlotIt on this iPhone. Try again."
             case .checking: "Couldn’t check iCloud. Try again."
-            case .opening: "Couldn’t open the iCloud practice. Try again."
-            case .publishing: "Couldn’t publish this practice. Check iCloud and try again."
+            case .opening: "Couldn’t open your data from iCloud. Try again."
+            case .publishing: "Couldn’t upload your SlotIt data. Check iCloud and try again."
             }
         }
     }
@@ -86,10 +86,10 @@ struct PhonePracticeSetupView: View {
             initialChoices
         case .noCloudPractice:
             Section {
-                heading("No practice in iCloud", id: "practiceSetup.noCloud")
+                heading("No SlotIt data in iCloud", id: "practiceSetup.noCloud")
                 Text(context == .fresh && actions.publishLocal != nil
-                     ? "Create a practice on this iPhone, then connect it to iCloud in Settings."
-                     : "Open a practice on your Mac and connect it to iCloud to use it here.")
+                     ? "Set up SlotIt on this iPhone, then connect to iCloud in Settings."
+                     : "Open SlotIt on your Mac and connect it to iCloud to use your data here.")
                     .foregroundStyle(.secondary)
                 Button("Check Again", systemImage: "arrow.clockwise", action: checkCloud)
                     .accessibilityIdentifier("practiceSetup.retryCloud")
@@ -98,11 +98,11 @@ struct PhonePracticeSetupView: View {
             else { keepLocal }
         case .confirmPublication(let account):
             Section {
-                heading("Connect this practice to iCloud", id: "practiceSetup.publishReview")
-                Text("A Mac using the same iCloud account can open this practice after it’s published.")
+                heading("Connect SlotIt to iCloud", id: "practiceSetup.publishReview")
+                Text("After the upload, SlotIt can open this data on a Mac using the same Apple Account.")
                     .foregroundStyle(.secondary)
                 if let publish = actions.publishLocal {
-                    Button("Publish This Practice", systemImage: "icloud.and.arrow.up") {
+                    Button("Upload SlotIt Data", systemImage: "icloud.and.arrow.up") {
                         run(.publishing) { try await publish(account) }
                     }
                     .accessibilityIdentifier("practiceSetup.publish")
@@ -112,13 +112,13 @@ struct PhonePracticeSetupView: View {
         case .review(let request):
             Section {
                 if request.destination == .preserveLocalPractice {
-                    heading("There’s already a practice in iCloud", id: "practiceSetup.separate")
-                    Text("Open it on this iPhone and keep this iPhone’s practice as a separate copy.")
+                    heading("iCloud already has SlotIt data", id: "practiceSetup.separate")
+                    Text("Open the data from iCloud and keep this iPhone’s data as a separate copy.")
                         .foregroundStyle(.secondary)
                 } else {
-                    heading("A practice is ready in iCloud", id: "practiceSetup.available")
+                    heading("Your SlotIt data is ready in iCloud", id: "practiceSetup.available")
                 }
-                Button("Open iCloud Practice", systemImage: "icloud.and.arrow.down") { openCloud(request) }
+                Button("Open SlotIt Data from iCloud", systemImage: "icloud.and.arrow.down") { openCloud(request) }
                     .accessibilityIdentifier("practiceSetup.open")
             }
             if context == .local {
@@ -134,7 +134,7 @@ struct PhonePracticeSetupView: View {
         Group {
             if context == .fresh {
                 Section {
-                    Button("Create Practice", systemImage: "plus.circle", action: createLocal)
+                    Button("Set Up SlotIt", systemImage: "plus.circle", action: createLocal)
                         .accessibilityIdentifier("practiceSetup.create")
                     if actions.checkCloud != nil && actions.openCloud != nil {
                         Button("Open From Mac or iCloud", systemImage: "icloud.and.arrow.down", action: checkCloud)
@@ -144,7 +144,7 @@ struct PhonePracticeSetupView: View {
                 }
             } else {
                 Section {
-                    Button("Check for a Practice in iCloud", systemImage: "icloud", action: checkCloud)
+                    Button("Check iCloud for SlotIt Data", systemImage: "icloud", action: checkCloud)
                         .accessibilityIdentifier("practiceSetup.checkCloud")
                 }
                 keepLocal
@@ -154,7 +154,7 @@ struct PhonePracticeSetupView: View {
 
     private var offlineChoices: some View {
         Section {
-            Button("Create Practice", systemImage: "plus.circle", action: createLocal)
+            Button("Set Up SlotIt", systemImage: "plus.circle", action: createLocal)
                 .accessibilityIdentifier("practiceSetup.create")
             restoreButton
         }
@@ -170,7 +170,7 @@ struct PhonePracticeSetupView: View {
 
     private var keepLocal: some View {
         Section {
-            Button("Keep This iPhone Practice", systemImage: "iphone") {
+            Button("Keep This iPhone’s Data", systemImage: "iphone") {
                 actions.keepLocal()
                 dismiss()
             }
@@ -251,7 +251,7 @@ struct PhonePracticeSetupView: View {
         switch error {
         case PracticeSyncError.headChanged, PracticeSyncError.wrongPractice, PracticeSyncError.wrongAccount, PracticeSyncError.missingHead:
             decision = .choose
-            return "The iCloud account or practice changed. Check iCloud again."
+            return "The Apple Account or SlotIt data changed. Check iCloud again."
         case PracticeSyncError.initializationInProgress:
             decision = .choose
             return PhonePracticeSetupFailure.practiceChanging.message

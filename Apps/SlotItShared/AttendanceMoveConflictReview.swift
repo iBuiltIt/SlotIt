@@ -126,7 +126,7 @@ struct AttendanceMoveConflictReview: View {
                     }
                 }
             } else {
-                Text("Reopen the development practice to review this visit.")
+                Text("Reopen the development workspace to review this visit.")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

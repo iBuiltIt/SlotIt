@@ -125,7 +125,7 @@ struct PhonePrepaidReviewWorkspace: View {
             } else if failed {
                 ContentUnavailableView("Couldn’t open the fake prepaid review", systemImage: "exclamationmark.circle")
             } else {
-                ProgressView("Opening the fake practice…")
+                ProgressView("Opening the sample data…")
             }
         }
         .task {

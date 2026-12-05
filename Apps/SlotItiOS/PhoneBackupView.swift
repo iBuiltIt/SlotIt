@@ -27,7 +27,7 @@ struct PhoneBackupView: View {
             case .preparing: "Preparing backup…"
             case .verifying: "Verifying the saved copy…"
             case .reviewing: "Checking this backup…"
-            case .restoring: "Restoring practice…"
+            case .restoring: "Restoring backup…"
             }
         }
     }
@@ -56,7 +56,7 @@ struct PhoneBackupView: View {
                         .onAppear { messageFocused = true }
                 }
             }
-            .navigationTitle(preview == nil ? "Practice Backup" : "Restore Preview")
+            .navigationTitle(preview == nil ? "Backup & Restore" : "Restore Preview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -74,7 +74,7 @@ struct PhoneBackupView: View {
                 }
                 if preview != nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Restore Practice", action: restore)
+                        Button("Restore Backup", action: restore)
                             .disabled(work != nil || !allowsLocalRestore)
                             .accessibilityIdentifier("backup.restore.confirm")
                     }
@@ -100,7 +100,7 @@ struct PhoneBackupView: View {
     private var actions: some View {
         Group {
             Section {
-                Button("Back Up Practice", systemImage: "square.and.arrow.up", action: prepareExport)
+                Button("Back Up SlotIt Data", systemImage: "square.and.arrow.up", action: prepareExport)
                     .accessibilityIdentifier("backup.export")
             } footer: {
                 if let lastVerified {
@@ -117,7 +117,7 @@ struct PhoneBackupView: View {
                     }
                     .accessibilityIdentifier("backup.import")
                 } footer: {
-                    Text("You can restore a backup into an empty practice.")
+                    Text("You can restore here when SlotIt has no saved records on this iPhone.")
                 }
             }
         }
@@ -154,7 +154,7 @@ struct PhoneBackupView: View {
 
     private func restore() {
         guard let preview, allowsLocalRestore else { return }
-        perform(.restoring, failure: "Couldn’t restore the practice. Try again.") {
+        perform(.restoring, failure: "Couldn’t restore the backup. Try again.") {
             try practice.store.restoreBackup(preview)
             self.preview = nil
             dismiss()

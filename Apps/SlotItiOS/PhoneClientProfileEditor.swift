@@ -205,7 +205,7 @@ struct PhoneClientProfileEditor: View {
     private var pricePlanPicker: some View {
         let plans = pricing?.plans ?? []
         return Picker("Price plan", selection: $draft.details.soloPricingPlanID) {
-            Text(draft.profile == nil && pricing?.defaultPlanID != nil ? "Practice default" : "No plan")
+            Text(draft.profile == nil && pricing?.defaultPlanID != nil ? "Default pricing plan" : "No plan")
                 .tag(nil as UUID?)
             if let saved = draft.details.soloPricingPlanID, !plans.contains(where: { $0.id == saved }) {
                 Text("Unavailable").tag(Optional(saved))

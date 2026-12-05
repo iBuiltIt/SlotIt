@@ -9,13 +9,13 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
-- In [Practice setup](../manual/practice-setup.md), show **Settings > iCloud**
+- In [Set up SlotIt](../manual/practice-setup.md), show **Settings > iCloud**
   for sync status and **Sync Now** on Mac. Capture `mac-practice-sync-settings.png`.
   In [Day Calendar](../manual/day-calendar.md), capture `mac-sync-issues.png`
   with the red dots on **Clients** and **Review Sync Issues** and a fake
   conflict. The existing Day, Week, Year and Overview pictures match
   a workspace without a sync issue. In [Backup](../manual/backup.md), show
-  **File > Restore Practice…** for starting a connected restore and
+  **File > Restore Backup…** for starting a connected restore and
   **Review Sync Issues** for resuming an interrupted replacement.
 
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for booking
@@ -28,7 +28,7 @@ and pictures have been checked in bundled Help. Follow the
   visit with its status icon on the right and its name and time aligned on
   the left. Use fake clients.
   Show the date and arrows on separate rows in a large-text example. Use a
-  date other than Today to show the practice time zone above the schedule
+  date other than Today to show the calendar time zone above the schedule
   when it differs from the phone. The Mac pictures still show the Mac workflow.
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for a
   repeating visit, its time lock, and the Day schedule actions. Show how
@@ -48,7 +48,7 @@ and pictures have been checked in bundled Help. Follow the
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.
-  Explain that pulling down in History syncs a connected practice with
+  Explain that pulling down in History syncs SlotIt data through
   iCloud, and that received changes appear while History stays open.
   Add `ios-clients-history.png` showing the filter and a visit that opens Day.
 - Add iPhone steps to [Attendance and notes](../manual/attendance.md) for
@@ -122,7 +122,7 @@ and pictures have been checked in bundled Help. Follow the
 - When connected pricing enters the product build, add the iPhone
   **Settings > Pricing** save and undo steps to [Purchases](../manual/purchases.md).
   Capture `ios-pricing-reload.png` with the stale-draft message and Save disabled.
-  Explain how independent pricing edits merge in [Practice setup](../manual/practice-setup.md).
+  Explain how independent pricing edits merge in [Set up SlotIt](../manual/practice-setup.md).
   Show how to review a disputed price and how a separate choice remains
   open after saving. Capture `ios-pricing-conflict.png` with two fake prices,
   **Save Choice** and **Skip for Now**. Capture `mac-pricing-currency-conflict.png`
@@ -247,19 +247,19 @@ and pictures have been checked in bundled Help. Follow the
   Show how **Review Calendar Changes** handles competing recurring drop-in
   lengths. Capture `mac-recurring-attendee-length-review.png` and
   `ios-recurring-attendee-length-review.png` with both lengths and the payer.
-- In [Practice setup](../manual/practice-setup.md), show how to open **Review
+- In [Set up SlotIt](../manual/practice-setup.md), show how to open **Review
   Billing Settings** from the sync menu before opening a visit. Capture
   `mac-billing-settings-review.png` and `ios-billing-settings-review.png`
-  showing practice defaults, a fake client and a booked visit as separate
+  showing account defaults, a fake client and a booked visit as separate
   subjects. Include one disputed guest price with **Save Choice** visible.
-- Add iPhone steps to [Practice setup](../manual/practice-setup.md) and
-  [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
-  creating a local practice and `ios-files-restore-preview.png` for choosing
-  a backup and reviewing it before restoring to the empty practice. Capture
-  `ios-practice-settings.png` with the iPhone Settings entry to Practice Backup.
+- Add first-launch iPhone steps to [Set up SlotIt](../manual/practice-setup.md)
+  and local restore steps to [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
+  creating a local copy of SlotIt and `ios-files-restore-preview.png` for choosing
+  a backup and reviewing it before restoring to the empty copy of SlotIt. Capture
+  `ios-practice-settings.png` with **Account > Backup & Restore**.
 - When iPhone-first iCloud setup enters the product build, add the **Connect
-  to iCloud** route and how an empty Mac finds the practice to
-  [Practice setup](../manual/practice-setup.md). Capture `ios-connect-practice.png`
+  to iCloud** route and how an empty Mac finds the uploaded data to
+  [Set up SlotIt](../manual/practice-setup.md). Capture `ios-connect-practice.png`
   showing the choice when both copies already exist.
 - When connected restore enters the product build, add **Restore on All
   Devices** to [Backup](../manual/backup.md). Capture
@@ -267,17 +267,17 @@ and pictures have been checked in bundled Help. Follow the
   discard option. Capture `ios-restored-practice.png` showing the restored
   Calendar and top-left menu after the iPhone reconnects. Explain what happens to unsent edits
   with the option on or off. The local restore pictures still apply to a
-  local-only practice.
-- Explain the update required sync message in [Practice setup](../manual/practice-setup.md)
+  local-only copy of SlotIt.
+- Explain the update required sync message in [Set up SlotIt](../manual/practice-setup.md)
   when iCloud sync enters the product build. Show how to resume syncing
   after updating while previously saved edits remain on the device.
-- In [Practice setup](../manual/practice-setup.md), explain the status in
+- In [Set up SlotIt](../manual/practice-setup.md), explain the status in
   **Settings > iCloud** when a move waits for its attendance record.
   Capture `ios-attendance-sync-hold.png` on that screen with a pending
   change and a held move. Use `ios-workspace-menu-large-text.png` for the
   workspace menu at large text.
 - When iCloud replacement enters the product build, add the Mac review
-  and verified current-practice export steps to [Backup](../manual/backup.md).
+  and verified export of the current data steps to [Backup](../manual/backup.md).
   Capture `mac-icloud-replacement-preview.png` with a fake selected backup
   and `ios-preserved-work.png` with the recovery counts after replacement.
 - Add the booking, profile, attendee-plan, and solo attendance review
@@ -358,14 +358,14 @@ and pictures have been checked in bundled Help. Follow the
   Capture `mac-billing-policy-conflict.png` and `ios-billing-policy-conflict.png`
   with fake alternatives and a second issue still open.
 
-- Show the iPhone menu beside **Today** in [Practice setup](../manual/practice-setup.md).
+- Show the iPhone menu beside **Today** in [Set up SlotIt](../manual/practice-setup.md).
   Capture `ios-workspace-menu.png` with Calendar, Clients, Overview and
   Settings. Capture `ios-sync-issues.png` with both attention dots visible
   in the menu and one fake conflict ready to open. In
   [Clients and History](../manual/client-history.md), capture
   `ios-client-attention.png` showing the affected client’s dot. In
-  [Practice setup](../manual/practice-setup.md) and [Backup](../manual/backup.md),
-  capture `ios-practice-settings.png` showing **Practice Backup** and
+  [Set up SlotIt](../manual/practice-setup.md) and [Backup](../manual/backup.md),
+  capture `ios-practice-settings.png` showing **Backup & Restore** and
   **iCloud > Sync Now**. Frame the top-left menu in the connected Day and
   calendar periods pictures for [Day Calendar](../manual/day-calendar.md)
   and in `ios-overview.png` for [Overview](../manual/overview.md).

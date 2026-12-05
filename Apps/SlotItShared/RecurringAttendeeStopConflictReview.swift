@@ -92,7 +92,7 @@ struct RecurringAttendeeStopConflictReview: View {
                             .listRowSeparator(.hidden)
                     }
                     if !hasAccess {
-                        Label("Practice unavailable", systemImage: "lock")
+                        Label("SlotIt data unavailable", systemImage: "lock")
                     } else {
                         results
                     }
@@ -179,7 +179,7 @@ struct RecurringAttendeeStopConflictReview: View {
             }
             reviewRows(review)
         case .unavailable:
-            Label("Practice unavailable", systemImage: "lock")
+            Label("SlotIt data unavailable", systemImage: "lock")
         case .failed:
             Text("Couldn’t load the end dates.")
             Button("Try Again") { retry += 1 }
@@ -369,7 +369,7 @@ struct RecurringAttendeeStopInventorySheet: View {
         NavigationStack {
             List {
                 if !isAvailable {
-                    Label("Practice unavailable", systemImage: "lock")
+                    Label("SlotIt data unavailable", systemImage: "lock")
                 } else if let result, result.key == loadKey {
                     if result.entries.isEmpty {
                         Text("No end dates to review")

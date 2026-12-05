@@ -353,15 +353,15 @@ A small set of built-in reports is sufficient for the first useful version; a ge
 
 ## 12. Settings, branding, and templates
 
-Distinguish **application preferences** (per installation) from **dataset settings** (travel with the practice).
+Distinguish **application preferences** (per installation) from **account settings** (travel with the SlotIt data).
 
 ### Application preferences
 
 - UI preferences, such as view and other machine-specific settings.
 
-### Dataset/practice settings
+### Account settings
 
-- Practice/owner name, address, email, telephone, and related contact information.
+- Business or owner name, address, email, telephone, and related contact information.
 - Default working days (all seven) and hours (8 a.m.–10 p.m.).
 - Default session price(s), relevant currency, and eventually charge/cancellation policies.
 - Business logos/assets: potentially numbered or named logos, enabling different logos in reports and emails.
@@ -387,13 +387,13 @@ The exact token syntax is not mandatory yet. Define and document the supported f
 
 ---
 
-## 13. Practice data, backup, and privacy
+## 13. SlotIt data, backup, and privacy
 
-Release 1 keeps one practice in the Mac’s local SQLite store in Application
+Release 1 keeps the owner’s SlotIt data in the Mac’s local SQLite store in Application
 Support. The Mac can export a verified, versioned snapshot for backup or
 restore. Linked documents remain separate from the snapshot. With iCloud
-sync, each device will keep a local store for the practice tied to the
-owner’s Apple ID and exchange business operations through CloudKit.
+sync, each device will keep a local copy of the data tied to the
+owner’s Apple Account and exchange business operations through CloudKit.
 
 Core scheduling, clients, attendance, and ledger workflows work offline.
 Opening web links and sending email depend on external services. Protect
@@ -460,7 +460,7 @@ Aim for a dependable Mac application for one trainer. Build toward it in small s
 
 **Core MVP capabilities:**
 
-1. Set up a local practice with reliable backup and restore.
+1. Set up a local copy of SlotIt with reliable backup and restore.
 2. Create/edit/deactivate client profiles and contact data.
 3. Set recurring standing appointments, preferred times, flexibility, and durations.
 4. Define professional working hours, client absences, and professional unavailability.
@@ -471,7 +471,7 @@ Aim for a dependable Mac application for one trainer. Build toward it in small s
 9. Track purchased, consumed, and remaining sessions using a proper ledger.
 10. Open external client file/URL references.
 11. Provide straightforward client session-history and balance reports.
-12. Protect client data with the approved device controls and verify local recovery. Verify account isolation and recovery before enabling iCloud sync for real practices.
+12. Protect client data with the approved device controls and verify local recovery. Verify account isolation and recovery before enabling iCloud sync with real client data.
 
 **Companion work.** The [iPhone development plan](docs/ios-development-plan.md) covers the day calendar, offline dated edits, and signed Mac–iPhone synchronization and conflict checks.
 
@@ -486,7 +486,7 @@ These are proposed daily-use capabilities. The owner can adjust what needs to sh
 Discuss the relevant choices with the owner as each workflow comes up. See the [open choices and suggested defaults](docs/Phase-B-design.md#7-owner-decisions).
 
 1. **Charging unit:** Does one appointment always consume one session, regardless of duration? Or are purchases duration-specific, minute-based, or credit-based?
-2. **Confirmation:** How exactly do scheduled, confirmed, and attended states interact? Is confirmation optional per client or practice?
+2. **Confirmation:** How exactly do scheduled, confirmed, and attended states interact? Can confirmation be optional for individual clients or across the account?
 3. **Schedule commitment:** When should generated appointments be stored? How far ahead should a user confirm in one action?
 4. **Time semantics:** How do morning/afternoon/evening map to actual configurable hours, and can preferred time differ from hard availability?
 5. **Standing-slot priorities:** May a flexible client occupy a vacancy without altering their underlying recurring rule, and how are later conflicts resolved?

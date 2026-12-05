@@ -54,7 +54,7 @@ struct SessionNoteEditor: View {
                 editor
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Practice unavailable").font(.headline)
+                    Text("SlotIt data unavailable").font(.headline)
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 .padding(22)

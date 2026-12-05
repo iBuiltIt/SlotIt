@@ -18,9 +18,9 @@ struct PhonePracticeSettings: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Practice") {
+                Section("Account") {
                     settingsButton("Pricing", icon: "tag", opens: .pricing)
-                    settingsButton("Practice Backup", icon: "externaldrive", opens: .backup)
+                    settingsButton("Backup & Restore", icon: "externaldrive", opens: .backup)
                     if cloudSetup != nil {
                         settingsButton("Connect to iCloud", icon: "icloud", opens: .cloud)
                             .accessibilityIdentifier("settings.connectCloud")

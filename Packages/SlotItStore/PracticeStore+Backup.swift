@@ -11,8 +11,8 @@ public enum PracticeBackupError: LocalizedError {
         switch self {
         case .unsupported: "This backup uses a format this version of SlotIt can’t open."
         case .damaged: "SlotIt couldn’t verify the backup. Choose another backup file."
-        case .occupied: "This practice already has saved work. Open an empty practice to restore a backup."
-        case .attendanceChangesHeld: "Some attendance changes are still held for sync. They can’t be included in a copy of this practice yet."
+        case .occupied: "SlotIt already has saved work here. Restore the backup in a fresh installation or an empty copy of SlotIt."
+        case .attendanceChangesHeld: "Some attendance changes are waiting for sync. SlotIt can include them in a backup once they finish syncing."
         case .profileChangesHeld: "Some client profile changes are still waiting to sync. Try backing up again after they sync."
         case .standingChangesHeld: "Some repeating appointment changes are still waiting to sync. Try backing up again after they sync."
         case .reminderChangesHeld: "Some reminders are waiting for sync or review. Check the reminders and try backing up again."

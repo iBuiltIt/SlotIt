@@ -71,13 +71,13 @@ struct PhoneDevelopmentTrial: View {
             showingRecurringEndDates = false
             if tab == .syncIssues { tab = .calendar }
         }
-        .confirmationDialog(setupWorkspace == nil && !ownerPractice ? "Publish this sample to iCloud?" : "Continue publishing this practice?",
+        .confirmationDialog(setupWorkspace == nil && !ownerPractice ? "Publish this sample to iCloud?" : "Continue uploading your SlotIt data?",
                             isPresented: $showingPublish, titleVisibility: .visible) {
-            Button(setupWorkspace == nil && !ownerPractice ? "Publish Sample Practice" : "Connect to iCloud") { Task { await publishSample() } }
+            Button(setupWorkspace == nil && !ownerPractice ? "Publish Sample Data" : "Connect to iCloud") { Task { await publishSample() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(setupWorkspace == nil && !ownerPractice ? "An empty Mac can open this sample using the same iCloud account."
-                 : "Open SlotIt on your Mac with the same Apple Account to use this practice.")
+            Text(setupWorkspace == nil && !ownerPractice ? "An empty Mac can open this sample using the same Apple Account."
+                 : "Open SlotIt on your Mac with the same Apple Account to use your data.")
         }
         .confirmationDialog("Open the existing iCloud sample?", isPresented: Binding(get: { cloudChoice != nil }, set: {
             if !$0 { cloudChoice = nil }
@@ -126,27 +126,27 @@ struct PhoneDevelopmentTrial: View {
                 .environment(\.timeZone, practice.calendar.timeZone)
             } else {
                 ContentUnavailableView {
-                    Label(ownerPractice ? "Set Up SlotIt" : setupWorkspace == nil ? "Development Practice" : "Open Your Practice", systemImage: "icloud")
+                    Label(ownerPractice ? "Set Up SlotIt" : setupWorkspace == nil ? "Development Workspace" : "Open Your SlotIt Data", systemImage: "icloud")
                 } description: {
                     if ownerPractice {
                         if canCreatePractice {
-                            Text("Use the same Apple Account on your Mac to open this practice.")
+                            Text("Use the same Apple Account on your Mac to open your SlotIt data.")
                         } else if loading {
-                            Text("Checking for your practice in iCloud…")
+                            Text("Checking iCloud for your SlotIt data…")
                         } else if let failure = sync.failure {
                             Text(failure)
                         }
                     } else if let failure = sync.failure {
                         Text(failure)
                     } else if setupWorkspace != nil {
-                        Text("Verify the iCloud account used to connect this practice.")
+                        Text("Verify the Apple Account you used to sync your SlotIt data.")
                     } else {
-                        Text("Open a sample practice to check iCloud sync.")
+                        Text("Open sample data to check iCloud sync.")
                     }
                 } actions: {
                     if ownerPractice {
                         if canCreatePractice {
-                            Button("Create Practice") {
+                            Button("Set Up SlotIt") {
                                 createSample()
                                 Task { await publishSample() }
                             }
@@ -266,7 +266,7 @@ struct PhoneDevelopmentTrial: View {
                         List {
                             Section("iCloud") {
                                 if let failure = sync.failure { Text(failure).foregroundStyle(.secondary) }
-                                Button(ownerPractice ? "Connect to iCloud…" : sampleNeedsRetry ? "Retry Publication…" : "Publish Sample Practice…") {
+                                Button(ownerPractice ? "Connect to iCloud…" : sampleNeedsRetry ? "Retry Publication…" : "Publish Sample Data…") {
                                     showingPublish = true
                                 }
                                 if setupWorkspace == nil, !ownerPractice {
@@ -393,7 +393,7 @@ struct PhoneDevelopmentTrial: View {
                 if syncNeedsAction {
                     Text(sync.statusMessage)
                     if let target = sync.session.replacementRequired {
-                        Button("Open Restored Practice") { Task { await installReplacement(target) } }
+                        Button("Open Restored Data") { Task { await installReplacement(target) } }
                             .disabled(loading || sync.session.isBusy)
                     } else if canSyncNow {
                         Button("Open Sync Settings") { tab = .settings }
@@ -701,22 +701,24 @@ private struct PhoneDevelopmentPricingSettings: View {
     var body: some View {
         NavigationStack {
             List {
-                if let pricingConflict {
-                    Button("Review Pricing Conflict…", systemImage: "exclamationmark.circle") { shownConflict = pricingConflict }
-                } else {
-                    Button("Pricing", systemImage: "tag") { editing = true }
+                Section("Account") {
+                    if let pricingConflict {
+                        Button("Review Pricing Conflict…", systemImage: "exclamationmark.circle") { shownConflict = pricingConflict }
+                    } else {
+                        Button("Pricing", systemImage: "tag") { editing = true }
+                            .disabled(syncAccess.binding() == nil)
+                        if let undo = history.undoTitle {
+                            Button("Undo \(undo)", systemImage: "arrow.uturn.backward") { reverse(.undo) }
+                                .disabled(syncAccess.binding() == nil)
+                        }
+                        if let redo = history.redoTitle {
+                            Button("Redo \(redo)", systemImage: "arrow.uturn.forward") { reverse(.redo) }
+                                .disabled(syncAccess.binding() == nil)
+                        }
+                    }
+                    Button("Backup & Restore", systemImage: "externaldrive") { showingBackup = true }
                         .disabled(syncAccess.binding() == nil)
-                    if let undo = history.undoTitle {
-                        Button("Undo \(undo)", systemImage: "arrow.uturn.backward") { reverse(.undo) }
-                            .disabled(syncAccess.binding() == nil)
-                    }
-                    if let redo = history.redoTitle {
-                        Button("Redo \(redo)", systemImage: "arrow.uturn.forward") { reverse(.redo) }
-                            .disabled(syncAccess.binding() == nil)
-                    }
                 }
-                Button("Practice Backup", systemImage: "externaldrive") { showingBackup = true }
-                    .disabled(syncAccess.binding() == nil)
                 Section("iCloud") {
                     Text(syncStatus).foregroundStyle(.secondary)
                     Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
@@ -724,7 +726,7 @@ private struct PhoneDevelopmentPricingSettings: View {
                     }
                     .disabled(!canSync)
                     if let openParkedPractice {
-                        Button("Open This iPhone Practice", action: openParkedPractice)
+                        Button("Open This iPhone’s Data", action: openParkedPractice)
                             .disabled(syncAccess.binding() == nil)
                     }
                 }
@@ -846,7 +848,7 @@ private struct PhoneTrialPrivacyCover: UIViewRepresentable {
                 cover.backgroundColor = .systemBackground
                 cover.accessibilityViewIsModal = true
                 cover.isAccessibilityElement = true
-                cover.accessibilityLabel = "Practice hidden"
+                cover.accessibilityLabel = "SlotIt data hidden"
                 cover.accessibilityIdentifier = "development.privacy-cover"
                 window.addSubview(cover)
                 covers[id] = cover

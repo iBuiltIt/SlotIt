@@ -76,7 +76,7 @@ struct BillingPolicyConflictReview: View {
 
     private var subjectName: String {
         switch scope {
-        case .practice: "Practice defaults"
+        case .practice: "Account defaults"
         case .client: client?.name ?? "Client"
         case .visit: visit?.billingReviewTitle ?? "Visit guest"
         }
@@ -145,7 +145,7 @@ struct BillingPolicyConflictReview: View {
         let inherited: String?
         switch scope {
         case .practice: inherited = nil
-        case .client: inherited = "Use the practice default"
+        case .client: inherited = "Use the account default"
         case .visit: inherited = "Use the saved guest terms"
         }
         switch value {
@@ -186,7 +186,7 @@ struct BillingPolicyConflictButton: View {
             if let visit { return .visit(visit.id) }
             return client.map { .client($0.id) } ?? .practice
         }
-        var title: String { visit?.billingReviewTitle ?? client?.name ?? "Practice defaults" }
+        var title: String { visit?.billingReviewTitle ?? client?.name ?? "Account defaults" }
     }
 
     var body: some View {

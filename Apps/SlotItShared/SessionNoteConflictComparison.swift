@@ -104,7 +104,7 @@ struct SessionNoteConflictComparison: View {
                 }
                 Group {
                     if !canShowNotes {
-                        ContentUnavailableView("Practice unavailable", systemImage: "lock")
+                        ContentUnavailableView("SlotIt data unavailable", systemImage: "lock")
                     } else if let snapshot {
                         VStack(spacing: 0) {
                             if let statusMessage {

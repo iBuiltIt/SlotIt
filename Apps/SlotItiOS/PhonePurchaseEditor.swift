@@ -302,7 +302,7 @@ struct PhonePurchaseEditor: View {
                 set: { terms.discount = .amount(editableInput($0)) }
             ), identifier: "purchase-discount-amount")
             if terms.discount != nil {
-                Button(receipt == nil ? "Use Practice Discount" : "Use Receipt Discount") { terms.discount = nil }
+                Button(receipt == nil ? "Use Default Discount" : "Use Receipt Discount") { terms.discount = nil }
             }
         }
     }
@@ -409,7 +409,7 @@ struct PhonePurchaseEditor: View {
 
     private func connectedPurchaseError(_ error: Error) -> String {
         if error as? ScheduleError == .clientProfileChanged || error is PracticeSyncError {
-            return "Check that this practice and client are synced, then try again."
+            return "Sync your SlotIt data and try again."
         }
         if error as? ScheduleError == .clientUnavailable {
             return "This client is no longer active."

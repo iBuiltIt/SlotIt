@@ -109,9 +109,9 @@ private struct PhoneWorkspace: View {
             practice = opened
             PhoneVerificationLoadTiming.record(.opening, since: start)
         } catch PracticeOpenError.newerPractice {
-            openError = "Update SlotIt to open this practice."
+            openError = "Update SlotIt to open your data."
         } catch {
-            openError = "Try opening your practice again."
+            openError = "Try opening your SlotIt data again."
         }
     }
 

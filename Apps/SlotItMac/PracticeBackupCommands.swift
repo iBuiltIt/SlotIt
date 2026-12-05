@@ -26,9 +26,9 @@ struct PracticeBackupCommands: Commands {
             if let connectPracticeToICloud {
                 Button("Connect to iCloud…", action: connectPracticeToICloud)
             }
-            Button("Back Up Practice…", action: backUp)
+            Button("Back Up SlotIt Data…", action: backUp)
                 .disabled(practice == nil || workspace == nil)
-            Button("Restore Practice…", action: restore)
+            Button("Restore Backup…", action: restore)
                 .disabled(sharedRestore.map { $0.present == nil } ?? (practice == nil || workspace == nil))
         }
     }
@@ -37,11 +37,11 @@ struct PracticeBackupCommands: Commands {
         guard let store = practice?.store else { return }
         do {
             let panel = NSSavePanel()
-            panel.title = "Back Up Practice"
+            panel.title = "Back Up SlotIt Data"
             panel.nameFieldStringValue = "SlotIt backup.json"
             panel.allowedContentTypes = [.json]
             panel.canCreateDirectories = true
-            var message = "Choose where to save a readable copy of your practice."
+            var message = "Choose where to save a readable copy of your SlotIt data."
             if let date = try store.lastVerifiedBackup() {
                 message += "\nLast verified backup: \(date.formatted())"
             }
@@ -59,19 +59,19 @@ struct PracticeBackupCommands: Commands {
         }
         guard let store = practice?.store else { return }
         let panel = NSOpenPanel()
-        panel.title = "Restore Practice"
+        panel.title = "Restore Backup"
         panel.prompt = "Preview Backup"
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let preview = try store.previewRestore(from: url)
-            let alert = summaryAlert("Restore this practice?", summary: preview.summary)
+            let alert = summaryAlert("Restore this backup?", summary: preview.summary)
             alert.addButton(withTitle: "Restore")
             alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
             guard alert.runModal() == .alertFirstButtonReturn, draftGuard.canLeaveWorkspace() else { return }
             try store.restoreBackup(preview)
         } catch {
-            showFailure("Couldn’t restore the practice", error: error)
+            showFailure("Couldn’t restore the backup", error: error)
             return
         }
         reloadWorkspace()

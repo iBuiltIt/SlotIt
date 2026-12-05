@@ -100,13 +100,13 @@ struct MacDevelopmentTrial: View {
 
     private var workspaceWithSyncObservers: some View {
         restoreViews
-        .confirmationDialog(ownerPractice ? "Connect this practice to iCloud?" : "Publish the sample practice to iCloud?",
+        .confirmationDialog(ownerPractice ? "Connect to iCloud?" : "Publish the sample data to iCloud?",
                             isPresented: $askingToPublish, titleVisibility: .visible) {
-            Button(ownerPractice ? "Connect to iCloud" : "Publish Sample Practice") { Task { await connectOrPublish(allowPublish: true) } }
+            Button(ownerPractice ? "Connect to iCloud" : "Publish Sample Data") { Task { await connectOrPublish(allowPublish: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(ownerPractice ? "Open SlotIt on your iPhone with the same Apple Account to use this practice."
-                 : "The signed iPhone build can open this practice using the same iCloud account.")
+            Text(ownerPractice ? "Open SlotIt on your iPhone with the same Apple Account to use your data."
+                 : "The signed iPhone build can open the sample data using the same Apple Account.")
         }
         .task {
             guard !initialized else { return }
@@ -169,20 +169,20 @@ struct MacDevelopmentTrial: View {
                     .id(sync.cachedBinding?.generation.zone.zoneName)
             } else {
                 ContentUnavailableView {
-                    Label(ownerPractice ? "Set Up SlotIt" : "Development Practice", systemImage: "icloud")
+                    Label(ownerPractice ? "Set Up SlotIt" : "Development Workspace", systemImage: "icloud")
                 } description: {
                     if ownerPractice {
                         if cloudChoice != nil {
-                            Text("You already have a practice in iCloud. Starting over erases your current practice and replaces it with an empty one on all your devices.")
+                            Text("You already have SlotIt data in iCloud. Starting over erases that data on all your devices.")
                         } else if canCreatePractice {
-                            Text("Use the same Apple Account on your iPhone to open this practice.")
+                            Text("Use the same Apple Account on your iPhone to open your SlotIt data.")
                         } else if choosing {
-                            Text("Checking for your practice in iCloud…")
+                            Text("Checking iCloud for your SlotIt data…")
                         }
                     } else if cloudChoice != nil && hasSeparateWorkspace {
                         Text("Opening the iCloud sample keeps this Mac’s sample in its own local copy.")
                     } else {
-                        Text("Open a sample practice to check iCloud sync.")
+                        Text("Open sample data to check iCloud sync.")
                     }
                     if let failure = sync.failure { Text(failure) }
                 } actions: {
@@ -190,13 +190,13 @@ struct MacDevelopmentTrial: View {
                         Button("Verify iCloud Account") { Task { await verify() } }
                     } else {
                         if let cloudChoice {
-                            Button(ownerPractice ? "Sync Existing Practice" : "Open iCloud Sample") { Task { await adopt(cloudChoice) } }
+                            Button(ownerPractice ? "Sync Existing SlotIt Data" : "Open iCloud Sample") { Task { await adopt(cloudChoice) } }
                             if ownerPractice {
                                 Button("Restore Backup…") { showingReplacementBackup = true }
                                 Button("Start Over…", role: .destructive) { confirmingStartOver = cloudChoice }
                             }
                         } else if ownerPractice, canCreatePractice {
-                            Button(hasSeparateWorkspace ? "Connect This Practice" : "Create Practice") {
+                            Button(hasSeparateWorkspace ? "Connect to iCloud" : "Set Up SlotIt") {
                                 publishOnOpen = true
                                 openLegacy()
                             }
@@ -317,7 +317,7 @@ struct MacDevelopmentTrial: View {
                 if needsRestoreReview || sync.needsSyncAttention {
                     Text(sync.statusMessage)
                     if let target = sync.session.replacementRequired {
-                        Button("Open Restored Practice") { Task { await installReplacement(target) } }
+                        Button("Open Restored Data") { Task { await installReplacement(target) } }
                             .disabled(choosing || sync.session.isBusy)
                     } else if sync.editsPaused {
                         Button("Continue Replacement…") { Task { await reviewRestoreAction(.resume) } }
@@ -386,7 +386,7 @@ struct MacDevelopmentTrial: View {
                 RecurringAttendeeStopInventorySheet(access: recurringEndDateAccess, revision: reviewRevision)
             }
         }
-        .confirmationDialog(restoreReview?.action.title ?? "Replace Practice", isPresented: Binding(
+        .confirmationDialog(restoreReview?.action.title ?? "Replace SlotIt Data", isPresented: Binding(
             get: { restoreReview != nil }, set: { if !$0 { restoreReview = nil } }
         ), titleVisibility: .visible, presenting: restoreReview) { review in
             Button(review.action.title, role: .destructive) { Task { await runRestoreAction(review) } }
@@ -429,10 +429,10 @@ struct MacDevelopmentTrial: View {
             }
             .focusedSceneValue(\.sharedPracticeRestore, sharedRestoreAction)
             .focusedSceneValue(\.connectPracticeToICloud, connectPracticeToICloud)
-            .confirmationDialog("Erase your practice on all devices?", isPresented: Binding(
+            .confirmationDialog("Erase your SlotIt data on all devices?", isPresented: Binding(
                 get: { confirmingStartOver != nil }, set: { if !$0 { confirmingStartOver = nil } }
             ), titleVisibility: .visible, presenting: confirmingStartOver) { binding in
-                Button("Erase Practice on All Devices", role: .destructive) {
+                Button("Erase SlotIt Data on All Devices", role: .destructive) {
                     Task {
                         do {
                             try await replaceSharedPractice(binding, discardUnsent: true) {
@@ -443,7 +443,7 @@ struct MacDevelopmentTrial: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("This removes your current clients, appointments, payments, and unsent changes. Your other devices open the empty practice the next time they sync.")
+                Text("This removes your current clients, appointments, payments, and unsent changes. Your other devices start with an empty calendar the next time they sync.")
             }
     }
 

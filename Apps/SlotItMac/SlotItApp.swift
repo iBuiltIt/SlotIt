@@ -358,7 +358,7 @@ struct CalendarWindow: View {
     }
 }
 
-let newerPracticeMessage = "Update SlotIt to open this practice."
+let newerPracticeMessage = "Update SlotIt to open your data."
 
 private var macPracticeURL: URL {
     #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
@@ -2038,7 +2038,7 @@ func saveMessage(_ error: Error) -> String {
     case .appointmentUnavailable: "Close this editor and open the appointment again from the calendar."
     case .standingVisitUnavailable: "That standing visit isn’t available on this date."
     case .trainerBlocked: "This appointment overlaps time you’ve blocked. Choose another time."
-    case .outsidePracticeHours: "Choose a time within your practice hours."
+    case .outsidePracticeHours: "Choose a time within your working hours."
     case .outsideClientAvailability: "Choose a time when the client is available."
     case .clientInactive: "This client is inactive on that date. Choose another date."
     case .clientProfileChanged: "This client’s details have changed. Open the latest record and try again."

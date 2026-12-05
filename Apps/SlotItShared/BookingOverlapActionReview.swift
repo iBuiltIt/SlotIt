@@ -74,7 +74,7 @@ struct BookingOverlapActionReview: View {
         NavigationStack {
             Form {
                 if !writesEnabled() {
-                    Text("Edits are paused while SlotIt checks this practice.")
+                    Text("Edits are paused while SlotIt checks your data.")
                         .accessibilityIdentifier("booking-overlap.writes-paused")
                 }
                 Section {

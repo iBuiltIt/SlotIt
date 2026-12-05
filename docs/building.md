@@ -54,7 +54,7 @@ mkdir -p /private/tmp/slotit-keyboard-verification &&
 ```
 
 Use temporary fake stores for automated scenarios that need a fresh
-practice. If Computer Use asks for approval while the owner is away,
+workspace. If Computer Use asks for approval while the owner is away,
 continue independent implementation and automated checks and record
 the native walkthrough as pending.
 
@@ -62,10 +62,10 @@ the native walkthrough as pending.
 
 Open the workspace project in Xcode and select the shared **SlotIt iPhone**
 scheme and an iPhone simulator. Enable **--fake-practice** in the scheme’s
-Run arguments for the sample practice. On the first launch, Debug creates
-three fake client profiles and 9 a.m. to 6 p.m. practice hours. The sample
-practice keeps its bookings when you reopen the app. Its database is separate
-from the normal local practice.
+Run arguments for the sample workspace. On the first launch, Debug creates
+three fake client profiles and 9 a.m. to 6 p.m. working hours. The sample
+workspace keeps its bookings when you reopen the app. Its database is separate
+from the normal local copy of SlotIt.
 
 Run the booking test on an installed iPhone Simulator destination. Substitute
 its identifier from `xcrun simctl list devices available`.
@@ -76,12 +76,12 @@ xcodebuild -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
   -derivedDataPath .build/ios -parallel-testing-enabled NO test
 ```
 
-The UI test selects a fresh verification database and a fixed practice date
+The UI test selects a fresh verification database and a fixed calendar date
 on each run. It relaunches with the same database to check the saved visit.
 The product iPhone bundle identifier is `dev.slotit.SlotIt.iOS`. A physical
 device build needs an authorized Apple Development team and a profile for
 that identifier. Follow the [development plan](ios-development-plan.md)
-for signed iCloud checks using fake practices.
+for signed iCloud checks using workspaces with fake data.
 
 ### Customer iCloud builds
 
@@ -93,7 +93,7 @@ customer bundle identifiers remain `dev.slotit.SlotIt` and
 development push entitlement. Distribution archives need the production
 push entitlement. `./run.sh` builds the Mac app and checks its signed
 container, CloudKit environment, and push entitlement before launch. It
-keeps the existing Mac practice files. The customer launcher has no clean
+keeps the existing Mac SlotIt data files. The customer launcher has no clean
 mode.
 
 Before installing a matching customer build on a phone, check its signed
@@ -103,16 +103,16 @@ the customer app. Use a simulator or a separate device for the generic
 development build, which uses the customer iPhone app identifier. Production
 schema deployment requires separate owner approval.
 
-### Try the shared practice
+### Try the shared test workspace
 
 Use fake clients and the same Apple Account on both devices. `./run-test.sh`
-opens the test practice on Mac. The matching **SlotIt Test** iPhone app has
+opens the test workspace on Mac. The matching **SlotIt Test** iPhone app has
 its own app identifier, `dev.slotit.SlotIt.iOS.Test`, and a purple calendar icon.
 Its profile authorizes `iCloud.dev.slotit.SlotItDevelopment` in the Development
 environment. It can be installed alongside the live **SlotIt** app.
 
-Choose **Create Practice** on the first device if there is no shared test
-practice. SlotIt Test finds and opens an existing shared test practice on
+Choose **Set Up SlotIt** on the first device if there is no shared test
+workspace. SlotIt Test finds and opens an existing shared test workspace on
 iPhone. A fresh Mac asks how to use it.
 
 Use the connected iPhone’s ID from `xcrun devicectl list devices`. The build
@@ -132,19 +132,19 @@ xcrun devicectl device install app --device DEVICE_ID \
 To simulate replacing the iPhone, delete **SlotIt Test**, repeat the install
 command, and tap **SlotIt Test**. To simulate replacing the Mac,
 run `./run-test.sh --clean`. After a successful build it deletes the local Mac
-copy of the shared practice, including any unsent local edits. At the setup
-screen, choose **Sync Existing Practice** to reopen the same bookings, or
+copy of the shared workspace, including any unsent local edits. At the setup
+screen, choose **Sync Existing SlotIt Data** to reopen the same bookings, or
 **Restore Backup…** to review a backup before syncing. **Start Over…**
-warns that the current shared practice will be erased. **Erase Practice on
-All Devices** replaces it with an empty practice and discards old unsent
+warns that the current shared workspace will be erased. **Erase SlotIt Data on
+All Devices** replaces it with an empty copy of SlotIt and discards old unsent
 work when the other device next syncs.
 
-Use **File > Back Up Practice…** on Mac, sync a subsequent change, and
+Use **File > Back Up SlotIt Data…** on Mac, sync a subsequent change, and
 leave another edit pending on the offline iPhone. On Mac choose
-**File > Restore Practice…**, preview the backup, and
+**File > Restore Backup…**, preview the backup, and
 select **Discard unsent changes and drafts from before this restore** if
 you want both devices to discard that work. Choose **Restore on All Devices**.
-Reconnect the iPhone. It opens the restored practice before sending any
+Reconnect the iPhone. It opens the restored data before sending any
 more edits. With the discard option off, use **Menu > Review Sync Issues >
 Preserved Work…** on iPhone to see the edits and drafts it kept separately.
 
@@ -163,7 +163,7 @@ arguments in earlier signed trial evidence are specific to those trials.
 
 Launch the isolated Mac build with `--development-sync`. After creating
 the Mac sample, choose **File > Connect to iCloud…** and confirm
-**Publish Sample Practice**. In **Settings > iCloud**, wait for sync to finish. Launch the signed iPhone build with
+**Publish Sample Data**. In **Settings > iCloud**, wait for sync to finish. Launch the signed iPhone build with
 `--development-sync` and choose **Open iCloud Sample**. The phone keeps the
 trial mode after relaunch.
 Launch with `--fake-practice` to return to the independent phone sample.
@@ -171,15 +171,15 @@ Both samples stay in their own local directories.
 
 To try iPhone-first setup, launch the signed iPhone development build with
 `--development-setup-workspace WORKSPACE_UUID` and a fresh UUID. Choose
-**Create Practice** and add fake records. Opening the same development
+**Set Up SlotIt** and add fake records. Opening the same development
 build again returns to this workspace. Launch with `--development-sync`
 to return to the separate signed sample.
 In **Settings**, choose **Connect to iCloud**. First publication requires
-a development account with no existing cloud practice. If iCloud already
-contains a practice, check that choosing to keep the iPhone practice leaves
-its records intact. If you open the cloud practice, verify that both copies
+a development account with no existing copy in iCloud. If iCloud already
+already holds SlotIt data, check that keeping the iPhone’s data leaves
+its records intact. If you open the copy in iCloud, verify that both copies
 remain available. An empty isolated Mac can use **Check iCloud Again** to
-find a published practice.
+find the uploaded data.
 
 For a foreground transfer check, book a dated solo visit on the Mac and
 choose **Settings > iCloud > Sync Now**. Open the same date on iPhone and check the visit.
@@ -198,7 +198,7 @@ For the client profile trial, create or change a fake profile in **Clients**
 on either device and check the same profile on the other device.
 
 For the [name-and-phone walkthrough](ios-development-plan.md#next-task-for-shared-conflict-resolution),
-use matching signed builds and a fresh fake practice with its own
+use matching signed builds and a fresh test workspace with its own
 development CloudKit control zone and local workspaces. After both devices
 receive the original profile, relaunch the iPhone with
 `--simulate-development-sync-offline` to save a local edit from the same
@@ -236,14 +236,14 @@ unchanged fake solo booking. After it syncs, use **Clear Attendance…** on
 the other device. Verify that the booking time and session balance stay the
 same and that the correction reaches the first device.
 
-For the recurring-guest and upgrade trial, use a disposable fake practice
+For the recurring-guest and upgrade trial, use a disposable workspace with fake data
 with one solo standing series and an unchanged original client profile.
 Assign the price plan as part of creating that profile if the trial needs
 prepaid credit. On Mac, use
 **History > Scheduled > Actions > Book This Visit** to book one original
 occurrence and wait for it to sync.
 Add one recurring **Guest** in **Planned Attendees** on the Mac booking.
-To check an upgrade, first open the same practice in an older signed iPhone
+To check an upgrade, first open the same workspace in an older signed iPhone
 build and queue a separate fake booking with `--simulate-development-sync-offline`.
 After the guest syncs from Mac, reconnect the older app. Check that it asks
 for an update and keeps the queued booking. Install the updated build and
@@ -251,7 +251,7 @@ verify that both bookings sync and **1 planned guest** appears on the linked
 booking. [Signed result](status.md#current-focus)
 
 For the paid attendance trial, verify that both devices opened
-the same fake practice and received the same finished standalone booking.
+the same workspace with fake data and received the same finished standalone booking.
 Once both devices have caught up, record a standalone personal purchase
 on Mac. Wait for its acknowledgment and verify the available sessions on
 iPhone before recording **Attended**. Check the same booking and session
@@ -261,10 +261,10 @@ If the iPhone reports a sync failure before the purchase, add
 `--capture-development-sync-failure` for the retry. The signed development
 build can leave the latest failing step and numeric error codes in
 `Library/Caches/SlotItDevelopmentSyncFailure.txt` in the phone app container.
-The file holds no practice or account details and is cleared on each launch
+The file holds no SlotIt data or Apple Account details and is cleared on each launch
 with that flag. Copy it before relaunching.
 
-For the signed pricing handoff, open the same fake practice on both devices.
+For the signed pricing handoff, open the same workspace with fake data on both devices.
 On the isolated Mac, **Share Pricing Settings** sends the
 exact current pending price after verifying the active generation. On iPhone,
 check that the saved client profile changes and booking remain intact, and
@@ -277,11 +277,11 @@ to Settings to undo it. Verify each change on the Mac. Open an unsaved iPhone
 draft and send a later Mac price. Verify that the phone keeps its draft and
 disables Save until the owner chooses to reload.
 
-For the pricing conflict trial, open the existing fake practice with both
+For the pricing conflict trial, open the existing test workspace on both
 builds online first. Relaunch the signed iPhone with
 `--simulate-development-sync-offline` to hold SlotIt's CloudKit connection.
 The app must already know
-this account and practice. Save a fake rate on the iPhone and a different
+this Apple Account and its SlotIt data. Save a fake rate on the iPhone and a different
 rate on the Mac, then relaunch the iPhone without that flag. Open **Review
 Pricing Conflict** from **Review Sync Issues** on either device. Keep one
 complete version and verify that both devices show it, preserve the original receipt
@@ -291,17 +291,17 @@ Repeat with the same pricing change on both devices. The review should say
 the settings match. Keep either version, make an ordinary pricing change,
 and verify that the Mac's backup restores the exact choice and latest rate.
 
-To check the Mac replacement preview, save the fake practice through
-**File > Back Up Practice**. Choose **Review Restore Backup** in the bottom
+To check the Mac replacement preview, save the workspace with fake data through
+**File > Back Up SlotIt Data**. Choose **Review Restore Backup** in the bottom
 bar and open the selected file. Verify the backup date, client and booking
 counts, and the consequence shown for work missing from the backup. A live
 development replacement retires the previous iCloud data zone and requires
 the owner's explicit approval.
 
-## Representative practice verification
+## Representative data verification
 
 Run the opt-in end-to-end SQLite scenario in Release for performance
-measurements. It creates temporary fake practice stores and removes them
+measurements. It creates temporary stores with fake data and removes them
 after the run.
 
 ```sh
@@ -318,4 +318,4 @@ launch with `--fake-practice --local-verification-workspace <UUID>
 Day, Clients, a client’s History, and Year Overview. The console logs the
 screen name and elapsed time from the start of the load until its data reaches
 the view. Use Device Hub to verify the displayed result. Relaunch the regular
-signed practice without the timing flag after the check.
+signed workspace without the timing flag after the check.

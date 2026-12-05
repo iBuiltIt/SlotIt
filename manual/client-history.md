@@ -48,7 +48,7 @@ On the card choose **Edit Profile** (**⌘E**). Enter a changed phone number, up
 
 To keep a document handy, use the plus beside **Files** and choose the file on this Mac. Under **URLs**, use the plus for a web address. Give each link a name you’ll recognize and save the profile. Click the name on the card to open it. You can also open the links from **Files** or **URLs** on a booked Day card when available.
 
-If a file moved, or you restored your practice on another Mac, choose **Edit Profile**. Under **Files**, click **Relink…** on the existing entry, choose the file on this Mac, then choose **Save Profile**. The same name now opens the file you chose. SlotIt keeps a link to the file. Keep a separate backup of the document itself.
+If a file moved, or you restored a SlotIt backup on another Mac, choose **Edit Profile**. Under **Files**, click **Relink…** on the existing entry, choose the file on this Mac, then choose **Save Profile**. The same name now opens the file you chose. SlotIt keeps a link to the file. Keep a separate backup of the document itself.
 
 ## Return to an unfinished edit
 

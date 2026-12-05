@@ -10,7 +10,7 @@ enum PracticePersonalTransferSyncReplayError: LocalizedError, Equatable {
     case portableEvidenceRequired
 
     var errorDescription: String? {
-        "A received session transfer cannot yet be included in a verified copy of this practice."
+        "SlotIt can’t include a received session transfer in a verified backup yet."
     }
 }
 

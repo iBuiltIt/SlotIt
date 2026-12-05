@@ -61,7 +61,7 @@ struct PracticeSyncIssues: Sendable {
 @Observable
 final class DevelopmentSyncHost {
     private static let logger = Logger(subsystem: "dev.slotit.DevelopmentSync", category: "Trial")
-    private static let updateRequiredMessage = "Update SlotIt to sync this practice. Your edits are saved here."
+    private static let updateRequiredMessage = "Update SlotIt to sync your data. Your edits are saved here."
     private static let unreadableChangeMessage = "Couldn’t read an iCloud change. Your edits are saved here."
     private static var diagnosticURL: URL? {
         guard deployment.environment == .development, includesFirstSoloPrepaidAttendance,
@@ -222,17 +222,17 @@ final class DevelopmentSyncHost {
 
     var statusMessage: String {
         if session.replacementRequired != nil {
-            return failure ?? "Opening the restored practice. Edits are paused."
+            return failure ?? "Opening the restored data. Edits are paused."
         }
-        if editsPaused { return "Restoring the practice. Edits are paused." }
+        if editsPaused { return "Restoring your data. Edits are paused." }
         if let failure { return failure }
         let held = heldChangesMessage
         switch session.status {
         case .idle:
             if let held { return held }
             if session.pendingCount > 0 { return "Saved here. \(pendingChanges(session.pendingCount))" }
-            if access == nil { return "Verify your iCloud account." }
-            return Self.usesSharedPracticeSetup ? "iCloud account verified." : "Development practice"
+            if access == nil { return "Verify your Apple Account." }
+            return Self.usesSharedPracticeSetup ? "Apple Account verified." : "Development workspace"
         case .pending:
             let pending = pendingChanges(session.pendingCount)
             if let held { return "\(pending) \(held)" }
@@ -250,10 +250,10 @@ final class DevelopmentSyncHost {
                 return count == 0 ? "Offline. \(held)" : "Offline. \(pendingChanges(count)) \(held)"
             }
             return count == 0 ? "Offline. Changes stay on this device." : "Offline. \(pendingChanges(count))"
-        case .accountUnavailable, .accountChanged: return "iCloud account needs verification."
+        case .accountUnavailable, .accountChanged: return "Verify your Apple Account."
         case .storageFull: return "iCloud storage is full."
-        case .restoring: return "Restoring the practice. Edits are paused."
-        case .recoveryRequired: return "The iCloud practice needs review."
+        case .restoring: return "Restoring your data. Edits are paused."
+        case .recoveryRequired: return "Your SlotIt data in iCloud needs review."
         case .updateRequired: return Self.updateRequiredMessage
         case .unreadableChange: return Self.unreadableChangeMessage
         case .operationCollision: return "Conflicting sync records need review."
@@ -555,20 +555,20 @@ final class DevelopmentSyncHost {
         switch error {
         case PracticeSyncError.wrongAccount:
             access = nil
-            failure = "Verify the same iCloud account used for this practice."
+            failure = "Verify the Apple Account you used to sync your SlotIt data."
         case PracticeSyncError.missingHead, PracticeSyncError.initializationUnavailable:
-            failure = Self.usesSharedPracticeSetup ? "There’s no practice in iCloud." : "There’s no sample practice in iCloud."
+            failure = Self.usesSharedPracticeSetup ? "There’s no SlotIt data in iCloud." : "There’s no sample data in iCloud."
         case PracticeSyncError.wrongPractice:
-            failure = Self.usesSharedPracticeSetup ? "A different practice is already in iCloud." : "A different sample practice is already in iCloud."
+            failure = Self.usesSharedPracticeSetup ? "iCloud already has a different set of SlotIt data." : "iCloud already has a different set of sample data."
         case PracticeSyncError.initializationInProgress:
-            failure = Self.usesSharedPracticeSetup ? "Your practice is being set up or restored in iCloud."
-                : "iCloud is setting up or restoring the sample practice."
+            failure = Self.usesSharedPracticeSetup ? "SlotIt is setting up or restoring your data in iCloud."
+                : "SlotIt is setting up or restoring the sample data in iCloud."
         case PracticeSyncError.invalidBaseline:
             failure = "Couldn’t verify the iCloud copy. Try publishing again."
         case PracticeSyncError.sourceChanged:
             failure = "Choose the backup originally selected for this replacement."
         case PracticeSyncRestoreError.actionUnavailable:
-            failure = "That replacement action is unavailable. Check the current iCloud practice."
+            failure = "That replacement action is unavailable. Check your SlotIt data in iCloud."
         case PracticeSyncRestoreError.stagedBaselineUnavailable:
             failure = "SlotIt needs the complete verified backup to continue replacement."
         case PracticeSyncImportError.unsupportedStream:
@@ -576,7 +576,7 @@ final class DevelopmentSyncHost {
         case PracticeSyncImportError.unsupportedPayload where session.binding != nil:
             failure = Self.unreadableChangeMessage
         case is PracticeSyncImportError:
-            failure = "This build can’t open one of the practice records."
+            failure = "This version of SlotIt can’t open one of the saved records."
         case DevelopmentPracticeSyncSessionError.entitlementUnavailable:
             failure = Self.usesSharedPracticeSetup ? "This build can’t use iCloud. Check that SlotIt is signed for iCloud."
                 : "Install the signed development build to use iCloud."
@@ -584,8 +584,8 @@ final class DevelopmentSyncHost {
             break
         default:
             if !whileSyncing || access == nil || cachedBinding == nil {
-                failure = Self.usesSharedPracticeSetup ? "Couldn’t open or sync your practice. Try again."
-                    : "Couldn’t open or sync the sample practice. Try again."
+                failure = Self.usesSharedPracticeSetup ? "Couldn’t open or sync your data. Try again."
+                    : "Couldn’t open or sync the sample data. Try again."
             }
         }
     }

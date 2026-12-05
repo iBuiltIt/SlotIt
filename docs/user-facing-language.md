@@ -21,6 +21,11 @@ to clients.
   draft is ready.
 - Write Help around tasks and choices. Use short steps and familiar words.
   Add a picture when it helps someone find a control or understand a result.
+- Use **Account** for the Settings section and “account settings” for
+  defaults shared across the owner's SlotIt data. Name the action in
+  setup and recovery, such as **Set Up SlotIt** or **Restore Backup…**.
+  Use **Apple Account** for the sign-in and **iCloud** for the sync service.
+  Use “practice” when referring to the professional business itself.
 
 For a client message, get to the appointment and the requested response.
 “Hi Sam, could you come at noon on Wednesday, November 25? Let me know if that

@@ -16,7 +16,7 @@ restore acceptance remains pending. [Acceptance cases](Phase-B-design.md#8-miles
 7. **Ledger debits are append-only and idempotent per appointment and reason.** A second debit with the same idempotency key is not applied. Conflicting reasons (attended versus no-show) apply no debit until the professional resolves them.
 8. **Production restore rotates the data zone.** A fresh zone ID fences delayed writes to the previous generation. Conditional updates to `PracticeHead` govern staging, abort, cutover, and publication. Peers verify the active baseline and quarantine obsolete operations even when they missed the deletion event. See the [approved restore protocol](#approved-production-restore-2026-11-24).
 9. **There is no application passphrase.** Owner decision, 2026-11-07. SQLCipher is not a dependency of the proof of concept or of the first production gate. Real client data relies on device protection (FileVault on macOS, Data Protection on iOS) and the owner's Apple ID. That does not protect an unlocked device, and it does not protect CloudKit data under standard data protection, where Apple holds the recovery keys. Sensitive CloudKit fields use `encryptedValues`. End-to-end encryption of those fields requires the user to turn on Advanced Data Protection. A passphrase that also wraps CloudKit was rejected and would need a new ADR.
-10. **One practice per Apple ID in the first release.** The 2026-11-07 practice limit remains in effect. Production has a stable control zone and one active business-data generation. A restore can temporarily stage a second data zone for the same practice.
+10. **One SlotIt dataset per Apple Account in the first release.** This limit was approved on 2026-11-07. Production has a stable control zone and one active business-data generation. A restore can temporarily stage a second data zone for the same practice.
 11. **The proof of concept is disposable and uses a different CloudKit container** from any future production container. The [PoC findings](PoC-findings.md) record which checks ran and which carry into product validation.
 
 ## Architecture
@@ -109,7 +109,7 @@ Keep the following domain facts distinct in storage and sync. See [product desig
 
 | Object | Identity | Mutability | What syncs | Conflict behavior |
 | --- | --- | --- | --- | --- |
-| `Client` | `ClientID` (UUID) | `ClientRevision` records. Each stores `predecessorRevisionIds`, the revision ids for that client already in the author's log. | Revisions | The verified name-and-phone slice merges independent edits and reviews disputed fields. Other profile fields still need the [complete sync policy](Phase-B-design.md#complete-practice-sync-coverage). Deactivation preserves history. |
+| `Client` | `ClientID` (UUID) | `ClientRevision` records. Each stores `predecessorRevisionIds`, the revision ids for that client already in the author's log. | Revisions | The verified name-and-phone slice merges independent edits and reviews disputed fields. Other profile fields still need the [complete sync policy](Phase-B-design.md#complete-slotit-sync-coverage). Deactivation preserves history. |
 | `RecurringPattern` | `PatternID` stable across edits | `PatternRevision` records with the same `predecessorRevisionIds` field. | Revisions | Same causal rule. The expander reads the single maximal revision. Two concurrent maximal revisions suspend expansion for that pattern until a revision names both. A revision does not rewrite dated appointments. |
 | `Exception` | `ExceptionID` | An immutable revision or withdrawal | Exception ops | An absence suppresses proposals and flags committed visits for review. It preserves booked history. |
 | `DatedAppointment` | `AppointmentID` stable when moved | Not a synced row. Derived. | Nothing directly | Identity survives move, cancel, and conflict. Generated ids are deterministic. Manual ids are random. |
@@ -139,7 +139,7 @@ Commit an occurrence through an explicit user action. Unaccepted proposals are c
 Store, on every schedule op that names a time:
 
 - `civilDate` as `YYYY-MM-DD`
-- `minutesFromMidnight` as an integer in the practice's wall clock
+- `minutesFromMidnight` as an integer in the calendar time zone
 - `timeZoneIdentifier` as an IANA id such as `Europe/Amsterdam`
 
 Also store `createdAt` as an absolute instant for display and audit only. Do not sort conflicting edits by `createdAt`. Device clocks skew, and a later clock must not silently beat an earlier one.
@@ -295,7 +295,7 @@ One SQLite file per device:
 - macOS and iOS path: the app's Application Support directory, not Documents, not an iCloud Drive ubiquity container.
 - WAL mode. The `-wal` and `-shm` sidecars must stay beside the file. That is one reason the live file is not copied through Drive while the app is open.
 - GRDB `DatabaseMigrator` runs registered migrations in order. Shipped migration identifiers are never edited. A new migration is appended.
-- Before opening a practice for writing, check its applied migration identifiers, including committed WAL changes. An unrecognized identifier requires a newer app. Stop before changing the journal mode, managing migration backups, or running startup maintenance.
+- Before opening a SlotIt database for writing, check its applied migration identifiers, including committed WAL changes. An unrecognized identifier requires a newer app. Stop before changing the journal mode, managing migration backups, or running startup maintenance.
 - A new client profile revision carries forward unfamiliar optional JSON fields from its source revision. Known fields can still be cleared. Retained references and archive periods keep their own fields when their position changes. Undo uses the revision being restored.
 - The migration table is local. It is not a CloudKit record.
 
@@ -313,8 +313,8 @@ There is no maintained "GRDB CloudKit" framework in this design. Do not adopt a 
 
 ### Sync adapter
 
-Mac and iPhone use the same operation lifecycle and verified practice
-install and replacement entry points. Account and generation authenticate
+Mac and iPhone use the same operation lifecycle and verified data
+installation and replacement entry points. Account and generation authenticate
 receipts and route retries. The CloudKit environment selects the signed
 transport scope. Operation types share the same store paths across scopes.
 
@@ -332,21 +332,21 @@ transport scope. Operation types share the same store paths across scopes.
 
 Production uses a stable private control zone and fresh data-zone IDs. An ordinary sync error cannot allocate or recreate a data zone. Only the authorized setup or recovery protocol may allocate one.
 
-Account changes (`CKSyncEngine.Event.accountChange`): the engine reports the change; the app must react. Apple's sample project (`apple/sample-cloudkit-sync-engine`) deletes local data on sign-out so the next person on the device does not see it, and refetches on sign-in. Owner decision, 2026-11-07: sign-out with an unsent edit keeps the local op until the owner taps Discard or Export. Do not follow the sample when that would delete the only copy of an unsent debit. If the outbox is empty, deleting local data on sign-out still hides the practice from the next person on the device. On `switchAccounts`, never upload the previous account's SQLite file to the new Apple ID. Quarantine the file (rename it aside) and start an empty store for the new account.
+Account changes (`CKSyncEngine.Event.accountChange`): the engine reports the change; the app must react. Apple's sample project (`apple/sample-cloudkit-sync-engine`) deletes local data on sign-out so the next person on the device does not see it, and refetches on sign-in. Owner decision, 2026-11-07: sign-out with an unsent edit keeps the local op until the owner taps Discard or Export. Do not follow the sample when that would delete the only copy of an unsent debit. If the outbox is empty, deleting local data on sign-out still hides the local data from the next person on the device. On `switchAccounts`, never upload the previous account's SQLite file to the new Apple ID. Quarantine the file (rename it aside) and start an empty store for the new account.
 
 Zone deletion reasons (`CKSyncEngineZoneDeletionReason`):
 
 | Reason | Meaning | Adapter behavior |
 | --- | --- | --- |
-| `deleted` | A zone was deleted, including planned retirement. | In production, pause sends for that binding and read `PracticeHead`. Preserve the projection until verified abort or adoption. On adoption quarantine obsolete operations and remove their pending saves through `CKSyncEngine.State.remove(pendingRecordZoneChanges:)`. The deletion event alone grants no authority to replace or re-upload the practice. |
+| `deleted` | A zone was deleted, including planned retirement. | In production, pause sends for that binding and read `PracticeHead`. Preserve the projection until verified abort or adoption. On adoption quarantine obsolete operations and remove their pending saves through `CKSyncEngine.State.remove(pendingRecordZoneChanges:)`. The deletion event alone grants no authority to replace or re-upload the data. |
 | `purged` | The user erased the app's iCloud data in Settings. `CKError.Code.userDeletedZone`, which Apple's encrypting-user-data page separates from a keychain reset, takes this same path. | Stop. Tell the user. Do not silently re-upload. Offer to upload the local store only after an explicit confirmation, because a purge is often done to free iCloud space. |
-| `encryptedDataReset` | The user reset encrypted iCloud data during account recovery. The fetch path reports this reason. The send path reports the same event as `zoneNotFound` plus `CKErrorUserDidResetEncryptedDataKey`. | Keep the local store. It may be the only copy. Re-upload only after confirmation. Do not treat this as a user request to destroy the practice. |
+| `encryptedDataReset` | The user reset encrypted iCloud data during account recovery. The fetch path reports this reason. The send path reports the same event as `zoneNotFound` plus `CKErrorUserDidResetEncryptedDataKey`. | Keep the local store. It may be the only copy. Re-upload only after confirmation. Do not treat this as a user request to erase the data. |
 
 ### `zoneNotFound`
 
 In production, pause sends for the affected binding and verify the account and `PracticeHead`. Follow a confirmed restore through abort or adoption. For a purge, unexplained missing zone or encryption-key reset, retain the local copy and require owner authorization before uploading to a fresh generation. Routine retries never recreate a missing data zone.
 
-An empty or partial fetch never replaces the prior practice. Verify the
+An empty or partial fetch never replaces the previous local data. Verify the
 target generation’s manifest and complete baseline before adoption. Keep
 the previous projection available and marked stale when restore evidence
 has paused editing.
@@ -370,7 +370,7 @@ The maximal ops of an appointment are those that no other op of that appointment
 A normal appointment occupies one interval. A `conflictHold` occupies its hold intervals as holds, not as extra confirmed appointments. New bookings treat a hold as busy. The professional sees one conflict with both intents. The losing intent stays in the log.
 
 Client and pattern revisions use `predecessorRevisionIds` to track which
-changes an edit observed. The [complete practice sync contract](Phase-B-design.md#complete-practice-sync-coverage)
+changes an edit observed. The [complete SlotIt sync contract](Phase-B-design.md#complete-slotit-sync-coverage)
 requires field-level merging for compatible edits across all record types.
 Use the shared sync lifecycle for all operations and keep domain validation
 in the shared reducers. The current whole-revision pattern policy and the
@@ -396,7 +396,7 @@ Purchases are ledger ops with their own UUID idempotency key. Two genuine purcha
 
 Overlap uses half-open intervals `[start, start+duration)`. Touching at an endpoint is not an overlap. The first release is one professional and one appointment at a time, so any overlap of confirmed or held time is a conflict. Suggestions are not allowed to commit themselves, so they cannot create this case. A bug or a sync race can.
 
-Deactivation is a client revision, not a CloudKit record delete. Practice operation records stay immutable during normal use. The restore protocol retires an entire data zone after cutover. Tombstones and withdrawals are new ops. That avoids the orphan problem Apple documents for CloudKit relationships: relationship changes are not atomic, and a parent can arrive after, or without, its children.
+Deactivation is a client revision, not a CloudKit record delete. SlotIt operation records stay immutable during normal use. The restore protocol retires an entire data zone after cutover. Tombstones and withdrawals are new ops. That avoids the orphan problem Apple documents for CloudKit relationships: relationship changes are not atomic, and a parent can arrive after, or without, its children.
 
 ### Offline behavior and sync states
 
@@ -410,21 +410,21 @@ The user-visible state is derived by `SyncAdapter` from account status, reachabi
 | `pending` | Outbox non-empty, account available, no fatal error | Allowed | Saved on this device. N changes not yet acknowledged by iCloud. |
 | `syncing` | `sendChanges` or `fetchChanges` in flight | Allowed | Syncing. |
 | `offlinePending` | Network unavailable or engine waiting on network, outbox may be non-empty | Allowed | Offline. Changes stay on this device until iCloud is reachable. |
-| `unavailable` | `noAccount`, `restricted`, `couldNotDetermine`, `temporarilyUnavailable` | Allowed | iCloud sync is not available, with the specific reason. The practice remains usable here. |
+| `unavailable` | `noAccount`, `restricted`, `couldNotDetermine`, `temporarilyUnavailable` | Allowed | iCloud sync is not available, with the specific reason. Your SlotIt data remains available on this device. |
 | `off` | iCloud disabled for the app, or the engine idle because sync is off | Allowed | Sync is off. This device will not update the other. |
 | `pausedQuota` | `quotaExceeded` | Allowed | iCloud storage is full. Free space, then sync. Export still works. |
 | `failed` | An error the engine will not absorb (`serverRecordChanged` quarantine, `limitExceeded` that keeps failing, `stopAndAsk`) | Allowed | Sync stopped. Local data is intact. Show the error code, not a spinner. |
 | `restorePending` | Production has positive evidence of Staging, Cutover, or a newer active generation that has not yet been adopted. | Paused until a verified abort to the same generation or verified adoption of the replacement. | Restoring. The prior projection remains visible and marked stale. |
-| `needsKeychainResetConfirmation` | `zoneNotFound` with `CKErrorUserDidResetEncryptedDataKey`, or zone reason `encryptedDataReset` | Allowed locally. Nothing is uploaded. | iCloud encryption keys were reset. The practice is still on this device. Upload again only if you confirm. |
+| `needsKeychainResetConfirmation` | `zoneNotFound` with `CKErrorUserDidResetEncryptedDataKey`, or zone reason `encryptedDataReset` | Allowed locally. Nothing is uploaded. | iCloud encryption keys were reset. Your SlotIt data is still on this device. Upload again only if you confirm. |
 | `conflict` | Reducer reports one or more unresolved conflicts | Allowed | N conflicts need a decision. Do not hide this behind "synced." |
 
-Ordinary offline launch, reconnect, or timeout keeps the last accepted local practice editable. Pending sends wait for verification of the bound account and active generation. The iPhone works with the Mac powered off, asleep, or offline and talks directly to CloudKit when connected.
+Ordinary offline launch, reconnect, or timeout keeps the last accepted local copy of SlotIt editable. Pending sends wait for verification of the bound account and active generation. The iPhone works with the Mac powered off, asleep, or offline and talks directly to CloudKit when connected.
 
 Sign-out is not a sync mode that keeps uploading. See the account rules above. A signed-out phone must not show the previous owner's client list to the next person who opens the app, and it must not throw away an unsent ledger entry without an explicit discard.
 
 ### Backup, restore, export, and import
 
-CloudKit keeps the latest log, subject to merge and to Apple's account recovery. It does not store "the practice as it was last Tuesday" once Tuesday's records have been superseded by later ops. An append-only log actually retains history better than a mutable row, but a zone purge, a bad migration, or a mistaken resolve op still needs a snapshot that is outside the zone.
+CloudKit keeps the latest log, subject to merge and to Apple's account recovery. It does not store "your data as it was last Tuesday" once Tuesday's records have been superseded by later ops. An append-only log actually retains history better than a mutable row, but a zone purge, a bad migration, or a mistaken resolve op still needs a snapshot that is outside the zone.
 
 `BackupCoordinator` writes a snapshot the user chooses via the Mac file exporter (Documents or an external drive). The snapshot is not the live database.
 
@@ -443,13 +443,13 @@ JSON is the interchange form so a future non-Apple tool can read it without SQLi
 
 #### Approved production restore (2026-11-24)
 
-Production uses one practice per Apple ID, one stable private control zone, and a never-reused data-zone ID for each restore attempt.
+Production uses one SlotIt dataset per Apple Account, one stable private control zone, and a never-reused data-zone ID for each restore attempt.
 
-The control zone holds a single `PracticeHead` with the practice ID, phase, generation, data-zone ID, expected baseline count and digest, highest allocated generation, and latest attempt disposition. Staging and Cutover also carry the attempt ID and the complete prior Active binding when one exists. Every transition checks the expected account, phase, attempt and bindings and compares the server change tag. A failed or ambiguous conditional update requires rereading the head. An ordinary pending write or retry retains its original account, generation and full CloudKit record ID. The older ID can address only the old zone, even if a delayed request crosses publication. Business operations remain immutable. [CloudKit record IDs](https://developer.apple.com/documentation/cloudkit/ckrecord/id/init(recordname:zoneid:)) · [CloudKit conditional saves](https://developer.apple.com/documentation/cloudkit/ckmodifyrecordsoperation/recordsavepolicy/ifserverrecordunchanged)
+The control zone holds a single `PracticeHead` with the SlotIt data ID, phase, generation, data-zone ID, expected baseline count and digest, highest allocated generation, and latest attempt disposition. Staging and Cutover also carry the attempt ID and the complete prior Active binding when one exists. Every transition checks the expected account, phase, attempt and bindings and compares the server change tag. A failed or ambiguous conditional update requires rereading the head. An ordinary pending write or retry retains its original account, generation and full CloudKit record ID. The older ID can address only the old zone, even if a delayed request crosses publication. Business operations remain immutable. [CloudKit record IDs](https://developer.apple.com/documentation/cloudkit/ckrecord/id/init(recordname:zoneid:)) · [CloudKit conditional saves](https://developer.apple.com/documentation/cloudkit/ckmodifyrecordsoperation/recordsavepolicy/ifserverrecordunchanged)
 
 The target baseline comprises the original operation IDs and immutable envelopes marked as baseline records for that generation. The immutable `PracticeGeneration` manifest records the distinct op ID count and SHA-256 digest of the RFC 8785 canonical JSON array of envelopes sorted by lowercase op UUID. The digest includes unknown optional payload fields and excludes transport metadata. Ordinary edits carry the generation without the baseline marker. Verify baseline-marked records against the manifest and validate later operations separately. A valid empty baseline has an explicit manifest with the zero count and matching digest. [JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
 
-1. **Stage.** On the bound Mac, verify the snapshot, preview replacement and offer a pre-restore export. Persist the exact snapshot and a journal through local adoption. Pause ordinary sends on the initiating Mac. Conditionally claim Staging with a fresh target generation and zone. Upload baseline records with their original IDs, then save and verify the manifest once the records are acknowledged. A replacement Mac on the same account can resume with the exact snapshot or a complete staged baseline. It can write a missing manifest after verifying the staged operations against the head. For first setup or empty-practice import, claim Staging from a verified Uninitialized head or a successful absent-head lookup on an unbound install. A previously bound install with a missing head retains its data and pauses sends.
+1. **Stage.** On the bound Mac, verify the snapshot, preview replacement and offer a pre-restore export. Persist the exact snapshot and a journal through local adoption. Pause ordinary sends on the initiating Mac. Conditionally claim Staging with a fresh target generation and zone. Upload baseline records with their original IDs, then save and verify the manifest once the records are acknowledged. A replacement Mac on the same account can resume with the exact snapshot or a complete staged baseline. It can write a missing manifest after verifying the staged operations against the head. For first setup or import into an empty store, claim Staging from a verified Uninitialized head or a successful absent-head lookup on an unbound install. A previously bound install with a missing head retains its data and pauses sends.
 2. **Abort before cutover.** If staging stalls, an owner-authorized Mac can verify the prior zone and its baseline, then conditionally restore the exact prior Active binding from Staging. For initialization without a prior zone, return to Uninitialized. If the prior zone cannot be verified, leave recovery paused. On verified abort, peers resume editing and sending pending work for the same generation. The abandoned target is ignored and cleaned up separately. Its ID is never reused.
 3. **Commit irreversible cutover.** After verifying the complete target baseline and manifest, conditionally move the same Staging head to Cutover. Abort and Cutover compete on the same head change tag. Only server confirmation of Cutover for that attempt and its exact prior binding authorizes retirement. If abort wins, the staging worker has no authority to delete the reactivated zone. After Cutover wins, abort is unavailable, even before retirement starts.
 4. **Recover forward and publish.** A Mac on the original account can complete an authorized Cutover from the verified staged baseline without the initiating Mac, journal or snapshot. Verify the attempt, retire only the prior zone named in the head, confirm retirement, then conditionally publish the target as Active. Initialization skips retirement. Reread the head after an ambiguous acknowledgement and reuse the existing attempt when it still matches. If the staged baseline is missing or invalid, keep local copies and require explicit recovery from a verified snapshot under a new conditional attempt with a fresh generation and zone ID. The retired or superseded prior zone cannot be reactivated. Recovery from a different backup requires a new preview and confirmation.
@@ -459,16 +459,16 @@ Verify this protocol through A7, A9–A11, D5, and D7 in the dedicated
 development environment. Complete signed account and restore checks before
 advancing the signed sync milestone. [Acceptance cases](Phase-B-design.md#8-milestones-and-acceptance)
 
-In production, an import onto an empty practice uses initialization in the approved restore protocol. Import onto a non-empty practice requires explicit Replace. The export and import formats provide point-in-time recovery without merging cloud history into a restored snapshot.
+In production, an import onto an empty copy of SlotIt uses initialization in the approved restore protocol. Import onto a copy of SlotIt with saved records requires explicit Replace. The export and import formats provide point-in-time recovery without merging cloud history into a restored snapshot.
 
-**Automatic migration backups.** Before upgrading an existing Mac practice,
-keep a verified, self-contained SQLite copy beside the practice database in
+**Automatic migration backups.** Before upgrading an existing Mac database,
+keep a verified, self-contained SQLite copy beside the SlotIt database in
 Application Support. Use the committed database state, including its
 write-ahead log. Reuse the existing copy on a retry when its integrity and
 content digest match that state. A changed state gets a fresh copy.
 
 Keep the three most recent distinct, verified pre-migration states for each
-practice database. Verify a staged replacement before publishing it or
+SlotIt database. Verify a staged replacement before publishing it or
 pruning older copies and their SQLite sidecars. Include verified UUID-named
 copies from older builds in the same limit. The owner’s JSON exports have
 their own storage and retention.
@@ -537,10 +537,10 @@ No production schema is created by this ADR. The prototype schema is disposable 
 | --- | --- | --- |
 | Bug merges two offline edits into one wrong appointment or two debits | Critical | Operation log, reducer tests, two-device gate. No mutable synced appointment row. |
 | Restore merges with leftover cloud ops, an empty fetch, or a `zoneNotFound` resend and undoes the restore | Critical | In production, verify the staged baseline and commit conditional cutover before old-zone retirement. Publish the new zone only after retirement. Peers quarantine obsolete ops and never retarget pending saves. Phase B D5 and D7 are pending. |
-| Sign-out or account switch uploads practice A into Apple ID B, or deletes unsent ledger ops | High | Quarantine on `switchAccounts`. Refuse sign-out wipe while the outbox is non-empty unless the user discards explicitly. |
+| Sign-out or account switch uploads data from Apple Account A into Apple Account B, or deletes unsent ledger ops | High | Quarantine on `switchAccounts`. Refuse sign-out wipe while the outbox is non-empty unless the user discards explicitly. |
 | Stolen unlocked device | High | OS passcode and device protection. There is no application passphrase. An unlocked device is readable. This ADR does not add a lock-screen. |
 | Apple, or a legal demand to Apple, reads CloudKit under standard data protection | Medium | Private database, `encryptedValues`, in-app explanation of Advanced Data Protection. No claim of end-to-end encryption by default. |
-| Developer reads data in the CloudKit dashboard | Low for the private database | Apple documents that private-database data is not shown in the developer portal. Do not put practice data in the public database. Do not log names. |
+| Developer reads data in the CloudKit dashboard | Low for the private database | Apple documents that private-database data is not shown in the developer portal. Do not put SlotIt data in the public database. Do not log names. |
 | iCloud quota full, user thinks the other device has the edit | Medium | `pausedQuota` state. Local save still confirmed as local. |
 | Lost `CKSyncEngine` state blob causes a bad re-upload | Medium | Refetch and insert-if-absent by op id. Never mint a new op id for an op that already has one. |
 | Prompt injection or a malicious import file | Medium | Import accepts only `slotit-snapshot` at a known `formatVersion`. Unknown fields do not become executable. No template language in the prototype. |

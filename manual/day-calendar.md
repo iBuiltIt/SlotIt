@@ -2,7 +2,7 @@
 
 ## Find a booking again
 
-In **Calendar**, use the date picker to go straight to a date. Choose **Day**, **Week**, **Month**, or **Year** to see that date in context. **Today** brings you back to today in the practice time zone.
+In **Calendar**, use the date picker to go straight to a date. Choose **Day**, **Week**, **Month**, or **Year** to see that date in context. **Today** brings you back to today in the calendar time zone.
 
 From Calendar, Clients, or a client’s history, press **⌘1**, **⌘2**, **⌘3**, or **⌘4** to open Calendar in Day, Week, Month, or Year. When you’re in Overview, those keys change the report period.
 
@@ -40,11 +40,11 @@ In Calendar, press **⌘N** to start a booking on the selected date. If you can 
 
 Enter a start time such as **3 pm** or **15:00**. If you enter just the hour, 1 through 7 mean afternoon or evening, 8 through 11 mean morning, and 12 means noon. For an early start, type **7 am** or **07:30**. Press Tab to check how SlotIt read the time. When the rest of the form is ready, Return accepts it.
 
-When you travel, the Calendar, **New Appointment**, and **Block Time** show the practice time zone. If your practice is in New York and you’re visiting Vancouver, enter the time your client expects in New York.
+When you travel, the Calendar, **New Appointment**, and **Block Time** show the calendar time zone. If your practice is in New York and you’re visiting Vancouver, enter the time your client expects in New York.
 
-![The Calendar date, New Appointment, and Block Time each show Practice time (America/New_York) below the heading.](images/practice-time.png "You’ll see the practice clock named in all three places when the Mac is in another time zone.")
+![The Calendar date, New Appointment, and Block Time each show Calendar time (America/Vancouver) below the heading.](images/practice-time.png "When the Mac is in another time zone, these screens show the time zone SlotIt uses for appointments.")
 
-A visit must fit the practice’s hours and each participant’s availability. For a visit that runs past midnight, check both days. A visit ending exactly at midnight only needs room on the day it starts.
+A visit must fit your working hours and each participant’s availability. For a visit that runs past midnight, check both days. A visit ending exactly at midnight only needs room on the day it starts.
 
 A standing visit appears on each date it’s due. Looking at the calendar leaves it on the standing schedule. To book one of those dates in advance, open the client’s **History**, choose **Scheduled**, then **Actions → Book This Visit**. To promise a particular time, right-click the Day card and choose **Lock Time**. This also books that date if needed.
 
