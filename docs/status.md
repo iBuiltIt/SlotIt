@@ -1635,8 +1635,10 @@ checks passed, including a two-week blackout, an overlapping block, a
 manual skip, and unchanged booking and ledger records. The signed iPhone
 13 and Simulator both resumed the same locked one-off after blackout
 removal. The Simulator also verified explicit cancellation while the
-blackout stayed in place. See the [blackout contract](Phase-B-design.md#mac-blackouts)
-and [Help backlog](manual-update-backlog.md).
+blackout stayed in place. The owner’s signed live Mac and iPhone apps were
+updated in place and opened. The iPhone retained its existing workspace
+databases. See the [blackout contract](Phase-B-design.md#mac-blackouts) and
+[Help backlog](manual-update-backlog.md).
 
 ### Changing the repeat pattern
 
