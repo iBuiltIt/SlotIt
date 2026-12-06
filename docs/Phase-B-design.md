@@ -1010,6 +1010,11 @@ The group name opens a member list. A member’s name opens their client
 card. Show group visits in the relevant people’s Session Logs. The profile
 and its edit action follow the groups.
 
+From a Day calendar visit, **Open Client** opens the solo client’s card
+or the group owner’s card. Use the same ownership as the Day card’s
+available sessions. Show the action on a group visit when the group has
+an owner. **Back** returns to the visit.
+
 Creating a group makes the client who opened **Create Group** its first owner.
 Use **Transfer** beside **Owner** to select another active member. Transfer
 before removing or archiving an active owner, or disband the group. A group

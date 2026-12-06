@@ -14,6 +14,13 @@ Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
 
+The owner approved one **Open Client** action on Mac Day visits. The
+verification app opened the Morgan Example card with short ID
+`D3956FB5` from the solo visit while both namesakes were listed. A booked
+group visit opened Taylor Example after ownership transferred from Morgan.
+**Back** selected that same group visit. See the
+[Help backlog](manual-update-backlog.md).
+
 On iPhone, **New Client** and **Edit Profile** put **Sessions** between
 **Name** and **Contact**. Scrolling the form dismisses the keyboard before
 opening **Default session length**. **New Client** shows the configured

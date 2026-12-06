@@ -516,7 +516,7 @@ struct WorkspaceView: View {
                 CalendarView(practice: practice, day: $day, mode: $calendarMode,
                              clientFilter: $calendarClientFilter, dayJump: $dayJump,
                              createClient: createClient,
-                             openClients: openClients, openPlanning: openPlannedAttendees,
+                             openClients: openClients, openVisitClient: openVisitClient, openPlanning: openPlannedAttendees,
                              openDate: { mode, date in
                                  open(.calendarPosition(mode, date), returningTo: calendarPosition)
                              },
@@ -749,6 +749,13 @@ struct WorkspaceView: View {
             open(.clients(lastClientID ?? practice.activeClients.first?.id))
         }
         clientSearchRequest += 1
+    }
+
+    private func openVisitClient(_ clientID: UUID, visitID: UUID) {
+        guard let client = practice.clients.first(where: { $0.id == clientID }) else { return }
+        let query = clientSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty && !client.matchesName(query) { clientSearch = "" }
+        open(.clients(clientID), returningTo: .calendarVisit(visitID, day))
     }
 
     private func draft(for clientID: UUID) -> Binding<ClientProfileDraft?> {
@@ -1502,10 +1509,14 @@ final class CalendarPractice {
         }
     }
 
+    func groupOwnerID(for roster: GroupRoster) -> UUID? {
+        let group = groups.first { $0.id == roster.id } ?? disbandedGroups.first { $0.id == roster.id }
+        return group?.ownerID
+    }
+
     func sessionsRemaining(for clientID: UUID?, group roster: GroupRoster?, duration: Int?) -> Int? {
         guard let roster else { return clientID.flatMap { soloSessionsRemaining(for: $0, duration: duration) } }
-        let group = groups.first { $0.id == roster.id } ?? disbandedGroups.first { $0.id == roster.id }
-        guard let ownerID = group?.ownerID, let duration, (1...1440).contains(duration) else { return nil }
+        guard let ownerID = groupOwnerID(for: roster), let duration, (1...1440).contains(duration) else { return nil }
         let sessions = GroupPackage.remainingSessions(duration: duration, headcount: roster.members.count,
                                                       balances: soloPackageBalances[ownerID, default: [:]])
         return 4 * sessions

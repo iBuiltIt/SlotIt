@@ -219,6 +219,7 @@ struct CalendarView: View {
     @Binding var dayJump: DayTimelineJump?
     let createClient: () -> Void
     let openClients: () -> Void
+    let openVisitClient: (UUID, UUID) -> Void
     let openPlanning: (PlannedAttendeesSheet) -> Void
     let openDate: (CalendarDisplayMode, Date) -> Void
     let openVisit: (UUID, Date) -> Void
@@ -610,6 +611,7 @@ struct CalendarView: View {
                            attendeePlansUnavailable: practice.attendeePlansFailed || attendeePlans == nil,
                            conflictIDs: conflictIDs, reviewConflict: { conflictReview = $0 },
                            sessionsRemaining: practice.sessionsRemaining,
+                           groupOwnerID: practice.groupOwnerID,
                            dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
                            bookedStandingStarts: bookedStandingStarts,
                            proposals: proposals, clientReferences: practice.clientReferences,
@@ -624,7 +626,8 @@ struct CalendarView: View {
                            attendanceCorrections: { corrections[$0.id] ?? [] },
                            correctAttendance: correctAttendance, reviewPayment: { paymentAppointment = $0 },
                            deleteBooking: requestDeletion, deleteProposal: { requestDeletion($0) },
-                           newAppointment: addAppointment, openClients: openClients, blackouts: blackouts,
+                           newAppointment: addAppointment, openClients: openClients, openVisitClient: openVisitClient,
+                           blackouts: blackouts,
                            blackoutBookings: Set(appointments.filter { practice.isPausedByBlackout($0) }.map(\.id)),
                            blackoutProposals: Set(proposals.filter { preview in
                                preview.visit.time.map { time in practice.trainerBlocks.contains { $0.overlaps(time) } } ?? false
@@ -1049,6 +1052,7 @@ private struct DayTimeline: View {
     let conflictIDs: Set<UUID>
     let reviewConflict: (MacVisitConflictReview) -> Void
     let sessionsRemaining: (UUID?, GroupRoster?, Int?) -> Int?
+    let groupOwnerID: (GroupRoster) -> UUID?
     let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
     let openPlannedAttendees: (PlannedAttendeesTarget, StandingSlot?) -> Void
@@ -1075,6 +1079,7 @@ private struct DayTimeline: View {
     let deleteProposal: (StandingVisit) -> Void
     let newAppointment: ((Int) -> Void)?
     let openClients: () -> Void
+    let openVisitClient: (UUID, UUID) -> Void
     let blackouts: [TrainerBlock.Occurrence]
     let blackoutBookings: Set<UUID>
     let blackoutProposals: Set<UUID>
@@ -1616,6 +1621,14 @@ private struct DayTimeline: View {
     private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
         let scheduleConflict = conflictIDs.contains(card.id)
         let attendeeConflict = conflictedPlans.contains(card.id)
+        let clientID: UUID? = if let group = appointment.group {
+            groupOwnerID(group)
+        } else {
+            appointment.client.id
+        }
+        if let clientID {
+            Button("Open Client") { openVisitClient(clientID, card.id) }
+        }
         if scheduleConflict {
             Button("Review Booking Conflict…") { reviewConflict(.booking(card.id)) }
         }

@@ -9,6 +9,11 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- In [Day Calendar](../manual/day-calendar.md), show how to right-click a
+  visit and choose **Open Client** to open the solo client or group owner.
+  Mention that **Back** returns to the visit. The existing Day pictures show
+  calendar cards with their menus closed and still match.
+
 - In [Follow up on a visit](../manual/follow-up.md), add **Needs Attention →
   Actions → Review Prepaid Session…** when two visits claim the same prepaid
   session. Explain that both visits stay attended and the other visit needs
