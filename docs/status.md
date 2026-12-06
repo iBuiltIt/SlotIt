@@ -1789,8 +1789,16 @@ The owner accepted turning off macOS word completion and inline prediction
 in **Search clients**. The isolated Mac walkthrough verified partial-name
 filtering, arrow-key and Return selection, query replacement with **⌘F**,
 and focus when opening Clients or returning from **Purchases**. F5 left the
-query alone on empty and populated searches. The reported blank panel did
-not recur in the walkthrough and its source remains unconfirmed.
+query alone on empty and populated searches. On December 6 a 60 fps
+capture caught the blank panel for one frame after the owner clicked
+**Search clients**. The window trace showed a separate SlotIt-owned popup
+below the field. On a fresh launch, the debugger traced AppKit's one-time
+code AutoFill panel through SafariPlatformSupport. The client card was
+already drawn when the popup flashed. The owner suspects the first manual
+focus matters when Search did not get focus on opening. The automatic
+focus check and one controlled click comparison with focus on a client row
+and then already in Search did not reproduce the popup. The exact focus
+sequence remains open. The diagnosis changed no app behavior.
 
 ### Client Available Sessions
 
