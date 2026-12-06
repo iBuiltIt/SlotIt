@@ -115,7 +115,20 @@ struct SessionsView: View {
         let notes: Int
         let ledger: Int
         let refresh: Int
+        #if DEBUG
+        var canReviewPrepaid = false
+        var prepaidBinding: PracticeSyncBinding?
+        #endif
     }
+
+    #if DEBUG
+    @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
+    @State private var prepaidSessionReviews: Set<UUID> = []
+
+    private var prepaidReviewAccess: PrepaidSessionReviewAccess? {
+        MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceTrial.access)
+    }
+    #endif
 
     @State private var refresh = 0
     @State private var visits: [SessionVisit]?
@@ -559,9 +572,7 @@ struct SessionsView: View {
             if bookingConflict {
                 Button("Review Booking Conflict…") { conflictReview = .booking(booking.id) }
             }
-            if soloConflict {
-                Button("Review Attendance Conflict…") { conflictReview = .attendance(booking.id) }
-            }
+            attendanceConflictAction(for: booking.id, hasConflict: soloConflict)
             if booking.phase == .cancelled {
                 restoreActions(for: booking, row: row)
             } else if let appointment = practice.appointments.first(where: { $0.id == booking.id }),
@@ -755,17 +766,47 @@ struct SessionsView: View {
         }
     }
 
+    @ViewBuilder
+    private func attendanceConflictAction(for id: UUID, hasConflict: Bool) -> some View {
+        #if DEBUG
+        if prepaidSessionReviews.contains(id), let access = prepaidReviewAccess, access.isAvailable() {
+            Button("Review Prepaid Session…") {
+                guard access.isAvailable() else { return }
+                conflictReview = .prepaidSession(id, access)
+            }
+            .accessibilityIdentifier("review-prepaid-session")
+        } else if hasConflict {
+            Button("Review Attendance Conflict…") { conflictReview = .attendance(id) }
+        }
+        #else
+        if hasConflict {
+            Button("Review Attendance Conflict…") { conflictReview = .attendance(id) }
+        }
+        #endif
+    }
+
     private var request: SessionRequest {
-        SessionRequest(clientID: clientID, daysAhead: includesProjections ? daysAhead : 0,
+        let request = SessionRequest(clientID: clientID, daysAhead: includesProjections ? daysAhead : 0,
             searchDay: includesProjections ? searchDay : nil, planning: practice.visitPlanningRevision,
             notes: practice.sessionNotesRevision, ledger: practice.ledgerRevision, refresh: refresh)
+        #if DEBUG
+        var query = request
+        query.canReviewPrepaid = prepaidReviewAccess?.isAvailable() == true
+        query.prepaidBinding = soloAttendanceTrial.access?.binding
+        return query
+        #else
+        return request
+        #endif
     }
 
     private func reload() { refresh += 1 }
 
     private func load(_ query: SessionRequest) async {
         do {
-            let (rows, menus, plans, conflicts) = try await practice.reader.read { store in
+            #if DEBUG
+            let prepaidAccess = query.canReviewPrepaid ? prepaidReviewAccess : nil
+            #endif
+            let (rows, menus, plans, conflicts, prepaidReviews) = try await practice.reader.read { store in
                 var days: [Date] = []
                 if query.daysAhead > 0 {
                     days = store.sessionProjectionDates(asOf: .now, daysAhead: query.daysAhead)
@@ -773,13 +814,22 @@ struct SessionsView: View {
                 }
                 let visits = try store.sessionVisits(for: query.clientID, projecting: days)
                 let recorded = Set(visits.filter { $0.outcome != nil }.map(\.id))
-                let soloConflicts = visits.compactMap { row -> UUID? in
+                let soloConflicts = Set(visits.compactMap { row -> UUID? in
                     guard row.issues.contains(.attendanceReview), case .booking(let booking) = row.source,
                           booking.group == nil, let review = try? store.attendanceReview(appointmentID: booking.id),
                           review.hasLedgerConflict || review.hasPendingOutcome else { return nil }
                     return booking.id
+                })
+                var prepaidReviews: Set<UUID> = []
+                #if DEBUG
+                if let prepaidAccess {
+                    prepaidReviews = soloConflicts.filter {
+                        (try? MacPrepaidReviewTrial.comparison(for: $0, access: prepaidAccess, in: store)) != nil
+                    }
                 }
-                return (visits, try store.attendanceCorrectionMenus(for: recorded), try? store.dayAttendeePlans(), Set(soloConflicts))
+                #endif
+                return (visits, try store.attendanceCorrectionMenus(for: recorded), try? store.dayAttendeePlans(),
+                        soloConflicts, prepaidReviews)
             }
             guard !Task.isCancelled, query == request else { return }
             visits = rows
@@ -787,6 +837,9 @@ struct SessionsView: View {
             if let plans { attendeePlans = plans }
             attendeePlansUnavailable = plans == nil
             soloAttendanceReviews = conflicts
+            #if DEBUG
+            prepaidSessionReviews = prepaidReviews
+            #endif
             loadFailed = false
         } catch {
             guard !Task.isCancelled, query == request else { return }

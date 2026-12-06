@@ -9,6 +9,12 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- In [Follow up on a visit](../manual/follow-up.md), add **Needs Attention →
+  Actions → Review Prepaid Session…** when two visits claim the same prepaid
+  session. Explain that both visits stay attended and the other visit needs
+  payment. The existing payment review picture shows a separate drop-in case
+  and still matches that workflow.
+
 - In [Groups](../manual/groups.md), explain that **Create Group** shows a short
   ID beside an added member only when the draft contains an indistinguishable
   namesake. The client whose card opened the form needs no short ID.
@@ -352,7 +358,9 @@ and pictures have been checked in bundled Help. Follow the
   review for the released visit in [Purchases](../manual/purchases.md).
   Capture `mac-prepaid-session-review.png` and
   `ios-prepaid-session-review.png` with both fake visits and the payment
-  outcome for each. Include distinct recorded visit times and the line
+  outcome for each. The Mac picture should show **Which visit should this
+  payment cover?** and the sentence explaining how both visits used the
+  same session. Include distinct recorded visit times and the line
   showing whether the choice keeps or releases the transfer. Capture
   `mac-purchase-transfer-history.png` and `ios-purchase-transfer-history.png`
   with a **Released** transfer in the original purchase’s history. For a visit

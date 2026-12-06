@@ -25,6 +25,7 @@ struct MacPrepaidReviewTrial: Sendable {
 
         let boundReview: PracticePrepaidReviewVerification.Review
         let visits: [Visit]
+        let paymentExplanation: String
     }
 
     let workspaceID: UUID
@@ -69,7 +70,28 @@ struct MacPrepaidReviewTrial: Sendable {
             }
         }.sorted { $0.time.start < $1.time.start }
         guard visits.count == 2 else { return nil }
-        return Comparison(boundReview: review, visits: visits)
+        return Comparison(boundReview: review, visits: visits,
+                          paymentExplanation: paymentExplanation(for: review, names: names, in: store))
+    }
+
+    private static func paymentExplanation(for review: PracticePrepaidReviewVerification.Review,
+                                           names: [UUID: String], in store: PracticeStore) -> String {
+        switch review {
+        case .direct:
+            return "Both visits used the same session from one purchase."
+        case .transfer(let bound):
+            let review = bound.review
+            if review.claims.contains(where: { $0.evidence.transferID == review.purchaseID }) {
+                return "The same session was used for one visit and transferred to pay for the other."
+            }
+            let purchase = (try? store.packagePurchaseVersion(id: review.purchaseID))?.purchase
+            if let buyer = purchase.flatMap({ names[$0.groupID] }) {
+                return "A session \(buyer) paid for was transferred to both clients."
+            }
+            return "The same paid session was transferred to both clients."
+        case .reuse:
+            return "One session from a group package was returned to the balance and used again for both visits."
+        }
     }
 }
 
@@ -96,12 +118,15 @@ struct MacPrepaidSessionReview: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Review Prepaid Session").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text("Which visit should this payment cover?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     if let message { Text(message).foregroundStyle(.secondary) }
                     if checking {
                         ProgressView("Checking both visits…")
                     } else if let comparison {
-                        Text("Choose which visit keeps the prepaid session. Both visits stay attended. The other visit will need payment.")
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: comparison.paymentExplanation)
+                            Text("Both visits stay attended. The other visit will need payment.")
+                        }
                         ForEach(comparison.visits) { visit in option(visit) }
                     } else {
                         Text("There’s no choice available for these visits.")

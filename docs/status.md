@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-05.
+Updated 2026-12-06.
 
 ## Current focus
 
@@ -1038,6 +1038,16 @@ Mac check kept Robin prepaid and opened Morgan's payment review. The
 iPhone Simulator chose opposite visits at standard and largest text and
 opened payment review for the other visit each time. Signed transport
 for the selection and the connected route remain open.
+
+The owner approved the Mac **Needs Attention → Actions → Review Prepaid
+Session…** route. In the isolated Mac build, Robin Example’s History opened
+the two-visit comparison with Morgan Example. The check left the choice
+unsaved. The owner approved a common question, **Which visit should this
+payment cover?**, and a short explanation of how both visits used the same
+session. The Mac check showed Taylor Example as the original buyer in the
+two-transfer example and showed the separate explanation for direct use of
+one purchase. The mixed transfer and returned group session cases passed
+the focused sync tests. See the [Help backlog](manual-update-backlog.md).
 
 The Store can also compare two visits for one client that claim the same
 single-session purchase directly. The comparison checks the unused
