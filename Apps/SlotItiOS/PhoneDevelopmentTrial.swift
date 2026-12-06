@@ -242,7 +242,7 @@ struct PhoneDevelopmentTrial: View {
                         tab = .calendar
                     }
                     .environment(sync)
-                    .environment(\.phoneHistorySyncNow, syncNow)
+                    .environment(\.phoneClientSyncNow, syncNow)
                     .disabled(!canEditWorkspace)
             case .overview:
                 PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: revision) { selection in
@@ -281,6 +281,11 @@ struct PhoneDevelopmentTrial: View {
                 }
             }
         }
+        .modifier(PhoneConnectedProfileDraftRecovery(practice: practice, canEdit: canEditWorkspace) { receipt in
+            if let receipt { scheduleHistory.record(receipt) }
+            localEdit()
+            tab = .clients
+        })
         .task(id: SyncIssueRequest(binding: sync.cachedBinding, revision: revision,
                                    canReview: canEditWorkspace)) {
             await refreshSyncIssues(practice)

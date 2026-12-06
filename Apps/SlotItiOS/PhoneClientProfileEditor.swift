@@ -60,13 +60,23 @@ struct PhoneClientProfileEditor: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("Name") {
-                    TextField("First name", text: $draft.firstName).textContentType(.givenName)
-                    TextField("Last name", text: $draft.lastName).textContentType(.familyName)
+                    TextField("First name", text: $draft.firstName)
+                        .autocorrectionDisabled()
+                    TextField("Last name", text: $draft.lastName)
+                        .autocorrectionDisabled()
                     TextField("Nickname", text: text($draft.details.nickname),
                               prompt: Text(draft.firstName.isEmpty ? "Nickname" : draft.firstName))
-                        .textContentType(.nickname)
+                        .autocorrectionDisabled()
                         .accessibilityLabel("Nickname")
                         .accessibilityIdentifier("profile-nickname")
+                }
+                Section("Sessions") {
+                    sessionLengthPicker
+                    pricePlanPicker
+                    Toggle("No Charge", isOn: Binding(
+                        get: { draft.details.noCharge == true },
+                        set: { draft.details.noCharge = $0 ? true : nil }
+                    ))
                 }
                 Section("Contact") {
                     TextField("Phone", text: text($draft.details.phone))
@@ -90,14 +100,6 @@ struct PhoneClientProfileEditor: View {
                                           latestDate: birthdayReference)
                     PhoneProfileDateField(title: "Start date", value: $draft.details.activeFrom,
                                           calendar: practice.calendar, referenceDate: practice.now)
-                }
-                Section("Sessions") {
-                    sessionLengthPicker
-                    pricePlanPicker
-                    Toggle("No Charge", isOn: Binding(
-                        get: { draft.details.noCharge == true },
-                        set: { draft.details.noCharge = $0 ? true : nil }
-                    ))
                 }
                 Section("Notes") {
                     TextField("Notes", text: text($draft.details.notes), axis: .vertical)
@@ -131,6 +133,7 @@ struct PhoneClientProfileEditor: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle(draft.profile == nil ? "New Client" : "Edit Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -204,10 +207,20 @@ struct PhoneClientProfileEditor: View {
 
     private var pricePlanPicker: some View {
         let plans = pricing?.plans ?? []
-        return Picker("Price plan", selection: $draft.details.soloPricingPlanID) {
-            Text(draft.profile == nil && pricing?.defaultPlanID != nil ? "Default pricing plan" : "No plan")
-                .tag(nil as UUID?)
-            if let saved = draft.details.soloPricingPlanID, !plans.contains(where: { $0.id == saved }) {
+        let initialPlanID = draft.profile == nil ? pricing?.defaultPlanID : nil
+        // Preview the default. The store assigns it when an unassigned new client is saved.
+        let selection = Binding<UUID?> {
+            draft.details.soloPricingPlanID ?? initialPlanID
+        } set: { id in
+            if id != initialPlanID || draft.details.soloPricingPlanID != nil {
+                draft.details.soloPricingPlanID = id
+            }
+        }
+        return Picker("Price plan", selection: selection) {
+            if initialPlanID == nil {
+                Text("No plan").tag(nil as UUID?)
+            }
+            if let saved = selection.wrappedValue, !plans.contains(where: { $0.id == saved }) {
                 Text("Unavailable").tag(Optional(saved))
             }
             ForEach(plans) { plan in Text(plan.name).tag(Optional(plan.id)) }
@@ -303,27 +316,29 @@ private struct PhoneProfileDateField: View {
     var latestDate: Date?
 
     var body: some View {
-        Toggle(title, isOn: Binding(
-            get: { value != nil },
-            set: { value = $0 ? AppointmentTime.dayKey(referenceDate, in: calendar) : nil }
-        ))
-        if let value {
-            let selected = Binding<Date>(
-                get: { (try? AppointmentTime(civilDate: value, minuteOfDay: 720,
-                                              zone: calendar.timeZone, duration: 1).start) ?? referenceDate },
-                set: { self.value = AppointmentTime.dayKey($0, in: calendar) }
-            )
-            Group {
-                if let latestDate {
-                    DatePicker(title, selection: selected, in: ...latestDate, displayedComponents: .date)
-                } else {
-                    DatePicker(title, selection: selected, displayedComponents: .date)
+        VStack(alignment: .trailing, spacing: 12) {
+            Toggle(title, isOn: Binding(
+                get: { value != nil },
+                set: { value = $0 ? AppointmentTime.dayKey(referenceDate, in: calendar) : nil }
+            ))
+            if let value {
+                let selected = Binding<Date>(
+                    get: { (try? AppointmentTime(civilDate: value, minuteOfDay: 720,
+                                                  zone: calendar.timeZone, duration: 1).start) ?? referenceDate },
+                    set: { self.value = AppointmentTime.dayKey($0, in: calendar) }
+                )
+                Group {
+                    if let latestDate {
+                        DatePicker(title, selection: selected, in: ...latestDate, displayedComponents: .date)
+                    } else {
+                        DatePicker(title, selection: selected, displayedComponents: .date)
+                    }
                 }
+                .labelsHidden()
+                .accessibilityLabel(title)
+                .environment(\.calendar, calendar)
+                .environment(\.timeZone, calendar.timeZone)
             }
-            .labelsHidden()
-            .accessibilityLabel(title)
-            .environment(\.calendar, calendar)
-            .environment(\.timeZone, calendar.timeZone)
         }
     }
 }
@@ -421,6 +436,9 @@ struct PhoneClientProfileDraft: Codable, Equatable {
 
 func phoneProfileSaveMessage(_ error: Error) -> String {
     if let conflict = error as? PracticeRevisionConflict { return conflict.localizedDescription }
+    if (error as? LocalPracticeDraftError) == .changed {
+        return "SlotIt has another unfinished edit. Reopen SlotIt to finish or discard that draft, then try again."
+    }
     if (error as? ClientGroupError) == .transferGroupOwnershipFirst {
         return "Transfer the groups this client owns before archiving them."
     }

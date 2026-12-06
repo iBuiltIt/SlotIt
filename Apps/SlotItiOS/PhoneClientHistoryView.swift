@@ -2,14 +2,14 @@ import SlotItDomain
 import SlotItStore
 import SwiftUI
 
-private struct PhoneHistorySyncNowKey: EnvironmentKey {
+private struct PhoneClientSyncNowKey: EnvironmentKey {
     static let defaultValue: (@MainActor () async -> Void)? = nil
 }
 
 extension EnvironmentValues {
-    var phoneHistorySyncNow: (@MainActor () async -> Void)? {
-        get { self[PhoneHistorySyncNowKey.self] }
-        set { self[PhoneHistorySyncNowKey.self] = newValue }
+    var phoneClientSyncNow: (@MainActor () async -> Void)? {
+        get { self[PhoneClientSyncNowKey.self] }
+        set { self[PhoneClientSyncNowKey.self] = newValue }
     }
 }
 
@@ -22,7 +22,7 @@ struct PhoneClientHistoryView: View {
     let didChangeAttention: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.phoneHistorySyncNow) private var syncNow
+    @Environment(\.phoneClientSyncNow) private var syncNow
     @Environment(\.phoneWorkspaceRevision) private var workspaceRevision
     @State private var filter = Filter.history
     @State private var search = ""

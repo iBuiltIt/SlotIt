@@ -1039,6 +1039,10 @@ final class CalendarPractice {
     }
 
     var clientSidebarDetails: [UUID: String] {
+        clientSidebarDetails(for: clients)
+    }
+
+    func clientSidebarDetails(for clients: [Client]) -> [UUID: String] {
         let sameNames = Dictionary(grouping: clients) {
             $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         }
@@ -1048,7 +1052,11 @@ final class CalendarPractice {
             for (detail, clients) in byDetail {
                 for client in clients {
                     let reference = "ID \(client.id.uuidString.prefix(8))"
-                    result[client.id] = detail.isEmpty ? reference : (clients.count == 1 ? detail : "\(reference) · \(detail)")
+                    if clients.count > 1 {
+                        result[client.id] = detail.isEmpty ? reference : "\(reference) · \(detail)"
+                    } else if !detail.isEmpty {
+                        result[client.id] = detail
+                    }
                 }
             }
         }

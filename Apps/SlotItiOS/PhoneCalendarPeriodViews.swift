@@ -125,12 +125,12 @@ struct PhoneCalendarMonthView: View {
             VStack(spacing: 2) {
                 Text("\(calendar.component(.day, from: day.date))")
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(isToday ? Color.red : Color.primary)
+                    .foregroundStyle(isToday ? Color.white : .primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                    .padding(.horizontal, 3)
-                    .overlay {
-                        if isToday { Capsule().strokeBorder(.red, lineWidth: 1).padding(-1) }
+                    .padding(.horizontal, 4)
+                    .background {
+                        if isToday { Capsule().fill(PhoneCalendarVisitSurface.todayTint) }
                     }
                 ZStack {
                     Text("0").hidden().accessibilityHidden(true)
@@ -264,15 +264,16 @@ struct PhoneCalendarYearView: View {
                 let isSelected = calendar.isDate(selected, inSameDayAs: date)
                 Text("\(calendar.component(.day, from: date))")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(isToday ? Color.red : Color.primary)
+                    .foregroundStyle(isToday ? Color.white : .primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .padding(1)
                     .background {
-                        if isSelected { Circle().fill(Color.accentColor.opacity(0.20)) }
+                        if isToday { Circle().fill(PhoneCalendarVisitSurface.todayTint) }
+                        else if isSelected { Circle().fill(Color.accentColor.opacity(0.20)) }
                     }
                     .overlay {
-                        if isToday { Circle().strokeBorder(.red, lineWidth: 1) }
+                        if isToday && isSelected { Circle().strokeBorder(Color.accentColor, lineWidth: 1) }
                     }
             }
             ForEach(0..<(42 - leading - days.count), id: \.self) { _ in blankMiniDay }
@@ -323,23 +324,47 @@ private struct PhoneCalendarRow: View {
         switch row {
         case .visit(let visit):
             Button { openDay(day, visit.visitID) } label: {
-                rowContent(title: visit.name, symbol: visit.status.icon, isPaused: visit.status.isPaused) {
+                rowContent(title: visit.name, isPaused: visit.status.isPaused) {
                     Text(PhoneCalendarLabels.range(visit.time.start..<visit.time.end, calendar: calendar))
-                    Text(visit.status.label).font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    if let label = visit.status.label { Text(label).font(.subheadline) }
+                } indicators: {
+                    HStack(spacing: 6) {
+                        if visit.isRepeating { PhoneCalendarRepeatIcon() }
+                        if visit.isLocked {
+                            Image(systemName: "lock.fill").accessibilityLabel("Time locked")
+                        }
+                        if let icon = visit.status.icon {
+                            Image(systemName: icon).accessibilityHidden(true)
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .modifier(PhoneCalendarVisitSurface(isRepeating: visit.isRepeating, isPaused: visit.status.isPaused))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("calendar.\(row.id)")
+            .padding(.bottom, 2)
         case .blackout(let block):
-            rowContent(title: block.block.title ?? "Blackout", symbol: "nosign") {
+            rowContent(title: block.block.displayName) {
                 Text(block.block.isAllDay ? "All day" : PhoneCalendarLabels.range(block.interval, calendar: calendar))
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } indicators: {
+                Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityHidden(true)
             }
+            .padding(8)
+            .background(PhoneCalendarVisitSurface.blackoutTint, in: .rect(cornerRadius: 5))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("calendar.\(row.id)")
+            .padding(.bottom, 2)
         case .currentTime(let time):
             HStack {
                 Circle().fill(.red).frame(width: 6, height: 6).accessibilityHidden(true)
@@ -351,20 +376,58 @@ private struct PhoneCalendarRow: View {
         }
     }
 
-    private func rowContent(title: String, symbol: String?, isPaused: Bool = false, @ViewBuilder details: () -> some View) -> some View {
+    private func rowContent<Details: View, Indicators: View>(
+        title: String, isPaused: Bool = false, @ViewBuilder details: () -> Details,
+        @ViewBuilder indicators: () -> Indicators
+    ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).foregroundStyle(isPaused ? .secondary : .primary)
                 details()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
+            indicators()
         }
+    }
+}
+
+struct PhoneCalendarVisitSurface: ViewModifier {
+    static let blackoutTint = Color(red: 0.36, green: 0.43, blue: 0.53).opacity(0.22)
+    static let todayTint = Color(red: 0.78, green: 0.13, blue: 0.20)
+
+    @Environment(\.colorScheme) private var colorScheme
+    let isRepeating: Bool
+    let isPaused: Bool
+    var showsLeadingEdge = false
+
+    func body(content: Content) -> some View {
+        let tint = isPaused ? Color.secondary : isRepeating ? Self.repeatTint(for: colorScheme) : .blue
+        content
+            .background(tint.opacity(showsLeadingEdge ? 0.17 : 0.14),
+                        in: .rect(cornerRadius: showsLeadingEdge ? 7 : 5))
+            .overlay(alignment: .leading) {
+                if showsLeadingEdge {
+                    Capsule().fill(tint).frame(width: 3).padding(.vertical, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
+    static func repeatTint(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color(red: 0.74, green: 0.60, blue: 0.99)
+            : Color(red: 0.46, green: 0.27, blue: 0.78)
+    }
+}
+
+struct PhoneCalendarRepeatIcon: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Image(systemName: "repeat")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(PhoneCalendarVisitSurface.repeatTint(for: colorScheme))
+            .accessibilityLabel("Repeating appointment")
     }
 }
 

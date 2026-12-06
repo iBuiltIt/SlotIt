@@ -14,6 +14,62 @@ Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
 
+On iPhone, **New Client** and **Edit Profile** put **Sessions** between
+**Name** and **Contact**. Scrolling the form dismisses the keyboard before
+opening **Default session length**. **New Client** shows the configured
+price plan’s name. Date pickers expand within their toggle rows.
+The owner reported that creating and editing clients failed in the live
+iPhone app. A pending profile draft can block another save, and the
+iCloud-connected workspace had no way to reopen it. The workspace now
+reopens the draft. Pulling down in **Clients** runs the same action as
+**Sync Now** before refreshing. The owner had confirmed the manual sync
+action received a client created on Mac. SlotIt Test on the signed iPhone 13
+reopened an interrupted fake profile draft and saved it. The customer
+Release configuration built successfully. The simulator saved the selected
+session length and named default price plan without contact details, and
+verified that **Start date** stays in place when enabled and saves on edit.
+The owner approved an in-place update of live SlotIt on the iPhone 13.
+The signed Release build uses the existing production CloudKit schema and
+container. The iPhone confirmed the update and launched the live app.
+The owner then reported duplicate clients and missing test profiles. A
+read-only iPhone check found the same live database path as before the
+update, a passing SQLite integrity check, and two separate profile
+creations. The second creation already included a start date. Reopening
+and saving an unfinished **New Client** draft after the Mac profile synced
+fits the evidence. The exact save screen is unverified. Ten other profiles
+are in the separate **SlotIt Test** workspace, and one is in an older local
+copy. The owner deferred the resumed-draft duplicate check.
+
+The owner reported that an archived namesake still causes a short ID on the
+remaining active client. The approved fix scopes client list and profile
+labels to Active or Archived on both platforms. Short IDs distinguish
+same-name profiles only when their other displayed details match within
+that list. Mac and iPhone Simulator checks showed IDs for two matching
+profiles in Active, and no ID for either profile after one was archived.
+The owner also reported that iPhone **New Client** offered their own name and
+showed no keyboard. The signed iPhone reproduced keyboard visibility in SlotIt Test,
+and the updated SlotIt Test entered text in both name fields after removing
+the name fields’ contact AutoFill hints. With owner approval, the updated
+production Release was installed in place and opened on the iPhone 13.
+Keyboard entry in the live app is pending the owner’s check.
+See the [Help backlog](manual-update-backlog.md).
+
+The owner approved Mac profile field order on both platforms. Mac now edits
+and displays the shared **Start date** beside **Birthday**. Both platforms
+show solo session length for group members and order saved fields like the
+Mac editor. In the isolated Mac app, setting and clearing **Start date** both
+saved. The iPhone simulator profile checks and shared persistence and
+booking eligibility tests passed.
+
+The iPhone calendar uses the Mac’s blue one-off and purple repeating
+surfaces, repeat and lock symbols, and muted blackout styling. Day, Week,
+and Month omit the redundant **Booked** caption. Review and blackout
+messages remain visible. Simulator checks passed Day, Week, Month and Year
+navigation, skipping and restoring a repeat, and removing a blackout while
+keeping the original visit locked. At the largest text size, two visits for
+the same client had separately labelled action buttons. The signed iPhone
+13 has the updated **SlotIt Test** and live Release build.
+
 The owner approved **Account** for shared settings and action labels for
 setup and recovery. iPhone uses **Settings > Account > Backup & Restore**.
 Mac uses **File > Back Up SlotIt Data…** and **File > Restore Backup…**.

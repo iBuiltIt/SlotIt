@@ -431,20 +431,26 @@ struct DayView: View {
             let moveNeedsReview = offersAttendanceMoveReview && attendanceMoveReviews.contains(booking.id)
             let prepaidNeedsReview = hasPrepaidReview(for: booking.id)
             let soloAttendance = currentDay?.attendance?.solo[booking.id]
+            let repeating = state?.heads.contains { $0.standingSlotID != nil } == true
+            let locked = state?.phase == .confirmed
             let connectedAccess = !paused && !hasOverlap && !moveNeedsReview && !prepaidNeedsReview && state?.canEdit == true &&
                 soloAttendanceTrialActions[booking.id] != nil ? soloAttendanceAccess : nil
-            let status = if hasOverlap { "Time needs review" }
+            let scheduling: String? = if hasOverlap { "Booking conflict" }
                 else if paused { "Paused by blackout" }
-                else if moveNeedsReview { "Moved visit needs review" }
+                else if locked { "Time locked" }
+                else { nil }
+            let attendance: String? = if moveNeedsReview { "Moved visit needs review" }
                 else if prepaidNeedsReview { "Prepaid session needs review" }
                 else if soloAttendance?.hasLedgerConflict == true { "Attendance needs review" }
                 else if soloAttendance?.decision?.kind == .attended { "Attended" }
-                else if soloAttendance?.decision?.kind == .noShow { "No-show" }
-                else { state?.phase == .confirmed ? "Time locked" : "Booked" }
+                else if soloAttendance?.decision?.kind == .noShow { "No Show" }
+                else { nil }
+            let status = [scheduling, attendance].compactMap { $0 }
             visitRow(entry, name: booking.displayName, status: status,
                      noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
                                      time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
-                     visitID: booking.id, roster: roster, group: booking.group, isPaused: paused) {
+                     visitID: booking.id, roster: roster, group: booking.group, isPaused: paused,
+                     isRepeating: repeating, isLocked: locked) {
                 if let connectedAccess {
                     trialAttendanceActions(for: booking, access: connectedAccess)
                 }
@@ -504,12 +510,12 @@ struct DayView: View {
                 PhoneSessionNoteRequest(target: .proposal(visit), name: visit.slot.displayName,
                                         time: $0, note: currentDay?.notes.current[visit.id])
             }
-            let status = if paused { "Paused by blackout" }
-                else if needsNewTime { "Needs a new time" }
-                else { "Standing appointment" }
+            let status = if paused { ["Paused by blackout"] }
+                else if needsNewTime { ["Needs a new time"] }
+                else { [String]() }
             visitRow(entry, name: visit.slot.displayName, status: status,
                      noteRequest: request, visitID: visit.id, roster: roster, group: visit.slot.group?.roster,
-                     showsActions: showsPracticeActions, isPaused: paused) {
+                     showsActions: showsPracticeActions, isPaused: paused, isRepeating: true) {
                 if showsPracticeActions {
                     Button("Move This Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveProposal(visit))) }
                     Button("Edit This and Future Repeats…") { scheduleSheet = ScheduleSheet(kind: .edit(.revise(visit))) }
@@ -524,8 +530,11 @@ struct DayView: View {
                 }
             }
         case .blackout(let block):
-            entryLabel(block.title ?? "Blackout", time: entry.interval,
-                       status: block.title == nil ? nil : "Blackout")
+            entryLabel(block.displayName, time: entry.interval, status: block.isAllDay ? "All day" : nil,
+                       titleIcon: "lock.fill")
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(PhoneCalendarVisitSurface.blackoutTint, in: .rect(cornerRadius: 7))
                 .accessibilityIdentifier(entry.id)
                 .contextMenu {
                     if showsPracticeActions, writesEnabled, let occurrence = block.occurrence(on: date) {
@@ -644,15 +653,17 @@ struct DayView: View {
         }
     }
 
-    private func visitRow<Actions: View>(_ entry: PhoneDay.Entry, name: String, status: String,
+    private func visitRow<Actions: View>(_ entry: PhoneDay.Entry, name: String, status: [String],
                                         noteRequest: PhoneSessionNoteRequest?, visitID: UUID, roster: PhoneAttendeeRosterState,
                                         group: GroupRoster?, showsActions: Bool = true, isPaused: Bool = false,
+                                        isRepeating: Bool, isLocked: Bool = false,
                                         @ViewBuilder actions: () -> Actions) -> some View {
         let previous = currentDay?.notes.previous[visitID]
         let current = currentDay?.notes.current[visitID]?.text
         return trailingRow {
             VStack(alignment: .leading, spacing: 4) {
-                entryLabel(name, time: entry.interval, status: status, isPaused: isPaused)
+                entryLabel(name, time: entry.interval, status: status.isEmpty ? nil : status.joined(separator: " · "),
+                           isPaused: isPaused, isRepeating: isRepeating, isLocked: isLocked)
                 if showsPracticeActions {
                     if let group, roster.status != .current || !roster.away.isEmpty || !roster.dropIns.isEmpty {
                         PhoneAttendeeRosterSummary(state: roster, group: group,
@@ -689,6 +700,9 @@ struct DayView: View {
                 .accessibilityIdentifier("visit-actions-\(visitID.uuidString)")
             }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .modifier(PhoneCalendarVisitSurface(isRepeating: isRepeating, isPaused: isPaused, showsLeadingEdge: true))
     }
 
     private func trailingRow<Content: View, Action: View>(@ViewBuilder content: () -> Content,
@@ -759,11 +773,25 @@ struct DayView: View {
     }
 
     private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil, isAvailable: Bool = false,
-                            isPaused: Bool = false) -> some View {
+                            isPaused: Bool = false, isRepeating: Bool = false, isLocked: Bool = false,
+                            titleIcon: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.headline).foregroundStyle(isAvailable ? Color.accentColor : isPaused ? .secondary : .primary)
-            Text(timeLabel(time)).foregroundStyle(isAvailable ? .primary : .secondary)
-            if let status { Text(status).font(.subheadline).foregroundStyle(.secondary) }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if isRepeating { PhoneCalendarRepeatIcon() }
+                if let titleIcon { Image(systemName: titleIcon).accessibilityHidden(true) }
+                Text(name)
+            }
+            .font(.headline)
+            .foregroundStyle(isAvailable ? Color.accentColor : isPaused ? .secondary : .primary)
+            Text(timeLabel(time)).monospacedDigit().foregroundStyle(isAvailable ? .primary : .secondary)
+            if let status {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if isLocked { Image(systemName: "lock.fill").accessibilityHidden(true) }
+                    Text(status)
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
         }
         .accessibilityElement(children: .combine)
     }

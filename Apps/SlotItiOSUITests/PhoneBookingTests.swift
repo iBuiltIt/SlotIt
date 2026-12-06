@@ -269,7 +269,7 @@ final class PhoneBookingTests: XCTestCase {
 
         labelled("Week", in: app).tap()
         let repeating = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendar.visit.", "Repeating visit"
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendar.visit.", "Repeating appointment"
         )).firstMatch
         XCTAssertTrue(repeating.waitForExistence(timeout: 8), app.debugDescription)
         keepScreenshot(app, named: "Week repeating visit row")
@@ -398,6 +398,68 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     #if !targetEnvironment(simulator)
+    @MainActor
+    func testSignedNewClientNameFieldsShowTheKeyboard() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "dev.slotit.SlotIt.iOS.Test")
+        if app.state != .notRunning { app.terminate() }
+        app.launch()
+        openWorkspacePage("Clients", in: app)
+        let newClient = element("new-client", in: app)
+        XCTAssertTrue(newClient.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        newClient.tap()
+
+        let first = app.textFields["First name"]
+        let last = app.textFields["Last name"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        first.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "First name keyboard")
+        first.typeText("Avery")
+        last.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Last name keyboard")
+        last.typeText("Keyboard Check")
+        XCTAssertEqual(first.value as? String, "Avery")
+        XCTAssertEqual(last.value as? String, "Keyboard Check")
+        app.buttons["Cancel"].tap()
+        app.alerts.buttons["Discard Changes"].tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testSignedProfileDraftCanBeReopenedAndSaved() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "dev.slotit.SlotIt.iOS.Test")
+        if app.state != .notRunning { app.terminate() }
+        app.launch()
+
+        let first = app.textFields["First name"]
+        let name: String
+        if first.waitForExistence(timeout: 12) {
+            let existing = first.value as? String ?? ""
+            XCTAssertTrue(existing == "Aaa" || existing.hasPrefix("Aaa Draft Check "), app.debugDescription)
+            name = existing
+        } else {
+            openWorkspacePage("Clients", in: app)
+            let newClient = element("new-client", in: app)
+            XCTAssertTrue(newClient.wait(for: \.isEnabled, toEqual: true, timeout: 20), app.debugDescription)
+            newClient.tap()
+            XCTAssertTrue(first.waitForExistence(timeout: 8))
+            name = "Aaa Draft Check \(UUID().uuidString.prefix(6))"
+            first.tap()
+            first.typeText(name)
+        }
+        app.terminate()
+        app.launch()
+
+        XCTAssertTrue(first.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertEqual(first.value as? String, name)
+        let save = app.buttons["save-client-profile"]
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(labelled(name, in: app).waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     @MainActor
     func testSignedTestWorkspaceMenu() {
         continueAfterFailure = false
@@ -537,6 +599,131 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testNewClientSetsSessionLengthAfterTypingLastName() {
+        let app = launchSamplePractice(priced: true)
+        openWorkspacePage("Clients", in: app)
+        let newClient = element("new-client", in: app)
+        XCTAssertTrue(newClient.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        newClient.tap()
+
+        let first = app.textFields["First name"]
+        let last = app.textFields["Last name"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        first.typeText("Robin")
+        last.tap()
+        last.typeText("Length Test")
+
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let form = app.collectionViews.firstMatch
+        let visibleHeight = keyboard.frame.minY - form.frame.minY
+        let lower = form.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: form.frame.width * 0.92, dy: visibleHeight * 0.80))
+        let upper = lower.withOffset(CGVector(dx: 0, dy: -visibleHeight * 0.40))
+        lower.press(forDuration: 0.1, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+
+        let length = app.buttons["Default session length, None"]
+        XCTAssertTrue(length.isHittable, app.debugDescription)
+        let contact = app.textFields["Phone"]
+        XCTAssertTrue(contact.exists, app.debugDescription)
+        let pickerY = length.frame.midY
+        XCTAssertLessThan(pickerY, contact.frame.midY)
+        length.tap()
+        let choice = labelled("60 minutes", in: app)
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
+        choice.tap()
+        let selectedLength = app.buttons["Default session length, 60 minutes"]
+        XCTAssertTrue(selectedLength.isHittable, app.debugDescription)
+        XCTAssertEqual(selectedLength.frame.midY, pickerY, accuracy: 4)
+        XCTAssertTrue(app.buttons["Price plan, Example Rates"].isHittable, app.debugDescription)
+
+        upper.press(forDuration: 0.1, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.1)
+        let save = app.buttons["save-client-profile"]
+        XCTAssertTrue(save.isHittable, app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5), app.debugDescription)
+        let saved = labelled("Robin Length Test", in: app)
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), app.debugDescription)
+        saved.tap()
+        XCTAssertTrue(app.staticTexts["Default session length, 60 minutes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Price plan, Example Rates"].exists)
+    }
+
+    @MainActor
+    func testClientIDOnlyDisambiguatesWithinTheSameList() {
+        let app = launchSamplePractice()
+        openWorkspacePage("Clients", in: app)
+        let namesakes = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "client-", "Avery Example"))
+        XCTAssertTrue(namesakes.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(namesakes.firstMatch.label.contains("ID "))
+
+        element("new-client", in: app).tap()
+        let first = app.textFields["First name"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        first.typeText("Avery")
+        let last = app.textFields["Last name"]
+        last.tap()
+        last.typeText("Example")
+        let save = app.buttons["save-client-profile"]
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+
+        let firstMatch = namesakes.element(boundBy: 0)
+        let secondMatch = namesakes.element(boundBy: 1)
+        XCTAssertTrue(secondMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(firstMatch.label.contains("ID "))
+        XCTAssertTrue(secondMatch.label.contains("ID "))
+        let archivedID = firstMatch.identifier
+        let activeID = secondMatch.identifier
+
+        firstMatch.tap()
+        let archive = app.buttons["Archive Client…"]
+        for _ in 0..<4 where !archive.isHittable { app.swipeUp() }
+        XCTAssertTrue(archive.isHittable)
+        archive.tap()
+        app.alerts.buttons["Archive Client"].tap()
+        XCTAssertTrue(element(archivedID, in: app).waitForNonExistence(timeout: 8))
+        let active = element(activeID, in: app)
+        XCTAssertTrue(active.exists)
+        XCTAssertEqual(active.label, "Avery Example")
+
+        app.buttons["Archived"].tap()
+        let archived = element(archivedID, in: app)
+        XCTAssertTrue(archived.waitForExistence(timeout: 8))
+        XCTAssertEqual(archived.label, "Avery Example")
+    }
+
+    @MainActor
+    func testEditingStartDateKeepsTheToggleInPlace() {
+        let app = launchSamplePractice()
+        openWorkspacePage("Clients", in: app)
+        let client = labelled("Avery Example", in: app)
+        XCTAssertTrue(client.waitForExistence(timeout: 8))
+        client.tap()
+        app.buttons["Edit Profile"].tap()
+        let startDate = app.switches["Start date"]
+        for _ in 0..<3 where !startDate.isHittable { app.swipeUp() }
+        XCTAssertTrue(startDate.isHittable, app.debugDescription)
+        let dateSwitch = startDate.switches.firstMatch
+        let startDateY = dateSwitch.frame.minY
+        dateSwitch.tap()
+        let datePicker = app.datePickers.matching(NSPredicate(format: "label BEGINSWITH %@", "Start date")).firstMatch
+        XCTAssertTrue(datePicker.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(dateSwitch.frame.minY, startDateY, accuracy: 4)
+
+        let save = app.buttons["save-client-profile"]
+        for _ in 0..<3 where !save.isHittable { app.swipeDown() }
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+        let startDateSummary = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Start date,"))
+        XCTAssertTrue(startDateSummary.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    @MainActor
     func testProfileDraftReturnsOnRelaunchAndSavesOnce() {
         let app = launchSamplePractice()
         XCTAssertTrue(element("day.open.540", in: app).waitForExistence(timeout: 10))
@@ -616,6 +803,8 @@ final class PhoneBookingTests: XCTestCase {
         let visit = visits(in: app).firstMatch
         XCTAssertTrue(visit.waitForExistence(timeout: 5))
         let visitID = visit.identifier
+        XCTAssertFalse(visit.label.contains("Booked"))
+        let calendarVisit = element("calendar.visit.\(visitID.dropFirst("day.visit.".count))", in: app)
         XCTAssertTrue(element("day.current-time", in: app).waitForExistence(timeout: 5))
 
         labelled("Year", in: app).tap()
@@ -627,6 +816,9 @@ final class PhoneBookingTests: XCTestCase {
         let third = element("calendar.month.day.2026-12-03", in: app)
         XCTAssertTrue(third.waitForExistence(timeout: 10))
         third.tap()
+        XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(calendarVisit.label.contains("Avery Example"))
+        XCTAssertFalse(calendarVisit.label.contains("Booked"))
         keepScreenshot(app, named: "Month grid")
         element("calendar.month.openDay", in: app).tap()
         XCTAssertTrue(element(visitID, in: app).waitForExistence(timeout: 5))
@@ -638,6 +830,9 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(december.waitForExistence(timeout: 5))
         labelled("Week", in: app).tap()
         XCTAssertTrue(element("calendar.week.day.2026-12-03", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(calendarVisit.label.contains("Avery Example"))
+        XCTAssertFalse(calendarVisit.label.contains("Booked"))
         keepScreenshot(app, named: "Week")
     }
 
@@ -839,7 +1034,7 @@ final class PhoneBookingTests: XCTestCase {
             let picker = element("booking.client", in: app)
             reveal(picker)
             picker.tap()
-            let client = labelled(clientName, in: app)
+            let client = app.buttons[clientName]
             reveal(client)
             client.tap()
 

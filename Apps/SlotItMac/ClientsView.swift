@@ -32,12 +32,13 @@ func sessionCountText(_ quarterUnits: Int) -> String {
     (Double(quarterUnits) / 4).formatted()
 }
 
-private func birthdayDate(_ day: String) -> Date? {
-    try? AppointmentTime(civilDate: day, minuteOfDay: 720, zone: .gmt, duration: 1).start
+private func profileDate(_ day: String, in calendar: Calendar) -> Date? {
+    try? AppointmentTime(civilDate: day, minuteOfDay: 720, zone: calendar.timeZone, duration: 1).start
 }
 
-@MainActor private let birthdayFormat = Date.FormatStyle(calendar: CalendarView.clock, timeZone: .gmt)
-    .month(.abbreviated).day().year()
+private func profileDateFormat(in calendar: Calendar) -> Date.FormatStyle {
+    Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day().year()
+}
 
 struct ClientProfileDraft {
     private let originalName: String?
@@ -207,6 +208,10 @@ struct ClientsView: View {
         practice.clients.filter { practice.isArchived($0) == (list == .archived) }
     }
 
+    private var listedClientDetails: [UUID: String] {
+        practice.clientSidebarDetails(for: listedClients)
+    }
+
     private var matchingClients: [Client] {
         let query = search.profileTrimmed
         guard !query.isEmpty else { return listedClients }
@@ -265,11 +270,12 @@ struct ClientsView: View {
                 destinationBanner(destination, id: destinationID, viewedClient: viewedClient)
             }
             if let id = newClientID, let newClientProfile {
-                NewClientCard(draft: newClientProfile, pricing: pricing,
+                NewClientCard(draft: newClientProfile, pricing: pricing, calendar: practice.calendar,
                               saveDraft: { try saveNewClient(id) }, cancel: { cancelNewClient(id) })
                     .id(id)
             } else if let client = viewedClient {
-                ClientProfileView(practice: practice, client: client, archived: list == .archived, pricing: pricing, groupEdits: groupEdits,
+                ClientProfileView(practice: practice, client: client, archived: list == .archived,
+                                  identity: listedClientDetails[client.id], pricing: pricing, groupEdits: groupEdits,
                                   canEditUsingShortcut: matchingClients.contains { $0.id == client.id },
                                   draft: profileDraft(client.id), openPurchaseHistory: { openPurchaseHistory(client.id) },
                                   openSessions: openSessions, openGroup: openGroup,
@@ -421,7 +427,7 @@ struct ClientsView: View {
             .padding(8)
             Divider()
             ScrollViewReader { scroll in
-                let details = practice.clientSidebarDetails
+                let details = listedClientDetails
                 ScrollView {
                     LazyVStack(spacing: 3) {
                         if !newClientDrafts.isEmpty {
@@ -643,6 +649,7 @@ private struct ClientProfileView: View {
     let practice: CalendarPractice
     let client: Client
     let archived: Bool
+    let identity: String?
     let pricing: SessionPricing?
     let groupEdits: InlineGroupEdits
     let canEditUsingShortcut: Bool
@@ -722,7 +729,7 @@ private struct ClientProfileView: View {
                     .font(.system(.title2, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
-                if let identity = practice.clientSidebarDetails[client.id] {
+                if let identity {
                     Text(identity).font(.callout).foregroundStyle(.secondary)
                 }
                 if hasConflict {
@@ -771,7 +778,7 @@ private struct ClientProfileView: View {
                         ClientProfileFields(fields: Binding(
                             get: { draft ?? fields },
                             set: { if draft != nil { draft = $0 } }
-                        ), scroll: scroll, showsSoloDefaults: isSolo, pricing: pricing)
+                        ), scroll: scroll, calendar: practice.calendar, pricing: pricing)
                         HStack {
                             Spacer()
                             Button("Cancel", action: cancelEdit)
@@ -831,20 +838,23 @@ private struct ClientProfileView: View {
         VStack(alignment: .leading, spacing: 16) {
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
                 detail("Nickname", details.greetingName ?? client.name.split(whereSeparator: \.isWhitespace).first.map(String.init))
-                if isSolo {
-                    detail("Default session length", details.soloSessionLength.map { "\($0) minutes" })
-                }
+                detail("Default session length", details.soloSessionLength.map { "\($0) minutes" })
                 detail("Price plan", pricePlanName(for: details))
                 if details.noCharge == true { detail("Billing", "No Charge") }
-                detail("Address", formattedAddress(details))
                 detail("Phone", details.phone)
                 detail("Email", details.email)
-                detail("Birthday", details.birthday.flatMap { birthdayDate($0) }?.formatted(birthdayFormat))
+                detail("Address", formattedAddress(details))
+                detail("Birthday", dateText(details.birthday, in: CalendarView.clock))
+                detail("Start date", dateText(details.activeFrom, in: practice.calendar))
                 detail("Notes", details.notes)
             }
             referenceLinks("Files", references: details.references.filter { $0.target == .desktopFile })
             referenceLinks("URLs", references: details.references.filter { $0.target != .desktopFile })
         }
+    }
+
+    private func dateText(_ day: String?, in calendar: Calendar) -> String? {
+        day.flatMap { profileDate($0, in: calendar) }?.formatted(profileDateFormat(in: calendar))
     }
 
     private func pricePlanName(for details: ClientDetails) -> String {
@@ -952,20 +962,20 @@ private struct ClientProfileView: View {
 
 private struct ClientProfileFields: View {
     private enum Field: Hashable {
-        case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, notes
+        case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, startDate, notes
         case pricingPlan, sessionLength, noCharge
         case addFile, addURL, referenceName(UUID), webAddress(UUID), relinkFile(UUID), removeReference(UUID)
     }
 
     @Binding var fields: ClientProfileDraft
     let scroll: ScrollViewProxy
-    let showsSoloDefaults: Bool
+    let calendar: Calendar
     let pricing: SessionPricing?
     @State private var pickingFiles = false
     @State private var relinkingID: UUID?
     @State private var importError: String?
-    @State private var pickingBirthday = false
-    @State private var birthdaySelection = Date.now
+    @State private var pickingDate: Field?
+    @State private var dateSelection = Date.now
     @FocusState private var focusedField: Field?
 
     var body: some View {
@@ -974,9 +984,7 @@ private struct ClientProfileFields: View {
                 focus(.firstName, TextField("First name", text: $fields.firstName))
                 focus(.lastName, TextField("Last name", text: $fields.lastName))
                 focus(.nickname, TextField("Nickname", text: $fields.nickname))
-                if showsSoloDefaults {
-                    sessionLengthEditor
-                }
+                sessionLengthEditor
                 pricePlanEditor
                 focus(.noCharge, Toggle("No Charge", isOn: Binding(
                     get: { fields.details.noCharge == true },
@@ -993,6 +1001,7 @@ private struct ClientProfileFields: View {
                 }
 
                 birthdayEditor
+                dateEditor(.startDate, title: "Start date", value: $fields.details.activeFrom, calendar: calendar)
                 LabeledContent("Notes") {
                     notesEditor
                 }
@@ -1070,45 +1079,66 @@ private struct ClientProfileFields: View {
     }
 
     private var birthdayEditor: some View {
-        let birthday = fields.details.birthday.flatMap { birthdayDate($0) }
         var localCalendar = CalendarView.clock
         localCalendar.timeZone = .current
-        let today = birthdayDate(AppointmentTime.dayKey(.now, in: localCalendar)) ?? .now
-        return LabeledContent("Birthday") {
-            focus(.birthday, Button {
-                birthdaySelection = birthday ?? today
-                pickingBirthday = true
+        let calendar = CalendarView.clock
+        let today = profileDate(AppointmentTime.dayKey(.now, in: localCalendar), in: calendar) ?? .now
+        return dateEditor(.birthday, title: "Birthday", value: $fields.details.birthday, calendar: calendar, latest: today)
+    }
+
+    private func dateEditor(_ field: Field, title: String, value: Binding<String?>, calendar: Calendar,
+                            latest: Date? = nil) -> some View {
+        let savedDate = value.wrappedValue.flatMap { profileDate($0, in: calendar) }
+        let dateText = savedDate?.formatted(profileDateFormat(in: calendar))
+        let isPicking = Binding(
+            get: { pickingDate == field },
+            set: { if !$0, pickingDate == field { pickingDate = nil } }
+        )
+        return LabeledContent(title) {
+            focus(field, Button {
+                dateSelection = savedDate ?? latest ?? .now
+                pickingDate = field
             } label: {
-                Label(birthday?.formatted(birthdayFormat) ?? "Choose Date…", systemImage: "calendar")
+                Label(dateText ?? "Choose Date…", systemImage: "calendar")
             }
-            .accessibilityLabel(birthday.map { "Birthday, \($0.formatted(birthdayFormat))" } ?? "Choose Birthday")
-            .popover(isPresented: $pickingBirthday, arrowEdge: .bottom) {
+            .accessibilityLabel(dateText.map { "\(title), \($0)" }
+                                ?? (field == .birthday ? "Choose Birthday" : "Choose Start Date"))
+            .popover(isPresented: isPicking, arrowEdge: .bottom) {
                 VStack(spacing: 12) {
-                    DatePicker("Birthday", selection: $birthdaySelection, in: ...today, displayedComponents: .date)
+                    calendarDatePicker(title, latest: latest)
                         .datePickerStyle(.field)
-                    DatePicker("Birthday calendar", selection: $birthdaySelection, in: ...today, displayedComponents: .date)
+                    calendarDatePicker("\(title) calendar", latest: latest)
                         .datePickerStyle(.graphical)
                         .labelsHidden()
                     HStack {
-                        if birthday != nil {
-                            Button("Clear Birthday") {
-                                fields.details.birthday = nil
-                                pickingBirthday = false
+                        if value.wrappedValue != nil {
+                            Button(field == .birthday ? "Clear Birthday" : "Clear Start Date") {
+                                value.wrappedValue = nil
+                                pickingDate = nil
                             }
                         }
                         Spacer()
                         Button("Done") {
-                            fields.details.birthday = AppointmentTime.dayKey(birthdaySelection, in: CalendarView.clock)
-                            pickingBirthday = false
+                            value.wrappedValue = AppointmentTime.dayKey(dateSelection, in: calendar)
+                            pickingDate = nil
                         }
                         .keyboardShortcut(.defaultAction)
                     }
                 }
-                .environment(\.calendar, CalendarView.clock)
-                .environment(\.timeZone, .gmt)
+                .environment(\.calendar, calendar)
+                .environment(\.timeZone, calendar.timeZone)
                 .padding(12)
                 .frame(width: 280)
             })
+        }
+    }
+
+    @ViewBuilder
+    private func calendarDatePicker(_ title: String, latest: Date?) -> some View {
+        if let latest {
+            DatePicker(title, selection: $dateSelection, in: ...latest, displayedComponents: .date)
+        } else {
+            DatePicker(title, selection: $dateSelection, displayedComponents: .date)
         }
     }
 
@@ -1134,7 +1164,7 @@ private struct ClientProfileFields: View {
                             return .ignored
                         }
                         if press.key == backTab || press.modifiers.contains(.shift) {
-                            focusedField = .birthday
+                            focusedField = .startDate
                         } else {
                             window.selectNextKeyView(nil)
                         }
@@ -1227,6 +1257,7 @@ private struct ClientProfileFields: View {
 private struct NewClientCard: View {
     @Binding var draft: ClientProfileDraft
     let pricing: SessionPricing?
+    let calendar: Calendar
     let saveDraft: () throws -> Void
     let cancel: () -> Void
     @State private var error: String?
@@ -1240,7 +1271,7 @@ private struct NewClientCard: View {
                         Text("New Client")
                             .font(.title2.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
-                        ClientProfileFields(fields: $draft, scroll: scroll, showsSoloDefaults: true, pricing: pricing)
+                        ClientProfileFields(fields: $draft, scroll: scroll, calendar: calendar, pricing: pricing)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(22)

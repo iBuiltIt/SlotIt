@@ -9,6 +9,18 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- Add iPhone steps to [Add a client and book a visit](../manual/add-client-book-visit.md)
+  for opening **New Client** from **Clients**, entering a name, and setting
+  **Default session length** under **Sessions** before saving. Explain that
+  **Price plan** shows the name of the configured default. Show **Name**
+  and **Sessions** above **Contact** with a fake client in `ios-new-client.png`.
+
+- In [Clients and History](../manual/client-history.md), show how to set or
+  clear **Start date** beside **Birthday** on Mac and iPhone. Explain that
+  the date controls when new visits can be booked and that existing bookings
+  stay in place. Capture `mac-client-profile-dates.png` with the Mac date
+  controls and `ios-client-profile.png` with Sessions before Contact.
+
 - In [Set up SlotIt](../manual/practice-setup.md), show **Settings > iCloud**
   for sync status and **Sync Now** on Mac. Capture `mac-practice-sync-settings.png`.
   In [Day Calendar](../manual/day-calendar.md), capture `mac-sync-issues.png`
@@ -25,8 +37,9 @@ and pictures have been checked in bundled Help. Follow the
   time, and `ios-new-visit.png` showing the visit editor. Show the
   Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
   showing the Month day preview with its route to Day. Include a repeating
-  visit with its status icon on the right and its name and time aligned on
-  the left. Use fake clients.
+  visit with its purple repeat icon and an ordinary blue visit with its name
+  and time. Show the lock and blackout cues in `ios-day-calendar-sample.png`.
+  Use fake clients.
   Show the date and arrows on separate rows in a large-text example. Use a
   date other than Today to show the calendar time zone above the schedule
   when it differs from the phone. The Mac pictures still show the Mac workflow.
@@ -54,8 +67,11 @@ and pictures have been checked in bundled Help. Follow the
 - Add iPhone steps to [Clients and History](../manual/client-history.md) for
   searching Active and Archived, distinguishing people with the same name,
   saving or discarding a draft, and opening a dated visit from History.
-  Explain that pulling down in History syncs SlotIt data through
-  iCloud, and that received changes appear while History stays open.
+  On both platforms, explain that short IDs appear when two profiles in the
+  same list share a name and the same identifying details.
+  Explain that pulling down in Clients or History syncs SlotIt data through
+  iCloud, and that received changes appear while History stays open. Show
+  how to finish or discard a profile draft after reopening SlotIt.
   Add `ios-clients-history.png` showing the filter and a visit that opens Day.
 - Add iPhone steps to [Attendance and notes](../manual/attendance.md) for
   opening a visit’s actions, recording or correcting solo attendance,

@@ -14,6 +14,7 @@ struct PhoneClientsView: View {
     let personalPurchaseAccess: PhonePersonalPurchaseAccess?
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.phoneClientSyncNow) private var syncNow
     @State private var list = ClientList.active
     @State private var search = ""
     @State private var profiles: [ClientProfile]?
@@ -32,6 +33,10 @@ struct PhoneClientsView: View {
     private struct RelatedClient: Identifiable {
         let profile: ClientProfile
         var id: UUID { profile.client.id }
+    }
+
+    private var today: String {
+        AppointmentTime.dayKey(practice.now, in: practice.calendar)
     }
 
     init(practice: PhonePractice, dataRevision: Int = 0, pendingClient: UUID? = nil,
@@ -110,19 +115,21 @@ struct PhoneClientsView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { refresh += 1 }
             }
-            .refreshable { await load() }
+            .refreshable {
+                await syncNow?()
+                await load()
+            }
         }
     }
 
     @ViewBuilder
     private func profileRows(_ profiles: [ClientProfile]) -> some View {
-        let today = AppointmentTime.dayKey(practice.now, in: practice.calendar)
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let identities = phoneClientIdentityLabels(profiles)
-        let listed = profiles.filter { profile in
-            let client = profile.client
-            return client.isArchived(on: today) == (list == .archived) &&
-                (query.isEmpty || client.matchesName(query) || identities[client.id]?.localizedStandardContains(query) == true)
+        let listProfiles = profilesInList(profiles, archived: list == .archived)
+        let identities = phoneClientIdentityLabels(listProfiles)
+        let listed = listProfiles.filter { profile in
+            query.isEmpty || profile.client.matchesName(query) ||
+                identities[profile.client.id]?.localizedStandardContains(query) == true
         }
         if listed.isEmpty && !loadFailed {
             let title = query.isEmpty ? (list == .active ? "No active clients" : "No archived clients") : "No matching clients"
@@ -153,10 +160,17 @@ struct PhoneClientsView: View {
         }
     }
 
+    private func profilesInList(_ profiles: [ClientProfile], archived: Bool) -> [ClientProfile] {
+        let date = today
+        return profiles.filter { $0.client.isArchived(on: date) == archived }
+    }
+
     private func details(_ profile: ClientProfile) -> some View {
         let id = profile.client.id
+        let current = profiles?.first(where: { $0.client.id == id }) ?? profile
+        let peers = profilesInList(profiles ?? [current], archived: current.client.isArchived(on: today))
         return PhoneClientDetailView(practice: practice, initialProfile: profile,
-                                     identity: phoneClientIdentityLabels(profiles ?? [profile])[id],
+                                     identity: phoneClientIdentityLabels(peers)[id],
                                      pricing: pricing, history: history,
                                      dataRevision: dataRevision, profilesOnly: profilesOnly,
                                      personalPurchaseAccess: personalPurchaseAccess,
@@ -419,14 +433,21 @@ private struct PhoneClientDetailView: View {
         let address = formattedAddress(details)
         let birthday = dateText(details.birthday, zone: .gmt)
         let startDate = dateText(details.activeFrom, zone: practice.calendar.timeZone)
+        let length = details.soloSessionLength.map { "\($0) minutes" } ?? "—"
+        let plan = details.soloPricingPlanID.map { id in
+            pricing?.plans.first { $0.id == id }?.name ?? "Unavailable"
+        } ?? "No plan"
         let files = details.references.filter { $0.target == .desktopFile }
         let links = details.references.filter { $0.target != .desktopFile }
         if let nickname = details.greetingName ?? profile.client.name.split(whereSeparator: \.isWhitespace).first.map(String.init) {
             Section("Profile") {
                 LabeledContent("Nickname", value: nickname)
-                if let birthday { LabeledContent("Birthday", value: birthday) }
-                if let startDate { LabeledContent("Start date", value: startDate) }
             }
+        }
+        Section("Sessions") {
+            LabeledContent("Default session length", value: length)
+            LabeledContent("Price plan", value: plan)
+            if details.noCharge == true { LabeledContent("Billing", value: "No Charge") }
         }
         if details.phone != nil || details.email != nil || address != nil {
             Section("Contact") {
@@ -435,15 +456,10 @@ private struct PhoneClientDetailView: View {
                 if let address { LabeledContent("Address", value: address).textSelection(.enabled) }
             }
         }
-        if details.soloSessionLength != nil || details.soloPricingPlanID != nil || details.noCharge == true {
-            Section("Sessions") {
-                if let length = details.soloSessionLength {
-                    LabeledContent("Default session length", value: "\(length) minutes")
-                }
-                if let planID = details.soloPricingPlanID {
-                    LabeledContent("Price plan", value: pricing?.plans.first { $0.id == planID }?.name ?? "Unavailable")
-                }
-                if details.noCharge == true { Text("No Charge") }
+        if birthday != nil || startDate != nil {
+            Section("Dates") {
+                if let birthday { LabeledContent("Birthday", value: birthday) }
+                if let startDate { LabeledContent("Start date", value: startDate) }
             }
         }
         if let notes = details.notes, !notes.isEmpty {
@@ -544,7 +560,11 @@ private func phoneClientIdentityLabels(_ profiles: [ClientProfile]) -> [UUID: St
             for profile in matches {
                 let id = profile.client.id
                 let reference = "ID \(id.uuidString.prefix(8))"
-                labels[id] = detail.isEmpty ? reference : (matches.count == 1 ? detail : "\(reference) · \(detail)")
+                if matches.count > 1 {
+                    labels[id] = detail.isEmpty ? reference : "\(reference) · \(detail)"
+                } else if !detail.isEmpty {
+                    labels[id] = detail
+                }
             }
         }
     }

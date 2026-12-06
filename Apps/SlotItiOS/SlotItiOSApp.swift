@@ -476,15 +476,10 @@ private struct PhonePracticeTabs: View {
     private func recoveredContent(_ record: LocalPracticeDraft) -> some View {
         switch record.kind {
         case .clientProfile:
-            if let recovery = try? JSONDecoder().decode(PhoneClientProfileRecovery.self, from: record.payload) {
-                PhoneClientProfileEditor(practice: practice, draftID: record.id, recovery: recovery,
-                                         pricing: try? practice.store.sessionPricing().settings) { _, receipt in
-                    if let receipt { scheduleHistory.record(receipt) }
-                    dataRevision += 1
-                    tab = .clients
-                }
-            } else {
-                PhoneUnavailableDraft(practice: practice, record: record, message: "This profile draft couldn’t be opened.")
+            PhoneRecoveredProfile(practice: practice, record: record) { receipt in
+                if let receipt { scheduleHistory.record(receipt) }
+                dataRevision += 1
+                tab = .clients
             }
         case .sessionNote:
             if let recovery = try? JSONDecoder().decode(PhoneNoteDraftRecovery.self, from: record.payload) {
@@ -492,6 +487,50 @@ private struct PhonePracticeTabs: View {
             } else {
                 PhoneUnavailableDraft(practice: practice, record: record, message: "This note draft couldn’t be opened.")
             }
+        }
+    }
+}
+
+struct PhoneConnectedProfileDraftRecovery: ViewModifier {
+    let practice: PhonePractice
+    let canEdit: Bool
+    let didSave: (PhoneProfileEditReceipt?) -> Void
+    @State private var record: LocalPracticeDraft?
+    @State private var checked = false
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: canEdit) {
+                guard canEdit, !checked else { return }
+                do {
+                    let draft = try await practice.reader.read { try $0.localDraft() }
+                    try Task.checkCancellation()
+                    checked = true
+                    if draft?.kind == .clientProfile { record = draft }
+                } catch {
+                    // A later verified read can still reopen the stored draft.
+                }
+            }
+            .sheet(item: $record) { draft in
+                PhoneRecoveredProfile(practice: practice, record: draft, didSave: didSave)
+                    .disabled(!canEdit)
+            }
+    }
+}
+
+private struct PhoneRecoveredProfile: View {
+    let practice: PhonePractice
+    let record: LocalPracticeDraft
+    let didSave: (PhoneProfileEditReceipt?) -> Void
+
+    var body: some View {
+        if let recovery = try? JSONDecoder().decode(PhoneClientProfileRecovery.self, from: record.payload) {
+            PhoneClientProfileEditor(practice: practice, draftID: record.id, recovery: recovery,
+                                     pricing: try? practice.store.sessionPricing().settings) { _, receipt in
+                didSave(receipt)
+            }
+        } else {
+            PhoneUnavailableDraft(practice: practice, record: record, message: "This profile draft couldn’t be opened.")
         }
     }
 }

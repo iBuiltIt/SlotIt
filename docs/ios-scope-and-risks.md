@@ -75,6 +75,38 @@ where **Sync Now** is also available.
 | Undo, drafts, and safe saves | Provide a discoverable route to the edits covered by Mac Undo and Redo. Preserve text editing, stale-edit and dependency checks, and explicit approval of destructive or multi-visit changes. Keep draft recovery, save failures, and refresh retry visible during navigation and across phone lifecycle events. [Undo contract](Phase-B-design.md#mac-keyboard-driving-and-undo--redo) · [Draft safeguards](Phase-B-design.md#mac-profile-draft-safeguards) |
 | Local recovery, Help, and About | Carry over the outcomes of verified export and restore into an empty copy of SlotIt, with preview, pending-edit count, verification, and clear failure or retry states. Reuse the offline manual’s topics, search, links, and enlargeable pictures, with iPhone steps and images. Include version/build copying, terms, the full Unlicense, dependency notices, and the SlotIt icon. [Recovery](Phase-B-design.md#first-local-mac-recovery-trial) · [Help contract](help.md) · [About](status.md#about-slotit) · [App icon](status.md#mac-app-icons) |
 
+Use the Mac profile editor as the field-order baseline on both platforms.
+Show name, session defaults, contact, address, dates, notes, and references
+in that order on the editor and saved card. Show the solo session length
+for clients who belong to groups. Put **Start date** next to **Birthday**
+and use the practice time zone for the shared start date. Verify that the
+date keeps the same calendar day across devices and that existing bookings
+survive a date change.
+
+With the keyboard open after typing a last name, scroll to
+**Default session length** and open it. The form should stay
+at the picker. Choose a length and verify that the name and length save
+without contact details. When turning **Birthday** or **Start date** on,
+keep the toggle in view and show the date control below it. In **New Client**,
+**Price plan** shows the name of the configured default until the user
+selects a different plan.
+
+Pulling down in the **Clients** list or **History** runs the same iCloud
+action as **Sync Now** before reloading the local list. A connected workspace
+reopens an unfinished profile after relaunch, where the user can finish or
+discard it before opening another draft.
+
+In **Clients**, show a short ID only when profiles with the same name and
+identity details share the same **Active** or **Archived** list. Archive one
+of two indistinguishable namesakes and verify that neither profile needs an
+ID in its own list.
+
+Use the Mac calendar’s blue one-off, purple repeating, and muted blackout
+styling on iPhone. A routine scheduled visit shows the name and time without
+a **Booked** caption. Use the repeat and lock symbols for those states and
+make their meaning available to VoiceOver. Keep blackout and review
+messages visible on affected visits.
+
 ## Open issues and decisions
 
 ### First connection and recovery roles

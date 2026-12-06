@@ -48,8 +48,7 @@ enum PhoneCalendarPeriod: String, CaseIterable, Identifiable {
 struct PhoneCalendarProjection: Sendable {
     struct Visit: Identifiable, Sendable {
         enum Status: Sendable {
-            case booked(repeating: Bool, locked: Bool)
-            case proposed
+            case scheduled
             case needsNewTime
             case paused
             case needsReview
@@ -60,24 +59,19 @@ struct PhoneCalendarProjection: Sendable {
                 return false
             }
 
-            var label: String {
+            var label: String? {
                 switch self {
-                case .booked(_, true): "Time locked"
-                case .booked(true, false): "Repeating visit"
-                case .booked(false, false): "Booked"
-                case .proposed: "Standing appointment"
+                case .scheduled: nil
                 case .needsNewTime: "Needs a new time"
                 case .paused: "Paused by blackout"
-                case .needsReview: "Time needs review"
+                case .needsReview: "Booking conflict"
                 case .hold: "Time held for review"
                 }
             }
 
             var icon: String? {
                 switch self {
-                case .booked(true, _), .proposed: "repeat"
-                case .booked(false, true): "lock"
-                case .booked(false, false): nil
+                case .scheduled: nil
                 case .needsNewTime, .needsReview, .hold: "exclamationmark.circle"
                 case .paused: "pause.circle"
                 }
@@ -90,6 +84,8 @@ struct PhoneCalendarProjection: Sendable {
         let clientNames: [String]
         let time: AppointmentTime
         let status: Status
+        let isRepeating: Bool
+        let isLocked: Bool
 
         func matches(_ query: String) -> Bool {
             query.isEmpty || name.localizedStandardContains(query) || clientNames.contains { $0.localizedStandardContains(query) }
@@ -146,13 +142,14 @@ struct PhoneCalendarProjection: Sendable {
         let pausedBookingIDs = Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
         for booking in try store.appointments() {
             let state = states[booking.id]
-            let repeating = state?.heads.first?.standingSlotID != nil
+            let repeating = state?.heads.contains { $0.standingSlotID != nil } == true
             let locked = state?.phase == .confirmed
             let status: Visit.Status = if state?.overlappingBookingIDs.isEmpty == false { .needsReview }
                 else if pausedBookingIDs.contains(booking.id) { .paused }
-                else { .booked(repeating: repeating, locked: locked) }
+                else { .scheduled }
             add(Visit(id: booking.id.uuidString, visitID: booking.id, name: booking.displayName,
-                      clientNames: names(for: booking.group, solo: booking.client), time: booking.time, status: status))
+                      clientNames: names(for: booking.group, solo: booking.client), time: booking.time, status: status,
+                      isRepeating: repeating, isLocked: locked))
         }
 
         for state in states.values where state.phase == .conflict {
@@ -160,19 +157,21 @@ struct PhoneCalendarProjection: Sendable {
             for held in state.heldTimes {
                 let name = state.group?.name ?? client?.name ?? "Visit"
                 add(Visit(id: "\(state.id)-\(held.start.timeIntervalSince1970)-\(held.duration)", visitID: nil,
-                          name: name, clientNames: names(for: state.group, solo: client), time: held, status: .hold))
+                          name: name, clientNames: names(for: state.group, solo: client), time: held, status: .hold,
+                          isRepeating: false, isLocked: false))
             }
         }
 
         for (day, proposed) in zip(projectionDates, proposals) {
             try Task.checkCancellation()
-            for (projections, status) in [(proposed, Visit.Status.proposed),
+            for (projections, status) in [(proposed, Visit.Status.scheduled),
                                           (try store.standingVisitsNeedingNewTime(on: day), .needsNewTime)] {
                 for visit in projections {
                     guard let time = visit.time else { continue }
                     add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
                               clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client), time: time,
-                              status: blocks.contains { $0.overlaps(time) } ? .paused : status))
+                              status: blocks.contains { $0.overlaps(time) } ? .paused : status,
+                              isRepeating: true, isLocked: false))
                 }
             }
         }
