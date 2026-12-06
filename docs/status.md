@@ -81,6 +81,12 @@ keeping the original visit locked. At the largest text size, two visits for
 the same client had separately labelled action buttons. The signed iPhone
 13 has the updated **SlotIt Test** and live Release build.
 
+The owner approved an abbreviated weekday beside the iPhone Day date.
+The simulator check verified the weekday and date on the same line at
+standard and largest text sizes. At the largest size the arrows move below
+the date row when needed. Both arrows updated the weekday at both sizes.
+See the [Help backlog](manual-update-backlog.md).
+
 The owner approved **Account** for shared settings and action labels for
 setup and recovery. iPhone uses **Settings > Account > Backup & Restore**.
 Mac uses **File > Back Up SlotIt Data…** and **File > Restore Backup…**.

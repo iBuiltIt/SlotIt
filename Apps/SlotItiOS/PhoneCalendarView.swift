@@ -28,6 +28,7 @@ struct PhoneCalendarView<DayContent: View>: View {
     @State private var failure: LoadKey?
     @State private var reload = 0
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
 
     private struct Page {
         let id = UUID()
@@ -159,9 +160,17 @@ struct PhoneCalendarView<DayContent: View>: View {
             .keyboardShortcut(.leftArrow, modifiers: .option)
             .accessibilityIdentifier(pagingID("previous"))
         } date: {
-            DatePicker("Calendar date", selection: Binding(get: { page.date }, set: selectDateAndReveal), displayedComponents: .date)
-                .labelsHidden()
-                .accessibilityIdentifier(pagingID("date"))
+            if page.period == .day {
+                ViewThatFits(in: .horizontal) {
+                    dayDate
+                    dayDate.dynamicTypeSize(...DynamicTypeSize.accessibility4)
+                    dayDate.dynamicTypeSize(...DynamicTypeSize.accessibility3)
+                    dayDate.dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    dayDate.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                }
+            } else {
+                datePicker
+            }
         } next: {
             Button { shift(by: 1) } label: {
                 Label("Next \(page.period.rawValue.lowercased())", systemImage: "chevron.right")
@@ -173,6 +182,23 @@ struct PhoneCalendarView<DayContent: View>: View {
         }
         .padding(.horizontal)
         .background(.regularMaterial)
+    }
+
+    private var dayDate: some View {
+        let format = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        return HStack(spacing: 8) {
+            Text(page.date.formatted(format.weekday(.abbreviated)))
+                .accessibilityLabel(page.date.formatted(format.weekday(.wide)))
+                .accessibilityIdentifier("day.weekday")
+            datePicker
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var datePicker: some View {
+        DatePicker("Calendar date", selection: Binding(get: { page.date }, set: selectDateAndReveal), displayedComponents: .date)
+            .labelsHidden()
+            .accessibilityIdentifier(pagingID("date"))
     }
 
     private func pagingID(_ control: String) -> String {

@@ -837,6 +837,30 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testDayWeekdayFitsBesideDateAndFollowsBothArrows() {
+        for largest in [false, true] {
+            let app = launchSamplePractice(atLargestText: largest)
+            let weekday = element("day.weekday", in: app)
+            let date = element("day.date", in: app)
+            let next = app.buttons["day.next"]
+            let previous = app.buttons["day.previous"]
+
+            XCTAssertTrue(weekday.waitForExistence(timeout: 8), app.debugDescription)
+            XCTAssertEqual(weekday.label, "Thursday")
+            XCTAssertTrue(date.exists && date.isHittable, app.debugDescription)
+            XCTAssertTrue(app.frame.contains(weekday.frame.union(date.frame)))
+            XCTAssertLessThanOrEqual(weekday.frame.maxX, date.frame.minX)
+            XCTAssertEqual(weekday.frame.midY, date.frame.midY, accuracy: 2)
+            keepScreenshot(app, named: largest ? "Day weekday at largest text" : "Day weekday at standard text")
+
+            next.tap()
+            XCTAssertTrue(weekday.wait(for: \.label, toEqual: "Friday", timeout: 5), app.debugDescription)
+            previous.tap()
+            XCTAssertTrue(weekday.wait(for: \.label, toEqual: "Thursday", timeout: 5), app.debugDescription)
+        }
+    }
+
+    @MainActor
     func testOnlyTodayReservesSpaceForTheCurrentTimeCard() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)
