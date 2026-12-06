@@ -46,12 +46,16 @@ labels to Active or Archived on both platforms. Short IDs distinguish
 same-name profiles only when their other displayed details match within
 that list. Mac and iPhone Simulator checks showed IDs for two matching
 profiles in Active, and no ID for either profile after one was archived.
-The owner also reported that iPhone **New Client** offered their own name and
-showed no keyboard. The signed iPhone reproduced keyboard visibility in SlotIt Test,
-and the updated SlotIt Test entered text in both name fields after removing
-the name fields’ contact AutoFill hints. With owner approval, the updated
-production Release was installed in place and opened on the iPhone 13.
-Keyboard entry in the live app is pending the owner’s check.
+The owner traced the missing iPhone keyboard to Device Hub. The signed
+iPhone check typed into both name fields after removal of the contact
+AutoFill hints. The updated production Release is installed on the iPhone 13.
+The matching signed Mac Release from `4e76246` was installed and opened
+through `./run.sh`. The owner confirmed that the ID disappeared from the
+live Mac Clients list. **Create Group** now compares the draft members.
+The client whose card opens the draft needs no short ID. In the isolated
+Mac check, adding an indistinguishable namesake showed an ID only for that
+added member. The differently named member had no ID, and removing the
+namesake cleared the draft’s ID.
 See the [Help backlog](manual-update-backlog.md).
 
 The owner approved Mac profile field order on both platforms. Mac now edits

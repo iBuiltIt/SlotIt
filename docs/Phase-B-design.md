@@ -868,9 +868,11 @@ Clients without solo standing slots can create a group and keep their
 individual dated bookings. Inline **Create Group…** and **Edit Group…**
 use the searchable sidebar as the member source. Add from the highlighted result
 with **⌘Return**, or drag a client into **Members**. Plain Return opens a
-profile and keeps the named destination visible. Show distinguishing details
-for same-name clients. Keep staged changes until Save or Cancel and include
-changed group drafts in the shared Quit warning. New members share the
+profile and keeps the named destination visible. In **Create Group**, compare
+the members in the draft. The client whose card opened the editor needs no
+short ID. Other members get a short ID only if their name and displayed
+details match another member’s. Keep staged changes until Save or Cancel
+and include changed group drafts in the shared Quit warning. New members share the
 group’s weekly schedule. A new weekly appointment starts with the group's
 default session length if the owner's unused prepaid credit covers the
 current roster at that length. Otherwise use the nearest eligible prepaid

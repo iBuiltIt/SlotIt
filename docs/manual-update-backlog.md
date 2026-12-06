@@ -9,6 +9,10 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- In [Groups](../manual/groups.md), explain that **Create Group** shows a short
+  ID beside an added member only when the draft contains an indistinguishable
+  namesake. The client whose card opened the form needs no short ID.
+
 - Add iPhone steps to [Add a client and book a visit](../manual/add-client-book-visit.md)
   for opening **New Client** from **Clients**, entering a name, and setting
   **Default session length** under **Sessions** before saving. Explain that

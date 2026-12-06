@@ -442,7 +442,12 @@ struct InlineGroupEditor: View {
                 Text(group.roster.name).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 8) {
-                let details = practice.clientSidebarDetails
+                let additions = draft.additions.compactMap { id in practice.clients.first { $0.id == id } }
+                let details = if draft.group == nil {
+                    practice.clientSidebarDetails(for: draft.members + additions, identifiedClientID: draft.client.id)
+                } else {
+                    practice.clientSidebarDetails
+                }
                 Text("Members").font(.subheadline.weight(.semibold))
                 ForEach(draft.members) { member in
                     let pendingRemoval = member.id == draft.removedMemberID
@@ -467,20 +472,18 @@ struct InlineGroupEditor: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                ForEach(draft.additions, id: \.self) { id in
-                    if let member = practice.clients.first(where: { $0.id == id }) {
-                        HStack {
-                            memberLabel(member, detail: details[id])
-                            Spacer()
-                            Button {
-                                draft.additions.removeAll { $0 == id }
-                                draft.message = nil
-                            } label: {
-                                Image(systemName: "minus.circle")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Remove \(member.name) from draft")
+                ForEach(additions) { member in
+                    HStack {
+                        memberLabel(member, detail: details[member.id])
+                        Spacer()
+                        Button {
+                            draft.additions.removeAll { $0 == member.id }
+                            draft.message = nil
+                        } label: {
+                            Image(systemName: "minus.circle")
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(member.name) from draft")
                     }
                 }
                 Text("Drag clients here or highlight a search result and press ⌘Return.")
