@@ -1154,7 +1154,8 @@ private struct DayTimeline: View {
     private func timelineContent(now: Date, proxy: ScrollViewProxy) -> some View {
         let request = jump
         let isToday = day.start <= now && now < day.end
-        let bounds = isToday ? day : workingTimelineBounds
+        let bounds = workingTimelineBounds
+        let showsNow = isToday && bounds.start <= now && now <= bounds.end
         let preview = dragGestureActive ? drag : nil
         let timed = blackouts.filter { !$0.block.isAllDay }
         let allDay = blackouts.filter { $0.block.isAllDay }
@@ -1172,7 +1173,7 @@ private struct DayTimeline: View {
                             .onTapGesture { selectedID = nil }
                             .accessibilityHidden(true)
                         ForEach(hourTicks(in: bounds), id: \.self) { tick in
-                            let markerNearTick = isToday && abs(position(of: now, from: tick)) < 12
+                            let markerNearTick = showsNow && abs(position(of: now, from: tick)) < 12
                             hourLine(tick, showLabel: !markerNearTick)
                                 .offset(y: position(of: tick, from: bounds.start) - 8)
                                 .allowsHitTesting(false)
@@ -1212,7 +1213,7 @@ private struct DayTimeline: View {
                                 .padding(.top, cardTop(card.time, in: bounds))
                                 .padding(.bottom, 36)
                         }
-                        if isToday {
+                        if showsNow {
                             CalendarCurrentTimeMarker(time: now.formatted(timeFormat), labelWidth: labelWidth)
                                 .offset(y: position(of: now, from: bounds.start) - CalendarCurrentTimeMarker.height / 2)
                         }
@@ -1310,7 +1311,8 @@ private struct DayTimeline: View {
                 }
             case .now:
                 selectedID = nil
-                scroll.position(position(of: .now, from: bounds.start), at: 1.0 / 3)
+                let target = min(bounds.end, max(bounds.start, now))
+                scroll.position(position(of: target, from: bounds.start), at: 1.0 / 3)
             }
             jump = nil
         }
@@ -1330,8 +1332,9 @@ private struct DayTimeline: View {
 
     private var workingTimelineBounds: DateInterval {
         let windows = hours.windows(on: calendar.component(.weekday, from: day.start))
-        let start = boundary(windows.first?.lowerBound ?? 480)
-        let end = boundary(windows.last?.upperBound ?? 1320)
+        let start = boundary(windows.first?.lowerBound ?? 0)
+        let end = boundary(windows.last?.upperBound ?? 1440)
+        guard start < end else { return day }
         let times = appointments.map(\.time) + proposals.compactMap(\.visit.time)
         let timed = blackouts.filter { !$0.block.isAllDay }
         let earliest = (times.map(\.start) + timed.map(\.interval.lowerBound)).min() ?? start

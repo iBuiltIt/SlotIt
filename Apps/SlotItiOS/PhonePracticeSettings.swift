@@ -11,7 +11,7 @@ struct PhonePracticeSettings: View {
     @State private var sheet: Sheet?
 
     private enum Sheet: String, Identifiable {
-        case pricing, backup, cloud, help, about
+        case hours, pricing, backup, cloud, help, about
         var id: Self { self }
     }
 
@@ -19,6 +19,7 @@ struct PhonePracticeSettings: View {
         NavigationStack {
             List {
                 Section("Account") {
+                    settingsButton("Practice Hours", icon: "clock", opens: .hours)
                     settingsButton("Pricing", icon: "tag", opens: .pricing)
                     settingsButton("Backup & Restore", icon: "externaldrive", opens: .backup)
                     if cloudSetup != nil {
@@ -36,6 +37,8 @@ struct PhonePracticeSettings: View {
             .phoneWorkspaceMenu()
             .sheet(item: $sheet) { choice in
                 switch choice {
+                case .hours:
+                    PracticeHoursSettings(store: practice.store, reader: practice.reader, didSave: { didChange() })
                 case .pricing:
                     PhonePricingSettingsView(practice: practice, onEdit: history.record, didSave: didChange)
                 case .backup:

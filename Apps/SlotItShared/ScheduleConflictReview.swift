@@ -194,7 +194,7 @@ struct ScheduleConflictButton: View {
             let title: String
             switch review.id.subject {
             case .practiceHours(let weekday):
-                title = "\(weekdayName(weekday)) working hours"
+                title = "\(weekdayName(weekday)) practice hours"
             case .clientAvailability(let id, let weekday):
                 let name = try store.clientProfile(id: id).client.name
                 let field = review.id.field == .preferredWindow ? "preferred time" : "availability"
@@ -203,7 +203,7 @@ struct ScheduleConflictButton: View {
             let options = review.options.compactMap { option -> Conflict.Option? in
                 guard let id = option.revisions.min(by: { $0.uuidString < $1.uuidString }) else { return nil }
                 let summary = option.windows.isEmpty
-                    ? (review.id.field == .practiceHours ? "Closed" : "No preferred time")
+                    ? (review.id.field == .practiceHours ? "No default hours" : "No preferred time")
                     : option.windows.map(window).joined(separator: ", ")
                 return .init(id: id, summary: summary)
             }

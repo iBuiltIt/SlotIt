@@ -9,6 +9,13 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- In [Set up SlotIt](../manual/practice-setup.md), show how to open **Practice
+  Hours** in Settings on Mac and iPhone, edit a weekday, and use the default
+  8 a.m. to 10 p.m. Explain that visits can be booked outside these hours.
+  Capture `mac-practice-hours.png` and `ios-practice-hours.png` showing the
+  edited weekday. Retake `pricing-setup.png` with **Practice Hours…** visible
+  above the pricing sections. The calendar time zone picture still matches.
+
 - In [Day Calendar](../manual/day-calendar.md), show how to right-click a
   visit and choose **Open Client** to open the solo client or group owner.
   Mention that **Back** returns to the visit. The existing Day pictures show
@@ -56,8 +63,9 @@ and pictures have been checked in bundled Help. Follow the
   and time. Show the lock and blackout cues in `ios-day-calendar-sample.png`.
   Use fake clients. Show the abbreviated weekday beside the date. In a
   large-text example, keep the weekday and date together and show the arrows
-  on their own row if space requires it. Use a date other than Today to show
-  the calendar time zone above the schedule when it differs from the phone.
+  on their own row if space requires it. Show Today with the schedule below
+  the date and the calendar time zone above the schedule when it differs from
+  the phone.
   The Mac pictures still show the Mac workflow.
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for a
   repeating visit, its time lock, and the Day schedule actions. Show how

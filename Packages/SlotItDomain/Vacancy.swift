@@ -104,16 +104,13 @@ public struct StandingSchedule: Sendable {
     private let bookingStates: [UUID: BookingState]
     private let occupiedTimes: [(id: UUID, time: AppointmentTime)]
     private let trainerBlocks: [TrainerBlock]
-    private let practiceHours: PracticeHours
-
     public init(slots: [StandingSlot], bookings: [Appointment], trainerBlocks: [TrainerBlock] = [],
-                practiceHours: PracticeHours = PracticeHours(), bookingStates: [BookingState] = []) {
+                bookingStates: [BookingState] = []) {
         self.slots = slots
         self.bookingStates = Dictionary(uniqueKeysWithValues: bookingStates.map { ($0.id, $0) })
         occupiedTimes = bookings.map { ($0.id, $0.time) } +
             bookingStates.flatMap { state in state.occupiedTimes.map { (state.id, $0) } }
         self.trainerBlocks = trainerBlocks
-        self.practiceHours = practiceHours
         bookedIDs = Set(bookings.map(\.id) + bookingStates.map(\.id))
     }
 
@@ -168,7 +165,7 @@ public struct StandingSchedule: Sendable {
 
     private func isBlocked(_ visit: StandingVisit) -> Bool {
         guard let time = visit.time else { return false }
-        return !practiceHours.allows(time) || trainerBlocks.contains { $0.overlaps(time) }
+        return trainerBlocks.contains { $0.overlaps(time) }
     }
 
     public func vacancySuggestion(on day: Date, for request: VacancyRequest, asOf now: Date) -> VacancySuggestion? {
@@ -200,7 +197,6 @@ public struct StandingSchedule: Sendable {
                   target.end <= vacantTime.end,
                   Self.fits(target, within: availability),
                   preference.map({ Self.fits(target, within: $0) }) ?? (target.end < usualTime.end),
-                  practiceHours.allows(target),
                   !absences.contains(where: { $0.overlaps(clientID: original.slot.client.id, time: target) }),
                   isOpen(target, moving: original, during: absences)
             else { return nil }

@@ -561,13 +561,34 @@ public final class PracticeStore {
         try db.read { try PracticeDataRecords.hours(in: $0) }
     }
 
-    public func setPracticeHours(weekday: Int, windows: [Range<Int>]) throws {
+    public struct PracticeHoursDay: Equatable, Sendable {
+        public let windows: [Range<Int>]
+        public let revisions: Set<UUID>
+        public let needsReview: Bool
+    }
+
+    public func practiceHoursDay(weekday: Int) throws -> PracticeHoursDay {
+        guard (1...7).contains(weekday) else { throw ScheduleError.invalidTime }
+        return try db.read { try practiceHoursDay(weekday: weekday, in: $0) }
+    }
+
+    public func setPracticeHours(weekday: Int, windows: [Range<Int>], expectedRevisions: Set<UUID>? = nil) throws {
         let windows = try PracticeHours(overrides: [weekday: windows]).windows(on: weekday)
         try db.write { db in
-            let current = try PracticeDataRecords.hours(in: db)
-            guard current.windows(on: weekday) != windows else { return }
+            let current = try practiceHoursDay(weekday: weekday, in: db)
+            if let expectedRevisions, current.revisions != expectedRevisions || current.needsReview {
+                throw PracticeSyncError.headChanged
+            }
+            guard current.windows != windows else { return }
             try PracticeDataRecords.appendHours(weekday: weekday, windows: windows, in: db)
         }
+    }
+
+    private func practiceHoursDay(weekday: Int, in db: Database) throws -> PracticeHoursDay {
+        let history = try PracticeWeeklyScheduleSyncHistory(in: db, includesAvailability: false)
+        let subject = PracticeWeeklyScheduleSyncSubject.practiceHours(weekday: weekday)
+        return PracticeHoursDay(windows: history.windows(for: .practiceHours, of: subject) ?? PracticeHours().windows(on: weekday),
+                                revisions: history.heads(for: subject), needsReview: !history.conflicts(for: subject).isEmpty)
     }
 
     public func clients() throws -> [Client] {
@@ -713,16 +734,6 @@ public final class PracticeStore {
         return try db.read { db in
             let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
             return try blackoutBookings(blocks: blocks, in: db)
-        }
-    }
-
-    public func appointmentsNeedingPracticeHoursReview() throws -> [Appointment] {
-        let asOf = now()
-        return try db.read { db in
-            let hours = try PracticeDataRecords.hours(in: db)
-            return try Self.currentBookings(db, states: bookingStates(in: db)).filter {
-                $0.time.end > asOf && !hours.allows($0.time)
-            }
         }
     }
 

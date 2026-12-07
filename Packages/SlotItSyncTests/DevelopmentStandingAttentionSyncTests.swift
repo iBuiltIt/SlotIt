@@ -217,9 +217,9 @@ struct DevelopmentStandingAttentionSyncTests {
         let wakeTime = try AppointmentTime(civilDate: "2026-12-07", minuteOfDay: 540, zone: .gmt, duration: 60)
         let asOf = Date(timeIntervalSince1970: 1_796_300_000)
         let weekday = author.store.sessionCalendar.component(.weekday, from: time.start)
-        try author.store.setPracticeHours(weekday: weekday, windows: [])
-        let hours = try await fixture.upload(author)
-        try await fixture.fetch(hours.map(\.operation.id), on: peer)
+        try author.store.setWeeklyAvailability(WeeklyAvailability(weekday: weekday, window: 1200..<1320), for: fixture.clientID)
+        let availability = try await fixture.upload(author)
+        try await fixture.fetch(availability.map(\.operation.id), on: peer)
         let slot = try author.store.addStandingSlot(clientID: fixture.clientID, startingAt: time)
         let occurrence = try #require(slot.visit(on: time.start))
 

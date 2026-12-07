@@ -151,7 +151,6 @@ extension PracticeStore {
             // Only proposed destinations use this lookup. Keep overnight bookings that reach the first day.
             validation.occupied.removeAll { $0.time.end <= firstDay }
         }
-        let hours = validation.hours
         let blocks = validation.blocks
         let absences = validation.absences
         let savedAttention = try SessionAttentionRecords.current(in: db, calendar: sessionCalendar)
@@ -209,8 +208,7 @@ extension PracticeStore {
             if let booking, booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
                 sharedIssues.append(.bookingConflict)
             } else if (blocked && blackouts.isEmpty) || (booking?.canEdit == true && time.end > cutoff &&
-                      (!hours.allows(time) ||
-                       regularIDs.contains { people[$0]?.isActive(on: time.civilDate) == false } ||
+                      (regularIDs.contains { people[$0]?.isActive(on: time.civilDate) == false } ||
                        absences.contains { absence in regularIDs.contains { absence.overlaps(clientID: $0, time: time) } })) {
                 sharedIssues.append(.needsNewTime)
             }

@@ -155,7 +155,6 @@ public enum ScheduleError: Error, Equatable {
     case appointmentUnavailable
     case standingVisitUnavailable
     case trainerBlocked
-    case outsidePracticeHours
     case outsideClientAvailability
     case clientInactive
     case clientProfileChanged

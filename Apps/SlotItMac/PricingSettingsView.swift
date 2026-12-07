@@ -17,6 +17,7 @@ struct PricingSettingsView: View {
     @State private var selectedPlan: UUID?
     @State private var message: String?
     @State private var needsReload = false
+    @State private var showingHours = false
 
     private var canSave: Bool { saved != nil && draft != saved && !needsReload }
     private var hasChanges: Bool { saved != nil && (draft != saved || !newDuration.isEmpty) }
@@ -27,6 +28,7 @@ struct PricingSettingsView: View {
                 settings(saved)
             } else {
                 VStack {
+                    practiceHoursButton
                     iCloudSettings.padding([.horizontal, .top], 20)
                     if let message {
                         ContentUnavailableView {
@@ -43,6 +45,18 @@ struct PricingSettingsView: View {
             }
         }
         .frame(width: 690, height: 625)
+        .sheet(isPresented: $showingHours) {
+            if let practice {
+                PracticeHoursSettings(store: practice.store, reader: practice.reader,
+                                      revision: practice.practiceHoursRevision, canWrite: canEditPracticeHours) {
+                    practice.refreshPracticeHours()
+                    #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
+                    sync?.localEditCommitted()
+                    #endif
+                }
+                .frame(width: 470, height: 470)
+            }
+        }
         .background { QuitDraftObserver { hasChanges ? "pricing settings" : nil } }
         .focusedSceneValue(\.settingsSaveAction, saveAction)
         .focusedSceneValue(\.profileUndoContext, practice.map { ProfileUndoContext(practice: $0, editingProfile: canSave) })
@@ -62,6 +76,24 @@ struct PricingSettingsView: View {
     }
 
     @ViewBuilder
+    private var practiceHoursButton: some View {
+        if practice != nil {
+            Button("Practice Hours…", systemImage: "clock") { showingHours = true }
+                .disabled(!canEditPracticeHours())
+        }
+    }
+
+    private func canEditPracticeHours() -> Bool {
+        guard let practice else { return false }
+        do {
+            _ = try practice.pricingSyncBinding?()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @ViewBuilder
     private var iCloudSettings: some View {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         if let sync { MacSyncSettings(sync: sync, practice: practice) }
@@ -77,6 +109,7 @@ struct PricingSettingsView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    practiceHoursButton
                     iCloudSettings
                     currency
                     HStack(alignment: .top, spacing: 16) {

@@ -230,7 +230,7 @@ Email templates for reminders, contracts, and other owner messages are
 future work per the owner. The broader brief also describes formal invoice
 generation, a report builder, renewal reminders, and a combined absence and
 vacancy review. The existing Overview, contact data, attendance, and receipt
-history are part of parity. The store has logic for working hours, client
+history are part of parity. The store has logic for client
 availability and absences, vacancy suggestions, refunds, actual attendance
 time, and bulk attendance. Adding editors for these store capabilities would
 be new product scope. Decide explicitly if any of that work should become a

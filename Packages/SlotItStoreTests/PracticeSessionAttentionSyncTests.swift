@@ -323,7 +323,8 @@ import Testing
         let slot = try source.addStandingSlot(clientID: fixture.client.id, startingAt: time)
         let proposal = try #require(slot.visit(on: time.start))
         let weekday = source.sessionCalendar.component(.weekday, from: time.start)
-        try source.setPracticeHours(weekday: weekday, windows: [])
+        let availability = try WeeklyAvailability(weekday: weekday, window: 1200..<1320)
+        try source.setWeeklyAvailability(availability, for: fixture.client.id)
         let (row, marker) = try fixture.attention(for: proposal.id, in: source, projecting: [time.start])
         #expect(marker.kind == .needsNewTime)
         try source.setSessionAttention(marker, for: fixture.client.id, on: row, sleepUntil: Fixture.time("2026-12-18").start)
@@ -336,7 +337,7 @@ import Testing
         #expect(try Fixture.materializedIDs(in: receiver).isEmpty)
         // Simulate receipt of the existing standing slot independently.
         try receiver.db.write { try receiver.insertStandingSlot(slot, in: $0) }
-        try receiver.setPracticeHours(weekday: weekday, windows: [])
+        try receiver.setWeeklyAvailability(availability, for: fixture.client.id)
         try receiver.applyReceivedSessionAttentionSyncOperations([], for: fixture.binding)
         #expect(try fixture.attention(for: proposal.id, in: receiver, projecting: [time.start]).1.revisionID == exact.operation.id)
         #expect(try receiver.appointments().isEmpty)

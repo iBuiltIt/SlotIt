@@ -948,6 +948,7 @@ final class CalendarPractice {
     let store: PracticeStore
     let reader: PracticeReader
     private(set) var hours: PracticeHours
+    private(set) var practiceHoursRevision = 0
     private(set) var clients: [Client]
     private var clientIdentityDetails: [UUID: String]
     private(set) var clientReferences: [UUID: [ClientReference]]
@@ -996,7 +997,11 @@ final class CalendarPractice {
         guard let current = try? await reader.read({ store in
             try (store.practiceHours(), store.clientGroups(), store.disbandedClientGroups())
         }), !Task.isCancelled else { return }
-        (hours, groups, disbandedGroups) = current
+        if hours != current.0 {
+            hours = current.0
+            practiceHoursRevision += 1
+        }
+        (groups, disbandedGroups) = (current.1, current.2)
     }
 
     func refreshDevelopmentClientProfiles() async {
@@ -1008,6 +1013,11 @@ final class CalendarPractice {
         }
     }
     #endif
+
+    func refreshPracticeHours() {
+        if let current = try? store.practiceHours() { hours = current }
+        practiceHoursRevision += 1
+    }
 
     private init(store: PracticeStore, reader: PracticeReader, snapshot: PracticeWorkspaceSnapshot) {
         self.store = store
@@ -2058,7 +2068,6 @@ func saveMessage(_ error: Error) -> String {
     case .appointmentUnavailable: "Close this editor and open the appointment again from the calendar."
     case .standingVisitUnavailable: "That standing visit isn’t available on this date."
     case .trainerBlocked: "This appointment overlaps time you’ve blocked. Choose another time."
-    case .outsidePracticeHours: "Choose a time within your working hours."
     case .outsideClientAvailability: "Choose a time when the client is available."
     case .clientInactive: "This client is inactive on that date. Choose another date."
     case .clientProfileChanged: "This client’s details have changed. Open the latest record and try again."

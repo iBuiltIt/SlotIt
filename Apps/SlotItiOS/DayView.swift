@@ -151,18 +151,8 @@ struct DayView: View {
     var body: some View {
         ScrollViewReader { scroll in
             TimelineView(.everyMinute) { _ in
-                let now = practice.now
-                let showsCurrentTime = practice.calendar.isDate(now, inSameDayAs: date)
-                let zone = zoneLabel
                 List {
-                    if showsCurrentTime {
-                        Section {
-                            currentTime(now)
-                        } footer: {
-                            if let zone { Text(zone) }
-                        }
-                    }
-                    schedule(zone: showsCurrentTime ? nil : zone)
+                    schedule(zone: zoneLabel)
                 }
                 .onChange(of: selectedRowID) {
                     if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
@@ -368,7 +358,7 @@ struct DayView: View {
                 }
             } else if let day = currentDay {
                 if day.entries.isEmpty {
-                    Text(day.clients.isEmpty ? "There are no clients to book yet." : "No visits or available times.")
+                    Text(day.clients.isEmpty ? "There are no clients to book yet." : "No visits scheduled.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(day.entries) { entry in
@@ -395,14 +385,6 @@ struct DayView: View {
         #else
         return practice.isFake
         #endif
-    }
-
-    private func currentTime(_ now: Date) -> some View {
-        let time = now.formatted(Date.FormatStyle(timeZone: practice.store.timeZone).hour().minute())
-        return Label("Now, \(time)", systemImage: "circle.fill")
-            .font(.subheadline)
-            .foregroundStyle(.red)
-            .accessibilityIdentifier("day.current-time")
     }
 
     @ViewBuilder

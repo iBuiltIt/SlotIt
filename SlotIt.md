@@ -109,7 +109,7 @@ Changing a preference must never silently rewrite a confirmed appointment. Movin
 
 - **Default to stability:** Preserve standing appointments and do not displace inflexible clients without explicit human action.
 - **Fixed, preferred, and flexible:** Distinguish clients who can only attend at a specific time, clients with preferred times/ranges, and clients available across broader periods.
-- **Respect working hours and days:** Defaults are all seven days, from 8:00 a.m. to 10:00 p.m.; configurable by dataset owner.
+- **Set default calendar hours:** Practice Hours default to 8:00 a.m. to 10:00 p.m. every day. The owner can change them in Settings and book visits at other times.
 - **Respect absences and blocked time:** Both clients and professionals can be away for a date range, a date, or a portion of a day.
 - **Respect duration:** A 90-minute appointment requires 90 available minutes, not just a vacant start time.
 - **Avoid overlaps:** The first release may assume a single professional and one appointment at a time; future resource/staff scheduling is outside the initial scope.
@@ -177,7 +177,7 @@ Explore controls for exact times, time ranges, and broad periods (morning/aftern
 
 ### Day view
 
-- Vertical timeline spanning dataset working hours (default 8 a.m. to 10 p.m.).
+- Use Practice Hours for the default Day range. Keep visits outside that range visible.
 - Appointments display client names, start times, durations, and useful status indicators.
 - Clear visual distinction between provisional, confirmed, completed, cancelled, and conflict/unplaced states (exact statuses to be designed).
 - Allow editing the appointment: drag to another available slot, change duration, cancel, or otherwise adjust. Provide keyboard-accessible alternatives to drag-and-drop.
@@ -188,7 +188,7 @@ Explore controls for exact times, time ranges, and broad periods (morning/aftern
 ### Week view
 
 - Narrow day columns with visible names or abbreviated entries.
-- Respect configured working days; by default all seven days are visible.
+- Show all seven days, including days with no default Practice Hours.
 - Share the same underlying appointments, statuses, and editing rules as the day view.
 
 ### Month view
@@ -362,7 +362,7 @@ Distinguish **application preferences** (per installation) from **account settin
 ### Account settings
 
 - Business or owner name, address, email, telephone, and related contact information.
-- Default working days (all seven) and hours (8 a.m.–10 p.m.).
+- Default Practice Hours for each weekday (8 a.m.–10 p.m.).
 - Default session price(s), relevant currency, and eventually charge/cancellation policies.
 - Business logos/assets: potentially numbered or named logos, enabling different logos in reports and emails.
 - Templates for email, notifications, invoices, receipts, and reports.

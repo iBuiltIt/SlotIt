@@ -805,7 +805,7 @@ final class PhoneBookingTests: XCTestCase {
         let visitID = visit.identifier
         XCTAssertFalse(visit.label.contains("Booked"))
         let calendarVisit = element("calendar.visit.\(visitID.dropFirst("day.visit.".count))", in: app)
-        XCTAssertTrue(element("day.current-time", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(element("day.current-time", in: app).exists)
 
         labelled("Year", in: app).tap()
         let december = element("calendar.year.month.12", in: app)
@@ -861,22 +861,65 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyTodayReservesSpaceForTheCurrentTimeCard() {
+    func testPracticeHoursChangeTheDayViewAndAllowBookingOutsideIt() {
+        let app = launchSamplePractice()
+        let fixtureOpening = element("day.open.540", in: app)
+        XCTAssertTrue(fixtureOpening.waitForExistence(timeout: 8))
+        openWorkspacePage("Settings", in: app)
+        labelled("Practice Hours", in: app).tap()
+        let thursday = element("practice-hours.day.5", in: app)
+        XCTAssertTrue(thursday.waitForExistence(timeout: 5), app.debugDescription)
+        thursday.tap()
+        let useDefaults = labelled("Use Default Hours", in: app)
+        XCTAssertTrue(useDefaults.waitForExistence(timeout: 5), app.debugDescription)
+        useDefaults.tap()
+        let save = element("practice-hours.save", in: app)
+        save.tap()
+        XCTAssertTrue(thursday.waitForExistence(timeout: 5), app.debugDescription)
+        let done = app.buttons["Done"]
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), app.debugDescription)
+        openWorkspacePage("Calendar", in: app)
+        XCTAssertTrue(element("day.open.480", in: app).waitForExistence(timeout: 8), app.debugDescription)
+
+        openWorkspacePage("Settings", in: app)
+        labelled("Practice Hours", in: app).tap()
+        XCTAssertTrue(thursday.waitForExistence(timeout: 5))
+        thursday.tap()
+        let remove = labelled("Remove Time Range", in: app)
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        save.tap()
+        XCTAssertTrue(thursday.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), app.debugDescription)
+        openWorkspacePage("Calendar", in: app)
+        XCTAssertTrue(app.staticTexts["No visits scheduled."].waitForExistence(timeout: 8), app.debugDescription)
+        app.buttons["day.add"].tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let saved = visits(in: app).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(saved.label.contains("Avery Example"))
+    }
+
+    @MainActor
+    func testDayUsesTheSameScheduleLayoutOnTodayAndOtherDates() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)
         let marker = element("day.current-time", in: app)
         XCTAssertTrue(opening.waitForExistence(timeout: 8))
-        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        XCTAssertFalse(marker.exists)
         let todayOpeningY = opening.frame.minY
-        let timeCardSpace = marker.frame.height
 
         element("day.next", in: app).tap()
         XCTAssertTrue(marker.waitForNonExistence(timeout: 5))
         XCTAssertTrue(opening.waitForExistence(timeout: 5))
-        XCTAssertLessThanOrEqual(opening.frame.minY, todayOpeningY - timeCardSpace)
+        XCTAssertEqual(opening.frame.minY, todayOpeningY, accuracy: 1)
 
         element("day.previous", in: app).tap()
-        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        XCTAssertTrue(opening.waitForExistence(timeout: 5))
+        XCTAssertFalse(marker.exists)
     }
 
     @MainActor
@@ -1182,8 +1225,12 @@ final class PhoneBookingTests: XCTestCase {
 
     @MainActor
     private func openWorkspacePage(_ name: String, in app: XCUIApplication) {
-        let menu = app.buttons["workspace-menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        let menus = app.buttons.matching(identifier: "workspace-menu")
+        XCTAssertTrue(menus.firstMatch.waitForExistence(timeout: 5))
+        guard let menu = menus.allElementsBoundByIndex.first(where: \.isHittable) else {
+            XCTFail("Couldn’t find the visible workspace menu. \(app.debugDescription)")
+            return
+        }
         menu.tap()
         let destination = app.buttons[name]
         XCTAssertTrue(destination.waitForExistence(timeout: 5), app.debugDescription)

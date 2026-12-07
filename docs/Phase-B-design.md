@@ -11,7 +11,7 @@ governs architecture.
 | --- | --- | --- |
 | Set up SlotIt | Start with an empty local copy of SlotIt or recover an existing backup. Set calendar time zone and hours, add clients and standing slots, and review iCloud state. For a first connection, check for an existing copy in iCloud before sending local data. | Create a local copy of SlotIt or open the data synced with the same Apple Account. An empty Mac can open data uploaded from iPhone. Browse and edit using the local copy. |
 | Plan the day or week | Open to Today in the day timeline. Navigate by date and switch to week view. See standing proposals, scheduled and confirmed bookings, availability, conditions requiring attention, and cancellation history. From a client profile, add or retire multiple standing slots independently. | Open to Today in a day list, with a date picker and visible gaps, proposals, blocks, and holds. Tap for client name, available contact actions, appointment history for that booking, and balance. A desktop-only link is a labelled row. |
-| Handle an absence | Enter inclusive whole dates or a dated partial-day interval. Preview newly vacant proposals and affected bookings. For a professional block, review every affected booking. Move or cancel the bookings explicitly. Withdraw the exception from the same view. | See absences and booking conflicts in the day list. Make individual dated changes. Manage standing rules, absences, and working hours on the Mac. |
+| Handle an absence | Enter inclusive whole dates or a dated partial-day interval. Preview newly vacant proposals and affected bookings. For a professional block, review every affected booking. Move or cancel the bookings explicitly. Withdraw the exception from the same view. | See absences and booking conflicts in the day list. Make individual dated changes. |
 | Book, confirm, move, or cancel | Use the calendar or an appointment detail form. Dragging opens the same validation and save path as the keyboard-accessible date/time form. Review affected dates before committing a selection. Record confirmation after agreement by phone, in person, or through another channel. | Use Add or tap a row for Choose time, Confirm, or Cancel. Show old and proposed times, duration, confirmation impact, and any charge consequence before save. Use a date/time picker for every move. |
 | Reconcile attendance | Open Unrecorded for a selected day. Review a preselected list of eligible past bookings and explicitly apply attendance. Change individual outcomes, enter actual time if needed, and correct prior entries from history. Enter purchases, refunds, and adjustments in the client ledger. | Record and correct attendance with the charge preview. Show the updated balance and sync state. Carry over supported purchase and payment edits and let the owner settle supported ledger disputes. |
 | Resolve and recover | Review schedule and ledger conflicts separately, with both intents and their effects. Export a snapshot, inspect its summary, and run Replace when needed. | Review supported conflicts through the same rules as the Mac. Export a verified backup through Files. Open the restored data after a Mac-led replacement and keep unsent work available for recovery. |
@@ -65,7 +65,7 @@ availability. Check the booking, roster, attendance outcome, and applicable
 conflicts again before committing a change.
 
 - A standing slot has a client, weekday, exact local start, duration, and effective dates. Give each slot its own stable identity. Record hard availability windows separately from preferred windows. Fixed slots are ineligible for suggestions. Preferred and flexible slots are eligible within known availability. If availability is unknown, use a manual dated move. Start with explicit time ranges for preferences and availability. Named periods can follow when their meanings are agreed.
-- Working hours default to 08:00–22:00 on all seven days. Expand proposals only for the requested date range. A candidate must fit inside working hours and the client's constraints for its whole duration. Treat existing bookings, holds, blocks, and valid standing proposals as occupied when offering space to another client. A collision between standing candidates is shown as unplaced until the owner fixes it. Keep tentative capacity visibly distinct from committed capacity.
+- Expand proposals only for the requested date range. A candidate must fit the client's constraints for its whole duration. Treat existing bookings, holds, blocks, and valid standing proposals as occupied when offering space to another client. A collision between standing candidates is shown as unplaced until the owner fixes it. Keep tentative capacity visibly distinct from committed capacity.
 - A client absence removes intersecting uncommitted future proposals for that client. A new exception or working-hours change flags affected upcoming dated bookings for review while keeping their slots occupied. Withdrawing an exception restores eligible proposals and clears flags that depended on it. A committed cancellation or move persists. See [Mac blackouts](#mac-blackouts) for practice-wide blocks.
 - Standing changes take effect from a selected date and apply to uncommitted occurrences only. Keep prior versions for history. A weekday change previews the last old and first new occurrence. If a weekday change leaves both the old booked visit and a new proposal in the transition week, show both and require explicit acceptance before committing the additional visit. Apply the same review when a cross-date move leaves a separate standing visit for that client on the destination day, even if the times do not overlap. Retiring a slot or deactivating a client stops new proposals from the effective date. Future dated bookings stay visible for review. Completed and cancelled bookings keep their client and occurrence identity.
 - Use the calendar’s IANA time zone and civil date/time even when a device travels. Use elapsed minutes for duration and half-open intervals for collision checks. Reject a nonexistent spring-forward start and show an unplaced proposal. Use the earlier instant in a repeated fall-back hour. Show the calendar time zone when it differs from the device zone. Keep the calendar time zone fixed after setup in the initial release. A later zone migration needs a rule for future patterns and historical bookings.
@@ -91,7 +91,7 @@ ending exactly at midnight needs availability only through the end of the
 preceding day.
 
 The vacancy engine checks the full destination against the vacated
-interval, saved availability, working hours, and existing claims. Client
+interval, saved availability, and existing claims. Client
 availability accepts one hard window per weekday and an optional preferred
 window. With only a hard window, an earlier finish can qualify. Unknown
 availability yields no suggestion. Preview and acceptance share eligibility
@@ -130,13 +130,16 @@ stay excluded from standing proposals. Archived clients remain accessible
 with their profile, [Session Log](#personal-session-log), and **Purchases**.
 Workspace navigation stays at the top of both views, including when empty.
 
-Working hours default to 08:00–22:00 every day. A saved weekday can have
-split hours or be closed. The entire visit must fit the applicable hours,
-including across midnight. Standing proposals outside hours need a new time.
-Bookings affected by changed hours keep occupying their times and appear in
-the working hours review list. Profile and hours edits append a revision
-and a pending sync entry together. The additive migration takes a
-self-contained SQLite snapshot before upgrading existing stores.
+Practice Hours default to 08:00–22:00 every day in the calendar time zone.
+Edit a weekday in Settings on either device. A weekday can have split hours
+or no preferred hours. Mac Day uses the outer bounds and expands to include
+visits and timed blackouts. iPhone Day shows available spans within the hours
+and keeps all scheduled visits and blackouts visible. If a weekday has no
+preferred hours, Mac shows the full day and iPhone omits available spans.
+Visits can be booked and moved any time the ordinary scheduling rules allow.
+Profile and hours edits append a revision and a pending sync entry together.
+The additive migration takes a self-contained SQLite snapshot before
+upgrading existing stores.
 
 Cap batch booking at seven consecutive calendar-local dates. Exclude
 confirmed visits from automatic move suggestions. The vacancy workflow can propose
@@ -1360,7 +1363,7 @@ drop-in count, cash and session balances, and a retry after interruption.
   booked roster in place. Use **Planned Attendees…** on the visit to add
   guests.
 - Define how the first pass places flexible visits using weekday preferences,
-  availability, durations, standing reservations, and working hours. Try a
+  availability, durations, and standing reservations. Try a
   day with fixed visits, several flexible windows, and a trainer blackout.
   Show the proposed placements and flag each visit that cannot fit. Verify
   that viewing the draft writes zero bookings and that confirmed visits
@@ -1379,7 +1382,7 @@ drop-in count, cash and session balances, and a retry after interruption.
   shifting another booking. Review every affected time and save all changes
   together. A confirmed visit stays fixed, and the whole insert is refused if
   it would displace one. Holds, recorded outcomes, trainer blocks, standing
-  reservations, working hours, and client availability are checked before
+  reservations, and client availability are checked before
   any change is saved. Cross-date moves and duration edits use the single-visit
   rules. When the new date has another standing visit for a participant,
   show the proposed move and the other visit’s date and time, including a

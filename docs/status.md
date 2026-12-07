@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-06.
+Updated 2026-12-07.
 
 ## Current focus
 
@@ -13,6 +13,20 @@ checks without asking again. Ask about material product decisions, new
 Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
+
+The owner approved **Practice Hours** in Mac and iPhone Settings. The
+default is 8 a.m. to 10 p.m. every day. The hours set the initial Day range
+and available spans. Visits can be scheduled or moved outside those hours
+and remain visible. iPhone Day shows the schedule below the date and any
+calendar time zone label. The signed Mac and iPhone 13 test builds synced a
+Saturday split in both directions. The Mac added an 11 p.m. to midnight
+range, and restoring the default on iPhone returned both to 8 a.m. to 10
+p.m. The iPhone simulator updated Day’s available spans from Settings and
+saved a visit on a day with no default hours. Package checks verified that
+regular and repeating visits stay bookable outside the display range,
+existing visits retain their time, and stale settings edits are rejected.
+The owner approved the Device Hub tryout and authorized the in-place update
+of the live Mac and iPhone apps. See the [Help backlog](manual-update-backlog.md).
 
 The owner approved one **Open Client** action on Mac Day visits. The
 verification app opened the Morgan Example card with short ID

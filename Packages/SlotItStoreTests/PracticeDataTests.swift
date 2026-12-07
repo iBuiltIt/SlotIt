@@ -267,7 +267,7 @@ func reversingALocalRelinkChecksTheBookmarkAndKeepsItOutOfTheOutbox(hasLocalBook
     #expect(currentSlots.allSatisfy { $0.client == revised.client })
 }
 
-@Test func practiceHoursApplyToFullVisitsAndLeaveCommittedTimesOccupied() throws {
+@Test func practiceHoursLeaveBookingsAndStandingVisitsAvailableOutsideTheDisplayRange() throws {
     let practice = VacancyPractice()
     let store = try practice.open()
     let slots = try practice.seed(in: store)
@@ -276,32 +276,31 @@ func reversingALocalRelinkChecksTheBookmarkAndKeepsItOutOfTheOutbox(hasLocalBook
     let noon = try practice.time(date, at: 720)
     let committed = try store.bookStandingVisit(slotID: slots.moving.id, on: afternoon.start)
     #expect(try store.practiceHours().windows(on: 4) == [480..<1320])
-    #expect(throws: ScheduleError.outsidePracticeHours) {
-        try store.book(clientID: slots.vacant.client.id, at: practice.time(date, at: 479, duration: 1))
-    }
+    let early = try store.book(clientID: slots.vacant.client.id, at: practice.time(date, at: 479, duration: 1))
     #expect(throws: ScheduleError.invalidTime) { try store.setPracticeHours(weekday: 4, windows: [480..<720, 719..<840]) }
-    try store.setPracticeHours(weekday: 4, windows: [960..<1080, 480..<600, 600..<780])
+    let originalHours = try store.practiceHoursDay(weekday: 4)
+    try store.setPracticeHours(weekday: 4, windows: [960..<1080, 480..<600, 600..<780], expectedRevisions: originalHours.revisions)
     let other = try practice.open()
+    #expect(throws: PracticeSyncError.headChanged) {
+        try other.setPracticeHours(weekday: 4, windows: [], expectedRevisions: originalHours.revisions)
+    }
     #expect(try other.practiceHours().windows(on: 4) == [480..<780, 960..<1080])
     #expect(try other.practiceHours().windows(on: 5) == [480..<1320])
-    #expect(try other.appointmentsNeedingPracticeHoursReview() == [committed])
-    #expect(try other.standingVisitsNeedingNewTime(on: noon.start).map(\.slot.id) == [slots.vacant.id])
-    #expect(try other.projectedStandingVisits(on: noon.start).isEmpty)
-    #expect(throws: ScheduleError.outsidePracticeHours) { try other.bookStandingVisit(slotID: slots.vacant.id, on: noon.start) }
-    #expect(throws: ScheduleError.outsidePracticeHours) {
-        try other.move(appointmentID: committed.id, to: practice.time(date, at: 770, duration: 20))
-    }
-    let adjacent = try other.book(clientID: slots.vacant.client.id, at: practice.time(date, at: 750, duration: 30))
+    #expect(try other.appointments().contains(committed))
+    #expect(try other.standingVisitsNeedingNewTime(on: noon.start).isEmpty)
+    #expect(try other.projectedStandingVisits(on: noon.start).map(\.slot.id) == [slots.vacant.id])
+    let repeatVisit = try other.bookStandingVisit(slotID: slots.vacant.id, on: noon.start)
+    let moved = try other.move(appointmentID: committed.id, to: practice.time(date, at: 900, duration: 20))
     #expect(throws: ScheduleError.overlap(client: slots.moving.client.name)) {
-        try other.book(clientID: slots.vacant.client.id, at: practice.time(date, at: 960, duration: 15))
+        try other.book(clientID: slots.vacant.client.id, at: practice.time(date, at: 901, duration: 15))
     }
-    let moved = try other.move(appointmentID: committed.id, to: practice.time(date, at: 1020, duration: 60))
     #expect(moved.id == committed.id)
-    #expect(try other.appointments() == [adjacent, moved])
-    #expect(try other.appointmentsNeedingPracticeHoursReview().isEmpty)
+    #expect(try other.appointments() == [early, repeatVisit, moved])
+    let rows = try other.sessionVisits(for: moved.client.id, projecting: [noon.start])
+    #expect(rows.first { $0.id == moved.id }?.issues.contains(.needsNewTime) == false)
 }
 
-@Test func hoursAndClientEditsInvalidateStaleVacancyMoves() throws {
+@Test func onlyClientEditsInvalidateVacancyMovesWhenDisplayHoursChange() throws {
     let practice = VacancyPractice()
     let store = try practice.open()
     let slots = try practice.seed(in: store)
@@ -314,9 +313,6 @@ func reversingALocalRelinkChecksTheBookmarkAndKeepsItOutOfTheOutbox(hasLocalBook
 
     let other = try practice.open()
     try other.setPracticeHours(weekday: 4, windows: [480..<809, 900..<1320])
-    #expect(try store.previewVacancyMoves(on: [day], movingSlotID: slotID).isEmpty)
-    #expect(throws: VacancyError.suggestionUnavailable) { try store.acceptVacancyMoves(suggestions, movingSlotID: slotID) }
-    try other.setPracticeHours(weekday: 4, windows: [480..<1320])
     #expect(try store.previewVacancyMoves(on: [day], movingSlotID: slotID) == suggestions)
 
     let profile = try other.clientProfile(id: slots.moving.client.id)

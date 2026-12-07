@@ -923,7 +923,6 @@ extension PracticeStore {
     func standingSchedule(slots: [StandingSlot], states: [BookingState]? = nil, in db: Database) throws -> StandingSchedule {
         try StandingSchedule(slots: slots, bookings: [],
                              trainerBlocks: TrainerBlockRecords.active(in: db, zone: timeZone),
-                             practiceHours: PracticeDataRecords.hours(in: db),
                              bookingStates: states ?? bookingStates(in: db))
     }
 
@@ -985,7 +984,6 @@ extension PracticeStore {
         let heldSeries: [UUID: String]
         let competingStandingSlots: Set<UUID>
         let blocks: [TrainerBlock]
-        let hours: PracticeHours
         let disputedProfiles: Set<UUID>
         let availability: [UUID: [Int: WeeklyAvailability]]
         let absences: [ClientAbsence]
@@ -998,10 +996,9 @@ extension PracticeStore {
         let slots = try proposedSlots ?? standingSlots(in: db)
         let states = try bookings ?? bookingStates(in: db)
         let blocks = try TrainerBlockRecords.active(in: db, zone: timeZone)
-        let hours = try PracticeDataRecords.hours(in: db)
         let records = try ClientScheduleRecords(in: db, zone: timeZone)
         let absences = records.absences.values.map(\.absence)
-        let schedule = StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks, practiceHours: hours,
+        let schedule = StandingSchedule(slots: slots, bookings: [], trainerBlocks: blocks,
                                         bookingStates: states)
         let standing = try PracticeStandingCommandProjection(zone: timeZone, in: db)
         return BookingValidation(
@@ -1010,7 +1007,7 @@ extension PracticeStore {
             syncConflictTimes: try PracticeBookingSync.heldOperations(in: db).map(\.time) + standing.heldBookings.map(\.time),
             heldSeries: Dictionary(uniqueKeysWithValues: standing.conflicts.map { ($0.id, $0.firstHeldDate) }),
             competingStandingSlots: standing.suppressedEffects,
-            blocks: blocks, hours: hours,
+            blocks: blocks,
             disputedProfiles: try Set(UUID.fetchAll(db, sql: "SELECT client_id FROM client_profile_dispute")),
             availability: records.availability, absences: absences, schedule: schedule,
             overlappingVisit: schedule.overlapLookup(during: absences)
@@ -1113,7 +1110,6 @@ extension PracticeStore {
             guard client.isActive(on: time.civilDate) else { throw ScheduleError.clientInactive }
         }
         guard !validation.blocks.contains(where: { $0.overlaps(time) }) else { throw ScheduleError.trainerBlocked }
-        guard validation.hours.allows(time) else { throw ScheduleError.outsidePracticeHours }
 
         let storedConflict = validation.occupied.filter {
             $0.appointmentID != appointment.id && !replacing.contains($0.appointmentID) && $0.time.overlaps(time)

@@ -120,7 +120,7 @@ import Testing
     let pattern = try source.addStandingSlot(clientID: client.id, startingAt: future)
     let proposal = try #require(pattern.visit(on: future.start))
     let weekday = source.sessionCalendar.component(.weekday, from: future.start)
-    try source.setPracticeHours(weekday: weekday, windows: [])
+    try source.setWeeklyAvailability(WeeklyAvailability(weekday: weekday, window: 1200..<1320), for: client.id)
     let (standingRow, shouldMove) = try attention(in: source, at: proposal.id, projecting: [future.start])
     #expect(shouldMove.kind == .needsNewTime)
     try source.setSessionAttention(shouldMove, for: client.id, on: standingRow, sleepUntil: wake)

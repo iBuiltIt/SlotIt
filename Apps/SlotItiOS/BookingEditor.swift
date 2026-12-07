@@ -215,8 +215,6 @@ struct BookingEditor: View {
         switch error {
         case ScheduleError.overlap(let client), ScheduleError.standingOverlap(let client):
             "This overlaps a visit for \(client). Choose a different time."
-        case ScheduleError.outsidePracticeHours:
-            "This visit falls outside working hours. Choose a different time."
         case ScheduleError.outsideClientAvailability:
             "This client is unavailable then. Choose a different time."
         case ScheduleError.trainerBlocked:

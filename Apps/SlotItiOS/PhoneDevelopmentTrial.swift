@@ -13,6 +13,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var localSample: PhoneDevelopmentFirstConnection.Sample?
     @State private var cloudChoice: PracticeSyncBinding?
     @State private var showingPublish = false
+    @State private var showingLocalHours = false
     @State private var sampleNeedsRetry = false
     @State private var localWorkspaceRevision = 0
     @State private var tab = PhoneWorkspacePage.calendar
@@ -264,6 +265,10 @@ struct PhoneDevelopmentTrial: View {
                 } else {
                     NavigationStack {
                         List {
+                            Section("Account") {
+                                Button("Practice Hours", systemImage: "clock") { showingLocalHours = true }
+                                    .disabled(!canEditWorkspace)
+                            }
                             Section("iCloud") {
                                 if let failure = sync.failure { Text(failure).foregroundStyle(.secondary) }
                                 Button(ownerPractice ? "Connect to iCloud…" : sampleNeedsRetry ? "Retry Publication…" : "Publish Sample Data…") {
@@ -277,6 +282,10 @@ struct PhoneDevelopmentTrial: View {
                         }
                         .navigationTitle("Settings")
                         .phoneWorkspaceMenu()
+                        .sheet(isPresented: $showingLocalHours) {
+                            PracticeHoursSettings(store: practice.store, reader: practice.reader, revision: revision,
+                                                  canWrite: { canEditWorkspace }, didSave: { localEdit() })
+                        }
                     }
                 }
             }
@@ -700,6 +709,7 @@ private struct PhoneDevelopmentPricingSettings: View {
     @State private var shownConflict: SessionPricingConflictReview?
     @State private var error: String?
     @State private var showingBackup = false
+    @State private var showingHours = false
     @State private var showingHelp = false
     @State private var showingAbout = false
 
@@ -707,6 +717,8 @@ private struct PhoneDevelopmentPricingSettings: View {
         NavigationStack {
             List {
                 Section("Account") {
+                    Button("Practice Hours", systemImage: "clock") { showingHours = true }
+                        .disabled(syncAccess.binding() == nil)
                     if let pricingConflict {
                         Button("Review Pricing Conflict…", systemImage: "exclamationmark.circle") { shownConflict = pricingConflict }
                     } else {
@@ -744,6 +756,10 @@ private struct PhoneDevelopmentPricingSettings: View {
             .phoneWorkspaceMenu()
             .sheet(isPresented: $showingBackup) {
                 PhoneBackupView(practice: practice, allowsLocalRestore: false, onRestored: {})
+            }
+            .sheet(isPresented: $showingHours) {
+                PracticeHoursSettings(store: practice.store, reader: practice.reader, revision: syncRevision,
+                                      canWrite: { syncAccess.binding() != nil }, didSave: { didSave() })
             }
             .sheet(isPresented: $showingHelp) { PhoneHelpView() }
             .sheet(isPresented: $showingAbout) { PhoneAboutView() }
