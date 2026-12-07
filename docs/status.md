@@ -25,8 +25,12 @@ p.m. The iPhone simulator updated Day’s available spans from Settings and
 saved a visit on a day with no default hours. Package checks verified that
 regular and repeating visits stay bookable outside the display range,
 existing visits retain their time, and stale settings edits are rejected.
-The owner approved the Device Hub tryout and authorized the in-place update
-of the live Mac and iPhone apps. See the [Help backlog](manual-update-backlog.md).
+The owner approved the Device Hub tryout. Signed live Release builds from
+`b98c95b` were installed in place and verified running on Mac and iPhone 13
+with the production iCloud entitlement. iOS reported a different app data
+container path after install. The existing workspace database and its
+journal files matched their recorded relative paths before and after
+reopening the app. See the [Help backlog](manual-update-backlog.md).
 
 The owner approved one **Open Client** action on Mac Day visits. The
 verification app opened the Morgan Example card with short ID
@@ -69,10 +73,8 @@ that list. Mac and iPhone Simulator checks showed IDs for two matching
 profiles in Active, and no ID for either profile after one was archived.
 The owner traced the missing iPhone keyboard to Device Hub. The signed
 iPhone check typed into both name fields after removal of the contact
-AutoFill hints. The updated production Release is installed on the iPhone 13.
-The matching signed Mac Release from `4e76246` was installed and opened
-through `./run.sh`. The owner confirmed that the ID disappeared from the
-live Mac Clients list. **Create Group** now compares the draft members.
+AutoFill hints. The owner confirmed that the ID disappeared from the live
+Mac Clients list. **Create Group** now compares the draft members.
 The client whose card opens the draft needs no short ID. In the isolated
 Mac check, adding an indistinguishable namesake showed an ID only for that
 added member. The differently named member had no ID, and removing the
