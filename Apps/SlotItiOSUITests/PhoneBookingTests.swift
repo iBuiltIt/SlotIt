@@ -325,7 +325,15 @@ final class PhoneBookingTests: XCTestCase {
         let opening = element("day.open.540", in: app)
         XCTAssertTrue(opening.waitForExistence(timeout: 10))
         opening.tap()
-        chooseClient("Example Pair", in: app)
+        element("booking.client", in: app).tap()
+        let search = app.searchFields["Search names"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("PAI")
+        let group = bookingOption("Example Pair", in: app)
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(bookingOption("Robin Example", in: app).exists)
+        group.tap()
         let saveBooking = app.buttons["booking.save"]
         saveBooking.tap()
         XCTAssertTrue(saveBooking.waitForNonExistence(timeout: 8), app.debugDescription)
@@ -556,6 +564,69 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(element("backup.export", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("backup.import", in: app).exists)
         keepScreenshot(app, named: "Backup & Restore")
+    }
+
+    @MainActor
+    func testNewVisitFiltersClientNamesAndCanClearTheSelection() {
+        let app = launchSamplePractice()
+        openWorkspacePage("Clients", in: app)
+        element("new-client", in: app).tap()
+        let first = app.textFields["First name"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        first.typeText("Jordan")
+        let last = app.textFields["Last name"]
+        last.tap()
+        last.typeText("Quartz")
+        let nickname = app.textFields["profile-nickname"]
+        nickname.tap()
+        nickname.typeText("Mystery")
+        app.buttons["save-client-profile"].tap()
+        XCTAssertTrue(labelled("Jordan Quartz", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        openWorkspacePage("Calendar", in: app)
+
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        let picker = element("booking.client", in: app)
+        picker.tap()
+        let search = app.searchFields["Search names"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let none = app.buttons["booking.option.none"]
+        let avery = bookingOption("Avery Example", in: app)
+        let jordan = bookingOption("Jordan Quartz", in: app)
+        let robin = bookingOption("Robin Example", in: app)
+        XCTAssertTrue(none.isSelected)
+        XCTAssertTrue(robin.exists)
+
+        search.tap()
+        search.typeText("y")
+        XCTAssertTrue(avery.waitForExistence(timeout: 5))
+        XCTAssertTrue(jordan.exists)
+        XCTAssertFalse(robin.exists)
+        XCTAssertFalse(none.exists)
+
+        search.typeText("zz")
+        XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
+        XCTAssertFalse(jordan.exists)
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        XCTAssertTrue(robin.waitForExistence(timeout: 5))
+        XCTAssertTrue(none.isSelected)
+
+        search.typeText("UART")
+        XCTAssertTrue(jordan.waitForExistence(timeout: 5))
+        XCTAssertFalse(avery.exists)
+        jordan.tap()
+        let save = app.buttons["booking.save"]
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        picker.tap()
+        XCTAssertTrue(jordan.waitForExistence(timeout: 5))
+        XCTAssertTrue(jordan.isSelected)
+        none.tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        app.buttons["booking.cancel"].tap()
+        XCTAssertTrue(opening.waitForExistence(timeout: 5))
+        XCTAssertEqual(visits(in: app).count, 0)
     }
 
     @MainActor
@@ -1429,6 +1500,12 @@ final class PhoneBookingTests: XCTestCase {
     @MainActor
     private func visits(in app: XCUIApplication) -> XCUIElementQuery {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "day.visit."))
+    }
+
+    @MainActor
+    private func bookingOption(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "booking.option.", name))
+            .firstMatch
     }
 
     @MainActor

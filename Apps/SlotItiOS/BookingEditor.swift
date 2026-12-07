@@ -25,7 +25,7 @@ struct BookingEditor: View {
     @AccessibilityFocusState private var errorFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    private enum Subject: Hashable {
+    fileprivate enum Subject: Hashable {
         case client(UUID)
         case group(UUID)
     }
@@ -64,16 +64,12 @@ struct BookingEditor: View {
                         .accessibilityIdentifier("booking.writes-paused")
                 }
                 Section {
-                    Picker(activeGroups.isEmpty ? "Client" : "Client or Group", selection: $subject) {
-                        Text(activeGroups.isEmpty ? "Choose a client" : "Choose a client or group").tag(nil as Subject?)
-                        ForEach(activeClients) { client in
-                            Text(client.name).tag(Optional(Subject.client(client.id)))
-                        }
-                        ForEach(activeGroups) { group in
-                            Label(group.roster.name, systemImage: "person.2").tag(Optional(Subject.group(group.id)))
-                        }
+                    NavigationLink {
+                        BookingSubjectPicker(title: subjectTitle, clients: activeClients, groups: activeGroups,
+                                             subject: $subject)
+                    } label: {
+                        LabeledContent(subjectTitle, value: subjectName)
                     }
-                    .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("booking.client")
                 } footer: {
                     if activeClients.isEmpty { Text("There are no active clients on this date.") }
@@ -154,6 +150,16 @@ struct BookingEditor: View {
         }
     }
 
+    private var subjectTitle: String { activeGroups.isEmpty ? "Client" : "Client or Group" }
+
+    private var subjectName: String {
+        switch subject {
+        case .client(let id): clients.first { $0.id == id }?.name ?? "None"
+        case .group(let id): groups.first { $0.id == id }?.roster.name ?? "None"
+        case nil: "None"
+        }
+    }
+
     private var activeClients: [Client] {
         let civilDate = AppointmentTime.dayKey(date, in: practice.calendar)
         return clients.filter { $0.isActive(on: civilDate) }
@@ -230,5 +236,62 @@ struct BookingEditor: View {
         default:
             "Couldn’t save this visit. Try again."
         }
+    }
+}
+
+private struct BookingSubjectPicker: View {
+    let title: String
+    let clients: [Client]
+    let groups: [ClientGroup]
+    @Binding var subject: BookingEditor.Subject?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchingClients = clients.filter { query.isEmpty || $0.matchesName(query) }
+        let matchingGroups = groups.filter { query.isEmpty || $0.roster.name.localizedStandardContains(query) }
+
+        List {
+            if query.isEmpty {
+                option(nil, id: "none") { Text("None") }
+            }
+            ForEach(matchingClients) { client in
+                option(.client(client.id), id: "client.\(client.id)") { Text(client.name) }
+            }
+            ForEach(matchingGroups) { group in
+                option(.group(group.id), id: "group.\(group.id)") { Label(group.roster.name, systemImage: "person.2") }
+            }
+            if !query.isEmpty && matchingClients.isEmpty && matchingGroups.isEmpty {
+                ContentUnavailableView("No matches", systemImage: "magnifyingglass")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search names")
+        .autocorrectionDisabled()
+    }
+
+    private func option<Label: View>(_ value: BookingEditor.Subject?, id: String,
+                                     @ViewBuilder label: () -> Label) -> some View {
+        Button {
+            subject = value
+            dismiss()
+        } label: {
+            HStack {
+                label()
+                    .foregroundStyle(.primary)
+                Spacer()
+                if subject == value {
+                    Image(systemName: "checkmark")
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(subject == value ? .isSelected : [])
+        .accessibilityIdentifier("booking.option.\(id)")
     }
 }

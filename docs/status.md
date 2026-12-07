@@ -14,6 +14,15 @@ Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
 
+The owner approved live search in the iPhone **New Visit** picker. It
+matches any part of a client's name or nickname or a group's name, ignoring
+case. Clearing the search brings back all choices. **None** clears the
+selection and disables **Save** until a client or group is chosen. Three
+iPhone Simulator tests with fake data passed for partial matches, clearing
+the selection, booking a group through search, and reopening a saved solo
+visit after relaunch. See the
+[Help backlog](manual-update-backlog.md).
+
 The owner approved one iPhone Back and Forward pair in the lower-left corner
 and Menu at the upper left. The workspace pair follows Menu destinations,
 client details and History, and Calendar drill-downs. Both arrows appear

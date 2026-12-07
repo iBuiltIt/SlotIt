@@ -64,10 +64,13 @@ and pictures have been checked in bundled Help. Follow the
   **Review Sync Issues** for resuming an interrupted replacement.
 
 - Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for booking
-  a visit from **Available** or **Add**, choosing a client, and changing
+  a visit from **Available** or **Add**, choosing a client or group, and changing
   the date, start time, or duration after an overlap. Add
   `ios-day-calendar-sample.png` showing Day with a booked visit and available
-  time, and `ios-new-visit.png` showing the visit editor. Show the
+  time, and `ios-new-visit.png` showing the visit editor. Explain that **Search**
+  finds part of a client's name or nickname or a group's name, and **None**
+  clears the selection. Capture `ios-new-visit-picker.png` with the search
+  field and **None** visible above fake names. Show the
   Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
   showing the Month day preview with its route to Day. Include a repeating
   visit with its purple repeat icon and an ordinary blue visit with its name
