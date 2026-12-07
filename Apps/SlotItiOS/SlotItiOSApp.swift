@@ -8,16 +8,25 @@ import SlotItSync
 struct SlotItiOSApp: App {
     var body: some Scene {
         WindowGroup {
-            #if DEBUG
-            if PhonePrepaidReviewLaunch.isRequested {
-                PhonePrepaidReviewWorkspace()
+            if #available(iOS 27.1, *) {
+                workspace.toolbarVerticalBehavior(.disabled)
             } else {
-                regularWorkspace
+                workspace
             }
-            #else
-            regularWorkspace
-            #endif
         }
+    }
+
+    @ViewBuilder
+    private var workspace: some View {
+        #if DEBUG
+        if PhonePrepaidReviewLaunch.isRequested {
+            PhonePrepaidReviewWorkspace()
+        } else {
+            regularWorkspace
+        }
+        #else
+        regularWorkspace
+        #endif
     }
 
     @ViewBuilder
@@ -236,25 +245,127 @@ private struct PhoneWorkspaceRevisionKey: EnvironmentKey {
     static let defaultValue = 0
 }
 
-struct PhoneWorkspaceNavigation {
-    let page: Binding<PhoneWorkspacePage>
-    let hasSyncIssues: Bool
-    let calendarHistory: PhoneWorkspaceCalendarHistory
-
-    @MainActor
-    func openCalendar(_ jump: PhoneCalendarJump) {
-        calendarHistory.forwardSource = nil
-        calendarHistory.jump = jump
-        page.wrappedValue = .calendar
-    }
-}
-
 @MainActor
 @Observable
-final class PhoneWorkspaceCalendarHistory {
-    var jump: PhoneCalendarJump?
-    var forwardSource: PhoneCalendarJump.Source?
-    var forwardRequest: UUID?
+final class PhoneWorkspaceNavigation {
+    private enum Location {
+        case calendar(PhoneCalendarPosition?)
+        case clients([PhoneClientDestination])
+        case overview, settings, syncIssues
+
+        var page: PhoneWorkspacePage {
+            switch self {
+            case .calendar: .calendar
+            case .clients: .clients
+            case .overview: .overview
+            case .settings: .settings
+            case .syncIssues: .syncIssues
+            }
+        }
+    }
+
+    private(set) var page = PhoneWorkspacePage.calendar
+    var calendar: PhoneCalendarPosition?
+    private(set) var clients: [PhoneClientDestination] = []
+    private var backLocations: [Location] = []
+    private var forwardLocations: [Location] = []
+
+    var canGoBack: Bool { !backLocations.isEmpty }
+    var canGoForward: Bool { !forwardLocations.isEmpty }
+
+    func open(_ page: PhoneWorkspacePage) {
+        guard page != self.page else { return }
+        switch page {
+        case .calendar: push(.calendar(calendar))
+        case .clients: push(.clients(clients))
+        case .overview: push(.overview)
+        case .settings: push(.settings)
+        case .syncIssues: push(.syncIssues)
+        }
+    }
+
+    func openCalendar(_ jump: PhoneCalendarJump, in practiceCalendar: Calendar) {
+        let date = practiceCalendar.startOfDay(for: jump.date)
+        var position = calendar ?? PhoneCalendarPosition(date: date)
+        position.page = .init(period: .day, date: date, visitID: jump.visitID)
+        openCalendar(position)
+    }
+
+    func openCalendar(_ position: PhoneCalendarPosition) {
+        push(.calendar(position))
+    }
+
+    func openClient(_ id: UUID) {
+        push(.clients(clients + [.profile(id)]))
+    }
+
+    func setClientPath(_ path: [PhoneClientDestination]) {
+        guard path != clients else { return }
+        // A completed action such as disbanding a group can dismiss its own screen.
+        if clients.starts(with: path) {
+            clients = path
+            backLocations.removeAll { location in
+                guard case .clients(let previous) = location else { return false }
+                return previous.count > path.count && previous.starts(with: path)
+            }
+            if case .clients(let previous) = backLocations.last, previous == path {
+                backLocations.removeLast()
+            }
+            forwardLocations.removeAll()
+        } else {
+            push(.clients(path))
+        }
+    }
+
+    func removeSyncIssues() {
+        backLocations.removeAll { $0.page == .syncIssues }
+        forwardLocations.removeAll { $0.page == .syncIssues }
+        if page == .syncIssues {
+            if let previous = backLocations.popLast() {
+                restore(previous)
+            } else {
+                restore(.calendar(calendar))
+            }
+        }
+    }
+
+    func back() {
+        guard let previous = backLocations.popLast() else { return }
+        forwardLocations.append(location)
+        restore(previous)
+    }
+
+    func forward() {
+        guard let next = forwardLocations.popLast() else { return }
+        backLocations.append(location)
+        restore(next)
+    }
+
+    private var location: Location {
+        switch page {
+        case .calendar: .calendar(calendar)
+        case .clients: .clients(clients)
+        case .overview: .overview
+        case .settings: .settings
+        case .syncIssues: .syncIssues
+        }
+    }
+
+    private func push(_ destination: Location) {
+        backLocations.append(location)
+        if backLocations.count > 40 { backLocations.removeFirst() }
+        forwardLocations.removeAll()
+        restore(destination)
+    }
+
+    private func restore(_ location: Location) {
+        switch location {
+        case .calendar(let position): calendar = position
+        case .clients(let path): clients = path
+        case .overview, .settings, .syncIssues: break
+        }
+        page = location.page
+    }
 }
 
 private struct PhoneWorkspaceNavigationKey: EnvironmentKey {
@@ -262,6 +373,9 @@ private struct PhoneWorkspaceNavigationKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var phoneWorkspaceHasSyncIssues = false
+    @Entry var phoneWorkspaceShowsMenu = false
+
     var phoneWorkspaceNavigation: PhoneWorkspaceNavigation? {
         get { self[PhoneWorkspaceNavigationKey.self] }
         set { self[PhoneWorkspaceNavigationKey.self] = newValue }
@@ -281,22 +395,21 @@ extension EnvironmentValues {
 struct PhoneWorkspacePages<Content: View>: View {
     let practice: PhonePractice
     let revision: Int
-    @Binding var selected: PhoneWorkspacePage
+    let navigation: PhoneWorkspaceNavigation
     var hasSyncIssues = false
-    @ViewBuilder let content: (PhoneWorkspacePage, PhoneWorkspaceNavigation) -> Content
+    @ViewBuilder let content: (PhoneWorkspacePage) -> Content
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var visited: Set<PhoneWorkspacePage> = []
-    @State private var calendarHistory = PhoneWorkspaceCalendarHistory()
     @State private var attentionClientIDs: Set<UUID> = []
 
     var body: some View {
-        let navigation = PhoneWorkspaceNavigation(page: $selected, hasSyncIssues: hasSyncIssues,
-                                                  calendarHistory: calendarHistory)
+        let selected = navigation.page
         ZStack {
             ForEach(PhoneWorkspacePage.mainPages + [.syncIssues], id: \.self) { page in
                 if page == selected || visited.contains(page) {
-                    content(page, navigation)
+                    content(page)
+                        .environment(\.phoneWorkspaceShowsMenu, page == selected)
                         .opacity(page == selected ? 1 : 0)
                         .allowsHitTesting(page == selected)
                         .accessibilityHidden(page != selected)
@@ -306,7 +419,12 @@ struct PhoneWorkspacePages<Content: View>: View {
         }
         .environment(\.phoneAttentionClientIDs, attentionClientIDs)
         .environment(\.phoneWorkspaceRevision, revision)
+        .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
+            PhoneNavigationControls(canGoBack: navigation.canGoBack, canGoForward: navigation.canGoForward,
+                                    back: navigation.back, forward: navigation.forward)
+        }
         .environment(\.phoneWorkspaceNavigation, navigation)
+        .environment(\.phoneWorkspaceHasSyncIssues, hasSyncIssues)
         .onChange(of: selected, initial: true) { visited.insert(selected) }
         .task(id: AttentionRequest(revision: revision, phase: scenePhase)) {
             if scenePhase == .active { await refreshAttention() }
@@ -328,14 +446,84 @@ struct PhoneWorkspacePages<Content: View>: View {
     }
 }
 
+struct PhoneSheetNavigation<Route: Hashable> {
+    private(set) var path: [Route] = []
+    private(set) var forwardPath: [Route] = []
+
+    mutating func open(_ path: [Route]) {
+        guard path != self.path else { return }
+        self.path = path
+        forwardPath.removeAll()
+    }
+
+    mutating func back() {
+        if let destination = path.popLast() { forwardPath.append(destination) }
+    }
+
+    mutating func forward() {
+        if let destination = forwardPath.popLast() { path.append(destination) }
+    }
+}
+
+struct PhoneNavigationControls: View {
+    let canGoBack: Bool
+    let canGoForward: Bool
+    let back: () -> Void
+    let forward: () -> Void
+    var accessibilityPrefix = "calendar"
+
+    var body: some View {
+        if canGoBack || canGoForward {
+            HStack(spacing: 0) {
+                Button(action: back) {
+                    Label("Back", systemImage: "chevron.backward")
+                        .frame(width: 48, height: 44)
+                }
+                .disabled(!canGoBack)
+                .keyboardShortcut("[", modifiers: .command)
+                .accessibilityIdentifier("\(accessibilityPrefix).back")
+                Button(action: forward) {
+                    Label("Forward", systemImage: "chevron.forward")
+                        .frame(width: 48, height: 44)
+                }
+                .disabled(!canGoForward)
+                .keyboardShortcut("]", modifiers: .command)
+                .accessibilityIdentifier("\(accessibilityPrefix).forward")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .background(.regularMaterial, in: Capsule())
+            .overlay { Capsule().strokeBorder(.quaternary) }
+            .padding(.leading, 12)
+            .padding(.bottom, 4)
+        }
+    }
+}
+
 struct PhoneAttentionDot: View {
     var body: some View {
         Circle().fill(.red).frame(width: 7, height: 7).accessibilityHidden(true)
     }
 }
 
+struct PhoneWorkspaceMenuItem: ToolbarContent {
+    var body: some ToolbarContent {
+        if #available(iOS 27, *) {
+            menu.visibilityPriority(.high)
+        } else {
+            menu
+        }
+    }
+
+    private var menu: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { PhoneWorkspaceMenu() }
+    }
+}
+
 struct PhoneWorkspaceMenu: View {
     @Environment(\.phoneWorkspaceNavigation) private var navigation
+    @Environment(\.phoneWorkspaceHasSyncIssues) private var hasSyncIssues
+    @Environment(\.phoneWorkspaceShowsMenu) private var showsMenu
     @Environment(\.phoneAttentionClientIDs) private var attentionClientIDs
     @Environment(\.scenePhase) private var scenePhase
     @State private var showingMenu = false
@@ -343,8 +531,8 @@ struct PhoneWorkspaceMenu: View {
     private var clientsNeedAttention: Bool { !attentionClientIDs.isEmpty }
 
     var body: some View {
-        if let navigation {
-            let needsAttention = clientsNeedAttention || navigation.hasSyncIssues
+        if let navigation, showsMenu {
+            let needsAttention = clientsNeedAttention || hasSyncIssues
             Button {
                 showingMenu = true
             } label: {
@@ -372,19 +560,19 @@ struct PhoneWorkspaceMenu: View {
     }
 
     private func menuItems(_ navigation: PhoneWorkspaceNavigation) -> some View {
-        let selected = navigation.page.wrappedValue
+        let selected = navigation.page
         return VStack(spacing: 0) {
             ForEach(PhoneWorkspacePage.mainPages, id: \.self) { destination in
                 item(destination.title, icon: destination.icon, selected: selected == destination,
                      needsAttention: destination == .clients && clientsNeedAttention) {
-                    navigation.page.wrappedValue = destination
+                    navigation.open(destination)
                 }
             }
-            if navigation.hasSyncIssues {
+            if hasSyncIssues {
                 Divider()
                 item(PhoneWorkspacePage.syncIssues.title, icon: PhoneWorkspacePage.syncIssues.icon,
                      selected: selected == .syncIssues, needsAttention: true) {
-                    navigation.page.wrappedValue = .syncIssues
+                    navigation.open(.syncIssues)
                 }
             }
         }
@@ -420,9 +608,17 @@ struct PhoneWorkspaceMenu: View {
 
 extension View {
     func phoneWorkspaceMenu() -> some View {
-        toolbar {
-            ToolbarItem(placement: .topBarLeading) { PhoneWorkspaceMenu() }
-        }
+        modifier(PhoneWorkspaceMenuPlacement())
+    }
+}
+
+private struct PhoneWorkspaceMenuPlacement: ViewModifier {
+    @Environment(\.phoneWorkspaceNavigation) private var navigation
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarBackButtonHidden(navigation != nil)
+            .toolbar { PhoneWorkspaceMenuItem() }
     }
 }
 
@@ -430,32 +626,28 @@ private struct PhonePracticeTabs: View {
     let practice: PhonePractice
     let didRestore: () -> Void
     var cloudSetup: (() -> PhonePracticeSetupView)?
-    @State private var tab = PhoneWorkspacePage.calendar
-    @State private var pendingClient: UUID?
+    @State private var navigation = PhoneWorkspaceNavigation()
     @State private var recoveredDraft: LocalPracticeDraft?
     @State private var checkedDraft = false
     @State private var dataRevision = 0
     @State private var scheduleHistory = PhoneScheduleHistory()
 
     var body: some View {
-        PhoneWorkspacePages(practice: practice, revision: dataRevision, selected: $tab) { page, navigation in
+        PhoneWorkspacePages(practice: practice, revision: dataRevision, navigation: navigation) { page in
             switch page {
             case .calendar:
                 calendar
             case .clients:
-                PhoneClientsView(practice: practice, dataRevision: dataRevision, pendingClient: pendingClient,
+                PhoneClientsView(practice: practice, dataRevision: dataRevision,
                                  history: scheduleHistory, didChangeWorkspace: { dataRevision += 1 }) { visitID, date in
-                    navigation.openCalendar(PhoneCalendarJump(visitID: visitID, date: date))
+                    navigation.openCalendar(PhoneCalendarJump(visitID: visitID, date: date), in: practice.calendar)
                 }
             case .overview:
-                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: dataRevision)
+                PhoneOverviewView(practice: practice, isVisible: navigation.page == .overview, dataRevision: dataRevision)
             case .settings, .syncIssues:
                 PhonePracticeSettings(practice: practice, history: scheduleHistory,
                                       didChange: { dataRevision += 1 }, didRestore: didRestore, cloudSetup: cloudSetup)
             }
-        }
-        .onChange(of: tab) {
-            if tab != .clients { pendingClient = nil }
         }
         .task {
             guard !checkedDraft else { return }
@@ -472,8 +664,7 @@ private struct PhonePracticeTabs: View {
             DayView(practice: practice, date: selection.date, selectedVisit: selection.visitID,
                     dataRevision: dataRevision, scheduleHistory: scheduleHistory,
                     onLocalEdit: { dataRevision += 1 }, onOpenClient: { id in
-                        pendingClient = id
-                        tab = .clients
+                        navigation.openClient(id)
                     })
         }
     }
@@ -485,7 +676,7 @@ private struct PhonePracticeTabs: View {
             PhoneRecoveredProfile(practice: practice, record: record) { receipt in
                 if let receipt { scheduleHistory.record(receipt) }
                 dataRevision += 1
-                tab = .clients
+                navigation.open(.clients)
             }
         case .sessionNote:
             if let recovery = try? JSONDecoder().decode(PhoneNoteDraftRecovery.self, from: record.payload) {

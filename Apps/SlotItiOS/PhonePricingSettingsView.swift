@@ -26,7 +26,7 @@ struct PhonePricingSettingsView: View {
     @State private var revisionID: UUID?
     @State private var draftLocale: Locale?
     @State private var newDuration = ""
-    @State private var planPath: [UUID] = []
+    @State private var navigation = PhoneSheetNavigation<Page>()
     @State private var request = Load()
     @State private var needsReload = false
     @State private var loadFailed = false
@@ -36,6 +36,11 @@ struct PhonePricingSettingsView: View {
     @State private var saving = false
     @State private var savedNotice = false
     @State private var error: String?
+
+    private enum Page: Hashable {
+        case currency
+        case plan(UUID)
+    }
 
     private struct Load: Equatable {
         var discard = false
@@ -49,7 +54,7 @@ struct PhonePricingSettingsView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $planPath) {
+        NavigationStack(path: Binding(get: { navigation.path }, set: { navigation.open($0) })) {
             Form {
                 if !accessAvailable {
                     ContentUnavailableView("Pricing settings are unavailable", systemImage: "tag.slash")
@@ -89,19 +94,15 @@ struct PhonePricingSettingsView: View {
                         .accessibilityIdentifier("save-pricing")
                 }
             }
-            .navigationDestination(for: UUID.self) { id in
-                if !accessAvailable {
-                    ContentUnavailableView("Pricing settings are unavailable", systemImage: "tag.slash")
-                } else if let plan = draft.plans.first(where: { $0.id == id }) {
-                    PhonePricingPlanEditor(plan: planBinding(plan), durations: draft.durations,
-                                           capacity: draft.capacity, currency: draft.currency, canEdit: !needsReload) {
-                        if planPath.last == id { planPath.removeLast() }
-                        draft.removePlan(id)
-                    }
-                } else {
-                    ContentUnavailableView("This plan was removed", systemImage: "tag")
-                }
+            .navigationDestination(for: Page.self) { destination in
+                pricingPage(destination)
+                    .navigationBarBackButtonHidden()
             }
+        }
+        .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
+            PhoneNavigationControls(canGoBack: !navigation.path.isEmpty, canGoForward: !navigation.forwardPath.isEmpty,
+                                    back: { navigation.back() }, forward: { navigation.forward() },
+                                    accessibilityPrefix: "sheet")
         }
         .interactiveDismissDisabled(hasChanges || saving)
         .task(id: request) { await load(request) }
@@ -139,6 +140,26 @@ struct PhonePricingSettingsView: View {
     }
 
     @ViewBuilder
+    private func pricingPage(_ destination: Page) -> some View {
+        switch destination {
+        case .currency:
+            PhonePricingCurrencyPicker(selection: $draft.currency)
+        case .plan(let id):
+            if !accessAvailable {
+                ContentUnavailableView("Pricing settings are unavailable", systemImage: "tag.slash")
+            } else if let plan = draft.plans.first(where: { $0.id == id }) {
+                PhonePricingPlanEditor(plan: planBinding(plan), durations: draft.durations,
+                                       capacity: draft.capacity, currency: draft.currency, canEdit: !needsReload) {
+                    navigation.open([])
+                    draft.removePlan(id)
+                }
+            } else {
+                ContentUnavailableView("This plan was removed", systemImage: "tag")
+            }
+        }
+    }
+
+    @ViewBuilder
     private var statusRows: some View {
         if needsReload {
             Section {
@@ -161,9 +182,7 @@ struct PhonePricingSettingsView: View {
 
     private var currency: some View {
         Section {
-            NavigationLink {
-                PhonePricingCurrencyPicker(selection: $draft.currency)
-            } label: {
+            NavigationLink(value: Page.currency) {
                 LabeledContent("Currency", value: currencyLabel(draft.currency.code))
             }
             .accessibilityIdentifier("pricing-currency")
@@ -216,7 +235,7 @@ struct PhonePricingSettingsView: View {
     private var planList: some View {
         Section("Pricing Plans") {
             ForEach(draft.plans) { plan in
-                NavigationLink(plan.title, value: plan.id)
+                NavigationLink(plan.title, value: Page.plan(plan.id))
                     .swipeActions {
                         Button("Remove", role: .destructive) { draft.removePlan(plan.id) }
                     }
@@ -224,7 +243,7 @@ struct PhonePricingSettingsView: View {
             }
             Button("Add Plan", systemImage: "plus") {
                 let id = draft.addPlan()
-                planPath.append(id)
+                navigation.open([.plan(id)])
             }
             .accessibilityIdentifier("pricing-add-plan")
             if !draft.plans.isEmpty {

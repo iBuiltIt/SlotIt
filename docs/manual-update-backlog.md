@@ -16,6 +16,11 @@ and pictures have been checked in bundled Help. Follow the
   edited weekday. Retake `pricing-setup.png` with **Practice Hours…** visible
   above the pricing sections. The calendar time zone picture still matches.
 
+- In [Set up SlotIt](../manual/practice-setup.md), show the bottom pair in
+  iPhone Pricing. Capture `ios-pricing-plan-navigation.png` in a plan editor
+  with Back enabled and Forward dimmed. The Mac `pricing-setup.png` does
+  not show these iPhone controls.
+
 - In [Day Calendar](../manual/day-calendar.md), show how to right-click a
   visit and choose **Open Client** to open the solo client or group owner.
   Mention that **Back** returns to the visit. The existing Day pictures show
@@ -102,9 +107,12 @@ and pictures have been checked in bundled Help. Follow the
   Explain that pulling down in Clients or History syncs SlotIt data through
   iCloud, and that received changes appear while History stays open. Show
   how to finish or discard a profile draft after reopening SlotIt.
-  Explain that **Back** from Day returns to the same filter and **Forward**
-  opens the Calendar visit again. Capture `ios-clients-history.png` showing
-  **Needs Attention** and **Forward** after returning from Day.
+  Explain that the bottom-left **Back** returns from Day to the same History
+  filter, that another Back returns to the client profile, and that **Forward**
+  retraces those steps. Show Search under the title in Clients and History.
+  Capture `ios-clients-history.png` with **Needs
+  Attention**, Menu at the upper left, and both bottom arrows after returning
+  from Day.
 - Add iPhone steps to [Attendance and notes](../manual/attendance.md) for
   opening a visit’s actions, recording or correcting solo attendance,
   reading the previous eligible visit note, and resuming an unfinished
@@ -137,8 +145,8 @@ and pictures have been checked in bundled Help. Follow the
   and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
   for the group and purchase actions, `ios-group-attendance.png` for
   reviewing payer and credit, and `ios-overview-visit.png` for opening a
-  visit from the selected subtotal and returning with **Back**. Show **Forward**
-  on the restored subtotal. Include a large-text
+  visit from the selected subtotal and returning with **Back**. Show the
+  restored subtotal with both bottom arrows and Menu at the upper left. Include a large-text
   Overview example with the full range and totals visible. Capture
   `ios-planned-attendees-large-text.png` with the complete heading for a
   dated pair and Cancel and Save visible.
@@ -425,4 +433,10 @@ and pictures have been checked in bundled Help. Follow the
   capture `ios-practice-settings.png` showing **Backup & Restore** and
   **iCloud > Sync Now**. Frame the top-left menu in the connected Day and
   calendar periods pictures for [Day Calendar](../manual/day-calendar.md)
-  and in `ios-overview.png` for [Overview](../manual/overview.md).
+  and in `ios-overview.png` for [Overview](../manual/overview.md). Explain
+  that the bottom-left arrows appear together when either direction is
+  available. In Day Calendar’s `ios-calendar-periods.png`, show **Back**
+  enabled and **Forward** dimmed after opening Month from Year. In
+  [Clients and History](../manual/client-history.md), add
+  `ios-client-profile-navigation.png` with Menu at the upper left and the
+  bottom pair visible on a client profile.

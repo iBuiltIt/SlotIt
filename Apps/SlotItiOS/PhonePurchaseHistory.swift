@@ -18,8 +18,6 @@ struct PhonePurchaseSection: View {
     let dataRevision: Int
     let buy: () -> Void
     let mode: Mode
-    let onEdit: (PhonePurchaseEditReceipt) -> Void
-    let didChange: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -39,10 +37,7 @@ struct PhonePurchaseSection: View {
 
     var body: some View {
         Section("Purchases") {
-            NavigationLink("Purchase History") {
-                PhonePurchaseHistory(practice: practice, client: client, dataRevision: dataRevision,
-                                     allowsEdits: mode.allowsHistoryEdits, onEdit: onEdit, didChange: changed)
-            }
+            NavigationLink("Purchase History", value: PhoneClientDestination.detail(.purchases(client, allowsEdits: mode.allowsHistoryEdits)))
             .accessibilityIdentifier("open-purchase-history")
             Button("Buy Sessions", systemImage: "cart.badge.plus", action: buy)
                 .disabled(client.isArchived(on: today) || !canBuy)
@@ -83,11 +78,6 @@ struct PhonePurchaseSection: View {
 
     private var today: String { AppointmentTime.dayKey(practice.now, in: practice.calendar) }
 
-    private func changed() {
-        refresh += 1
-        didChange()
-    }
-
     private func load() async {
         let clientID = client.id
         let request = refresh
@@ -111,7 +101,6 @@ struct PhonePurchaseHistory: View {
     let client: Client
     let dataRevision: Int
     let allowsEdits: Bool
-    let onEdit: (PhonePurchaseEditReceipt) -> Void
     let didChange: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -139,13 +128,10 @@ struct PhonePurchaseHistory: View {
                     }
                     ForEach(items) { item in
                         if let receipt = item.receipt, case .transaction(let id) = item.id {
-                            NavigationLink {
-                                PhonePurchaseDetails(practice: practice, purchaseID: id, initial: receipt,
-                                    needsReview: item.needsReview, buyerName: client.name, allowsEdits: allowsEdits,
-                                    dataRevision: dataRevision, onEdit: onEdit) {
-                                        changed()
-                                    }
-                            } label: {
+                            let destination = PhoneClientDestination.detail(
+                                .purchase(id, receipt, needsReview: item.needsReview, buyerName: client.name, allowsEdits: allowsEdits)
+                            )
+                            NavigationLink(value: destination) {
                                 row(item)
                             }
                             .accessibilityIdentifier("purchase-receipt-\(id.uuidString)")
@@ -347,7 +333,7 @@ private struct PurchaseHistoryItem: Identifiable {
     }
 }
 
-private struct PhonePurchaseDetails: View {
+struct PhonePurchaseDetails: View {
     let practice: PhonePractice
     let purchaseID: UUID
     let initial: GroupPackagePurchase

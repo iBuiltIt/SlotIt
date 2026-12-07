@@ -1,36 +1,26 @@
 import SwiftUI
 
 struct PhoneCalendarJump: Equatable {
-    enum Source: Equatable {
-        case history(UUID)
-        case overview
-
-        var workspacePage: PhoneWorkspacePage {
-            switch self {
-            case .history: .clients
-            case .overview: .overview
-            }
-        }
-    }
-
-    let id = UUID()
     let visitID: UUID
     let date: Date
-    var source: Source? = nil
 }
 
-struct PhoneCalendarForward: View {
-    let source: PhoneCalendarJump.Source
-    @Environment(\.phoneWorkspaceNavigation) private var navigation
+struct PhoneCalendarPosition {
+    struct Page {
+        let id = UUID()
+        var period: PhoneCalendarPeriod
+        var date: Date
+        var visitID: UUID? = nil
+        var scrollMark: String? = nil
+        var showsAllVisits = false
+    }
 
-    var body: some View {
-        if let history = navigation?.calendarHistory, history.forwardSource == source {
-            Button { history.forwardRequest = UUID() } label: {
-                Label("Forward", systemImage: "chevron.forward")
-            }
-            .keyboardShortcut("]", modifiers: .command)
-            .accessibilityIdentifier("calendar.forward")
-        }
+    var page: Page
+    var filter = ""
+    var showingFilter = false
+
+    init(date: Date) {
+        page = Page(period: .day, date: date)
     }
 }
 
@@ -45,11 +35,7 @@ struct PhoneCalendarView<DayContent: View>: View {
     let dataRevision: Int
     private let dayContent: (PhoneCalendarDaySelection) -> DayContent
 
-    @State private var page: Page
-    @State private var backPages: [HistoryEntry] = []
-    @State private var forwardPages: [HistoryEntry] = []
-    @State private var filter = ""
-    @State private var showingFilter = false
+    @State private var standaloneNavigation = PhoneWorkspaceNavigation()
     @State private var display: PhoneCalendarProjection?
     @State private var displayedKey: LoadKey?
     @State private var failure: LoadKey?
@@ -58,20 +44,28 @@ struct PhoneCalendarView<DayContent: View>: View {
     @Environment(\.locale) private var locale
     @Environment(\.phoneWorkspaceNavigation) private var navigation
 
-    private struct Page {
-        let id = UUID()
-        var period: PhoneCalendarPeriod
-        var date: Date
-        var visitID: UUID? = nil
-        var scrollMark: String? = nil
-        var showsAllVisits = false
+    private var history: PhoneWorkspaceNavigation { navigation ?? standaloneNavigation }
+
+    private var position: PhoneCalendarPosition {
+        get { history.calendar ?? PhoneCalendarPosition(date: initialDate) }
+        nonmutating set { history.calendar = newValue }
     }
 
-    private struct HistoryEntry {
-        let page: Page
-        let filter: String
-        let showingFilter: Bool
-        var source: PhoneCalendarJump.Source? = nil
+    private var initialDate: Date { practice.calendar.startOfDay(for: practice.now) }
+
+    private var page: PhoneCalendarPosition.Page {
+        get { position.page }
+        nonmutating set { position.page = newValue }
+    }
+
+    private var filter: String {
+        get { position.filter }
+        nonmutating set { position.filter = newValue }
+    }
+
+    private var showingFilter: Bool {
+        get { position.showingFilter }
+        nonmutating set { position.showingFilter = newValue }
     }
 
     private struct LoadKey: Equatable {
@@ -91,7 +85,6 @@ struct PhoneCalendarView<DayContent: View>: View {
         self.pendingJump = pendingJump
         self.dataRevision = dataRevision
         self.dayContent = dayContent
-        _page = State(initialValue: Page(period: .day, date: practice.calendar.startOfDay(for: practice.now)))
     }
 
     var body: some View {
@@ -107,21 +100,8 @@ struct PhoneCalendarView<DayContent: View>: View {
                     }
                 }
                 .toolbar {
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        if !backPages.isEmpty || !forwardPages.isEmpty {
-                            Button(action: back) { Label("Back", systemImage: "chevron.backward") }
-                                .disabled(backPages.isEmpty)
-                                .keyboardShortcut("[", modifiers: .command)
-                                .accessibilityIdentifier("calendar.back")
-                            Spacer()
-                            Button(action: forward) { Label("Forward", systemImage: "chevron.forward") }
-                                .disabled(forwardPages.isEmpty)
-                                .keyboardShortcut("]", modifiers: .command)
-                                .accessibilityIdentifier("calendar.forward")
-                        }
-                    }
-                    ToolbarItemGroup(placement: .topBarLeading) {
-                        PhoneWorkspaceMenu()
+                    PhoneWorkspaceMenuItem()
+                    ToolbarItem(placement: .topBarLeading) {
                         Button("Today", action: showToday)
                             .accessibilityIdentifier(pagingID("today"))
                     }
@@ -142,14 +122,15 @@ struct PhoneCalendarView<DayContent: View>: View {
                 .onChange(of: pendingJump, initial: true) {
                     if let pendingJump { openDay(pendingJump.date, visitID: pendingJump.visitID) }
                 }
-                .onChange(of: navigation?.calendarHistory.jump, initial: true) {
-                    guard let navigation, let request = navigation.calendarHistory.jump else { return }
-                    navigation.calendarHistory.jump = nil
-                    openDay(request.date, visitID: request.visitID, source: request.source)
+                .onAppear {
+                    if history.calendar == nil { history.calendar = PhoneCalendarPosition(date: initialDate) }
                 }
-                .onChange(of: navigation?.calendarHistory.forwardRequest) {
-                    if navigation?.calendarHistory.forwardSource == forwardPages.last?.source { forward() }
-                }
+        }
+        .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
+            if navigation == nil {
+                PhoneNavigationControls(canGoBack: history.canGoBack, canGoForward: history.canGoForward,
+                                        back: history.back, forward: history.forward)
+            }
         }
         .environment(\.calendar, calendar)
         .environment(\.timeZone, calendar.timeZone)
@@ -166,7 +147,7 @@ struct PhoneCalendarView<DayContent: View>: View {
             .padding(.vertical, 8)
             if showingFilter && (page.period == .week || page.period == .month) {
                 HStack {
-                    TextField("Filter by client", text: $filter)
+                    TextField("Filter by client", text: Binding(get: { filter }, set: { filter = $0 }))
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("calendar.filter.query")
                     if !filter.isEmpty { Button("Clear") { filter = "" } }
@@ -260,7 +241,7 @@ struct PhoneCalendarView<DayContent: View>: View {
                         .refreshable { await load(key) }
                 } else {
                     PhoneCalendarMonthView(days: days, selected: page.date, calendar: calendar,
-                                           scrollMark: scrollBinding, showsAll: $page.showsAllVisits,
+                                           scrollMark: scrollBinding, showsAll: Binding(get: { page.showsAllVisits }, set: { page.showsAllVisits = $0 }),
                                            clock: { practice.now }, selectDay: setDate, openDay: { openDay($0, visitID: $1) })
                         .refreshable { await load(key) }
                 }
@@ -326,11 +307,15 @@ struct PhoneCalendarView<DayContent: View>: View {
     }
 
     private func updateScrollMark() {
-        switch page.period {
-        case .day: break
-        case .week: page.scrollMark = PhoneCalendarWeekView.dayMark(page.date)
-        case .month: page.scrollMark = "month.grid"
-        case .year: page.scrollMark = PhoneCalendarYearView.monthMark(page.date, calendar: calendar)
+        page.scrollMark = scrollMark(for: page.period)
+    }
+
+    private func scrollMark(for period: PhoneCalendarPeriod) -> String? {
+        switch period {
+        case .day: nil
+        case .week: PhoneCalendarWeekView.dayMark(page.date)
+        case .month: "month.grid"
+        case .year: PhoneCalendarYearView.monthMark(page.date, calendar: calendar)
         }
     }
 
@@ -344,55 +329,27 @@ struct PhoneCalendarView<DayContent: View>: View {
     }
 
     private func switchPeriod(_ period: PhoneCalendarPeriod) {
-        page = Page(period: period, date: page.date)
-        updateScrollMark()
+        guard period != page.period else { return }
+        jump(to: .init(period: period, date: page.date, scrollMark: scrollMark(for: period)))
     }
 
-    private func openDay(_ date: Date, visitID: UUID?, source: PhoneCalendarJump.Source? = nil) {
+    private func openDay(_ date: Date, visitID: UUID?) {
         let destination = calendar.startOfDay(for: date)
-        guard source != nil || page.period != .day || page.date != destination || page.visitID != visitID else { return }
-        jump(to: Page(period: .day, date: destination, visitID: visitID), source: source)
+        guard page.period != .day || page.date != destination || page.visitID != visitID else { return }
+        jump(to: .init(period: .day, date: destination, visitID: visitID))
     }
 
     private func openMonth(_ month: Date) {
         guard let days = calendar.range(of: .day, in: .month, for: month) else { return }
         let goalDay = min(calendar.component(.day, from: page.date), days.count)
         let date = calendar.date(byAdding: .day, value: goalDay - 1, to: month) ?? month
-        jump(to: Page(period: .month, date: date, scrollMark: "month.grid"))
+        jump(to: .init(period: .month, date: date, scrollMark: "month.grid"))
     }
 
-    private func jump(to destination: Page, source: PhoneCalendarJump.Source? = nil) {
-        backPages.append(historyEntry(source: source))
-        if backPages.count > 40 { backPages.removeFirst() }
-        forwardPages.removeAll()
-        navigation?.calendarHistory.forwardSource = nil
-        page = destination
-    }
-
-    private func back() {
-        guard let previous = backPages.popLast() else { return }
-        forwardPages.append(historyEntry(source: previous.source))
-        restore(previous)
-        navigation?.calendarHistory.forwardSource = previous.source
-        if let source = previous.source { navigation?.page.wrappedValue = source.workspacePage }
-    }
-
-    private func forward() {
-        guard let next = forwardPages.popLast() else { return }
-        backPages.append(historyEntry(source: next.source))
-        restore(next)
-        navigation?.calendarHistory.forwardSource = nil
-        if next.source != nil { navigation?.page.wrappedValue = .calendar }
-    }
-
-    private func historyEntry(source: PhoneCalendarJump.Source?) -> HistoryEntry {
-        HistoryEntry(page: page, filter: filter, showingFilter: showingFilter, source: source)
-    }
-
-    private func restore(_ entry: HistoryEntry) {
-        page = entry.page
-        filter = entry.filter
-        showingFilter = entry.showingFilter
+    private func jump(to destination: PhoneCalendarPosition.Page) {
+        var next = position
+        next.page = destination
+        history.openCalendar(next)
     }
 }
 

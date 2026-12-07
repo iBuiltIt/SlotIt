@@ -50,10 +50,19 @@ The native app runs with the shared `SlotItStore`, `SlotItDomain`, and
 GRDB. See [status](status.md#current-focus) for current Simulator and
 signed device evidence.
 
-The top-left menu shares the toolbar row with **Today** in Calendar and
-Overview. It opens **Calendar**, **Clients**, **Overview**, and **Settings**
-and keeps each screen’s navigation when switching. The menu button has a red dot whenever either **Clients** or **Review Sync Issues**
-does. **Clients** uses the same awake issues as the client rows and Session
+The workspace menu stays at the upper left and shares the toolbar row with
+**Today** in Calendar and Overview. It opens **Calendar**, **Clients**,
+**Overview**, and **Settings**. **Back** and **Forward** share one compact
+control at the bottom left. Both appear when either direction is available.
+An unavailable direction is disabled. A new destination clears Forward.
+Back and Forward retrace workspace destinations, client screens, and
+Calendar drill-downs. Returning from a Calendar jump restores the source
+History filter or expanded Overview subtotal. Forward reopens the visited
+date and selection. Closing a sheet returns to the workspace’s current
+screen.
+
+The menu button has a red dot whenever either **Clients** or
+**Review Sync Issues** does. **Clients** uses the same awake issues as the client rows and Session
 Log. **Review Sync Issues** appears when a conflict or iCloud recovery needs
 attention. It opens the existing review for the affected item. Normal sync
 progress and offline queued edits are visible under **Settings > iCloud**,

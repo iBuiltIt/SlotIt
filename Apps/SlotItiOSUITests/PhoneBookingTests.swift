@@ -526,7 +526,31 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(license.waitForExistence(timeout: 5))
         XCTAssertTrue(license.label.contains("public domain"))
         keepScreenshot(app, named: "Bundled Unlicense")
+        let aboutBack = app.buttons["sheet.back"]
+        let aboutForward = app.buttons["sheet.forward"]
+        XCTAssertTrue(aboutBack.isEnabled)
+        XCTAssertFalse(aboutForward.isEnabled)
+        aboutBack.tap()
+        XCTAssertTrue(element("about.unlicense", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(aboutForward.isEnabled)
+        aboutForward.tap()
+        XCTAssertTrue(license.waitForExistence(timeout: 5))
         element("about.close", in: app).tap()
+
+        labelled("Pricing", in: app).tap()
+        let currency = element("pricing-currency", in: app)
+        XCTAssertTrue(currency.waitForExistence(timeout: 8))
+        currency.tap()
+        let pricing = app.navigationBars["Pricing Settings"]
+        let currencyPage = app.navigationBars["Currency"]
+        XCTAssertTrue(currencyPage.waitForExistence(timeout: 5))
+        app.buttons["sheet.back"].tap()
+        XCTAssertTrue(pricing.waitForExistence(timeout: 5))
+        app.buttons["sheet.forward"].tap()
+        XCTAssertTrue(currencyPage.waitForExistence(timeout: 5))
+        app.buttons["sheet.back"].tap()
+        XCTAssertTrue(pricing.waitForExistence(timeout: 5))
+        app.navigationBars["Pricing Settings"].buttons["Done"].tap()
 
         labelled("Backup & Restore", in: app).tap()
         XCTAssertTrue(element("backup.export", in: app).waitForExistence(timeout: 5))
@@ -585,6 +609,8 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(opening.waitForExistence(timeout: 10))
         app.buttons["day.next"].tap()
         XCTAssertTrue(opening.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["calendar.back"].exists)
+        XCTAssertFalse(app.buttons["calendar.forward"].exists)
         opening.tap()
         chooseClient("Avery Example", in: app)
         app.buttons["booking.save"].tap()
@@ -594,18 +620,38 @@ final class PhoneBookingTests: XCTestCase {
         let id = String(booked.identifier.dropFirst("day.visit.".count))
         app.buttons["day.today"].tap()
         openWorkspacePage("Clients", in: app)
+        assertWorkspaceNavigation(in: app, back: true, forward: false)
+        assertSearchClearsNavigation("Search clients", in: app)
         keepScreenshot(app, named: "Clients")
         labelled("Avery Example", in: app).tap()
+        assertWorkspaceNavigation(in: app, back: true, forward: false)
         element("open-client-history", in: app).tap()
         element("session-log-filter", in: app).tap()
         labelled("Scheduled", in: app).tap()
+        assertSearchClearsNavigation("Search sessions", in: app)
         keepScreenshot(app, named: "Client history")
         element("history-visit-\(id)", in: app).tap()
 
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
-        element("calendar.back", in: app).tap()
+        assertWorkspaceNavigation(in: app, back: true, forward: false)
+        app.buttons["calendar.back"].tap()
         XCTAssertTrue(element("history-visit-\(id)", in: app).waitForExistence(timeout: 5))
+        assertWorkspaceNavigation(in: app, back: true, forward: true)
+
+        goBack(from: "History", to: "Avery Example", in: app)
+        goBack(from: "Avery Example", to: "Clients", in: app)
+        app.buttons["calendar.back"].tap()
+        XCTAssertTrue(app.buttons["day.today"].waitForExistence(timeout: 5))
+        assertWorkspaceNavigation(in: app, back: false, forward: true)
+
+        tapCalendarForward(in: app)
+        XCTAssertTrue(app.navigationBars["Clients"].waitForExistence(timeout: 5))
+        tapCalendarForward(in: app)
+        XCTAssertTrue(app.navigationBars["Avery Example"].waitForExistence(timeout: 5))
+        tapCalendarForward(in: app)
+        XCTAssertTrue(element("history-visit-\(id)", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("session-log-filter", in: app).label.contains("Scheduled"))
         tapCalendarForward(in: app)
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
@@ -702,12 +748,36 @@ final class PhoneBookingTests: XCTestCase {
 
     @MainActor
     private func tapCalendarForward(in app: XCUIApplication) {
-        let buttons = app.buttons.matching(identifier: "calendar.forward")
-        for button in buttons.allElementsBoundByIndex.reversed() where button.isHittable && button.isEnabled {
-            button.tap()
-            return
-        }
-        XCTFail("Couldn’t find the visible Forward button. \(app.debugDescription)")
+        let forward = app.buttons["calendar.forward"]
+        XCTAssertTrue(forward.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(forward.isEnabled)
+        forward.tap()
+    }
+
+    @MainActor
+    private func assertWorkspaceNavigation(in app: XCUIApplication, back: Bool, forward: Bool,
+                                           file: StaticString = #filePath, line: UInt = #line) {
+        let menu = app.buttons["workspace-menu"]
+        let backButton = app.buttons["calendar.back"]
+        let forwardButton = app.buttons["calendar.forward"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertEqual(app.buttons.matching(identifier: "calendar.back").count, 1, file: file, line: line)
+        XCTAssertEqual(app.buttons.matching(identifier: "calendar.forward").count, 1, file: file, line: line)
+        XCTAssertEqual(backButton.isEnabled, back, file: file, line: line)
+        XCTAssertEqual(forwardButton.isEnabled, forward, file: file, line: line)
+        XCTAssertLessThan(menu.frame.minX, app.frame.width / 5, file: file, line: line)
+        XCTAssertLessThan(menu.frame.maxY, app.frame.height / 4, file: file, line: line)
+        XCTAssertGreaterThan(backButton.frame.midY, app.frame.height * 0.85, file: file, line: line)
+        XCTAssertEqual(backButton.frame.midY, forwardButton.frame.midY, accuracy: 1, file: file, line: line)
+        XCTAssertLessThan(backButton.frame.midX, forwardButton.frame.midX, file: file, line: line)
+        XCTAssertFalse(app.buttons["BackButton"].exists, file: file, line: line)
+    }
+
+    @MainActor
+    private func assertSearchClearsNavigation(_ placeholder: String, in app: XCUIApplication) {
+        let search = app.searchFields[placeholder]
+        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertLessThan(search.frame.maxY, app.buttons["calendar.back"].frame.minY)
     }
 
     @MainActor
@@ -1349,8 +1419,8 @@ final class PhoneBookingTests: XCTestCase {
 
     @MainActor
     private func goBack(from current: String, to previous: String, in app: XCUIApplication) {
-        let destination = app.navigationBars[current].buttons[previous]
-        let back = destination.isHittable ? destination : app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(app.navigationBars[current].waitForExistence(timeout: 5), app.debugDescription)
+        let back = app.buttons["calendar.back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         back.tap()
         XCTAssertTrue(app.navigationBars[previous].waitForExistence(timeout: 8), app.debugDescription)
@@ -1377,13 +1447,10 @@ final class PhoneBookingTests: XCTestCase {
 
     @MainActor
     private func openWorkspacePage(_ name: String, in app: XCUIApplication) {
-        let menus = app.buttons.matching(identifier: "workspace-menu")
-        XCTAssertTrue(menus.firstMatch.waitForExistence(timeout: 5))
-        guard let menu = menus.allElementsBoundByIndex.first(where: \.isHittable) else {
-            XCTFail("Couldn’t find the visible workspace menu. \(app.debugDescription)")
-            return
-        }
-        menu.tap()
+        let menu = app.buttons["workspace-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+        // The Simulator can report the Menu button as non-hittable while it is visible.
+        menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let destination = app.buttons[name]
         XCTAssertTrue(destination.waitForExistence(timeout: 5), app.debugDescription)
         destination.tap()

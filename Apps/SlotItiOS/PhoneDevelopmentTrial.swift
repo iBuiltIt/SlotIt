@@ -16,7 +16,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var showingLocalHours = false
     @State private var sampleNeedsRetry = false
     @State private var localWorkspaceRevision = 0
-    @State private var tab = PhoneWorkspacePage.calendar
+    @State private var navigation = PhoneWorkspaceNavigation()
     @State private var checked = false
     @State private var loading = false
     @State private var foregroundRequest: UUID?
@@ -35,7 +35,6 @@ struct PhoneDevelopmentTrial: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var scheduleHistory = PhoneScheduleHistory()
-    @State private var pendingClient: UUID?
     private let ownerPractice = DevelopmentSyncHost.usesSharedPracticeSetup
 
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
@@ -68,7 +67,7 @@ struct PhoneDevelopmentTrial: View {
             showingPricingIssue = false
             showingPreservedWork = false
             showingRecurringEndDates = false
-            if tab == .syncIssues { tab = .calendar }
+            navigation.removeSyncIssues()
         }
         .confirmationDialog(setupWorkspace == nil && !ownerPractice ? "Publish this sample to iCloud?" : "Continue uploading your SlotIt data?",
                             isPresented: $showingPublish, titleVisibility: .visible) {
@@ -220,22 +219,22 @@ struct PhoneDevelopmentTrial: View {
             selectedBooking = nil
             showingPricingIssue = false
             syncIssues = PracticeSyncIssues()
-            tab = .calendar
+            navigation = PhoneWorkspaceNavigation()
         }
     }
 
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
-        return PhoneWorkspacePages(practice: practice, revision: revision, selected: $tab,
-                                   hasSyncIssues: needsSyncAttention) { page, navigation in
+        return PhoneWorkspacePages(practice: practice, revision: revision, navigation: navigation,
+                                   hasSyncIssues: needsSyncAttention) { page in
             switch page {
             case .calendar:
                 calendar(practice)
             case .clients:
-                PhoneClientsView(practice: practice, dataRevision: revision, pendingClient: pendingClient,
+                PhoneClientsView(practice: practice, dataRevision: revision,
                     history: scheduleHistory, personalPurchaseAccess: personalPurchaseAccess(for: practice),
                     didChangeWorkspace: localEdit) { id, date in
-                        navigation.openCalendar(PhoneCalendarJump(visitID: id, date: date))
+                        navigation.openCalendar(PhoneCalendarJump(visitID: id, date: date), in: practice.calendar)
                     }
                     .environment(sync)
                     .environment(\.phoneClientSyncNow, syncNow)
@@ -244,7 +243,7 @@ struct PhoneDevelopmentTrial: View {
                                  sync.noteComparisonAccess(in: practice.store, reader: practice.reader) { canEditWorkspace })
                     .disabled(!canEditWorkspace)
             case .overview:
-                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: revision)
+                PhoneOverviewView(practice: practice, isVisible: navigation.page == .overview, dataRevision: revision)
             case .syncIssues:
                 if let binding = sync.cachedBinding {
                     syncIssueReview(practice, binding: binding)
@@ -287,14 +286,11 @@ struct PhoneDevelopmentTrial: View {
         .modifier(PhoneConnectedProfileDraftRecovery(practice: practice, canEdit: canEditWorkspace) { receipt in
             if let receipt { scheduleHistory.record(receipt) }
             localEdit()
-            tab = .clients
+            navigation.open(.clients)
         })
         .task(id: SyncIssueRequest(binding: sync.cachedBinding, revision: revision,
                                    canReview: canEditWorkspace)) {
             await refreshSyncIssues(practice)
-        }
-        .onChange(of: tab) {
-            if tab != .clients { pendingClient = nil }
         }
     }
 
@@ -327,8 +323,7 @@ struct PhoneDevelopmentTrial: View {
                     includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots && sync.cachedBinding != nil,
                     writesEnabled: { canEditWorkspace },
                     onLocalEdit: localEdit, onOpenClient: { id in
-                        pendingClient = id
-                        tab = .clients
+                        navigation.openClient(id)
                     })
                 .environment(\.attendanceMoveTrialAccess,
                              sync.attendanceMoveTrialAccess(in: practice.store) { canEditWorkspace })
@@ -399,7 +394,7 @@ struct PhoneDevelopmentTrial: View {
                         Button("Open Restored Data") { Task { await installReplacement(target) } }
                             .disabled(loading || sync.session.isBusy)
                     } else if canSyncNow {
-                        Button("Open Sync Settings") { tab = .settings }
+                        Button("Open Sync Settings") { navigation.open(.settings) }
                     }
                 }
                 if (preservedWork?.total ?? 0) > 0 {

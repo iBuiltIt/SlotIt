@@ -17,6 +17,7 @@ struct PhoneHelpView: View {
     @State private var jump = UUID()
     @State private var completedJump: UUID?
     @State private var history: [ReadingPlace] = []
+    @State private var forwardHistory: [ReadingPlace] = []
     @State private var query = ""
     @State private var selectedResult: String?
     @State private var readingResult = false
@@ -62,11 +63,6 @@ struct PhoneHelpView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    if !history.isEmpty && !showingResults {
-                        Button("Back", systemImage: "chevron.backward", action: goBack)
-                            .labelStyle(.iconOnly)
-                            .accessibilityIdentifier("help.back")
-                    }
                     if location.topic != PhoneHelpTopics.contents || searching {
                         Button("Contents", action: openContents)
                             .accessibilityIdentifier("help.contents")
@@ -77,6 +73,12 @@ struct PhoneHelpView: View {
                         .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("help.close")
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
+            if !showingResults {
+                PhoneNavigationControls(canGoBack: !history.isEmpty, canGoForward: !forwardHistory.isEmpty,
+                                        back: goBack, forward: goForward, accessibilityPrefix: "sheet")
             }
         }
         .sheet(item: $picture) { image in PhoneHelpPictureView(picture: image) }
@@ -306,13 +308,13 @@ struct PhoneHelpView: View {
 
     private func openContents() {
         updateQuery("")
-        history.removeAll()
-        navigate(to: PhoneHelpLocation(topic: PhoneHelpTopics.contents), remembering: false)
+        navigate(to: PhoneHelpLocation(topic: PhoneHelpTopics.contents), remembering: true)
     }
 
     private func open(_ result: PhoneHelpTopics.Match) {
         readingResult = true
         selectedResult = result.id
+        forwardHistory.removeAll()
         navigate(to: result.location, remembering: false)
     }
 
@@ -322,14 +324,25 @@ struct PhoneHelpView: View {
 
     private func goBack() {
         guard let place = history.popLast() else { return }
+        forwardHistory.append(currentPlace)
         navigate(to: place.location, remembering: false, block: place.block)
+    }
+
+    private func goForward() {
+        guard let place = forwardHistory.popLast() else { return }
+        history.append(currentPlace)
+        navigate(to: place.location, remembering: false, block: place.block)
+    }
+
+    private var currentPlace: ReadingPlace {
+        ReadingPlace(location: location, block: visibleBlock ?? target)
     }
 
     private func navigate(to next: PhoneHelpLocation, remembering: Bool, block: Int? = nil) {
         let nextBlock = block ?? topics.blockIndex(for: next)
-        let previous = visibleBlock ?? target
-        if remembering && (next != location || previous != nextBlock) {
-            history.append(ReadingPlace(location: location, block: previous))
+        if remembering && (next != location || currentPlace.block != nextBlock) {
+            history.append(currentPlace)
+            forwardHistory.removeAll()
         }
         searchFocused = false
         location = next

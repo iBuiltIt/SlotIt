@@ -56,9 +56,8 @@ struct PhoneOverviewView: View {
             .navigationTitle("Overview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { PhoneCalendarForward(source: .overview) }
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    PhoneWorkspaceMenu()
+                PhoneWorkspaceMenuItem()
+                ToolbarItem(placement: .topBarLeading) {
                     Button("Today") { select(practice.now) }
                         .accessibilityIdentifier("overview.today")
                 }
@@ -212,7 +211,7 @@ struct PhoneOverviewView: View {
     private func visitRow(_ visit: PracticeOverview.Visit, report: PracticeOverview) -> some View {
         Button {
             lastOpenedVisitID = visit.id
-            navigation?.openCalendar(PhoneCalendarJump(visitID: visit.id, date: visit.calendarDate, source: .overview))
+            navigation?.openCalendar(PhoneCalendarJump(visitID: visit.id, date: visit.calendarDate), in: practice.calendar)
         } label: {
             PhoneOverviewVisitRow(visit: visit, showName: mode == .day, calendar: calendar,
                                   defaultCurrency: report.currency, showsCurrencyCode: PhoneOverviewLabels.isMultiCurrency(report.totals))

@@ -19,6 +19,7 @@ struct PhoneClientHistoryView: View {
     let practice: PhonePractice
     let client: Client
     let canEditVisits: Bool
+    @Bindable var reading: ReadingPosition
     let onBookingEdit: (BookingEditReceipt) -> Void
     let onPurchaseEdit: (PhonePurchaseEditReceipt) -> Void
     let didChangeAttention: () -> Void
@@ -29,13 +30,12 @@ struct PhoneClientHistoryView: View {
     @Environment(\.phoneWorkspaceNavigation) private var navigation
     @Environment(\.phoneConnectedHistoryCanWrite) private var connectedCanWrite
     @Environment(\.sessionNoteComparisonAccess) private var noteAccess
-    @State private var historyID = UUID()
     @State private var returnRows: [UUID] = []
     @State private var noteEdit: NoteEdit?
     @State private var deletion: Deletion?
     @State private var deletionFailed = false
-    @State private var filter = Filter.history
-    @State private var search = ""
+    private var filter: Filter { reading.filter }
+    private var search: String { reading.search }
     @State private var visits: [SessionVisit]?
     @State private var balance: SessionBalance?
     @State private var loadFailed = false
@@ -50,7 +50,14 @@ struct PhoneClientHistoryView: View {
     @State private var reviewMessage: String?
     @State private var actionMessage: String?
 
-    private enum Filter: String, CaseIterable {
+    @MainActor
+    @Observable
+    final class ReadingPosition {
+        var filter = Filter.history
+        var search = ""
+    }
+
+    enum Filter: String, CaseIterable {
         case history = "History"
         case scheduled = "Scheduled"
         case attention = "Needs Attention"
@@ -151,16 +158,13 @@ struct PhoneClientHistoryView: View {
             TimelineView(.everyMinute) { _ in
                 historyList(asOf: practice.now)
             }
-            .onChange(of: navigation?.page.wrappedValue) { restoreReadingPosition(scroll) }
+            .onChange(of: navigation?.page) { restoreReadingPosition(scroll) }
             .onChange(of: loadedRequest) { restoreReadingPosition(scroll) }
         }
         .navigationTitle("History")
         .phoneWorkspaceMenu()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { PhoneCalendarForward(source: .history(historyID)) }
-        }
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, prompt: "Search sessions")
+        .searchable(text: $reading.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search sessions")
         .task(id: request) { await load(request) }
         .task(id: reviewRequest?.id) {
             if let reviewRequest { await openReview(reviewRequest) }
@@ -254,7 +258,7 @@ struct PhoneClientHistoryView: View {
     private func historyList(asOf now: Date) -> some View {
         List {
             Section {
-                Picker("Show sessions", selection: $filter) {
+                Picker("Show sessions", selection: $reading.filter) {
                     ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .accessibilityIdentifier("session-log-filter")
@@ -668,11 +672,11 @@ struct PhoneClientHistoryView: View {
         let date: Date
         if case .booking(let booking) = visit.source, let time = booking.time { date = time.start }
         else { date = visit.time.start }
-        navigation?.openCalendar(PhoneCalendarJump(visitID: visit.id, date: date, source: .history(historyID)))
+        navigation?.openCalendar(PhoneCalendarJump(visitID: visit.id, date: date), in: practice.calendar)
     }
 
     private func restoreReadingPosition(_ scroll: ScrollViewProxy) {
-        guard navigation?.page.wrappedValue == .clients, loadedRequest == request, !loadFailed,
+        guard navigation?.page == .clients, loadedRequest == request, !loadFailed,
               let original = returnRows.first, let visits else { return }
         let visibleIDs = Set(visible(visits, asOf: practice.now).map(\.id))
         if !visibleIDs.contains(original), let nearest = returnRows.first(where: visibleIDs.contains) {

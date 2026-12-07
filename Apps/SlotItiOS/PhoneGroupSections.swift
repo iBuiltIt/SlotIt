@@ -7,11 +7,6 @@ struct PhoneGroupSections: View {
     let client: Client
     let dataRevision: Int
     let createGroup: () -> Void
-    let onOpenClient: (UUID) -> Void
-    let onOpenVisit: (UUID, Date) -> Void
-    let onGroupEdit: (String, GroupEditReceipt) -> Void
-    let didChange: () -> Void
-
     @Environment(\.scenePhase) private var scenePhase
     @State private var active: [ClientGroup] = []
     @State private var past: [ClientGroup] = []
@@ -50,19 +45,10 @@ struct PhoneGroupSections: View {
     }
 
     private func groupLink(_ group: ClientGroup, past: Bool) -> some View {
-        NavigationLink {
-            PhoneGroupDetails(practice: practice, initial: group, client: client, past: past, canChange: canCreate, dataRevision: dataRevision,
-                              onOpenClient: onOpenClient, onOpenVisit: onOpenVisit, onGroupEdit: onGroupEdit,
-                              didChange: groupChanged)
-        } label: {
+        NavigationLink(value: PhoneClientDestination.detail(.group(group, client: client, past: past))) {
             Text(group.roster.name)
         }
         .accessibilityIdentifier("group-\(group.id.uuidString)")
-    }
-
-    private func groupChanged() {
-        refresh += 1
-        didChange()
     }
 
     private func loadGroups() async {
@@ -86,7 +72,7 @@ struct PhoneGroupSections: View {
     }
 }
 
-private struct PhoneGroupDetails: View {
+struct PhoneGroupDetails: View {
     let practice: PhonePractice
     let client: Client
     let canChange: Bool

@@ -7,9 +7,14 @@ struct PhoneAboutView: View {
     @Environment(\.dismiss) private var dismiss
     @AccessibilityFocusState private var copyFocused: Bool
     @State private var copied = false
+    @State private var navigation = PhoneSheetNavigation<Page>()
+
+    private enum Page: Hashable {
+        case terms, thirdParty, unlicense, grdb, sqlite
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: Binding(get: { navigation.path }, set: { navigation.open($0) })) {
             List {
                 Section {
                     LabeledContent("Version", value: version)
@@ -27,17 +32,9 @@ struct PhoneAboutView: View {
                     }
                 }
                 Section {
-                    NavigationLink {
-                        terms
-                    } label: {
-                        Text("License and Terms")
-                    }
+                    NavigationLink("License and Terms", value: Page.terms)
                     .accessibilityIdentifier("about.terms")
-                    NavigationLink {
-                        thirdParty
-                    } label: {
-                        Text("Third-Party Software")
-                    }
+                    NavigationLink("Third-Party Software", value: Page.thirdParty)
                     .accessibilityIdentifier("about.thirdParty")
                 } footer: {
                     Text("© 2026 Stefan Wessels")
@@ -48,6 +45,27 @@ struct PhoneAboutView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { closeButton }
             }
+            .navigationDestination(for: Page.self) { page in
+                switch page {
+                case .terms: terms
+                case .thirdParty: thirdParty
+                case .unlicense: textPage(title: "Unlicense", text: notice("LICENSE"))
+                case .grdb: textPage(title: "GRDB.swift", text: notice("GRDB-LICENSE", extension: "txt"))
+                case .sqlite:
+                    textPage(title: "SQLite", text: """
+                        SlotIt uses the SQLite library supplied by iOS.
+
+                        The SQLite authors dedicated the SQLite code and documentation to the public domain.
+
+                        https://sqlite.org/copyright.html
+                        """)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
+            PhoneNavigationControls(canGoBack: !navigation.path.isEmpty, canGoForward: !navigation.forwardPath.isEmpty,
+                                    back: { navigation.back() }, forward: { navigation.forward() },
+                                    accessibilityPrefix: "sheet")
         }
     }
 
@@ -65,37 +83,25 @@ struct PhoneAboutView: View {
                 Text(verbatim: notice("SlotIt-Terms", extension: "txt"))
                     .textSelection(.enabled)
             }
-            NavigationLink {
-                textPage(title: "Unlicense", text: notice("LICENSE"))
-            } label: {
-                Text("Read Full Unlicense")
-            }
+            NavigationLink("Read Full Unlicense", value: Page.unlicense)
             .accessibilityIdentifier("about.unlicense")
         }
         .navigationTitle("License and Terms")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden()
         .toolbar { ToolbarItem(placement: .confirmationAction) { closeButton } }
     }
 
     private var thirdParty: some View {
         List {
-            NavigationLink("GRDB.swift (MIT)") {
-                textPage(title: "GRDB.swift", text: notice("GRDB-LICENSE", extension: "txt"))
-            }
-            .accessibilityIdentifier("about.grdb")
-            NavigationLink("SQLite (Public Domain)") {
-                textPage(title: "SQLite", text: """
-                    SlotIt uses the SQLite library supplied by iOS.
-
-                    The SQLite authors dedicated the SQLite code and documentation to the public domain.
-
-                    https://sqlite.org/copyright.html
-                    """)
-            }
-            .accessibilityIdentifier("about.sqlite")
+            NavigationLink("GRDB.swift (MIT)", value: Page.grdb)
+                .accessibilityIdentifier("about.grdb")
+            NavigationLink("SQLite (Public Domain)", value: Page.sqlite)
+                .accessibilityIdentifier("about.sqlite")
         }
         .navigationTitle("Third-Party Software")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden()
         .toolbar { ToolbarItem(placement: .confirmationAction) { closeButton } }
     }
 
@@ -109,6 +115,7 @@ struct PhoneAboutView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden()
         .toolbar { ToolbarItem(placement: .confirmationAction) { closeButton } }
     }
 

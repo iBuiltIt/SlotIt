@@ -174,6 +174,6 @@ struct PhonePricingCurrencyPicker: View {
         }
         .navigationTitle("Currency")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, prompt: "Currency name or code")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Currency name or code")
     }
 }

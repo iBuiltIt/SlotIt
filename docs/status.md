@@ -14,6 +14,22 @@ Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
 
+The owner approved one iPhone Back and Forward pair in the lower-left corner
+and Menu at the upper left. The workspace pair follows Menu destinations,
+client details and History, and Calendar drill-downs. Both arrows appear
+together, with the unavailable direction disabled. Help articles, About
+notices, and Pricing use the same controls inside their sheets. SlotIt keeps
+the horizontal toolbar on iPhone Duo so Menu stays in place. Clients,
+History, and the currency picker put Search below the title. The Simulator
+checked Menu placement, both disabled-arrow states, Search spacing in
+Clients and History, and return to the same History filter, Calendar visit,
+and expanded Overview subtotal. The owner accepted the navigation in
+**SlotIt Test** and approved updating live SlotIt on the iPhone 13. The
+signed customer Release was installed in place with the production iCloud
+entitlement. Its process was verified running, and all six SQLite database
+and journal paths matched the pre-install check. The
+[Help backlog](manual-update-backlog.md) tracks the iPhone pictures and steps.
+
 The owner approved iPhone History follow-up actions and Calendar Back and
 Forward. Eligible History rows can record missing solo or group attendance,
 add or edit a visit note, or confirm deletion of an unrecorded booking.
@@ -138,8 +154,8 @@ and History. Competing fake phone-number edits added the sync badge and
 opened the shared field review. Saving the choice removed the sync entry
 while the Clients dot stayed. Recording a no-charge No-show cleared the
 remaining dot. **Sync Now** advanced the last-synced time from Settings.
-The final signed layout showed Menu and **Today** together in Calendar
-and Overview, and Menu beside Back on the client profile.
+The signed menu checks covered **Today** in Calendar and Overview and
+the client profile.
 See the [iPhone scope](ios-scope-and-risks.md) and
 [Help backlog](manual-update-backlog.md).
 
