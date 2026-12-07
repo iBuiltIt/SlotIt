@@ -326,15 +326,19 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(opening.waitForExistence(timeout: 10))
         opening.tap()
         chooseClient("Example Pair", in: app)
-        app.buttons["booking.save"].tap()
+        let saveBooking = app.buttons["booking.save"]
+        saveBooking.tap()
+        XCTAssertTrue(saveBooking.waitForNonExistence(timeout: 8), app.debugDescription)
         let groupVisit = visits(in: app)
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Example Pair")).firstMatch
         XCTAssertTrue(groupVisit.waitForExistence(timeout: 10), app.debugDescription)
         keepScreenshot(app, named: "Booked pair in Day")
         let id = String(groupVisit.identifier.dropFirst("day.visit.".count))
-        let actions = element("visit-actions-\(id)", in: app)
+        openNeedsAttention(in: app)
+        let actions = element("history-visit-actions-\(id)", in: app)
+        XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
         actions.tap()
-        let attendance = labelled("Attendance…", in: app)
+        let attendance = labelled("Record Attendance…", in: app)
         XCTAssertTrue(attendance.waitForExistence(timeout: 5), app.debugDescription)
         attendance.tap()
         let saveAttendance = element("save-group-attendance", in: app)
@@ -344,7 +348,8 @@ final class PhoneBookingTests: XCTestCase {
         saveAttendance.tap()
         XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 10), app.debugDescription)
         actions.tap()
-        XCTAssertTrue(labelled("Review Payment…", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(labelled("Review Payment", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(labelled("Record Attendance…", in: app).exists)
     }
 
     @MainActor
@@ -379,7 +384,9 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(opening.waitForExistence(timeout: 10))
         opening.tap()
         chooseClient("Avery Example", in: app)
-        app.buttons["booking.save"].tap()
+        let saveBooking = app.buttons["booking.save"]
+        saveBooking.tap()
+        XCTAssertTrue(saveBooking.waitForNonExistence(timeout: 8), app.debugDescription)
         let dayVisit = visits(in: app).firstMatch
         XCTAssertTrue(dayVisit.waitForExistence(timeout: 5))
         let dayVisitID = dayVisit.identifier
@@ -393,8 +400,11 @@ final class PhoneBookingTests: XCTestCase {
         keepScreenshot(app, named: "Overview with expanded visit")
         visit.tap()
         XCTAssertTrue(element(dayVisitID, in: app).waitForExistence(timeout: 5))
-        element("calendar.backToOverview", in: app).tap()
+        element("calendar.back", in: app).tap()
         XCTAssertTrue(visit.waitForExistence(timeout: 5))
+        tapCalendarForward(in: app)
+        XCTAssertTrue(element(dayVisitID, in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element(dayVisitID, in: app).isSelected)
     }
 
     #if !targetEnvironment(simulator)
@@ -594,8 +604,146 @@ final class PhoneBookingTests: XCTestCase {
 
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
+        element("calendar.back", in: app).tap()
+        XCTAssertTrue(element("history-visit-\(id)", in: app).waitForExistence(timeout: 5))
+        tapCalendarForward(in: app)
+        XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
+    }
+
+    @MainActor
+    func testNeedsAttentionBackAndForwardAfterCalendarAttendance() {
+        let app = launchSamplePractice()
+        let first = bookMorningVisit(at: 540, in: app)
+        let second = bookMorningVisit(at: 600, in: app)
+        openNeedsAttention(in: app)
+
+        let source = element("history-visit-\(first)", in: app)
+        let nextVisit = element("history-visit-\(second)", in: app)
+        XCTAssertTrue(source.waitForExistence(timeout: 8), app.debugDescription)
+        element("history-visit-actions-\(first)", in: app).tap()
+        labelled("Show in Calendar", in: app).tap()
+        let calendarVisit = element("day.visit.\(first)", in: app)
+        XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(calendarVisit.isSelected)
+
+        element("calendar.back", in: app).tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5), app.debugDescription)
+        tapCalendarForward(in: app)
+        XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5))
+        XCTAssertTrue(calendarVisit.isSelected)
+
+        element("visit-actions-\(first)", in: app).tap()
+        labelled("Attendance…", in: app).tap()
+        saveNoShow(in: app)
+        element("calendar.back", in: app).tap()
+        XCTAssertTrue(nextVisit.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(source.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(element("session-log-filter", in: app).label.contains("Needs Attention"))
+        tapCalendarForward(in: app)
+        XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5))
+        XCTAssertTrue(calendarVisit.isSelected)
+        XCTAssertTrue(calendarVisit.label.localizedCaseInsensitiveContains("No Show"), calendarVisit.label)
+    }
+
+    @MainActor
+    func testNeedsAttentionEditsNotesDeletesAndRecordsAttendanceInPlace() {
+        let app = launchSamplePractice()
+        let first = bookMorningVisit(at: 540, in: app)
+        let second = bookMorningVisit(at: 600, in: app)
+        openNeedsAttention(in: app)
+
+        let firstActions = element("history-visit-actions-\(first)", in: app)
+        XCTAssertTrue(firstActions.waitForExistence(timeout: 8), app.debugDescription)
+        firstActions.tap()
+        labelled("Add Note…", in: app).tap()
+        let note = app.textViews["visit-note-text"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        note.tap()
+        note.typeText("Bring the practice log.")
+        let saveNote = element("save-visit-note", in: app)
+        saveNote.tap()
+        XCTAssertTrue(saveNote.waitForNonExistence(timeout: 8))
+        firstActions.tap()
+        labelled("Edit Note…", in: app).tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertEqual(note.value as? String, "Bring the practice log.")
+        note.tap()
+        note.typeText(" Check in at the desk.")
+        saveNote.tap()
+        XCTAssertTrue(saveNote.waitForNonExistence(timeout: 8))
+        let firstRow = element("history-visit-\(first)", in: app)
+        XCTAssertTrue(firstRow.label.contains("Check in at the desk."), firstRow.label)
+
+        firstActions.tap()
+        labelled("Delete Visit…", in: app).tap()
+        XCTAssertTrue(labelled("Keep Visit", in: app).waitForExistence(timeout: 5))
+        labelled("Keep Visit", in: app).tap()
+        XCTAssertTrue(firstRow.exists)
+        firstActions.tap()
+        labelled("Delete Visit…", in: app).tap()
+        labelled("Delete This Visit", in: app).tap()
+        XCTAssertTrue(firstRow.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        let secondActions = element("history-visit-actions-\(second)", in: app)
+        secondActions.tap()
+        labelled("Record Attendance…", in: app).tap()
+        saveNoShow(in: app)
+        XCTAssertTrue(labelled("No sessions need attention", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(element("session-log-filter", in: app).label.contains("Needs Attention"))
+        element("session-log-filter", in: app).tap()
+        labelled("Skipped and Cancelled", in: app).tap()
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 8))
+        XCTAssertTrue(firstRow.label.contains("Cancelled"), firstRow.label)
+        let secondRow = element("history-visit-\(second)", in: app)
+        XCTAssertTrue(secondRow.waitForExistence(timeout: 8))
+        XCTAssertTrue(secondRow.label.contains("No-show"), secondRow.label)
+    }
+
+    @MainActor
+    private func tapCalendarForward(in app: XCUIApplication) {
+        let buttons = app.buttons.matching(identifier: "calendar.forward")
+        for button in buttons.allElementsBoundByIndex.reversed() where button.isHittable && button.isEnabled {
+            button.tap()
+            return
+        }
+        XCTFail("Couldn’t find the visible Forward button. \(app.debugDescription)")
+    }
+
+    @MainActor
+    private func bookMorningVisit(at minute: Int, in app: XCUIApplication) -> String {
+        let opening = element("day.open.\(minute)", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10), app.debugDescription)
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let rows = visits(in: app)
+        let visit = minute == 540 ? rows.firstMatch : rows.element(boundBy: 1)
+        XCTAssertTrue(visit.waitForExistence(timeout: 8), app.debugDescription)
+        return String(visit.identifier.dropFirst("day.visit.".count))
+    }
+
+    @MainActor
+    private func openNeedsAttention(in app: XCUIApplication) {
         openWorkspacePage("Clients", in: app)
-        XCTAssertTrue(element("history-visit-\(id)", in: app).exists)
+        let history = element("open-client-history", in: app)
+        if !history.isHittable { labelled("Avery Example", in: app).tap() }
+        XCTAssertTrue(history.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+        history.tap()
+        element("session-log-filter", in: app).tap()
+        labelled("Needs Attention", in: app).tap()
+    }
+
+    @MainActor
+    private func saveNoShow(in app: XCUIApplication) {
+        let outcome = element("attendance.outcome", in: app)
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8), app.debugDescription)
+        outcome.tap()
+        labelled("No-show", in: app).tap()
+        let save = element("save-attendance", in: app)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor
@@ -1218,9 +1366,13 @@ final class PhoneBookingTests: XCTestCase {
         let picker = element("booking.client", in: app)
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         picker.tap()
-        let client = labelled(name, in: app)
-        XCTAssertTrue(client.waitForExistence(timeout: 5), app.debugDescription)
-        client.tap()
+        let options = app.buttons.matching(NSPredicate(format: "label == %@", name))
+        XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        guard let option = options.allElementsBoundByIndex.last(where: \.isHittable) else {
+            XCTFail("Couldn’t find the visible booking option for \(name). \(app.debugDescription)")
+            return
+        }
+        option.tap()
     }
 
     @MainActor

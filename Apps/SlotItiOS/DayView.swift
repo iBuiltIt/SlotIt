@@ -802,15 +802,10 @@ struct DayView: View {
             note = NoteSheet(request: request)
             return
         }
-        guard let access = developmentNoteAccess, case .booking(let visitID) = request.target else { return }
-        if let (draft, recovery) = try? developmentNoteDraft(), recovery.visitID == visitID {
-            let restored = PhoneSessionNoteRequest(id: draft.id, target: request.target, name: request.name, time: request.time,
-                                                   originalText: recovery.originalText, expectedRevisionID: recovery.expectedRevisionID)
-            guard access.isAvailable() else { return }
-            note = NoteSheet(request: restored, access: access, recoveredText: recovery.text)
-        } else if access.isAvailable() {
-            note = NoteSheet(request: request, access: access)
-        }
+        guard let access = developmentNoteAccess, case .booking = request.target else { return }
+        let recovered = try? request.recoveringBookingDraft(in: practice.store)
+        guard access.isAvailable() else { return }
+        note = NoteSheet(request: recovered?.request ?? request, access: access, recoveredText: recovered?.text)
     }
 
     private func developmentNoteDraft() throws -> (LocalPracticeDraft, PhoneNoteDraftRecovery)? {

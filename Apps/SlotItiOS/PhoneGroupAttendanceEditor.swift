@@ -7,6 +7,7 @@ struct PhoneGroupAttendanceEditor: View {
     let target: PlannedAttendeesTarget
     var startWithDropIn = false
     var onReviewRoster: (() -> Void)?
+    var writesEnabled: () -> Bool = { true }
     let didSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -400,7 +401,7 @@ struct PhoneGroupAttendanceEditor: View {
         }
     }
 
-    private var canChange: Bool { !saving && issue?.requiresReopening != true }
+    private var canChange: Bool { writesEnabled() && !saving && issue?.requiresReopening != true }
 
     private var request: Request? {
         guard !reviewingPayment, let context, let draft,
@@ -505,7 +506,7 @@ struct PhoneGroupAttendanceEditor: View {
             return Issue(message: conflict.localizedDescription, requiresReopening: true)
         }
         if error is BookingError {
-            return Issue(message: "The visit changed. Open attendance again from the calendar.", requiresReopening: true)
+            return Issue(message: "The visit changed. Open attendance again.", requiresReopening: true)
         }
         if (error as? ClientGroupError) == .chooseGroupOwner {
             return Issue(message: "Choose a payer in the group’s settings to charge the group for this visit.")

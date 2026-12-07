@@ -312,7 +312,8 @@ private struct PhoneClientDetailView: View {
                 }
                 NavigationLink {
                     PhoneClientHistoryView(practice: practice, client: profile.client, canEditVisits: !profilesOnly,
-                                           onOpenVisit: onOpenVisit, onPurchaseEdit: { history?.record($0) }) {
+                                           onBookingEdit: { history?.record($0, title: "Delete Visit") },
+                                           onPurchaseEdit: { history?.record($0) }) {
                         refresh += 1
                         didChangeRelatedData()
                     }

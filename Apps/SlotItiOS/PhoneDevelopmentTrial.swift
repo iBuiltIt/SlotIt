@@ -17,7 +17,6 @@ struct PhoneDevelopmentTrial: View {
     @State private var sampleNeedsRetry = false
     @State private var localWorkspaceRevision = 0
     @State private var tab = PhoneWorkspacePage.calendar
-    @State private var jump: PhoneCalendarJump?
     @State private var checked = false
     @State private var loading = false
     @State private var foregroundRequest: UUID?
@@ -37,7 +36,6 @@ struct PhoneDevelopmentTrial: View {
 
     @State private var scheduleHistory = PhoneScheduleHistory()
     @State private var pendingClient: UUID?
-    @State private var returnToOverview = false
     private let ownerPractice = DevelopmentSyncHost.usesSharedPracticeSetup
 
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
@@ -223,14 +221,13 @@ struct PhoneDevelopmentTrial: View {
             showingPricingIssue = false
             syncIssues = PracticeSyncIssues()
             tab = .calendar
-            jump = nil
         }
     }
 
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
         return PhoneWorkspacePages(practice: practice, revision: revision, selected: $tab,
-                                   hasSyncIssues: needsSyncAttention) { page in
+                                   hasSyncIssues: needsSyncAttention) { page, navigation in
             switch page {
             case .calendar:
                 calendar(practice)
@@ -238,19 +235,16 @@ struct PhoneDevelopmentTrial: View {
                 PhoneClientsView(practice: practice, dataRevision: revision, pendingClient: pendingClient,
                     history: scheduleHistory, personalPurchaseAccess: personalPurchaseAccess(for: practice),
                     didChangeWorkspace: localEdit) { id, date in
-                        jump = PhoneCalendarJump(visitID: id, date: date)
-                        returnToOverview = false
-                        tab = .calendar
+                        navigation.openCalendar(PhoneCalendarJump(visitID: id, date: date))
                     }
                     .environment(sync)
                     .environment(\.phoneClientSyncNow, syncNow)
+                    .environment(\.phoneConnectedHistoryCanWrite, { canEditWorkspace })
+                    .environment(\.sessionNoteComparisonAccess,
+                                 sync.noteComparisonAccess(in: practice.store, reader: practice.reader) { canEditWorkspace })
                     .disabled(!canEditWorkspace)
             case .overview:
-                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: revision) { selection in
-                    jump = selection
-                    returnToOverview = true
-                    tab = .calendar
-                }
+                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: revision)
             case .syncIssues:
                 if let binding = sync.cachedBinding {
                     syncIssueReview(practice, binding: binding)
@@ -301,10 +295,6 @@ struct PhoneDevelopmentTrial: View {
         }
         .onChange(of: tab) {
             if tab != .clients { pendingClient = nil }
-            if tab != .calendar {
-                jump = nil
-                returnToOverview = false
-            }
         }
     }
 
@@ -331,8 +321,7 @@ struct PhoneDevelopmentTrial: View {
 
     private func calendar(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
-        return PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: revision,
-            onReturnToOverview: returnToOverview ? { tab = .overview } : nil) { day in
+        return PhoneCalendarView(practice: practice, dataRevision: revision) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
                     dataRevision: revision, scheduleHistory: scheduleHistory, developmentSync: true,
                     includesScopedRecurringPlanRoots: DevelopmentSyncHost.includesScopedRecurringPlanRoots && sync.cachedBinding != nil,

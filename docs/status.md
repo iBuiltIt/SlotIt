@@ -14,6 +14,23 @@ Apple ID or device access, and irreversible actions. Production CloudKit
 schema promotion and public release require separate approval. There are no
 Mac client records to carry forward. Email templates are future work.
 
+The owner approved iPhone History follow-up actions and Calendar Back and
+Forward. Eligible History rows can record missing solo or group attendance,
+add or edit a visit note, or confirm deletion of an unrecorded booking.
+**Show in Calendar** records a return to the same History or Overview.
+Back restores the source and Forward reveals the Calendar visit again.
+On the signed iPhone 13, isolated fake visits exercised direct solo and
+group attendance, adding and editing a note, and confirmed deletion.
+After a Calendar No-show, Back kept **Needs Attention** selected and
+showed the other visit. Forward reselected the resolved visit. Back from
+Calendar also restored an expanded Overview subtotal. The final build
+kept Search visible beside the restored History and offered **Keep Visit**
+in the deletion alert. It is installed in the normal shared SlotIt Test
+workspace. Five focused simulator checks passed for the History actions,
+group attendance, and the History and Overview round trips. Three store
+checks passed for stale deletion, rollback on an interrupted delete, and
+note draft recovery and account binding. See the [Help backlog](manual-update-backlog.md).
+
 The owner approved **Practice Hours** in Mac and iPhone Settings. The
 default is 8 a.m. to 10 p.m. every day. The hours set the initial Day range
 and available spans. Visits can be scheduled or moved outside those hours

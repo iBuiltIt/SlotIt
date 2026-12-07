@@ -2,8 +2,8 @@ import SlotItDomain
 import SlotItStore
 import SwiftUI
 
-struct PhoneSessionNoteRequest: Identifiable {
-    enum Target {
+struct PhoneSessionNoteRequest: Identifiable, Sendable {
+    enum Target: Sendable {
         case booking(UUID)
         case proposal(StandingVisit)
     }
@@ -28,6 +28,16 @@ struct PhoneSessionNoteRequest: Identifiable {
         self.time = time
         self.originalText = originalText
         self.expectedRevisionID = expectedRevisionID
+    }
+
+    func recoveringBookingDraft(in store: PracticeStore) throws -> (request: Self, text: String?) {
+        guard case .booking(let visitID) = target,
+              let draft = try store.localDraft(), draft.kind == .sessionNote else { return (self, nil) }
+        let recovery = try JSONDecoder().decode(PhoneNoteDraftRecovery.self, from: draft.payload)
+        guard recovery.slotID == nil, recovery.visitID == visitID else { return (self, nil) }
+        let request = Self(id: draft.id, target: target, name: name, time: time, originalText: recovery.originalText,
+                           expectedRevisionID: recovery.expectedRevisionID)
+        return (request, recovery.text)
     }
 
     var booksVisit: Bool {

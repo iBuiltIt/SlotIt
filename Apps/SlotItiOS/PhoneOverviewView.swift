@@ -5,7 +5,7 @@ struct PhoneOverviewView: View {
     let practice: PhonePractice
     var isVisible = true
     var dataRevision = 0
-    let onOpenVisit: (PhoneCalendarJump) -> Void
+    @Environment(\.phoneWorkspaceNavigation) private var navigation
 
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var focusedVisitID: UUID?
@@ -56,6 +56,7 @@ struct PhoneOverviewView: View {
             .navigationTitle("Overview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { PhoneCalendarForward(source: .overview) }
                 ToolbarItemGroup(placement: .topBarLeading) {
                     PhoneWorkspaceMenu()
                     Button("Today") { select(practice.now) }
@@ -211,7 +212,7 @@ struct PhoneOverviewView: View {
     private func visitRow(_ visit: PracticeOverview.Visit, report: PracticeOverview) -> some View {
         Button {
             lastOpenedVisitID = visit.id
-            onOpenVisit(PhoneCalendarJump(visitID: visit.id, date: visit.calendarDate))
+            navigation?.openCalendar(PhoneCalendarJump(visitID: visit.id, date: visit.calendarDate, source: .overview))
         } label: {
             PhoneOverviewVisitRow(visit: visit, showName: mode == .day, calendar: calendar,
                                   defaultCurrency: report.currency, showsCurrencyCode: PhoneOverviewLabels.isMultiCurrency(report.totals))

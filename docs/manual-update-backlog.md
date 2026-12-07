@@ -21,6 +21,12 @@ and pictures have been checked in bundled Help. Follow the
   Mention that **Back** returns to the visit. The existing Day pictures show
   calendar cards with their menus closed and still match.
 
+- In [Follow up on a visit](../manual/follow-up.md), show how to use
+  **Record Attendance…**, **Add Note…** or **Edit Note…**, and **Delete Visit…**
+  from the iPhone’s **Needs Attention** menu. Capture `ios-needs-attention-actions.png`
+  on an unfinished fake visit with those actions visible. The current
+  `review-payment.png` shows payment review and still matches.
+
 - In [Follow up on a visit](../manual/follow-up.md), add **Needs Attention →
   Actions → Review Prepaid Session…** when two visits claim the same prepaid
   session. Explain that both visits stay attended and the other visit needs
@@ -96,7 +102,9 @@ and pictures have been checked in bundled Help. Follow the
   Explain that pulling down in Clients or History syncs SlotIt data through
   iCloud, and that received changes appear while History stays open. Show
   how to finish or discard a profile draft after reopening SlotIt.
-  Add `ios-clients-history.png` showing the filter and a visit that opens Day.
+  Explain that **Back** from Day returns to the same filter and **Forward**
+  opens the Calendar visit again. Capture `ios-clients-history.png` showing
+  **Needs Attention** and **Forward** after returning from Day.
 - Add iPhone steps to [Attendance and notes](../manual/attendance.md) for
   opening a visit’s actions, recording or correcting solo attendance,
   reading the previous eligible visit note, and resuming an unfinished
@@ -129,7 +137,8 @@ and pictures have been checked in bundled Help. Follow the
   and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
   for the group and purchase actions, `ios-group-attendance.png` for
   reviewing payer and credit, and `ios-overview-visit.png` for opening a
-  visit from the selected subtotal and returning to it. Include a large-text
+  visit from the selected subtotal and returning with **Back**. Show **Forward**
+  on the restored subtotal. Include a large-text
   Overview example with the full range and totals visible. Capture
   `ios-planned-attendees-large-text.png` with the complete heading for a
   dated pair and Cancel and Save visible.

@@ -239,6 +239,22 @@ private struct PhoneWorkspaceRevisionKey: EnvironmentKey {
 struct PhoneWorkspaceNavigation {
     let page: Binding<PhoneWorkspacePage>
     let hasSyncIssues: Bool
+    let calendarHistory: PhoneWorkspaceCalendarHistory
+
+    @MainActor
+    func openCalendar(_ jump: PhoneCalendarJump) {
+        calendarHistory.forwardSource = nil
+        calendarHistory.jump = jump
+        page.wrappedValue = .calendar
+    }
+}
+
+@MainActor
+@Observable
+final class PhoneWorkspaceCalendarHistory {
+    var jump: PhoneCalendarJump?
+    var forwardSource: PhoneCalendarJump.Source?
+    var forwardRequest: UUID?
 }
 
 private struct PhoneWorkspaceNavigationKey: EnvironmentKey {
@@ -267,17 +283,20 @@ struct PhoneWorkspacePages<Content: View>: View {
     let revision: Int
     @Binding var selected: PhoneWorkspacePage
     var hasSyncIssues = false
-    @ViewBuilder let content: (PhoneWorkspacePage) -> Content
+    @ViewBuilder let content: (PhoneWorkspacePage, PhoneWorkspaceNavigation) -> Content
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var visited: Set<PhoneWorkspacePage> = []
+    @State private var calendarHistory = PhoneWorkspaceCalendarHistory()
     @State private var attentionClientIDs: Set<UUID> = []
 
     var body: some View {
+        let navigation = PhoneWorkspaceNavigation(page: $selected, hasSyncIssues: hasSyncIssues,
+                                                  calendarHistory: calendarHistory)
         ZStack {
             ForEach(PhoneWorkspacePage.mainPages + [.syncIssues], id: \.self) { page in
                 if page == selected || visited.contains(page) {
-                    content(page)
+                    content(page, navigation)
                         .opacity(page == selected ? 1 : 0)
                         .allowsHitTesting(page == selected)
                         .accessibilityHidden(page != selected)
@@ -287,7 +306,7 @@ struct PhoneWorkspacePages<Content: View>: View {
         }
         .environment(\.phoneAttentionClientIDs, attentionClientIDs)
         .environment(\.phoneWorkspaceRevision, revision)
-        .environment(\.phoneWorkspaceNavigation, PhoneWorkspaceNavigation(page: $selected, hasSyncIssues: hasSyncIssues))
+        .environment(\.phoneWorkspaceNavigation, navigation)
         .onChange(of: selected, initial: true) { visited.insert(selected) }
         .task(id: AttentionRequest(revision: revision, phase: scenePhase)) {
             if scenePhase == .active { await refreshAttention() }
@@ -412,32 +431,24 @@ private struct PhonePracticeTabs: View {
     let didRestore: () -> Void
     var cloudSetup: (() -> PhonePracticeSetupView)?
     @State private var tab = PhoneWorkspacePage.calendar
-    @State private var jump: PhoneCalendarJump?
     @State private var pendingClient: UUID?
-    @State private var returnToOverview = false
     @State private var recoveredDraft: LocalPracticeDraft?
     @State private var checkedDraft = false
     @State private var dataRevision = 0
     @State private var scheduleHistory = PhoneScheduleHistory()
 
     var body: some View {
-        PhoneWorkspacePages(practice: practice, revision: dataRevision, selected: $tab) { page in
+        PhoneWorkspacePages(practice: practice, revision: dataRevision, selected: $tab) { page, navigation in
             switch page {
             case .calendar:
                 calendar
             case .clients:
                 PhoneClientsView(practice: practice, dataRevision: dataRevision, pendingClient: pendingClient,
                                  history: scheduleHistory, didChangeWorkspace: { dataRevision += 1 }) { visitID, date in
-                    jump = PhoneCalendarJump(visitID: visitID, date: date)
-                    returnToOverview = false
-                    tab = .calendar
+                    navigation.openCalendar(PhoneCalendarJump(visitID: visitID, date: date))
                 }
             case .overview:
-                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: dataRevision) { selected in
-                    jump = selected
-                    returnToOverview = true
-                    tab = .calendar
-                }
+                PhoneOverviewView(practice: practice, isVisible: tab == .overview, dataRevision: dataRevision)
             case .settings, .syncIssues:
                 PhonePracticeSettings(practice: practice, history: scheduleHistory,
                                       didChange: { dataRevision += 1 }, didRestore: didRestore, cloudSetup: cloudSetup)
@@ -445,10 +456,6 @@ private struct PhonePracticeTabs: View {
         }
         .onChange(of: tab) {
             if tab != .clients { pendingClient = nil }
-            if tab != .calendar {
-                jump = nil
-                returnToOverview = false
-            }
         }
         .task {
             guard !checkedDraft else { return }
@@ -461,8 +468,7 @@ private struct PhonePracticeTabs: View {
     }
 
     private var calendar: some View {
-        PhoneCalendarView(practice: practice, pendingJump: jump, dataRevision: dataRevision,
-                          onReturnToOverview: returnToOverview ? { tab = .overview } : nil) { selection in
+        PhoneCalendarView(practice: practice, dataRevision: dataRevision) { selection in
             DayView(practice: practice, date: selection.date, selectedVisit: selection.visitID,
                     dataRevision: dataRevision, scheduleHistory: scheduleHistory,
                     onLocalEdit: { dataRevision += 1 }, onOpenClient: { id in
