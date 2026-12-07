@@ -9,29 +9,6 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
-- In [Set up SlotIt](../manual/practice-setup.md), show how to open **Practice
-  Hours** in Settings on Mac and iPhone, edit a weekday, and use the default
-  8 a.m. to 10 p.m. Explain that visits can be booked outside these hours.
-  Capture `mac-practice-hours.png` and `ios-practice-hours.png` showing the
-  edited weekday. Retake `pricing-setup.png` with **Practice Hours…** visible
-  above the pricing sections. The calendar time zone picture still matches.
-
-- In [Set up SlotIt](../manual/practice-setup.md), show the bottom pair in
-  iPhone Pricing. Capture `ios-pricing-plan-navigation.png` in a plan editor
-  with Back enabled and Forward dimmed. The Mac `pricing-setup.png` does
-  not show these iPhone controls.
-
-- In [Day Calendar](../manual/day-calendar.md), show how to right-click a
-  visit and choose **Open Client** to open the solo client or group owner.
-  Mention that **Back** returns to the visit. The existing Day pictures show
-  calendar cards with their menus closed and still match.
-
-- In [Follow up on a visit](../manual/follow-up.md), show how to use
-  **Record Attendance…**, **Add Note…** or **Edit Note…**, and **Delete Visit…**
-  from the iPhone’s **Needs Attention** menu. Capture `ios-needs-attention-actions.png`
-  on an unfinished fake visit with those actions visible. The current
-  `review-payment.png` shows payment review and still matches.
-
 - In [Follow up on a visit](../manual/follow-up.md), add **Needs Attention →
   Actions → Review Prepaid Session…** when two visits claim the same prepaid
   session. Explain that both visits stay attended and the other visit needs
@@ -42,11 +19,10 @@ and pictures have been checked in bundled Help. Follow the
   ID beside an added member only when the draft contains an indistinguishable
   namesake. The client whose card opened the form needs no short ID.
 
-- Add iPhone steps to [Add a client and book a visit](../manual/add-client-book-visit.md)
-  for opening **New Client** from **Clients**, entering a name, and setting
-  **Default session length** under **Sessions** before saving. Explain that
-  **Price plan** shows the name of the configured default. Show **Name**
-  and **Sessions** above **Contact** with a fake client in `ios-new-client.png`.
+- In [Add a client and book a visit](../manual/add-client-book-visit.md),
+  retake `ios-new-client.png` with the **Name** heading and **Sessions**
+  above **Contact** visible together. The current picture shows the selected
+  session length choice and the named default price plan.
 
 - In [Clients and History](../manual/client-history.md), show how to set or
   clear **Start date** beside **Birthday** on Mac and iPhone. Explain that
@@ -63,59 +39,25 @@ and pictures have been checked in bundled Help. Follow the
   **File > Restore Backup…** for starting a connected restore and
   **Review Sync Issues** for resuming an interrupted replacement.
 
-- Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for booking
-  a visit from **Available** or **Add**, choosing a client or group, and changing
-  the date, start time, or duration after an overlap. Add
-  `ios-day-calendar-sample.png` showing Day with a booked visit and available
-  time, and `ios-new-visit.png` showing the visit editor. Explain that **Search**
-  finds part of a client's name or nickname or a group's name, and **None**
-  clears the selection. Capture `ios-new-visit-picker.png` with the search
-  field and **None** visible above fake names. Show the
-  Day, Week, Month, and Year selector. Add `ios-calendar-periods.png`
-  showing the Month day preview with its route to Day. Include a repeating
-  visit with its purple repeat icon and an ordinary blue visit with its name
-  and time. Show the lock and blackout cues in `ios-day-calendar-sample.png`.
-  Use fake clients. Show the abbreviated weekday beside the date. In a
-  large-text example, keep the weekday and date together and show the arrows
-  on their own row if space requires it. Show Today with the schedule below
-  the date and the calendar time zone above the schedule when it differs from
-  the phone.
-  The Mac pictures still show the Mac workflow.
-- Add iPhone steps to [Day Calendar](../manual/day-calendar.md) for a
-  repeating visit, its time lock, and the Day schedule actions. Show how
-  to skip and restore the same occurrence. Add `ios-move-visit.png` and
-  `ios-schedule-actions.png` showing the time editor, Undo/Redo, and
-  **Skipped Repeats** in the schedule menu. Capture
+- In [Day Calendar](../manual/day-calendar.md), expand the fake
+  `ios-calendar-periods.png` example with a purple repeat and a blue
+  one-time booking. Show the lock and blackout cues in
+  `ios-day-calendar-sample.png`. Include a large-text Day example with
+  the weekday, date, and arrows visible. When the time zone differs from
+  the phone, show it above Today’s schedule.
+- In [Day Calendar](../manual/day-calendar.md), add `ios-move-visit.png`
+  showing the iPhone time editor. Refresh `ios-schedule-actions.png` to
+  add Undo or Redo alongside **Skipped Repeats**. Capture
   `ios-repeating-schedule-review.png` with the full heading, both actions,
   and the booked-visit preservation message.
-- Add the iPhone blackout steps to [Day Calendar](../manual/day-calendar.md).
-  Explain that a blackout pauses overlapping visits, including confirmed
-  one-offs, and that shortening or removing it resumes eligible visits.
-  Retake `blackout-review.png` to show the new Mac review wording with a
-  booked visit and a standing repeat. Capture `ios-blackout-review.png`
-  with the same cases and `ios-blackout-cancel.png` with **Cancel Without
-  Charge?**, the client, and both actions. Show **Paused by blackout** on
-  both calendars and the original time lock after removing the block.
-  In [Follow-Up](../manual/follow-up.md), explain where to find paused
-  visits now that blackouts no longer create **Needs Attention** entries.
-  Show how to open **Skipped Blackouts** for the selected day on both apps.
-  Add `mac-skipped-blackout.png` and `ios-skipped-blackout.png` showing the
+- In [Day Calendar](../manual/day-calendar.md), expand the blackout
+  preview examples in `blackout-review.png` and `ios-blackout-review.png`
+  to show a standing repeat alongside the booked visit. Show **Paused by
+  blackout** on both calendars and the original time lock after removing
+  the block. Add `mac-skipped-blackout.png` and
+  `ios-skipped-blackout.png` showing the
   **Restore Blackout** confirmation. Use a fake booked visit to show that
   the restored time block pauses the visit again.
-- Add iPhone steps to [Clients and History](../manual/client-history.md) for
-  searching Active and Archived, distinguishing people with the same name,
-  saving or discarding a draft, and opening a dated visit from History.
-  On both platforms, explain that short IDs appear when two profiles in the
-  same list share a name and the same identifying details.
-  Explain that pulling down in Clients or History syncs SlotIt data through
-  iCloud, and that received changes appear while History stays open. Show
-  how to finish or discard a profile draft after reopening SlotIt.
-  Explain that the bottom-left **Back** returns from Day to the same History
-  filter, that another Back returns to the client profile, and that **Forward**
-  retraces those steps. Show Search under the title in Clients and History.
-  Capture `ios-clients-history.png` with **Needs
-  Attention**, Menu at the upper left, and both bottom arrows after returning
-  from Day.
 - Add iPhone steps to [Attendance and notes](../manual/attendance.md) for
   opening a visit’s actions, recording or correcting solo attendance,
   reading the previous eligible visit note, and resuming an unfinished
@@ -144,13 +86,10 @@ and pictures have been checked in bundled Help. Follow the
   Combined Note**. Capture `mac-note-comparison.png` and `ios-note-comparison.png`
   with a fake edit, a cleared note and the combined-note action. For a large
   text example, capture a combined draft with **Done** and **Save** visible.
-- Add iPhone steps to [Groups](../manual/groups.md), [Purchases](../manual/purchases.md),
-  and [Overview](../manual/overview.md). Capture `ios-client-groups.png`
-  for the group and purchase actions, `ios-group-attendance.png` for
-  reviewing payer and credit, and `ios-overview-visit.png` for opening a
-  visit from the selected subtotal and returning with **Back**. Show the
-  restored subtotal with both bottom arrows and Menu at the upper left. Include a large-text
-  Overview example with the full range and totals visible. Capture
+- In [Groups](../manual/groups.md) and [Purchases](../manual/purchases.md),
+  capture `ios-client-groups.png` with both the group and purchase
+  actions. Add a large-text [Overview](../manual/overview.md) example
+  with the full range and totals visible. Capture
   `ios-planned-attendees-large-text.png` with the complete heading for a
   dated pair and Cancel and Save visible.
 - In [Record attendance and add a note](../manual/attendance.md#correct-attendance)
@@ -318,11 +257,9 @@ and pictures have been checked in bundled Help. Follow the
   `mac-billing-settings-review.png` and `ios-billing-settings-review.png`
   showing account defaults, a fake client and a booked visit as separate
   subjects. Include one disputed guest price with **Save Choice** visible.
-- Add first-launch iPhone steps to [Set up SlotIt](../manual/practice-setup.md)
-  and local restore steps to [Backup](../manual/backup.md). Capture `ios-practice-setup.png` for
-  creating a local copy of SlotIt and `ios-files-restore-preview.png` for choosing
-  a backup and reviewing it before restoring to the empty copy of SlotIt. Capture
-  `ios-practice-settings.png` with **Account > Backup & Restore**.
+- In [Backup](../manual/backup.md), capture
+  `ios-files-restore-preview.png` showing the selected backup’s contents
+  before restoring it to an empty copy of SlotIt.
 - When iPhone-first iCloud setup enters the product build, add the **Connect
   to iCloud** route and how an empty Mac finds the uploaded data to
   [Set up SlotIt](../manual/practice-setup.md). Capture `ios-connect-practice.png`
@@ -400,11 +337,6 @@ and pictures have been checked in bundled Help. Follow the
   with a **Released** transfer in the original purchase’s history. For a visit
   with two open reviews, show the Mac hold row and the iPhone held visit’s
   **More actions** menu in `mac-held-prepaid-visit.png` and `ios-held-prepaid-visit.png`.
-- In [Quick reference](../manual/quick-reference.md#get-to-the-right-place),
-  add **SlotIt > About SlotIt** as the route to copying version information
-  and reading the terms, full Unlicense, and third-party notices. The existing
-  Navigate menu picture still matches its menu.
-
 - Explain **Review Calendar Changes** on Mac and iPhone in the next Help
   pass. Cover choosing a disputed day’s hours, availability, preferred time,
   blackout, repeating appointment or reminder. Include **Skip for Now**.
@@ -426,20 +358,16 @@ and pictures have been checked in bundled Help. Follow the
   Capture `mac-billing-policy-conflict.png` and `ios-billing-policy-conflict.png`
   with fake alternatives and a second issue still open.
 
-- Show the iPhone menu beside **Today** in [Set up SlotIt](../manual/practice-setup.md).
-  Capture `ios-workspace-menu.png` with Calendar, Clients, Overview and
-  Settings. Capture `ios-sync-issues.png` with both attention dots visible
+- In [Set up SlotIt](../manual/practice-setup.md), capture
+  `ios-sync-issues.png` with both attention dots visible
   in the menu and one fake conflict ready to open. In
   [Clients and History](../manual/client-history.md), capture
   `ios-client-attention.png` showing the affected client’s dot. In
   [Set up SlotIt](../manual/practice-setup.md) and [Backup](../manual/backup.md),
-  capture `ios-practice-settings.png` showing **Backup & Restore** and
+  refresh `ios-practice-settings.png` to show **Backup & Restore** and
   **iCloud > Sync Now**. Frame the top-left menu in the connected Day and
   calendar periods pictures for [Day Calendar](../manual/day-calendar.md)
-  and in `ios-overview.png` for [Overview](../manual/overview.md). Explain
-  that the bottom-left arrows appear together when either direction is
-  available. In Day Calendar’s `ios-calendar-periods.png`, show **Back**
-  enabled and **Forward** dimmed after opening Month from Year. In
-  [Clients and History](../manual/client-history.md), add
+  and in `ios-overview.png` for [Overview](../manual/overview.md).
+  In [Clients and History](../manual/client-history.md), add
   `ios-client-profile-navigation.png` with Menu at the upper left and the
   bottom pair visible on a client profile.

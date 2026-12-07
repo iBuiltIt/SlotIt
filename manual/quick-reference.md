@@ -12,6 +12,10 @@
 
 **⌘[** goes back to the last screen you visited. **⌘]** takes you forward again.
 
+On iPhone, tap **Menu** at the upper left for **Calendar**, **Clients**, **Overview**, or **Settings**. The two lower-left arrows appear together when you can go back or forward. The unavailable direction is dimmed.
+
+On Mac, open **SlotIt → About SlotIt** and choose **Copy version information**. Choose **License and terms… → Read full Unlicense…** for the full license, or **Third-party software…** for dependency notices. On iPhone, open **Menu → Settings → About SlotIt**.
+
 **⌘,** opens Settings. **⌘?** opens SlotIt Help. **⌘W** closes the current window. **⌘Q** quits SlotIt. If SlotIt asks about unfinished changes, choose **Review Changes** to return to your work.
 
 **⌘Z** undoes an edit. **⇧⌘Z** redoes it. When you’re editing text, these keys can undo or redo your typing. For a saved change, look in **Edit** to see exactly what Undo or Redo will do. Saving another change clears Redo. You can undo a saved change while it’s still in this session’s Edit menu.
@@ -105,6 +109,8 @@ A red dot beside **History** on a client’s card means there’s a visit to che
 ## Find something in Help
 
 **⌘?** opens Help. **⌘F** takes you to **Search Help**. Type a word such as **Wednesday**. Press **Return** in the search box to open the first match, or the last one you selected for that search.
+
+On iPhone, tap **Menu → Settings → Help**. Search for a topic or open one from **Contents**. Tap **Enlarge Picture** to see the controls more clearly.
 
 **⌥→** opens the next match. **⌥←** opens the previous one. **‹ Results** returns to the list with your last match selected. **Contents** ends the search and opens the chapter list.
 

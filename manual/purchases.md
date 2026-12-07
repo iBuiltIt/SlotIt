@@ -4,6 +4,8 @@ Sam is paying for five one-hour visits. Record the purchase on Sam’s client ca
 
 ## Sell five sessions to Sam
 
+On iPhone, open the client’s card and tap **Buy Sessions** under **Purchases**. When the package, price and amount match the sale, tap **Record Purchase**.
+
 Choose **Clients**, open **Sam Reed**, then choose **Buy** under **Sessions**. Check the **Purchase date** and **Pricing plan**. The form starts with Sam’s plan. Choosing another here changes this purchase only.
 
 Choose **60 minutes** under **Duration**, set **People per session** to **1 person** and enter 5 in **Sessions**. For a package the buyer will share with a guest, choose two people per session. The number of sessions is how many visits the buyer can pay for. If the combination you want has no price, [set a rate for it in Settings](practice-setup.md#set-your-first-rate).
@@ -20,6 +22,8 @@ If SlotIt says session balances may be out of date, choose **Try Again** before 
 
 ## Find a receipt
 
+On iPhone, tap **Purchase History** on the client’s card and open the purchase by date.
+
 Choose **Purchases** on the client card. Find the purchase by date, then click the chevron beside **Purchase** or double-click its row. You can also right-click the row and choose **Show Purchase Details**.
 
 **Purchase Details** shows the saved plan, **Price per Session**, **Sessions** and **Subtotal**. Below the discount you’ll find **Charge**, the tax and **Before Tax**. Choose **Close** to return to the list.
@@ -27,6 +31,8 @@ Choose **Purchases** on the client card. Find the purchase by date, then click t
 ![Purchase Details showing five sessions at $75 each on the Standard plan, with no discount or tax and a $375 charge.](images/sam-purchase.png "Sam paid $375 for all five visits. To see how many are left, look under Available Sessions on Sam’s card.")
 
 ## Correct or remove a purchase
+
+On iPhone, open the receipt and choose **Edit Purchase…** or **Delete Purchase…** when available. If you just recorded a standalone purchase through **Review Payment** in History, use **Calendar → Day → Calendar actions → Undo Purchase** to undo it while the action is available.
 
 If you just recorded a purchase on a client card by mistake, choose **Edit → Undo Purchase** (**⌘Z**). This removes the payment and its unused sessions. **Redo Purchase** (**⇧⌘Z**) puts them back during the same app session.
 
@@ -45,3 +51,7 @@ On the sender’s card, choose **Transfer** under **Sessions**. Choose the **Pac
 For example, Avery gives Parker two one-hour solo sessions. On Avery’s card, open **Purchases** and look for **Transfer to Parker Demo**. On Parker’s card, **Purchases** shows **Transfer from Avery Demo**. Read across either row for the two sessions, 60 minutes and one person. The dash under **Amount** means no money changed hands. **Available Sessions** on each card shows what that person has left.
 
 If a visit has already happened and still needs payment, you can [buy sessions and apply one directly to the visit](follow-up.md).
+
+## Review conflicting changes to a receipt
+
+Open the receipt in personal or group purchase history. If **Review Purchase Conflict…** appears, compare the saved alternatives and check the package, date, price and total before keeping one. When SlotIt offers **Review Refund Conflict**, check what has already been refunded and how many sessions remain before choosing a refund.

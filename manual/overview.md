@@ -4,6 +4,10 @@ Choose **Overview** or press **⌥3** to see the time you’ve worked and what y
 
 Use the arrows beside the date or press **⌥←** or **⌥→** to move one day, week, month or year at a time. Choose a date to jump to the period that includes it. Choose **Today** to come back to the current period. Weeks start on Sunday.
 
+On iPhone, tap **Menu → Overview** and pick the period above the report. Tap a client or group subtotal to expand it, then tap a visit to see it in Calendar. Tap the bottom-left **Back** arrow to return to the expanded subtotal, or **Forward** to return to the visit.
+
+![The iPhone weekly Overview shows Avery Example’s expanded subtotal, the selected visit’s details, and both navigation arrows.](images/ios-overview-visit.png "After returning from Day, the same subtotal stays open.")
+
 ## Read the hours
 
 **Hours worked** counts the time you’ve recorded as attended. If you record attendance for Sam’s one-hour visit, one hour counts. A group meeting counts once, however many people came.

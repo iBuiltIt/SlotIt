@@ -2,11 +2,17 @@
 
 A red dot on **Clients** in Calendar means someone has a visit to check. Open **Clients**, choose a name with a dot, then choose **History → Needs Attention**. Each row tells you why it’s there. Open **Actions** beside the visit you want.
 
+On iPhone, open **Clients** through **Menu**, then open the client’s **History** and select **Needs Attention**. Tap the action button beside a visit. When available, **Record Attendance…**, **Add Note…** or **Edit Note…**, and **Delete Visit…** work from that list. To keep a booking when asked to confirm a deletion, choose **Keep Visit**.
+
+![An iPhone Needs Attention row has its menu open with Record Attendance, Add Note and Delete Visit.](images/ios-needs-attention-actions.png "Open the actions beside the visit you want to follow up on.")
+
 ## Find out what needs attention
 
 If a booked visit ended earlier today, it may just need [attendance](attendance.md#mark-sam-as-attended). A group visit can appear for several people. Recording who came from one person’s log updates the same visit for everyone.
 
-**Needs a new time** means the visit no longer fits. For example, it might overlap a blackout or another standing visit, or the client’s availability may have changed. Choose **Show in Calendar** to see the day. For a blackout, choose **Move Visit…**, **Cancel Without Charge…**, or **Skip This Visit…**, depending on whether the visit is booked. For overlapping standing visits, choose **Edit Date & Time…** to [move one of them](day-calendar.md#move-an-appointment).
+**Needs a new time** means the visit no longer fits. It might overlap another standing visit or the client’s availability may have changed. Choose **Show in Calendar** to see the day, then [move the visit](day-calendar.md#move-an-appointment).
+
+For **Paused by blackout**, look in Calendar for the affected date. There you can [move, cancel or skip the visit](day-calendar.md#block-time-for-the-practice).
 
 When a visit needs payment, look on the card of the person whose balance should cover it. For a group, this can be the owner at the time of attendance, even if someone else now owns the group. A self-paying attendee may have a separate amount to settle.
 
@@ -37,6 +43,8 @@ In **Review Payment…**, choose what you agreed with the payer. The choices dep
 **No Charge for Drop-in…** lets the regular pair use their smaller session and the guest join for free this time. Select the named drop-ins or number of guests to include, then choose **Save No Charge**.
 
 **Waive Overage…**, when offered, keeps the session already used and closes the extra charge. Choose **Waive Overage** to confirm.
+
+If two devices saved different payments for the same drop-in, reopen the visit’s attendance and open **Review Payment** when offered. Compare the purchaser, receipt, and amount. **Keep Upgrade** shows the price difference for the extra places. **Keep No Charge** keeps the selected places complimentary. When both devices recorded actual purchases, read the receipt amounts and remaining sessions before making a choice.
 
 ## Come back to a visit later
 

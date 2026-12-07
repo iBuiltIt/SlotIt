@@ -4,11 +4,19 @@ Sam would like to come every Wednesday at three for an hour. Start with Sam’s 
 
 ## Add a client
 
+On iPhone, tap **Menu → Clients**, then tap the **+** to open **New Client**. Enter a first or last name. Under **Sessions**, choose a **Default session length** if you usually meet for the same amount of time. **Price plan** shows the name of the configured default. Tap **Save**. Use **Edit Profile** when you want to add contact details.
+
+![In the iPhone client form, Sessions shows a default session length of 60 minutes and the Example Rates price plan above Contact.](images/ios-new-client.png "Set the client’s usual length before saving the profile.")
+
 In **Clients**, choose **Active**, then the **+** beside the client list or press **⌘N**. If you’re in Calendar, choose **File → Create Client** or press **⇧⌘N**. For our example, enter Sam under **First name** and Reed under **Last name**.
 
 Choose **Save Client**. Sam’s card opens in **Clients**. You can add contact details later with **Edit Profile**.
 
 ## Book an appointment
+
+On iPhone, open **Calendar → Day** and [book from an available time or Add](day-calendar.md#book-an-appointment). For a regular visit, use **Calendar actions → New Standing Appointment…**. Choose the client, the start date, time, duration, and repeat pattern.
+
+On Mac, start from the client’s card or the calendar.
 
 From Sam’s card, choose **History**, then **New Appointment**. Sam’s name is already filled in.
 

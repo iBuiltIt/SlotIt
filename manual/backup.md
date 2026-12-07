@@ -1,6 +1,6 @@
 # Back up and restore your data
 
-A SlotIt backup gives you a copy of your bookings, client cards, visit notes, purchases, and remaining sessions. Save it somewhere you can reach if you lose access to this Mac. Anyone who can read the file can read the client information in it.
+A SlotIt backup gives you a copy of your bookings, client cards, visit notes, purchases, and remaining sessions. Save it somewhere you can reach if you lose access to this device. Anyone who can read the file can read the client information in it.
 
 ## Save a backup
 
@@ -10,7 +10,11 @@ Look for **Backup verified**. Check the date, number of clients and bookings, ne
 
 On iPhone, open **Menu → Settings**. Under **Account**, tap **Backup & Restore**, then **Back Up SlotIt Data**. Choose where to save the file and look for **Backup Verified**.
 
+![An empty iPhone workspace offers Back Up SlotIt Data and Choose Backup to Restore.](images/ios-backup-restore.png "Your backup can be opened from an empty local copy of SlotIt.")
+
 ## Restore when SlotIt has no saved work
+
+On iPhone, tap **Restore Backup** on the setup screen, or open **Menu → Settings → Backup & Restore** in an empty local workspace. Tap **Choose Backup to Restore**, select the file in Files, then check the dates and totals in **Restore Preview** before tapping **Restore Backup**.
 
 On the Mac where you want to recover your work, open SlotIt. If this is the first launch and Settings opens, close it without saving. From the empty calendar, choose **File → Restore Backup…**. Select your backup file and choose **Preview Backup**.
 
@@ -20,8 +24,16 @@ If the date or totals don’t look familiar, choose **Cancel** and preview anoth
 
 Choose **Restore** to open the recovered calendar. After restoring, open a familiar booking and check a client’s balance. For a linked document, open the client’s **Edit Profile → Files**, choose **Relink…**, select the document on this Mac, and choose **Save Profile**.
 
+## Restore a shared iCloud workspace
+
+On the connected Mac, choose **File → Restore Backup…** and preview the backup. Check its date and totals before choosing **Restore on All Devices**. If SlotIt asks you to verify a backup of the current data first, save that copy and wait for verification before continuing.
+
+Leave **Discard unsent changes and drafts from before this restore** cleared to keep that work separately. On iPhone, look under **Menu → Review Sync Issues → Preserved Work…** after it opens the restored data. Select the discard option only when you want those unsent edits and drafts discarded on all devices.
+
+If the replacement was interrupted, open **Review Sync Issues** on the Mac to continue it. If the iPhone asks you to open the restored data, go to **Menu → Review Sync Issues → Open Restored Data**.
+
 ## If SlotIt can’t open the backup
 
-If SlotIt already has saved work on this Mac, keep that copy. To recover a local backup, open it on a Mac with a fresh installation or an empty copy of SlotIt.
+If SlotIt already has saved work on this device, keep that copy. To recover a local backup, open it in an empty copy of SlotIt.
 
 If SlotIt couldn’t verify the backup, choose another verified copy. If it says the backup format is too new, update SlotIt and try again. If you see **Update SlotIt to open your data** when launching the app, install the update and reopen SlotIt.

@@ -4,6 +4,19 @@ Updated 2026-12-07.
 
 ## Current focus
 
+The owner-approved December 7 Help pass updated the shared manual and
+21 illustrations. All 21 enlarged in the isolated Mac app and iPhone
+Simulator. The iPhone checks used a fresh session for the two Pricing
+pictures after the broader run stalled waiting for the keyboard.
+Focused iPhone checks covered the **More** toolbar menu, a blackout
+review and cancellation, booking outside Practice Hours, undoing and
+redoing a move, and restoring a skipped repeat. The signed customer
+Release included the verified Help files and production iCloud
+entitlement. It was installed in place on the iPhone 13 and verified
+running with the same six SQLite database and journal paths. See the
+[remaining manual work](manual-update-backlog.md) for outstanding
+screenshots and workflow checks.
+
 The owner confirmed that the Mac meets their daily-use needs and gave a
 standing Go for all [iPhone development stages](ios-development-plan.md),
 including signed development checks with fake data. Use the
@@ -1458,8 +1471,7 @@ values and the iOS version, and opened both dependency notices. SlotIt
 showed its custom icon on the Home Screen. The signed iPhone 13 showed About
 and both dependency notices, searched bundled Help for “session note,”
 opened and enlarged the picture, and returned to the same section and
-Calendar. The note instructions and illustration still depict the Mac
-workflow. The iPhone Help pass remains open. A signed iPhone 13
+Calendar. A signed iPhone 13
 walkthrough opened a local test workspace with 30 fake clients, 36 standing
 rules and 576 historical visits. It searched for a client, jumped from
 History to the selected booking, opened Week and Month, and cleared the

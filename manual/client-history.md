@@ -4,6 +4,8 @@
 
 ## Find the right person
 
+On iPhone, tap **Menu → Clients**, choose **Active** or **Archived**, and search under the title. Tap a name to open the profile. In either app, a short ID appears when two profiles in the same list have the same name and identifying details.
+
 Choose **Clients** or press **⌥2**, then type a name or nickname in **Search clients**. If two clients share a name, look just below it for a nickname, phone ending, email, city, or short ID. Click the person you want, or use the arrow keys to highlight them and press Return. Press **⌥2** again or press **⌘F** to select the current search and type a new name.
 
 At the top of the card, **Available Sessions** shows what the person has left. For example, **4 × 60 min · 1 person** means Sam has four one-hour solo sessions. Choose **Purchases** to see what Sam bought or transferred. Choose **History** for dates and attendance.
@@ -30,6 +32,10 @@ The filter beside the search box decides which visits to look through.
 
 To see a visit alongside the rest of that day, choose **Actions → Show in Calendar**. SlotIt opens **Day**, selects the visit, and brings it into view when its card is available. To book another visit for this client, choose **New Appointment** at the top of the log.
 
+On iPhone, use **Search** under the History title. Tap a row to open it in Day, or choose **Show in Calendar** from its actions. The bottom-left **Back** arrow returns to the same History filter. Tap it again to return to the client’s profile. **Forward** retraces those steps. With iCloud connected, pull down in Clients or History to sync. Changes can appear while you stay on the same screen.
+
+![iPhone History has Needs Attention selected, one unfinished visit, and Back and Forward below the list.](images/ios-clients-history.png "Back from Calendar returns to the same History filter.")
+
 ## Check a charge or come back to an issue
 
 In **History**, **Yes** under **Charged** means this client used a prepaid session. Hover over **Yes** to see which package paid and how much was used. **No** can mean someone else paid, the client came at no charge, or payment is still due. In **Scheduled**, **Expected Charge** tells you whether you expect this client to use a session.
@@ -46,11 +52,15 @@ Everyone in a group shares the visit note. Use **Notes** on a client’s profile
 
 On the card choose **Edit Profile** (**⌘E**). Enter a changed phone number, update **Notes**, or choose a **Price plan** for future purchases. Choose **No Charge** if the person attends without using a prepaid session. Tab and Shift-Tab move between fields. In **Notes**, Return starts a new line. Choose **Save Profile** or press **⌘S**.
 
+On either device, turn on **Start date** near **Birthday** and choose the client’s first active date, or turn it off to clear the date. Tap **Save** on iPhone. The start date limits when you can make new bookings for this client. Existing bookings keep their dates.
+
 To keep a document handy, use the plus beside **Files** and choose the file on this Mac. Under **URLs**, use the plus for a web address. Give each link a name you’ll recognize and save the profile. Click the name on the card to open it. You can also open the links from **Files** or **URLs** on a booked Day card when available.
 
 If a file moved, or you restored a SlotIt backup on another Mac, choose **Edit Profile**. Under **Files**, click **Relink…** on the existing entry, choose the file on this Mac, then choose **Save Profile**. The same name now opens the file you chose. SlotIt keeps a link to the file. Keep a separate backup of the document itself.
 
 ## Return to an unfinished edit
+
+On iPhone, reopen **Clients** if you left a profile unfinished. Open the returned draft, finish your changes and save, or choose **Cancel → Discard Changes** to discard it.
 
 You can look at another card while editing. A pencil beside the first client’s name marks the open profile. Click the name to return to it. An unfinished new card is under **New Client Drafts** until you choose **Save Client**. To abandon a changed profile, choose **Cancel**, then **Discard Changes**. Choose **Keep Editing** to return to your work.
 
@@ -61,3 +71,7 @@ If you quit with changes pending, **Review Changes** brings you back to the draf
 When a client stops coming, open their card, choose **Edit Profile → Archive…**, and confirm with **Archive**. If the person owns a group, [transfer ownership or disband the group](groups.md) first. Save any profile edits you want to keep before archiving. New standing visits stop appearing. Booked visits and session history stay available.
 
 To bring someone back, switch the client list from **Active** to **Archived**, select their card, and choose **Restore**. **⇧⌘A** switches between the two lists.
+
+## Review a profile conflict
+
+Changes such as an edit to the name on one device and to the phone number on another can come together. If both devices changed the same detail, open **Review Profile Conflict** on the client’s card, or choose their name under **Review Sync Issues**. Compare the saved values and choose **Save Choice**. If there’s another disputed field, SlotIt opens it next. Use **Skip for Now** if you need to check a detail first. Review disputes about active dates and web references the same way.

@@ -8,6 +8,8 @@ SlotIt also helps you keep track of prepaid sessions. Say Sam buys five one-hour
 
 Before leaving, Sam asks, “How many do I have left?” **Available Sessions** on Sam’s card shows four. And when Sam asks, “Are we back to three next week?” you can look at next Wednesday together.
 
+On iPhone, use **Menu** at the upper left to switch between Calendar, Clients, Overview and Settings. To return to the screen you came from, tap the **Back** arrow in the lower-left corner when it’s available. To read Help again later, open **Menu → Settings → Help**.
+
 [Set up SlotIt](practice-setup.md)
 
 [Add a client and book a visit](add-client-book-visit.md)
