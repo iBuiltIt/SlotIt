@@ -14,5 +14,5 @@ for the working agreement.
 | Build and verification commands | [Build and test](building.md) |
 | Signed prototype evidence relevant to future sync work | [Sync prototype findings](PoC-findings.md) |
 | App and Help copy | [User-facing language](user-facing-language.md) |
-| Offline Help and its release checks | [Help and the user manual](help.md) |
+| Writing, illustrating, and generating offline Help | [Help and the user manual](help.md) |
 | Open work for bundled Help | [Manual update backlog](manual-update-backlog.md) |

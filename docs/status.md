@@ -9,11 +9,12 @@ The owner approved separate [Mac Help](../manual/mac/index.md) and
 pass through the [Help backlog](manual-update-backlog.md) with fake data.
 Each Xcode target validates and bundles its own edition.
 The verification bundles match all 75 Mac and 99 iPhone PNG sources and
-their Help indexes. The Mac walkthrough enlarged all 21 new pictures and
-the iPhone Simulator walkthrough enlarged all 32. Both source editions pass
-link and image validation. This pass closed 16 of the 31 entries. The
-backlog records the remaining pictures and signed workflow checks. The existing signed
-and notarized Mac tester disk image is **0.1 (1)** and predates the split.
+their Help indexes. The owner approved a
+[manual-only workflow](help.md#generate-help) that reads the code, opens
+the screens needed for pictures, and generates each affected Help edition.
+Manual passes run zero tests. The Help backlog tracks remaining pictures.
+The existing signed and notarized Mac tester disk image is **0.1 (1)** and
+predates the split.
 
 The Mac blackout check restored the original booking time lock after a
 skip and paused the same booked visit again when the blackout was restored.
@@ -25,10 +26,10 @@ The signed SlotIt Test iPhone 13 cleared an uncharged fake no-show through
 **Attendance… → Outcome → Clear attendance**. The balance stayed the same
 and Day kept the booking after **Sync Now**. The same signed app saved a
 recurring guest and showed the guest under **Other Attendees** in **Planned
-Attendees** after **Sync Now**. The two customer-build checks still require
-isolated fake data. The isolated Mac moved-visit review accepted the clear
-confirmation. At the largest iPhone text size, the moved-visit review shows
-the full **Clear Attendance…** and **Keep Outcome** labels.
+Attendees** after **Sync Now**. The isolated Mac moved-visit review
+accepted the clear confirmation. At the largest iPhone text size, the
+moved-visit review shows both action labels in full. See the
+[pending signed workflow checks](sync-acceptance-matrix.md#pending-signed-workflow-checks).
 
 The owner approved enabling prepaid-session review in the customer Release
 apps. Both arm64 customer Release configurations compiled with signing and

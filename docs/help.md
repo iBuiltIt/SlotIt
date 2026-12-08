@@ -16,39 +16,43 @@ have separate chapters and illustrations. Both are available offline.
   opens the index and ends the search. Returning from Help preserves
   the current screen and edits.
 
-## Build and check
+## Generate Help
 
-1. Edit chapters and screenshots under `manual/mac/` or `manual/ios/`.
-   Use the controls, labels, and images from that app. Keep chapter
-   filenames and existing section targets stable. Use local links and
-   put each picture in its own paragraph with alt text and a caption.
-   Use the form `![Description](images/file.png "Caption")` and name
-   iPhone pictures with the `ios-` prefix.
-2. From the workspace root run both source checks for a change that affects
-   both editions.
+A manual pass covers writing, screenshot preparation, and Help generation.
+Run zero tests. File connected workflow checks with the app work they verify.
+
+1. Read the UI and behavior code for the steps you’re documenting. Edit the
+   affected chapters under `manual/mac/` or `manual/ios/`. Use the controls
+   and labels for that platform. Keep chapter filenames and section targets
+   stable. Use local links and put each picture in its own paragraph with
+   alt text and a caption. Use the form
+   `![Description](images/file.png "Caption")` and name iPhone pictures with
+   the `ios-` prefix.
+2. [Prepare the pictures](#prepare-screenshots) for the screens that need
+   new or replacement illustrations.
+3. Generate each affected edition from the workspace root.
 
    ```sh
-   python3 tools/validate_manual.py --platform mac
-   python3 tools/validate_manual.py --platform ios
+   python3 tools/validate_manual.py --platform mac --bundle-resources .build/help/mac
+   python3 tools/validate_manual.py --platform ios --bundle-resources .build/help/ios
    ```
 
-3. Build each affected scheme using the [build guide](building.md).
-   The **SlotIt** target builds Mac Help. **SlotIt iPhone** builds iPhone
-   Help. Each runs the corresponding command with
-   `--bundle-resources <app-resources-directory>`. It validates the contents,
-   offline links, section targets, and picture references, checks iPhone copy for
-   Mac shortcuts and mouse instructions, and packages one `HelpTopics.json`
-   and its referenced pictures.
-4. Open the affected topics in each verification app and follow the steps
-   with fake data. Check navigation and search and enlarge each replacement
-   picture. Close a [backlog entry](manual-update-backlog.md) after the revised
-   steps and pictures pass in bundled Help.
+The generator writes `HelpTopics.json` and the referenced PNGs. The Mac and
+iPhone Xcode targets use the same generator to package their own copies
+during an app build. Close a [backlog entry](manual-update-backlog.md) when
+its revised text and pictures are in the generated edition.
 
-## Capture and check pictures
+## Prepare screenshots
 
-Use the app’s current interface and synthetic names. Move the pointer out
-of the capture and keep menus, headings, and buttons needed for the task.
-Stage the picture and compare its caption and alt text with what it shows.
+Stage the requested state directly with fake data in a disposable workspace.
+Use an existing build that shows the current interface. The
+[Mac verification app](building.md#isolated-mac-walkthroughs) and the
+[iPhone Simulator sample](building.md#slotit-for-iphone) provide isolated
+workspaces. Open just the views that need pictures and leave them ready to
+capture. Build a disposable app only if the capture needs changed UI.
+
+Move the pointer out of the capture and keep the menus, headings, and
+buttons the reader needs. Compare the caption and alt text with the picture.
 
 ### Mac
 

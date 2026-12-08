@@ -8,8 +8,9 @@ account to sync and each works from a local copy.
 ## Start here
 
 1. Read [current status](docs/status.md) and the [docs index](docs/README.md).
-2. Read the relevant parts of the [product brief](SlotIt.md), decisions and
-   acceptance cases. Inspect the code and tests for the area you will touch.
+2. Read the relevant parts of the [product brief](SlotIt.md) and decisions.
+   Inspect the code for the area you will touch. For app changes, also read
+   the relevant acceptance cases and tests.
 3. Check the owner-approved scope before changing product behavior.
 
 ## Discuss, get Go, build, iterate
@@ -19,10 +20,10 @@ account to sync and each works from a local copy.
   explicit **Go** before implementing the agreed change. A Go covers the
   implementation and its routine corrections and checks. Discuss material
   scope changes before proceeding.
-- Build through the normal app entry point. Get working software in front of
-  the owner early, use it, and iterate. Routine work needs a focused check of
-  the result. Use a targeted design or review when a concrete risk warrants
-  it or the owner asks for one.
+- For app changes, build through the normal app entry point. Get working
+  software in front of the owner early, use it, and iterate. Routine app
+  work needs a focused check of the result. Use a targeted design or review
+  when a concrete risk warrants it or the owner asks for one.
 - Keep existing SlotIt bundle identifiers fixed. Always use
   `dev.slotit.KeyboardVerification` for Mac verification builds. Before
   replacing or relaunching SlotIt, terminate any running instance with
@@ -46,10 +47,10 @@ account to sync and each works from a local copy.
   Use version history for implementation chronology. Remove superseded or
   duplicated material from the docs when it has no current use.
 - Record Help work made necessary by user-visible changes in the
-  [manual update backlog](docs/manual-update-backlog.md). When a screen
-  changes, check the manual pictures that show it. If a picture has become
-  misleading, record the chapter, image filename, and what needs to be
-  captured again, even if the written steps still work.
+  [manual update backlog](docs/manual-update-backlog.md). Track only
+  chapters, wording, and pictures. When a screen changes, review the
+  pictures that show it. For a misleading picture, record the chapter,
+  image filename, and what the new picture should show.
 
 ## Data and behavior to protect
 
@@ -80,13 +81,14 @@ account to sync and each works from a local copy.
   consequence the user needs. Skip restatements of facts that still hold
   unless they affect the current choice. See [user-facing language](docs/user-facing-language.md).
 - Each app bundles its own [offline Help](docs/help.md). Edit the manual and
-  refresh pictures in an owner-authorized manual pass, or when explicitly
-  included in the agreed slice. Verify the result in bundled Help before
-  closing its backlog entry.
-- When writing a Help task, inspect its current UI actions and relevant
-  source and tests. Cover practical ways to do it, including gestures,
-  menus, and keyboard actions where available. Lead with the simplest
-  route and check the instructions in the running app.
+  refresh pictures in an owner-authorized manual pass or when included in
+  the agreed slice. Write the steps from the current UI and behavior code.
+  Lead with the simplest route and cover useful gestures, menus, and
+  keyboard actions for that platform.
+- A manual pass covers writing, screenshot preparation, and Help generation.
+  Open only the screens needed for screenshots in a disposable workspace
+  with fake data. Run zero tests. Track product and connected workflow
+  verification with the app changes they verify.
 
 ## Where information belongs
 

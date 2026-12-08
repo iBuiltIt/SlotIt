@@ -159,6 +159,21 @@ checks with current ordinary corrections and credit reviews. Track those
 checks with legacy history, older backups and mixed signed builds in the
 [release plan](ios-development-plan.md#8-recover-slotit-data-and-change-apple-accounts).
 
+### Pending signed workflow checks
+
+- **Clear an uncharged no-show on iPhone.** In an isolated signed customer
+  workspace, use **Attendance… → Outcome → Clear attendance**. Confirm the
+  booking stays in Day and the session balance stays the same after sync.
+- **Clear paid attendance on a moved Mac booking.** In a signed fake
+  workspace, confirm that clearing returns the session to its original
+  balance and preserves the moved booking.
+- **Keep a recurring guest after iPhone sync.** In an isolated signed
+  customer workspace, confirm the saved guest remains on the booked repeat
+  after sync and Day shows **1 planned guest**.
+- **Save a phone choice at large text on iPhone.** Open the review from the
+  connected fake client card. Save the phone number and confirm both peers
+  keep the previously settled name.
+
 ## Stored records outside the matrix's sync commands
 
 - **Derived**. Current cards, projected repeat dates, vacancies, balances,

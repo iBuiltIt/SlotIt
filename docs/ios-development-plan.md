@@ -326,13 +326,14 @@ production schema promotion separately after the signed checks pass.
 
 **Check.** Exercise the agreed parity workflows and failure paths on a real
 phone with representative SlotIt data, including responsiveness, VoiceOver,
-Dynamic Type, and upgrading an existing SlotIt database. Verify the bundled manual,
-About, copyable version/build, notices, and icon. Once a populated Mac
-Release 1 fixture exists, verify first sync from it using fake records and
-compare IDs, bookings, attendance, and balances. Before enabling iCloud for
+Dynamic Type, and upgrading an existing SlotIt database. Confirm that Help
+opens in the release app. Verify About, copyable version/build, notices,
+and icon. Once a populated Mac Release 1 fixture exists, verify first sync
+from it using fake records and compare IDs, bookings, attendance, and balances.
+Before enabling iCloud for
 real client data, finish the signed release checks and smoke-test the promoted
 environment with fake records after approval. [Representative data check](building.md#representative-data-verification)
-· [Bundled Help checks](help.md#build-and-check) · [Release acceptance](Phase-B-design.md#8-milestones-and-acceptance)
+· [Generate bundled Help](help.md#generate-help) · [Release acceptance](Phase-B-design.md#8-milestones-and-acceptance)
 
 ## Checks to carry through the stages
 
