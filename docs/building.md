@@ -128,8 +128,10 @@ schema deployment requires separate owner approval.
 ### Try the shared test workspace
 
 Use fake clients and the same Apple Account on both devices. `./run-test.sh`
-opens the test workspace on Mac. The matching **SlotIt Test** iPhone app has
-its own app identifier, `dev.slotit.SlotIt.iOS.Test`, and a purple calendar icon.
+opens the test workspace on Mac. The launcher verifies a fresh app bundle
+before replacing the copy at the verification path. The matching **SlotIt Test**
+iPhone app has its own app identifier, `dev.slotit.SlotIt.iOS.Test`, and a
+purple calendar icon.
 Its profile authorizes `iCloud.dev.slotit.SlotItDevelopment` in the Development
 environment. It can be installed alongside the live **SlotIt** app.
 

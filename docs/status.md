@@ -4,6 +4,11 @@ Updated 2026-12-08.
 
 ## Current focus
 
+`run-test.sh` now verifies a freshly staged Mac test bundle before
+replacing the launch copy. A disposable copy with an obsolete Help file
+was replaced and passed strict signature verification. A failed staging
+check preserved the previous signed copy.
+
 The owner approved **Edit Appointment…** on Mac and **Edit Visit…** in
 iPhone Day. For an upcoming visit, change **Repeats** to start a series
 from the saved booking or keep a selected repeat as a one-off. The

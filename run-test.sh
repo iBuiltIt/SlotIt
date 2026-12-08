@@ -30,41 +30,59 @@ fi
 
 bundle_id=dev.slotit.KeyboardVerification
 build_dir=.build/stefan-mac
-if ! swift -e '
-import AppKit
-import Darwin
-
-let bundleID = CommandLine.arguments[1]
-for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
-    if kill(app.processIdentifier, SIGKILL) != 0 && errno != ESRCH { exit(1) }
-}
-for _ in 0..<100 {
-    if NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty { exit(0) }
-    usleep(50_000)
-}
-exit(1)
-' "$bundle_id"; then
-  printf '%s\n' 'Could not stop SlotIt.' >&2
-  exit 1
-fi
-
 xcodebuild -project SlotIt.xcodeproj -scheme SlotIt -configuration Debug -destination 'platform=macOS' \
   -derivedDataPath "$build_dir" -xcconfig Apps/SlotItDevelopment/OwnerPractice.xcconfig \
   "DEVELOPMENT_TEAM=$development_team" build
 
 build_app="$PWD/$build_dir/Build/Products/Debug/SlotIt.app"
-built_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$build_app/Contents/Info.plist")
+verification_dir=/private/tmp/slotit-keyboard-verification
+mkdir -p "$verification_dir"
+app_bundle="$verification_dir/SlotIt.app"
+staging_dir=$(mktemp -d "$verification_dir/.staging.XXXXXX")
+trap 'rm -rf "$staging_dir"' EXIT
+trap 'exit 1' HUP INT TERM
+staged_app="$staging_dir/SlotIt.app"
+
+ditto "$build_app" "$staged_app"
+built_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$staged_app/Contents/Info.plist")
 if [ "$built_id" != "$bundle_id" ]; then
   printf '%s\n' 'The build did not produce the signed verification app.' >&2
   exit 1
 fi
-verification_dir=/private/tmp/slotit-keyboard-verification
-mkdir -p "$verification_dir"
-app_bundle="$verification_dir/SlotIt.app"
-ditto "$build_app" "$app_bundle"
-codesign --verify --strict "$app_bundle"
-# Tell Launch Services to reread the bundle after an in-place Xcode build.
-touch -cm "$app_bundle"
+# Tell Launch Services to reread the bundle at the existing launch path.
+touch -cm "$staged_app"
+codesign --verify --strict "$staged_app"
+
+swift -e '
+import AppKit
+import Darwin
+
+let bundleID = CommandLine.arguments[1]
+let stagedApp = CommandLine.arguments[2]
+let installedApp = CommandLine.arguments[3]
+for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+    if kill(app.processIdentifier, SIGKILL) != 0 && errno != ESRCH {
+        perror("Could not stop SlotIt")
+        exit(1)
+    }
+}
+for _ in 0..<100 {
+    if NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty { break }
+    usleep(50_000)
+}
+guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty else {
+    FileHandle.standardError.write(Data("SlotIt did not stop.\n".utf8))
+    exit(1)
+}
+
+// Swap the old bundle into the staging directory for cleanup. On first launch,
+// install only if the destination is still absent.
+if renamex_np(stagedApp, installedApp, UInt32(RENAME_SWAP)) == 0 { exit(0) }
+if errno == ENOENT && renamex_np(stagedApp, installedApp, UInt32(RENAME_EXCL)) == 0 { exit(0) }
+perror("Could not replace the staged SlotIt app")
+exit(1)
+' "$bundle_id" "$staged_app" "$app_bundle"
+
 if [ "${1-}" = --clean ]; then
   open "$app_bundle" --args --reset-owner-practice
 else
