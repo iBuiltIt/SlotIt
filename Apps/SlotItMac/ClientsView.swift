@@ -180,6 +180,7 @@ struct ClientsView: View {
     let cancelNewClient: (UUID) -> Void
     @Binding var list: ClientListKind
     @Binding var search: String
+    @Binding var attentionOnly: Bool
     let searchRequest: Int
     let groupEdits: InlineGroupEdits
     let selectClient: (UUID?) -> Void
@@ -214,8 +215,20 @@ struct ClientsView: View {
 
     private var matchingClients: [Client] {
         let query = search.profileTrimmed
-        guard !query.isEmpty else { return listedClients }
-        return listedClients.filter { $0.matchesName(query) }
+        return listedClients.filter {
+            (!attentionOnly || practice.attentionClientIDs.contains($0.id))
+                && (query.isEmpty || $0.matchesName(query))
+        }
+    }
+
+    private var attentionCount: Int {
+        listedClients.count { practice.attentionClientIDs.contains($0.id) }
+    }
+
+    private var emptyListMessage: String {
+        if attentionOnly && attentionCount == 0 { return "No clients need attention" }
+        if !search.profileTrimmed.isEmpty { return "No matching clients" }
+        return list == .archived ? "No archived clients" : "No active clients"
     }
 
     var body: some View {
@@ -250,6 +263,7 @@ struct ClientsView: View {
         .onChange(of: searchRequest) { focusSearch() }
         .onChange(of: search) { highlightedClientID = nil }
         .onChange(of: list) { highlightedClientID = nil }
+        .onChange(of: attentionOnly) { highlightedClientID = nil }
         .focusedSceneValue(\.clientListActions, listActions)
 
     }
@@ -423,6 +437,10 @@ struct ClientsView: View {
                             .allowsHitTesting(false)
                     }
                 }
+                Toggle("Needs Attention (\(attentionCount))", isOn: $attentionOnly)
+                    .toggleStyle(.checkbox)
+                    .accessibilityIdentifier("client-attention-filter")
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(8)
             Divider()
@@ -430,7 +448,7 @@ struct ClientsView: View {
                 let details = listedClientDetails
                 ScrollView {
                     LazyVStack(spacing: 3) {
-                        if !newClientDrafts.isEmpty {
+                        if !attentionOnly && !newClientDrafts.isEmpty {
                             newClientRows
                         }
                         ForEach(matchingClients) { client in
@@ -489,7 +507,7 @@ struct ClientsView: View {
                             .id(client.id)
                         }
                         if matchingClients.isEmpty {
-                            Text(search.profileTrimmed.isEmpty ? (list == .archived ? "No archived clients" : "No active clients") : "No matching clients")
+                            Text(emptyListMessage)
                                 .foregroundStyle(.secondary)
                                 .padding(8)
                         }

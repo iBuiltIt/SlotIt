@@ -89,12 +89,16 @@ final class PhoneBookingTests: XCTestCase {
         openWorkspacePage("Clients", in: app)
         labelled("Avery Example", in: app).tap()
         element("open-client-history", in: app).tap()
-        if needsAttention {
-            element("session-log-filter", in: app).tap()
-            labelled("Needs Attention", in: app).tap()
+        let filter = element("session-log-filter", in: app)
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.label.contains("Needs Attention"), filter.label)
+        if !needsAttention {
+            filter.tap()
+            app.buttons["History"].tap()
+            XCTAssertTrue(filter.label.contains("History"), filter.label)
         }
         XCTAssertTrue(element("history-visit-\(id)", in: app).waitForExistence(timeout: 8))
-        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for ")).firstMatch
+        let actions = element("history-visit-actions-\(id)", in: app)
         XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
         actions.tap()
         labelled("Review Payment", in: app).tap()
@@ -729,6 +733,45 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testClientAttentionFilterClearsAfterFollowingUp() {
+        let app = launchSamplePractice()
+        let visit = bookMorningVisit(at: 540, in: app)
+        openWorkspacePage("Clients", in: app)
+        let toggle = app.switches["client-attention-filter"]
+        let switchControl = toggle.switches.firstMatch
+        let otherClient = labelled("Robin Example", in: app)
+        XCTAssertTrue(labelled("Needs Attention (1)", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(otherClient.exists)
+        switchControl.tap()
+        XCTAssertEqual(toggle.value as? String, "1", app.debugDescription)
+        XCTAssertTrue(otherClient.waitForNonExistence(timeout: 5))
+        labelled("Avery Example", in: app).tap()
+        element("open-client-history", in: app).tap()
+
+        let filter = element("session-log-filter", in: app)
+        let actions = element("history-visit-actions-\(visit)", in: app)
+        XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(filter.label.contains("Needs Attention"), filter.label)
+        actions.tap()
+        labelled("Record Attendance…", in: app).tap()
+        saveNoShow(in: app)
+        XCTAssertTrue(labelled("No sessions need attention", in: app).waitForExistence(timeout: 8))
+        XCTAssertTrue(filter.label.contains("Needs Attention"), filter.label)
+
+        goBack(from: "History", to: "Avery Example", in: app)
+        element("open-client-history", in: app).tap()
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.label.contains("History"), filter.label)
+        goBack(from: "History", to: "Avery Example", in: app)
+        goBack(from: "Avery Example", to: "Clients", in: app)
+        XCTAssertTrue(labelled("No clients need attention", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(otherClient.exists)
+        switchControl.tap()
+        XCTAssertEqual(toggle.value as? String, "0", app.debugDescription)
+        XCTAssertTrue(otherClient.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testNeedsAttentionBackAndForwardAfterCalendarAttendance() {
         let app = launchSamplePractice()
         let first = bookMorningVisit(at: 540, in: app)
@@ -871,8 +914,9 @@ final class PhoneBookingTests: XCTestCase {
         if !history.isHittable { labelled("Avery Example", in: app).tap() }
         XCTAssertTrue(history.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
         history.tap()
-        element("session-log-filter", in: app).tap()
-        labelled("Needs Attention", in: app).tap()
+        let filter = element("session-log-filter", in: app)
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.label.contains("Needs Attention"), filter.label)
     }
 
     @MainActor

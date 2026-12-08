@@ -9,6 +9,15 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
+- In [Clients and History](../manual/client-history.md) and
+  [Follow up on a visit](../manual/follow-up.md), show how to turn the
+  **Needs Attention** client filter on and off. Explain when **History**
+  opens with **Needs Attention** selected and how to choose **History**
+  for attended visits. Add `mac-clients-needs-attention.png` and
+  `ios-clients-needs-attention.png` to Clients and History showing the
+  toggle on and a fake client with an awake issue. The existing
+  Session Log pictures still depict selectable filters and follow-up actions.
+
 - In [Follow up on a visit](../manual/follow-up.md), add **Needs Attention →
   Actions → Review Prepaid Session…** when two visits claim the same prepaid
   session. Explain that both visits stay attended and the other visit needs

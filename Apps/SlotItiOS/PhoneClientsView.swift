@@ -41,6 +41,7 @@ struct PhoneClientsView: View {
     @Environment(\.phoneWorkspaceNavigation) private var navigation
     @State private var list = ClientList.active
     @State private var search = ""
+    @State private var attentionOnly = false
     @State private var profiles: [ClientProfile]?
     @Environment(\.phoneAttentionClientIDs) private var attention
     @State private var pricing: SessionPricing?
@@ -112,6 +113,7 @@ struct PhoneClientsView: View {
                     update(saved, receipt: receipt)
                     list = .active
                     search = ""
+                    attentionOnly = false
                 }
             }
             .task(id: refresh) { await load() }
@@ -179,12 +181,23 @@ struct PhoneClientsView: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let listProfiles = profilesInList(profiles, archived: list == .archived)
         let identities = phoneClientIdentityLabels(listProfiles)
+        let attentionCount = listProfiles.count { attention.contains($0.client.id) }
         let listed = listProfiles.filter { profile in
-            query.isEmpty || profile.client.matchesName(query) ||
-                identities[profile.client.id]?.localizedStandardContains(query) == true
+            (!attentionOnly || attention.contains(profile.client.id))
+                && (query.isEmpty || profile.client.matchesName(query)
+                    || identities[profile.client.id]?.localizedStandardContains(query) == true)
         }
+        Toggle("Needs Attention (\(attentionCount))", isOn: $attentionOnly)
+            .accessibilityIdentifier("client-attention-filter")
+
         if listed.isEmpty && !loadFailed {
-            let title = query.isEmpty ? (list == .active ? "No active clients" : "No archived clients") : "No matching clients"
+            let title = if attentionOnly && attentionCount == 0 {
+                "No clients need attention"
+            } else if !query.isEmpty {
+                "No matching clients"
+            } else {
+                list == .active ? "No active clients" : "No archived clients"
+            }
             ContentUnavailableView(title, systemImage: query.isEmpty ? "person.crop.circle" : "magnifyingglass")
         }
         ForEach(listed, id: \.client.id) { profile in
@@ -224,6 +237,10 @@ struct PhoneClientsView: View {
                                      pricing: pricing, history: history,
                                      dataRevision: dataRevision, profilesOnly: profilesOnly,
                                      personalPurchaseAccess: personalPurchaseAccess,
+                                     openHistory: { client in
+                                         let reading = PhoneClientHistoryView.ReadingPosition(needsAttention: attention.contains(client.id))
+                                         clientPath.wrappedValue.append(.detail(.history(client, reading)))
+                                     },
                                      didChange: update, didChangeRelatedData: changed)
     }
 
@@ -286,6 +303,7 @@ private struct PhoneClientDetailView: View {
     let dataRevision: Int
     let profilesOnly: Bool
     let personalPurchaseAccess: PhonePersonalPurchaseAccess?
+    let openHistory: (Client) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -318,6 +336,7 @@ private struct PhoneClientDetailView: View {
     init(practice: PhonePractice, initialProfile: ClientProfile, identity: String?, pricing: SessionPricing?,
          history: PhoneScheduleHistory?, dataRevision: Int,
          profilesOnly: Bool, personalPurchaseAccess: PhonePersonalPurchaseAccess?,
+         openHistory: @escaping (Client) -> Void,
          didChange: @escaping (ClientProfile, PhoneProfileEditReceipt?) -> Void, didChangeRelatedData: @escaping () -> Void) {
         self.practice = practice
         self.identity = identity
@@ -328,6 +347,7 @@ private struct PhoneClientDetailView: View {
         self.dataRevision = dataRevision
         self.profilesOnly = profilesOnly
         self.personalPurchaseAccess = personalPurchaseAccess
+        self.openHistory = openHistory
         _profile = State(initialValue: initialProfile)
     }
 
@@ -347,16 +367,19 @@ private struct PhoneClientDetailView: View {
                     Button("Review Profile Conflict", systemImage: "exclamationmark.triangle") { sheet = .profileConflict }
                         .accessibilityIdentifier("review-profile-conflict")
                 }
-                let reading = PhoneClientHistoryView.ReadingPosition()
-                NavigationLink(value: PhoneClientDestination.detail(.history(profile.client, reading))) {
-                    Label {
-                        HStack {
-                            Text("History")
-                            if needsAttention { PhoneAttentionDot() }
-                        }
-                    } icon: {
-                        Image(systemName: "clock")
+                Button {
+                    openHistory(profile.client)
+                } label: {
+                    HStack {
+                        Label("History", systemImage: "clock")
+                        if needsAttention { PhoneAttentionDot() }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                     }
+                    .foregroundStyle(.primary)
                 }
                 .accessibilityValue(needsAttention ? "Needs Attention" : "")
                 .accessibilityIdentifier("open-client-history")

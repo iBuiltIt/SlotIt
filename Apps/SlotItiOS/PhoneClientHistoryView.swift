@@ -53,8 +53,12 @@ struct PhoneClientHistoryView: View {
     @MainActor
     @Observable
     final class ReadingPosition {
-        var filter = Filter.history
+        var filter: Filter
         var search = ""
+
+        init(needsAttention: Bool) {
+            filter = needsAttention ? .attention : .history
+        }
     }
 
     enum Filter: String, CaseIterable {

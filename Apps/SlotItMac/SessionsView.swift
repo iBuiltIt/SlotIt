@@ -104,8 +104,21 @@ struct PastGroupView: View {
 struct SessionsView: View {
     let practice: CalendarPractice
     let clientID: UUID
+    @Bindable var reading: ReadingPosition
     let openPlanning: (PlannedAttendeesSheet) -> Void
     let openCalendar: (UUID, Date) -> Void
+
+    @Observable
+    final class ReadingPosition: Equatable {
+        var filter: VisitFilter
+        var search = ""
+
+        init(needsAttention: Bool) {
+            filter = needsAttention ? .attention : .history
+        }
+
+        static func == (lhs: ReadingPosition, rhs: ReadingPosition) -> Bool { lhs === rhs }
+    }
 
     private struct SessionRequest: Equatable {
         let clientID: UUID
@@ -134,8 +147,6 @@ struct SessionsView: View {
     @State private var visits: [SessionVisit]?
     @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
     @State private var daysAhead = PracticeStore.sessionProjectionDays
-    @State private var filter = VisitFilter.history
-    @State private var search = ""
     @State private var loadFailed = false
     @State private var draft: BookingDraft?
     @State private var attendance: GroupAttendanceSession?
@@ -163,13 +174,16 @@ struct SessionsView: View {
         var id: UUID { appointment.id }
     }
 
-    private enum VisitFilter: String, CaseIterable {
+    enum VisitFilter: String, CaseIterable {
         case history = "History"
         case scheduled = "Scheduled"
         case attention = "Needs Attention"
         case removed = "Skipped and Cancelled"
         case all = "All Sessions"
     }
+
+    private var filter: VisitFilter { reading.filter }
+    private var search: String { reading.search }
 
     private var calendar: Calendar { practice.calendar }
     private var format: Date.FormatStyle {
@@ -206,18 +220,18 @@ struct SessionsView: View {
             .padding(22)
 
             HStack(spacing: 12) {
-                Picker("Filter sessions", selection: $filter) {
+                Picker("Filter sessions", selection: $reading.filter) {
                     ForEach(VisitFilter.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
                 }
                 .labelsHidden()
                 .fixedSize()
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").accessibilityHidden(true)
-                    TextField("Search sessions", text: $search)
+                    TextField("Search sessions", text: $reading.search)
                         .textFieldStyle(.plain)
                         .accessibilityLabel("Search sessions")
                     if !search.isEmpty {
-                        Button { search = "" } label: {
+                        Button { reading.search = "" } label: {
                             Image(systemName: "xmark.circle.fill")
                         }
                         .buttonStyle(.borderless)

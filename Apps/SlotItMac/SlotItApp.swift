@@ -409,7 +409,7 @@ private enum WorkspaceRoute: Equatable {
     case groupPurchaseHistory(UUID)
     case group(UUID)
     case pastGroup(UUID)
-    case sessions(UUID)
+    case sessions(UUID, SessionsView.ReadingPosition)
     case plannedAttendees(UUID)
 
     var isCalendar: Bool {
@@ -451,6 +451,7 @@ struct WorkspaceView: View {
     @State private var groupEdits = InlineGroupEdits()
     @State private var clientList = ClientListKind.active
     @State private var clientSearch = ""
+    @State private var clientAttentionOnly = false
     @State private var clientSearchRequest = 0
     @State private var planningHistory: [UUID: WorkspacePlanning] = [:]
 
@@ -538,8 +539,8 @@ struct WorkspaceView: View {
             case .pastGroup(let groupID):
                 PastGroupView(practice: practice, groupID: groupID, openPerson: { open(.clients($0)) },
                               openHistory: { open(.groupPurchaseHistory(groupID)) }).id(groupID)
-            case .sessions(let clientID):
-                SessionsView(practice: practice, clientID: clientID, openPlanning: openPlannedAttendees,
+            case .sessions(let clientID, let reading):
+                SessionsView(practice: practice, clientID: clientID, reading: reading, openPlanning: openPlannedAttendees,
                              openCalendar: { id, date in
                                  open(.calendarVisit(id, date))
                              }).id(clientID)
@@ -561,12 +562,17 @@ struct WorkspaceView: View {
                            newClientDrafts: newClientDrafts, newClientProfile: newClientID.flatMap(newClientProfile(for:)),
                            createClient: createClient, selectNewClient: { open(.newClient($0)) },
                            saveNewClient: saveNewClient, cancelNewClient: cancelNewClient,
-                           list: $clientList, search: $clientSearch,
+                           list: $clientList, search: $clientSearch, attentionOnly: $clientAttentionOnly,
                            searchRequest: clientSearchRequest, groupEdits: groupEdits,
                            selectClient: { open(.clients($0)) }, profileDraft: draft(for:),
                            openPurchaseHistory: { open(.personalPurchaseHistory($0)) },
-                           openSessions: { open(.sessions($0)) }, openGroup: { open(.group($0)) },
+                           openSessions: openSessions, openGroup: { open(.group($0)) },
                            openPastGroup: { open(.pastGroup($0)) })
+    }
+
+    private func openSessions(_ clientID: UUID) {
+        let reading = SessionsView.ReadingPosition(needsAttention: practice.attentionClientIDs.contains(clientID))
+        open(.sessions(clientID, reading))
     }
 
     private var activePlanning: WorkspacePlanning? {
@@ -603,6 +609,7 @@ struct WorkspaceView: View {
     }
 
     private func createClient() {
+        clientAttentionOnly = false
         let draft = NewClientDraft()
         newClientDrafts.append(draft)
         clientList = .active
@@ -753,6 +760,7 @@ struct WorkspaceView: View {
 
     private func openVisitClient(_ clientID: UUID, visitID: UUID) {
         guard let client = practice.clients.first(where: { $0.id == clientID }) else { return }
+        if !practice.attentionClientIDs.contains(clientID) { clientAttentionOnly = false }
         let query = clientSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty && !client.matchesName(query) { clientSearch = "" }
         open(.clients(clientID), returningTo: .calendarVisit(visitID, day))
@@ -777,6 +785,7 @@ struct WorkspaceView: View {
     }
 
     private func reviewDraft(_ draft: ChangedWorkspaceDraft) {
+        clientAttentionOnly = false
         let clientID: UUID
         switch draft {
         case .profile(let id, _):
@@ -873,7 +882,7 @@ struct WorkspaceView: View {
             if let client = practice.clients.first(where: { $0.id == id }) {
                 clientList = practice.isArchived(client) ? .archived : .active
             }
-        case .personalPurchaseHistory(let id), .sessions(let id): lastClientID = id
+        case .personalPurchaseHistory(let id), .sessions(let id, _): lastClientID = id
         case .calendar, .overview, .newClient, .groupPurchaseHistory, .group, .pastGroup, .plannedAttendees: break
         }
         route = destination

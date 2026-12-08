@@ -4,6 +4,24 @@ Updated 2026-12-07.
 
 ## Current focus
 
+The owner approved a **Needs Attention** toggle in Mac and iPhone Clients.
+The count follows the current Active or Archived list. A fresh **History**
+opens with **Needs Attention** for a client with an awake issue. Back and
+Forward keep the chosen session filter. The isolated Mac walkthrough
+checked name search with the toggle on, a Calendar round trip with
+**All Sessions** selected, and a fresh **History** after putting the
+remaining issues to sleep. Switching to Archived showed its own count.
+The toggle stayed selected at zero until cleared, then all active fake
+clients returned. The iPhone Simulator checked the same zero-count
+behavior after recording a no-show, and a fresh **History** then opened
+to attended visits. Calendar Back restored **Needs Attention** and
+Forward reselected the visit. Payment-review undo and redo passed from
+both filters. The separate landscape Simulator navigation-layout check
+failed its Back button position assertion. The signed **SlotIt Test**
+build was installed and launched on the iPhone 13. See the
+[Session Log contract](Phase-B-design.md#personal-session-log) and
+[Help backlog](manual-update-backlog.md).
+
 The owner-approved December 7 Help pass updated the shared manual and
 21 illustrations. All 21 enlarged in the isolated Mac app and iPhone
 Simulator. The iPhone checks used a fresh session for the two Pricing

@@ -718,8 +718,10 @@ pricing plan or tax later leaves recorded amounts intact. [Pricing and packages]
 
 **History** on the client card opens the Session Log with **History:**
 followed by the client’s name. Put the filter selector and search field
-on the left and **New Appointment** on the right. **History** is the
-default filter.
+on the left and **New Appointment** on the right. A fresh opening selects
+**Needs Attention** if the client has an awake issue, or **History** otherwise.
+Back and Forward restore the search and selected filter. Resolving the
+last issue while viewing **Needs Attention** shows **No sessions need attention**.
 
 | Filter | Visits and order | Actions |
 | --- | --- | --- |
@@ -767,6 +769,12 @@ their card. The dots use the same issues as the Session Log, across saved
 visits and the default range of upcoming repeats. Expose **Needs Attention**
 as an accessibility value.
 
+On Mac and iPhone, the **Needs Attention** toggle beside client search
+shows the number of clients with awake issues in the current **Active** or
+**Archived** list. Turning it on restricts that list and its search to
+those clients. Keep the toggle visible when no clients match so it can be
+turned off from the empty list.
+
 Choose **Sleep Until…** from the row’s **Actions** menu and select tomorrow
 or a later date. If there are several issues, choose which one to sleep.
 Shared issues such as unrecorded group attendance sleep for everyone on
@@ -788,6 +796,11 @@ Follow all three dots to a finished visit. Put it to sleep, confirm it
 stays out of **Needs Attention** after relaunch, and wake it from **All
 Sessions**. Check a new issue while the first sleeps and the return of
 an unresolved issue on its wake date.
+
+On both apps, check that the client toggle counts awake issues by client,
+works with name search, and restores the list when cleared. Verify the
+initial filter for clients with awake, sleeping, and resolved issues,
+and return from Calendar to the filter chosen in that History entry.
 
 ### Session notes
 
