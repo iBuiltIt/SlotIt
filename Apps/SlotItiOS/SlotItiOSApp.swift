@@ -397,8 +397,6 @@ struct PhoneWorkspacePages<Content: View>: View {
     let revision: Int
     let navigation: PhoneWorkspaceNavigation
     var hasSyncIssues = false
-    var canChangePaymentTracking: () -> Bool = { true }
-    let paymentTrackingDidChange: () -> Void
     @ViewBuilder let content: (PhoneWorkspacePage) -> Content
 
     @Environment(\.scenePhase) private var scenePhase
@@ -429,11 +427,6 @@ struct PhoneWorkspacePages<Content: View>: View {
         .environment(\.phoneWorkspaceNavigation, navigation)
         .environment(\.phoneWorkspaceHasSyncIssues, hasSyncIssues)
         .environment(\.tracksPayments, tracksPayments)
-        .modifier(PaymentTrackingSetup(reader: practice.reader, canWrite: canChangePaymentTracking) { enabled in
-            try practice.store.setTracksPayments(enabled)
-            tracksPayments = enabled
-            paymentTrackingDidChange()
-        })
         .onChange(of: selected, initial: true) { visited.insert(selected) }
         .task(id: AttentionRequest(revision: revision, phase: scenePhase)) {
             if scenePhase == .active {
@@ -647,8 +640,7 @@ private struct PhonePracticeTabs: View {
     @State private var scheduleHistory = PhoneScheduleHistory()
 
     var body: some View {
-        PhoneWorkspacePages(practice: practice, revision: dataRevision, navigation: navigation,
-                            paymentTrackingDidChange: { dataRevision += 1 }) { page in
+        PhoneWorkspacePages(practice: practice, revision: dataRevision, navigation: navigation) { page in
             switch page {
             case .calendar:
                 calendar

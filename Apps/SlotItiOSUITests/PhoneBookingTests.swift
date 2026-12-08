@@ -482,14 +482,11 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         keepScreenshot(app, named: "Fresh iPhone practice setup")
         create.tap()
-        let useWithoutPayments = app.buttons["Use Without Payments"]
-        XCTAssertTrue(useWithoutPayments.waitForExistence(timeout: 8))
-        useWithoutPayments.tap()
-        XCTAssertTrue(useWithoutPayments.waitForNonExistence(timeout: 8))
         let menu = app.buttons["workspace-menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         XCTAssertFalse(app.tabBars.firstMatch.exists)
-        XCTAssertTrue(app.buttons["day.today"].isHittable)
+        let today = app.buttons["day.today"]
+        XCTAssertTrue(today.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
         menu.tap()
         XCTAssertFalse(labelled("Review Sync Issues", in: app).exists)
         labelled("Clients", in: app).tap()
@@ -498,7 +495,7 @@ final class PhoneBookingTests: XCTestCase {
         app.launch()
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         XCTAssertFalse(create.exists)
-        XCTAssertFalse(useWithoutPayments.exists)
+        XCTAssertTrue(today.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
     }
 
     @MainActor

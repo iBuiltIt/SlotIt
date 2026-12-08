@@ -82,13 +82,13 @@ struct PricingSettingsView: View {
 
     private var settingsHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
+            practiceHoursButton
+            iCloudSettings
             if let practice {
                 PaymentTrackingToggle(enabled: practice.tracksPayments, canWrite: canEditPracticeHours(),
                                       save: practice.setTracksPayments)
                     .toggleStyle(.checkbox)
             }
-            practiceHoursButton
-            iCloudSettings
         }
     }
 

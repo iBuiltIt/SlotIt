@@ -7,12 +7,11 @@ Remove the entry when the revised text and pictures are in the
 
 ## Open items
 
-- Mac and iPhone, **Set up SlotIt**. Add the first-use payment choice,
-  where to change **Track payments**, and that pricing setup is optional.
+- Mac and iPhone, **Set up SlotIt**. Show where to turn off
+  **Track payments** and explain that pricing setup is optional.
   In Mac `pricing-setup.png` and `mac-practice-sync-settings.png`, show the
-  switch above the existing settings. In iPhone `ios-practice-settings.png`,
-  show **Track payments** under **Account**. Add a picture of
-  **Use Without Payments** for each edition.
+  checkbox directly above **Currency**. In iPhone `ios-practice-settings.png`,
+  show **Track payments** under **Account**.
 - Mac and iPhone, **Add a client and book a visit**, **Book a group or
   include a guest**, **Record attendance and add a note**, **Look up a
   client’s history and details**, and **See how your practice is doing**.
@@ -36,12 +35,11 @@ Remove the entry when the revised text and pictures are in the
 - Mac, **Back up and restore your data**. Add **File → Start Over…** for a
   connected workspace. Explain the **Erase SlotIt Data on All Devices**
   confirmation, the **Starting over…** sheet, and what happens to unsent
-  changes on the next sync. Show the payment choice on the Mac that started
-  the erase.
+  changes on the next sync. Show the initiating Mac opening its regular
+  **Settings** with **Track payments** checked above **Currency**.
 - iPhone, **Back up and restore your data**. Add **Settings → Account →
   Start Over…** for a connected workspace. Explain the erase scope,
   **Starting over…**, unsent changes, and **Review Interrupted Erase…**.
-  Show the payment choice on the iPhone that started the erase.
 - iPhone, **Set up SlotIt**, `ios-practice-settings.png`. Retake connected
   Settings with **Start Over…** visible below **Backup & Restore** under
   **Account**, and update the alternative text.

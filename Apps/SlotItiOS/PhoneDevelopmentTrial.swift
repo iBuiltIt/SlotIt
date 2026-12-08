@@ -24,7 +24,6 @@ struct PhoneDevelopmentTrial: View {
     @State private var verifyingForeground = false
     @State private var foregroundVerificationFailed = false
     @State private var attemptedReplacement: PracticeSyncBinding?
-    @State private var offersPaymentSetup = true
     @State private var preservedWork: PracticePreservedWorkSummary?
     @State private var showingPreservedWork = false
     @State private var showingRecurringEndDates = false
@@ -266,7 +265,6 @@ struct PhoneDevelopmentTrial: View {
             eraseReview = nil
             eraseFailure = nil
             replacementProgress = nil
-            offersPaymentSetup = true
             hasParkedSetupPractice = false
             showingPublish = false
             preservedWork = nil
@@ -283,9 +281,7 @@ struct PhoneDevelopmentTrial: View {
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
         return PhoneWorkspacePages(practice: practice, revision: revision, navigation: navigation,
-                                   hasSyncIssues: needsSyncAttention,
-                                   canChangePaymentTracking: { offersPaymentSetup && canEditWorkspace },
-                                   paymentTrackingDidChange: localEdit) { page in
+                                   hasSyncIssues: needsSyncAttention) { page in
             switch page {
             case .calendar:
                 calendar(practice)
@@ -721,7 +717,6 @@ struct PhoneDevelopmentTrial: View {
             loading = false
             replacementProgress = nil
         }
-        let startedHere = sync.session.startedOverLocally(from: source, to: target)
         do {
             let accepted = try current.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
             let replacement: PracticeSyncBinding
@@ -729,7 +724,6 @@ struct PhoneDevelopmentTrial: View {
             else { replacement = try await sync.adoptRequiredReplacement(in: current.store) }
             guard let opened = try connection.reopenSelected(binding: source, location: location, access: access),
                   opened.binding == replacement else { throw PracticeSyncError.headChanged }
-            offersPaymentSetup = startedHere
             try await connect(opened.practice, binding: replacement)
             await sync.syncNow()
         } catch { sync.display(error) }

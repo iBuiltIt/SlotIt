@@ -33,6 +33,26 @@ import Testing
         #expect(try fixture.current.appointments() == [fixture.visit])
     }
 
+    @Test func startingOverEnablesPaymentTrackingInTheAdoptedWorkspace() throws {
+        let fixture = try Fixture()
+        let store = fixture.current
+        try store.setTracksPayments(false)
+        let prepared = try store.prepareEmptyPracticeReplacement(replacing: fixture.binding)
+        #expect(try !store.workspaceSnapshot().tracksPayments)
+
+        let target = fixture.generation(2, baseline: prepared.baseline, discardingUnsent: true)
+        let head = PracticeSyncHeadRevision(head: .init(account: target.account, practiceID: target.practiceID,
+            phase: .active(target.generation), highestAllocatedGeneration: target.generation.number,
+            latestDisposition: .published(UUID())), changeTag: "Fake Start Over publication")
+        let download = PracticeSyncDownload(binding: target, baseline: prepared.baseline, laterOperations: [])
+        try store.adoptVerifiedReplacement(download, from: fixture.binding, authenticatedHead: head)
+
+        let workspace = try store.workspaceSnapshot()
+        #expect(workspace.tracksPayments)
+        #expect(workspace.profiles.isEmpty)
+        #expect(workspace.appointments.isEmpty)
+    }
+
     @Test func preparesOnlyTheSelectedVerifiedBackup() throws {
         let fixture = try Fixture()
         let saved = try fixture.original.move(appointmentID: fixture.visit.id, to: fixture.time(minute: 600))
@@ -200,9 +220,11 @@ import Testing
             try AppointmentTime(civilDate: visit.time.civilDate, minuteOfDay: minute, zone: Self.zone, duration: 60)
         }
 
-        func generation(_ number: Int, baseline: PracticeSyncBaseline) -> PracticeSyncBinding {
+        func generation(_ number: Int, baseline: PracticeSyncBaseline,
+                        discardingUnsent: Bool = false) -> PracticeSyncBinding {
             let zone = PracticeSyncZoneID(ownerName: binding.account.userRecordName)
-            let generation = PracticeSyncGeneration(number: number, zone: zone, baseline: baseline)
+            let generation = PracticeSyncGeneration(number: number, zone: zone, baseline: baseline,
+                discardUnsentThroughGeneration: discardingUnsent ? binding.generation.number : nil)
             return PracticeSyncBinding(account: binding.account, practiceID: binding.practiceID, generation: generation)
         }
 

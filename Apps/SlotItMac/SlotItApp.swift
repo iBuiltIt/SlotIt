@@ -306,15 +306,13 @@ private struct HelpCommand: View {
 struct CalendarWindow: View {
     let profileDraftGuard: ProfileDraftGuard
     @Binding var practice: CalendarPractice?
-    var offersPaymentSetup = true
     @State private var openFailure: String?
     @Binding var openAttempt: Int
 
     var body: some View {
         Group {
             if let practice {
-                WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard,
-                              offersPaymentSetup: offersPaymentSetup)
+                WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard)
                     .id(ObjectIdentifier(practice))
             } else if let openFailure {
                 ContentUnavailableView {
@@ -429,7 +427,6 @@ private struct WorkspacePlanning: Identifiable {
 struct WorkspaceView: View {
     let practice: CalendarPractice
     let profileDraftGuard: ProfileDraftGuard
-    let offersPaymentSetup: Bool
     @Environment(\.macSyncReview) private var macSyncReview
     @Environment(\.macSyncEditsPaused) private var macSyncEditsPaused
     @Environment(\.timeZone) private var deviceTimeZone
@@ -455,10 +452,9 @@ struct WorkspaceView: View {
     @State private var clientSearchRequest = 0
     @State private var planningHistory: [UUID: WorkspacePlanning] = [:]
 
-    init(practice: CalendarPractice, profileDraftGuard: ProfileDraftGuard, offersPaymentSetup: Bool = true) {
+    init(practice: CalendarPractice, profileDraftGuard: ProfileDraftGuard) {
         self.practice = practice
         self.profileDraftGuard = profileDraftGuard
-        self.offersPaymentSetup = offersPaymentSetup
         #if DEBUG
         if MacPrepaidReviewTrial.current != nil, let first = practice.appointments.min(by: { $0.time.start < $1.time.start }) {
             _day = State(initialValue: first.time.start)
@@ -481,8 +477,6 @@ struct WorkspaceView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .environment(\.tracksPayments, practice.tracksPayments)
-        .modifier(PaymentTrackingSetup(reader: practice.reader,
-            canWrite: { offersPaymentSetup && !macSyncEditsPaused }, save: practice.setTracksPayments))
         .sheet(item: planningPresentation) { planning in
             planning.sheet.content(practice: practice, draft: planning.draft,
                                    viewPerson: { open(.clients($0)) }, viewGroup: { open(.group($0)) })

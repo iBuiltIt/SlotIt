@@ -3031,9 +3031,9 @@ func absentDropInKeepsThePlannedDatesAndUsesTheActualHeadcount(byCount: Bool) th
 @Test func paymentTrackingOffSupportsBookingGroupsAndGuestsWithoutConfiguredPricing() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-31")
-    #expect(try store.needsPaymentTrackingSetup())
+    #expect(try store.tracksPayments())
     try store.setTracksPayments(false)
-    #expect(try !store.needsPaymentTrackingSetup())
+    #expect(try !store.tracksPayments())
     #expect(try store.sessionPricing().revisionID == nil)
     let host = try store.addClient(name: "Avery Example")
     let member = try store.addClient(name: "Robin Example")

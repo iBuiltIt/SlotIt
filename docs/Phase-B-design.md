@@ -174,10 +174,10 @@ still applies to that schedule effect.
 
 ### Work without payments
 
-During first setup, choose **Use Without Payments** or **Track Payments**.
-Change the workspace's **Track payments** setting in Mac Settings or
-iPhone **Settings → Account**. Existing workspaces track payments until
-the owner turns them off. The setting follows the workspace through iCloud
+Open Calendar when first setup is complete. A new workspace tracks
+payments by default. To work without payments, turn off **Track payments**
+above **Currency** in Mac Settings or under iPhone **Settings → Account**.
+The setting follows the workspace through iCloud
 sync and backup. It can be changed while working offline. If devices
 disagree about the switch, new attendance is free until the owner resolves
 the billing setting. An attendance record carries its saved payment terms,
@@ -201,8 +201,9 @@ Prior receipts and balances remain in **Purchase History**. In client
 **Billing history** to inspect charges and review existing payment issues.
 Turning tracking back on resumes the saved pricing and client settings.
 
-Verify on Mac and iPhone by creating clients and a group in a fresh
-workspace, saving a one-time and a standing visit, and recording attendance
+Verify on Mac and iPhone that a fresh workspace opens to Calendar. Turn off
+**Track payments** in Settings, create clients and a group, save a one-time
+and a standing visit, and record attendance
 with a named and an unnamed guest. Verify the visit and guest count in
 History, zero credit use, and the absence of payment prompts in Overview
 and **Needs Attention**. Also check switching with paid and unpaid history,
@@ -414,11 +415,11 @@ With the shared workspace open, choose **File > Start Over…** on Mac or
 online connection and explicit confirmation before publishing an empty
 replacement for all devices and discarding old unsent work. The initiating
 device shows **Starting over…** after confirmation and keeps it visible
-until the empty workspace opens or the app returns to recovery. After
-opening the empty workspace, the device that started the erase opens
-**Settings** on Mac or **Pricing Settings** on iPhone. You can close the
-editor and set up pricing later. An iPhone opening a replacement from
-another device shows **Updating SlotIt from iCloud…**.
+until the empty workspace opens or the app returns to recovery. A Mac
+that started the erase opens its regular **Settings** after adopting the
+empty workspace. **Track payments** starts checked above **Currency**.
+An iPhone opening a replacement from another device shows
+**Updating SlotIt from iCloud…**.
 On the iPhone that started the erase, **Review Interrupted Erase…** can
 continue the same attempt or cancel it while the protocol still allows
 cancellation.

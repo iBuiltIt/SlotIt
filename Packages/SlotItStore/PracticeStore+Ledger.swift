@@ -409,15 +409,6 @@ extension PracticeStore {
         try db.read { try ledgerSnapshot($0).tracksPayments }
     }
 
-    public func needsPaymentTrackingSetup() throws -> Bool {
-        try db.read { db in
-            guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM current_client)") != true else { return false }
-            let ledger = try ledgerSnapshot(db)
-            return try ledger.billingPolicy(.practice).heads.isEmpty &&
-                sessionPricing(from: ledger).revisionID == nil
-        }
-    }
-
     public func setTracksPayments(_ enabled: Bool) throws {
         try db.write { db in
             let settings = try ledgerSnapshot(db).practiceBilling().settings
