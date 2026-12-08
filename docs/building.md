@@ -26,9 +26,9 @@ macOS versions. The customer Mac and iPhone targets use the same
 purple artwork and larger wordmark. The owner-practice configuration
 selects the separate purple **SlotIt Test** icon.
 
-**Help > SlotIt Help** opens the bundled manual. Xcode runs
-`python3 tools/validate_manual.py` before bundling the source. Run it from
-the workspace root to check manual edits on their own.
+**Help > SlotIt Help** opens the bundled Mac manual from `manual/mac/`.
+Xcode builds it during the **SlotIt** scheme. To check the manual source
+on its own, run `python3 tools/validate_manual.py --platform mac`.
 
 Run `swift test` for the shared domain and store tests. The tests use
 temporary SQLite stores and fake clients. The Mac app uses a separate
@@ -84,6 +84,10 @@ Run arguments for the sample workspace. On the first launch, Debug creates
 three fake client profiles and 9 a.m. to 6 p.m. working hours. The sample
 workspace keeps its bookings when you reopen the app. Its database is separate
 from the normal local copy of SlotIt.
+
+**Menu > Settings > Help** opens the bundled iPhone manual from `manual/ios/`.
+Xcode builds it during the **SlotIt iPhone** scheme. To check the manual source
+on its own, run `python3 tools/validate_manual.py --platform ios`.
 
 Run the booking test on an installed iPhone Simulator destination. Substitute
 its identifier from `xcrun simctl list devices available`.

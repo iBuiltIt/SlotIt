@@ -518,6 +518,21 @@ final class PhoneBookingTests: XCTestCase {
         labelled("Help", in: app).tap()
         let search = app.textFields["help.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("help.heading.slotit-help-for-iphone", in: app).exists)
+        search.tap()
+        search.typeText("Get to the right place")
+        let quickReference = element("help.result.quick-reference.md#get-to-the-right-place", in: app)
+        XCTAssertTrue(quickReference.waitForExistence(timeout: 5))
+        quickReference.tap()
+        let menuPicture = app.buttons["help.picture.ios-workspace-menu.png"]
+        XCTAssertTrue(menuPicture.waitForExistence(timeout: 5))
+        if !menuPicture.isHittable { element("help.article.quick-reference.md", in: app).swipeUp() }
+        menuPicture.tap()
+        let picture = app.images["help.expandedPicture"]
+        XCTAssertTrue(picture.waitForExistence(timeout: 5))
+        app.buttons["help.closePicture"].tap()
+        XCTAssertTrue(picture.waitForNonExistence(timeout: 5))
+        app.buttons["help.clearSearch"].tap()
         search.tap()
         search.typeText("Blackout")
         let result = app.descendants(matching: .any)

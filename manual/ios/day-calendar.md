@@ -1,0 +1,85 @@
+# Find a visit or change the schedule
+
+## Find a booking again
+
+Tap **Menu → Calendar** and choose **Day**, **Week**, **Month**, or **Year**. Tap a date in Year to open its month. In Month, tap a date and choose **Open Day** in its preview. The lower-left **Back** and **Forward** arrows retrace those steps.
+
+Use the arrows beside or below the date to move through the current period. Tap the date to jump to another day, or tap **Today** to return to the current date. In Day, the schedule is below the date and any time zone label.
+
+![The iPhone Calendar shows the four period buttons above a blue one-time visit and a purple repeating visit.](images/ios-calendar-periods.png "The lock marks Morgan’s booked time. The repeat symbol marks Taylor’s standing appointment.")
+
+![At the largest text size, iPhone Day shows Thursday and the date above the arrows, followed by Times in Eastern Time.](images/ios-day-large-text.png "Use the arrows below the date when the text needs more room.")
+
+## Book and move an appointment
+
+### Add a client
+
+If this is someone’s first visit, [add their client card](add-client-book-visit.md#add-a-client).
+
+### Book an appointment
+
+In **Day**, tap **Available** at the time you want, or tap **Add**. If **Add** or **Calendar actions** is tucked away, tap **More**, the toolbar’s ellipsis button.
+
+In **New Visit**, open the client and group picker. **Search names** finds any part of a client’s name or nickname or a group’s name. Clear the search to see every choice. **None** clears the selection. Choose a client or group, check the date, start time and duration, then tap **Save**.
+
+![The iPhone client picker shows Search names and None above the available clients.](images/ios-new-visit-picker.png "Choose None to clear the current client or group.")
+
+![New Visit on iPhone shows Avery Example selected and fields for Repeats, Date, Start time and Duration.](images/ios-new-visit.png "Check the date and time before saving the visit.")
+
+Use the time zone shown in Day. If your practice is in New York and you’re visiting Vancouver, choose the time your client expects in New York. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). If the visit runs past midnight, check both dates.
+
+A standing visit appears on each date it’s due. Viewing the date leaves the visit on the standing schedule. If you’ve promised a booked time, tap its action button and choose **Lock Time**.
+
+## Move an appointment
+
+Tap the visit’s action button in Day and choose **Move Visit…** or **Move This Visit…**. If the booked time is locked, choose **Unlock Time** before moving it. Select the date, time and duration, then tap **Move Visit**. If you see a review, check both visits before saving.
+
+![The iPhone Move Visit editor shows Avery Example and the Date, Start time and Duration fields.](images/ios-move-visit.png "Check the date and time before tapping Move Visit.")
+
+To undo or redo a recent schedule edit, open **Calendar actions** in Day and choose the action by name. Tap **More** first if needed.
+
+## Change the repeating schedule
+
+Tap the action button beside the first repeat you want to change and choose **Edit This and Future Repeats…**. Set the new first date, start time and pattern. For Mondays and Wednesdays every three weeks, choose **Custom…**, set the interval to three weeks, and select both weekdays. Start on one of the days you chose.
+
+Booked visits keep their times unless you choose **Move booked visits**. Tap **Review Changes** and compare the old and new patterns and any affected bookings. Tap the save button once the review matches what you agreed.
+
+![The iPhone repeating schedule review shows the previous and new patterns, the first date, and the message that booked visits keep their dates and times.](images/ios-repeating-schedule-review.png "Check the first date and what happens to booked visits before saving the schedule.")
+
+## Skip one visit or end the series
+
+Open the repeat’s actions in Day and tap **Skip This Visit…** to remove one date or **End Repeats…** to stop from that date forward. Check the dates and confirm. To bring a skipped repeat back, open that date and choose **Calendar actions → Skipped Repeats…**. Check the time before restoring the visit.
+
+![On iPhone, Calendar actions shows Skipped Repeats and Undo Move Visit in the expanded menu.](images/ios-schedule-actions.png "Open Calendar actions from More when it isn’t shown on the toolbar.")
+
+## Block time for the practice
+
+In Day, tap **Calendar actions → Add Blackout…**. Enter the hours or turn on **All Day**. Choose a repeat pattern for a regular break. Review the bookings and repeats the blackout will pause before saving.
+
+![Review Blackout on iPhone lists Morgan’s booked visit and Taylor’s standing appointment under Visits This Blackout Will Pause.](images/ios-blackout-review.png "Check the visits affected before you tap Save.")
+
+An overlapping visit shows **Paused by blackout**, even if you already locked its time. From its actions, tap **Move Visit…** to rebook it. If the client won’t come, choose **Cancel Without Charge…** on a booked visit or **Skip This Visit…** on an unbooked repeat.
+
+![iPhone Day shows the Workshop blackout and both paused visits. A lock icon is visible on Morgan’s booking.](images/ios-day-calendar-sample.png "A locked visit can still be paused by a blackout.")
+
+![The iPhone Cancel Without Charge confirmation shows Avery Example’s visit, with Keep Visit and Cancel Visit at the top.](images/ios-blackout-cancel.png "Cancelling this way leaves the client’s session balance unchanged.")
+
+Touch and hold a blackout in Day, then tap **Edit Blackout…**. Shortening or removing it returns eligible visits to their previous times and restores their locks. Any visits you already moved or cancelled keep those changes.
+
+![iPhone Day shows Morgan’s time locked again and Taylor’s repeat at its usual time.](images/ios-blackout-lock-resumed.png "After you remove the blackout, check that the visits have returned to their original times.")
+
+To skip just one break, open the blackout editor on that date and choose **Actions → Skip This Blackout**. To bring it back, open the date in Day and choose **Calendar actions → Skipped Blackouts**, then confirm **Restore Blackout**.
+
+![The iPhone restore confirmation appears above Morgan’s booked visit and offers Restore Blackout.](images/ios-skipped-blackout.png "Restoring this blackout pauses Morgan’s visit again.")
+
+## Review a time held for a booking conflict
+
+If Day shows **Time held for review**, tap that row. You can also choose **Review Booking Conflict…** from the visit’s actions or choose the affected booking in **Menu → Review Sync Issues**. To review a disputed calendar rule instead, use [Review Calendar Changes](practice-setup.md#review-changes-from-another-device).
+
+Select the time you agreed to under **Competing Changes** and tap **Use Selected Change**. Check the confirmation and tap **Save Change**. Tap **Done** before saving if you want to leave the competing times on hold.
+
+![The iPhone booking review shows the earlier time, competing changes and the times on hold.](images/ios-booking-conflict.png "Check the two saved times before choosing which change to use.")
+
+![At the largest iPhone text size, Review Booking Conflict appears below Done and Use Selected Change.](images/ios-booking-conflict-large-text.png "Scroll to compare the saved times. Use Selected Change becomes available after you choose one.")
+
+![The recurring drop-in review compares plans for six or four visits, both using regular visit billing.](images/ios-schedule-conflict.png "Choose a saved plan, or use Skip for Now to come back to the decision.")

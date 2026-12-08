@@ -215,7 +215,10 @@ struct AttendanceMoveConflictReview: View {
             canClear = false
             keepTitle = "Keep Outcome"
         }
-        return HStack(spacing: 12) {
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             Button {
                 dismiss()
             } label: {
@@ -229,13 +232,17 @@ struct AttendanceMoveConflictReview: View {
             .keyboardShortcut(.cancelAction)
             .accessibilityIdentifier("close-attendance-move")
             if canClear {
-                Button("Clear Attendance…", role: .destructive) { confirmingClear = true }
-                    .buttonStyle(.bordered)
-                    .disabled(!available)
-                    .accessibilityIdentifier("clear-attendance-move")
+                Button(role: .destructive) { confirmingClear = true } label: {
+                    Text("Clear Attendance…")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!available)
+                .accessibilityIdentifier("clear-attendance-move")
             }
             Button { save(keepingAttendance: true) } label: {
-                Text(dynamicType.isAccessibilitySize ? "Keep" : keepTitle)
+                Text(keepTitle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .buttonStyle(.borderedProminent)
             .disabled(!available || !compared)

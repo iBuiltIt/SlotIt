@@ -4,19 +4,41 @@ Updated 2026-12-07.
 
 ## Current focus
 
-The owner approved the first local Mac tester prerelease at **0.1 (1)**,
-with a clean-install fake-data check. The shared Help update refreshed
-eight illustrations. All eight enlarged in the isolated Mac app and the
-iPhone Simulator. The Release build bundles the updated files. The
-universal Mac disk image and the app copied from it passed
-Developer ID signature, stapled-ticket and Gatekeeper checks. With the
-original workspace moved aside, the exact signed app opened with an empty
-calendar and client list. A fake client and a one-hour visit both survived
-quitting and reopening. The original workspace was returned to its usual
-path afterward. The prerelease is separate from Release 1. The prepaid-session
-review UI is compiled only in Debug. Remaining illustrations and connected
-workflow checks are in the
-[Help backlog](manual-update-backlog.md).
+The owner approved separate [Mac Help](../manual/mac/index.md) and
+[iPhone Help](../manual/ios/index.md), transparent screenshot edges, and a
+pass through the [Help backlog](manual-update-backlog.md) with fake data.
+Each Xcode target validates and bundles its own edition.
+The verification bundles match all 75 Mac and 99 iPhone PNG sources and
+their Help indexes. The Mac walkthrough enlarged all 21 new pictures and
+the iPhone Simulator walkthrough enlarged all 32. Both source editions pass
+link and image validation. This pass closed 16 of the 31 entries. The
+backlog records the remaining pictures and signed workflow checks. The existing signed
+and notarized Mac tester disk image is **0.1 (1)** and predates the split.
+
+The Mac blackout check restored the original booking time lock after a
+skip and paused the same booked visit again when the blackout was restored.
+iPhone Simulator opened a disputed group receipt from Group Details.
+Saving the disputed group length returned to Group Details, and reopening
+Edit Group showed the saved length. Both routes are in bundled Help.
+
+The signed SlotIt Test iPhone 13 cleared an uncharged fake no-show through
+**Attendance… → Outcome → Clear attendance**. The balance stayed the same
+and Day kept the booking after **Sync Now**. The same signed app saved a
+recurring guest and showed the guest under **Other Attendees** in **Planned
+Attendees** after **Sync Now**. The two customer-build checks still require
+isolated fake data. The isolated Mac moved-visit review accepted the clear
+confirmation. At the largest iPhone text size, the moved-visit review shows
+the full **Clear Attendance…** and **Keep Outcome** labels.
+
+The owner approved enabling prepaid-session review in the customer Release
+apps. Both arm64 customer Release configurations compiled with signing and
+optimization disabled for verification. The connected review uses the
+accepted binding and the same settlement checks as the development flow.
+The local fake launch remains Debug-only. Fake Mac and iPhone walkthroughs
+saved the transfer and returned-session choices. Both visits stayed
+attended, with one showing payment due. The focused two-peer checks
+verified the released transfer, the held booking, and the unchanged
+earlier assignment.
 
 The owner approved a **Needs Attention** toggle in Mac and iPhone Clients.
 The count follows the current Active or Archived list. A fresh **History**
@@ -36,19 +58,6 @@ the portrait-sized application frame. The signed **SlotIt Test** build
 was installed and launched on the iPhone 13. See the
 [Session Log contract](Phase-B-design.md#personal-session-log) and
 [Help backlog](manual-update-backlog.md).
-
-The owner-approved December 7 Help pass updated the shared manual and
-21 illustrations. All 21 enlarged in the isolated Mac app and iPhone
-Simulator. The iPhone checks used a fresh session for the two Pricing
-pictures after the broader run stalled waiting for the keyboard.
-Focused iPhone checks covered the **More** toolbar menu, a blackout
-review and cancellation, booking outside Practice Hours, undoing and
-redoing a move, and restoring a skipped repeat. The signed customer
-Release included the verified Help files and production iCloud
-entitlement. It was installed in place on the iPhone 13 and verified
-running with the same six SQLite database and journal paths. See the
-[remaining manual work](manual-update-backlog.md) for outstanding
-screenshots and workflow checks.
 
 The owner confirmed that the Mac meets their daily-use needs and gave a
 standing Go for all [iPhone development stages](ios-development-plan.md),
@@ -1571,8 +1580,8 @@ appointment sheet kept its own text input. The owner tested the shortcuts.
 
 ### Mac manual
 
-The owner accepted the revised [Mac manual](../manual/index.md). Its eleven
-chapters include enlargeable pictures, and the [quick reference](../manual/quick-reference.md)
+The owner accepted the revised [Mac manual](../manual/mac/index.md). Its eleven
+chapters include enlargeable pictures, and the [quick reference](../manual/mac/quick-reference.md)
 lists shortcuts by screen. In bundled Help, the revised chapters opened from search,
 Option–Left and Option–Right stepped through matches, and Results returned to
 the last match selected.

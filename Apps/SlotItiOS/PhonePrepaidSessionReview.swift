@@ -1,9 +1,10 @@
-#if DEBUG
+#if DEBUG || SLOTIT_CUSTOMER_SYNC
 import Foundation
 import SlotItDomain
 import SlotItStore
 import SwiftUI
 
+#if DEBUG
 struct PhonePrepaidReviewLaunch {
     let workspaceID: UUID
     let scenario: PracticePrepaidReviewVerification.Scenario
@@ -28,6 +29,7 @@ struct PhonePrepaidReviewLaunch {
         try PracticePrepaidReviewVerification.storeURL(for: workspaceID, in: support)
     }
 }
+#endif
 
 struct PhonePrepaidReviewScope: Sendable {
     typealias Candidate = PrepaidSessionReviewAccess.Candidate
@@ -52,15 +54,17 @@ struct PhonePrepaidReviewScope: Sendable {
             }
         }
 
-        let review: PracticePrepaidReviewVerification.Review
+        let review: PracticePrepaidSessionReview
         let visits: [Visit]
     }
 
     let access: PrepaidSessionReviewAccess
 
+    #if DEBUG
     init(binding: PracticeSyncBinding, workspaceID: UUID, scenario: PracticePrepaidReviewVerification.Scenario) {
         access = .local(workspaceID: workspaceID, scenario: scenario, expectedBinding: binding)
     }
+    #endif
 
     init(access: PrepaidSessionReviewAccess) {
         self.access = access
@@ -103,6 +107,7 @@ struct PhonePrepaidReviewScope: Sendable {
     }
 }
 
+#if DEBUG
 struct PhonePrepaidReviewWorkspace: View {
     @State private var workspace: Workspace?
     @State private var failed = false
@@ -152,6 +157,7 @@ extension EnvironmentValues {
         set { self[PhonePrepaidReviewScopeKey.self] = newValue }
     }
 }
+#endif
 
 struct PhonePrepaidSessionReview: View {
     let practice: PhonePractice
@@ -306,6 +312,7 @@ struct PhonePrepaidSessionReview: View {
         defer { saving = false }
         do {
             try scope.save(comparison, keeping: choice, id: saveID, in: practice.store)
+            scope.access.didCommit()
             onSaved()
             dismiss()
         } catch PersonalTransferSettlementError.reviewChanged, AttendanceError.outcomeChanged {

@@ -36,12 +36,16 @@ struct DayView: View {
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
     @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
+    #if DEBUG || SLOTIT_CUSTOMER_SYNC
     #if DEBUG
     @Environment(\.phonePrepaidReviewScope) private var prepaidReviewScope
+    #endif
     @State private var prepaidReviews: Set<UUID> = []
 
     private var activePrepaidReviewScope: PhonePrepaidReviewScope? {
+        #if DEBUG
         if let prepaidReviewScope { return prepaidReviewScope }
+        #endif
         return soloAttendanceAccess.flatMap(PrepaidSessionReviewAccess.connected).map(PhonePrepaidReviewScope.init(access:))
     }
     #endif
@@ -99,7 +103,7 @@ struct DayView: View {
             case trialSoloAttendance(Appointment, SoloAttendanceTrialAccess)
             case trialAttendanceConflict(UUID, SoloAttendanceTrialAccess)
             case attendanceMove(Appointment, AttendanceMoveTrialAccess)
-            #if DEBUG
+            #if DEBUG || SLOTIT_CUSTOMER_SYNC
             case prepaidSession(PhonePrepaidReviewScope.Candidate, PhonePrepaidReviewScope)
             #endif
         }
@@ -274,7 +278,7 @@ struct DayView: View {
                                          access: access, dataRevision: dataRevision) {
                 reload += 1
             }
-        #if DEBUG
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
         case .prepaidSession(let candidate, let scope):
             PhonePrepaidSessionReview(practice: practice, candidate: candidate, scope: scope,
                                       dataRevision: dataRevision, writesEnabled: canWrite, onSaved: didEdit)
@@ -469,7 +473,7 @@ struct DayView: View {
                     Button("Cancel Visit…", role: .destructive) {
                         cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
                     }
-                    #if DEBUG
+                    #if DEBUG || SLOTIT_CUSTOMER_SYNC
                     if prepaidNeedsReview, let scope = activePrepaidReviewScope,
                        let candidate = PhonePrepaidReviewScope.Candidate(state) {
                         Button("Review Prepaid Session…") {
@@ -535,7 +539,7 @@ struct DayView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Reviews the competing booking changes")
                 .accessibilityIdentifier(entry.id)
-                #if DEBUG
+                #if DEBUG || SLOTIT_CUSTOMER_SYNC
                 if hasPrepaidReview(for: state.id), let scope = activePrepaidReviewScope,
                    let candidate = PhonePrepaidReviewScope.Candidate(state) {
                     Menu {
@@ -842,14 +846,14 @@ struct DayView: View {
             let recurringGuests = await loadScopedRecurringGuestVisits(in: loaded)
             let moveReviews = await loadAttendanceMoveReviews(in: loaded)
             let trialActions = await loadSoloAttendanceTrialActions(in: loaded, access: access)
-            #if DEBUG
+            #if DEBUG || SLOTIT_CUSTOMER_SYNC
             let paymentReviews = await loadPrepaidReviews(in: loaded)
             #endif
             try Task.checkCancellation()
             scopedRecurringGuestVisits = recurringGuests
             attendanceMoveReviews = moveReviews
             soloAttendanceTrialActions = trialActions
-            #if DEBUG
+            #if DEBUG || SLOTIT_CUSTOMER_SYNC
             prepaidReviews = paymentReviews
             #endif
             if let plans = loaded.attendeePlans { lastAttendeePlans = plans }
@@ -888,14 +892,14 @@ struct DayView: View {
     }
 
     private func hasPrepaidReview(for id: UUID) -> Bool {
-        #if DEBUG
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
         activePrepaidReviewScope != nil && prepaidReviews.contains(id)
         #else
         false
         #endif
     }
 
-    #if DEBUG
+    #if DEBUG || SLOTIT_CUSTOMER_SYNC
     private func loadPrepaidReviews(in day: PhoneDay) async -> Set<UUID> {
         guard let scope = activePrepaidReviewScope else { return [] }
         let candidates = day.entries.compactMap { entry -> PhonePrepaidReviewScope.Candidate? in

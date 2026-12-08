@@ -21,6 +21,23 @@ public struct BoundDirectPrepaidConflictReview: Equatable, Sendable {
     public let comparedChoiceIDs: Set<UUID>
 }
 
+public enum PracticePrepaidSessionReview: Equatable, Sendable {
+    case transfer(BoundPersonalTransferConflictReview)
+    case direct(BoundDirectPrepaidConflictReview)
+    case reuse(BoundGroupAssignmentReuseConflictReview)
+
+    public var claims: [(visitID: UUID, clientID: UUID, decision: AttendanceDecision)] {
+        switch self {
+        case .transfer(let review):
+            review.review.claims.map { ($0.evidence.visitID, $0.clientID, $0.decision) }
+        case .direct(let review):
+            review.claims.map { ($0.visitID, review.clientID, $0.decision) }
+        case .reuse(let review):
+            review.claims.map { ($0.visitID, review.clientID, $0.decision) }
+        }
+    }
+}
+
 extension PracticeStore {
     /// Compare two first solo attendances claiming the same one-session baseline purchase.
     public func reviewDirectPrepaidConflict(for visitID: UUID, expectedBookingHeads: Set<UUID>? = nil,

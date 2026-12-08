@@ -1,33 +1,11 @@
-#if DEBUG
+#if DEBUG || SLOTIT_CUSTOMER_SYNC
 import Foundation
 import SlotItDomain
 import SlotItStore
 import SwiftUI
 
+#if DEBUG
 struct MacPrepaidReviewTrial: Sendable {
-    struct Comparison: Equatable, Sendable {
-        struct Visit: Identifiable, Equatable, Sendable {
-            let id: UUID
-            let name: String
-            let time: AppointmentTime
-            let actualTime: AppointmentTime?
-
-            static func label(for time: AppointmentTime, locale: Locale) -> String {
-                let date = Date.FormatStyle(locale: locale, timeZone: time.zone)
-                    .weekday(.wide).month(.wide).day().hour().minute().timeZone(.specificName(.short))
-                let clock = Date.FormatStyle(locale: locale, timeZone: time.zone).hour().minute().timeZone(.specificName(.short))
-                var calendar = Calendar(identifier: .gregorian)
-                calendar.timeZone = time.zone
-                let end = time.end.formatted(calendar.isDate(time.start, inSameDayAs: time.end) ? clock : date)
-                return "\(time.start.formatted(date)) – \(end)"
-            }
-        }
-
-        let boundReview: PracticePrepaidReviewVerification.Review
-        let visits: [Visit]
-        let paymentExplanation: String
-    }
-
     let workspaceID: UUID
     let scenario: PracticePrepaidReviewVerification.Scenario
 
@@ -52,13 +30,43 @@ struct MacPrepaidReviewTrial: Sendable {
         let url = try storeURL(in: support)
         return (try PracticePrepaidReviewVerification.open(at: url, workspaceID: workspaceID, scenario: scenario, now: now), url)
     }
+}
+#endif
 
-    static func reviewAccess(for attendance: SoloAttendanceTrialAccess?) -> PrepaidSessionReviewAccess? {
-        attendance.flatMap(PrepaidSessionReviewAccess.connected) ??
-            current.map { .local(workspaceID: $0.workspaceID, scenario: $0.scenario) }
+struct MacPrepaidSessionReview: View {
+    struct Comparison: Equatable, Sendable {
+        struct Visit: Identifiable, Equatable, Sendable {
+            let id: UUID
+            let name: String
+            let time: AppointmentTime
+            let actualTime: AppointmentTime?
+
+            static func label(for time: AppointmentTime, locale: Locale) -> String {
+                let date = Date.FormatStyle(locale: locale, timeZone: time.zone)
+                    .weekday(.wide).month(.wide).day().hour().minute().timeZone(.specificName(.short))
+                let clock = Date.FormatStyle(locale: locale, timeZone: time.zone).hour().minute().timeZone(.specificName(.short))
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = time.zone
+                let end = time.end.formatted(calendar.isDate(time.start, inSameDayAs: time.end) ? clock : date)
+                return "\(time.start.formatted(date)) – \(end)"
+            }
+        }
+
+        let boundReview: PracticePrepaidSessionReview
+        let visits: [Visit]
+        let paymentExplanation: String
     }
 
-    static func comparison(for visitID: UUID, access: PrepaidSessionReviewAccess,
+    static func reviewAccess(for attendance: SoloAttendanceTrialAccess?) -> PrepaidSessionReviewAccess? {
+        let connected = attendance.flatMap(PrepaidSessionReviewAccess.connected)
+        #if DEBUG
+        return connected ?? MacPrepaidReviewTrial.current.map { .local(workspaceID: $0.workspaceID, scenario: $0.scenario) }
+        #else
+        return connected
+        #endif
+    }
+
+    nonisolated static func comparison(for visitID: UUID, access: PrepaidSessionReviewAccess,
                            in store: PracticeStore) throws -> Comparison? {
         guard let booking = try store.bookingStates().first(where: { $0.id == visitID }),
               let candidate = PrepaidSessionReviewAccess.Candidate(booking), let review = try access.review(candidate, in: store)
@@ -74,7 +82,7 @@ struct MacPrepaidReviewTrial: Sendable {
                           paymentExplanation: paymentExplanation(for: review, names: names, in: store))
     }
 
-    private static func paymentExplanation(for review: PracticePrepaidReviewVerification.Review,
+    nonisolated private static func paymentExplanation(for review: PracticePrepaidSessionReview,
                                            names: [UUID: String], in store: PracticeStore) -> String {
         switch review {
         case .direct:
@@ -93,9 +101,7 @@ struct MacPrepaidReviewTrial: Sendable {
             return "One session from a group package was returned to the balance and used again for both visits."
         }
     }
-}
 
-struct MacPrepaidSessionReview: View {
     let visitID: UUID
     let access: PrepaidSessionReviewAccess
     let store: PracticeStore
@@ -107,7 +113,7 @@ struct MacPrepaidSessionReview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
-    @State private var comparison: MacPrepaidReviewTrial.Comparison?
+    @State private var comparison: Comparison?
     @State private var selected: UUID?
     @State private var checking = true
     @State private var message: String?
@@ -156,7 +162,7 @@ struct MacPrepaidSessionReview: View {
         }
     }
 
-    private func option(_ visit: MacPrepaidReviewTrial.Comparison.Visit) -> some View {
+    private func option(_ visit: Comparison.Visit) -> some View {
         Button {
             if selected != visit.id { saveID = UUID() }
             selected = visit.id
@@ -166,9 +172,9 @@ struct MacPrepaidSessionReview: View {
                 Image(systemName: selected == visit.id ? "largecircle.fill.circle" : "circle").accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(visit.name).font(.headline)
-                    Text(MacPrepaidReviewTrial.Comparison.Visit.label(for: visit.time, locale: locale))
+                    Text(Comparison.Visit.label(for: visit.time, locale: locale))
                     if let actual = visit.actualTime, actual != visit.time {
-                        let label = MacPrepaidReviewTrial.Comparison.Visit.label(for: actual, locale: locale)
+                        let label = Comparison.Visit.label(for: actual, locale: locale)
                         Text("Actual visit · \(label)").foregroundStyle(.secondary)
                     }
                     Text(paymentPreview(for: visit.id)).foregroundStyle(.secondary)
@@ -201,7 +207,7 @@ struct MacPrepaidSessionReview: View {
         let requested = loadID
         do {
             let value = try await reader.read { [visitID, access] store in
-                try MacPrepaidReviewTrial.comparison(for: visitID, access: access, in: store)
+                try Self.comparison(for: visitID, access: access, in: store)
             }
             guard !Task.isCancelled, loadID == requested else { return }
             if comparison != value {

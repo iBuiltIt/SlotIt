@@ -128,18 +128,18 @@ struct SessionsView: View {
         let notes: Int
         let ledger: Int
         let refresh: Int
-        #if DEBUG
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
         var canReviewPrepaid = false
         var prepaidBinding: PracticeSyncBinding?
         #endif
     }
 
-    #if DEBUG
+    #if DEBUG || SLOTIT_CUSTOMER_SYNC
     @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
     @State private var prepaidSessionReviews: Set<UUID> = []
 
     private var prepaidReviewAccess: PrepaidSessionReviewAccess? {
-        MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceTrial.access)
+        MacPrepaidSessionReview.reviewAccess(for: soloAttendanceTrial.access)
     }
     #endif
 
@@ -782,7 +782,7 @@ struct SessionsView: View {
 
     @ViewBuilder
     private func attendanceConflictAction(for id: UUID, hasConflict: Bool) -> some View {
-        #if DEBUG
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
         if prepaidSessionReviews.contains(id), let access = prepaidReviewAccess, access.isAvailable() {
             Button("Review Prepaid Session…") {
                 guard access.isAvailable() else { return }
@@ -803,7 +803,7 @@ struct SessionsView: View {
         let request = SessionRequest(clientID: clientID, daysAhead: includesProjections ? daysAhead : 0,
             searchDay: includesProjections ? searchDay : nil, planning: practice.visitPlanningRevision,
             notes: practice.sessionNotesRevision, ledger: practice.ledgerRevision, refresh: refresh)
-        #if DEBUG
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
         var query = request
         query.canReviewPrepaid = prepaidReviewAccess?.isAvailable() == true
         query.prepaidBinding = soloAttendanceTrial.access?.binding
@@ -817,7 +817,7 @@ struct SessionsView: View {
 
     private func load(_ query: SessionRequest) async {
         do {
-            #if DEBUG
+            #if DEBUG || SLOTIT_CUSTOMER_SYNC
             let prepaidAccess = query.canReviewPrepaid ? prepaidReviewAccess : nil
             #endif
             let (rows, menus, plans, conflicts, prepaidReviews) = try await practice.reader.read { store in
@@ -835,10 +835,10 @@ struct SessionsView: View {
                     return booking.id
                 })
                 var prepaidReviews: Set<UUID> = []
-                #if DEBUG
+                #if DEBUG || SLOTIT_CUSTOMER_SYNC
                 if let prepaidAccess {
                     prepaidReviews = soloConflicts.filter {
-                        (try? MacPrepaidReviewTrial.comparison(for: $0, access: prepaidAccess, in: store)) != nil
+                        (try? MacPrepaidSessionReview.comparison(for: $0, access: prepaidAccess, in: store)) != nil
                     }
                 }
                 #endif
@@ -851,7 +851,7 @@ struct SessionsView: View {
             if let plans { attendeePlans = plans }
             attendeePlansUnavailable = plans == nil
             soloAttendanceReviews = conflicts
-            #if DEBUG
+            #if DEBUG || SLOTIT_CUSTOMER_SYNC
             prepaidSessionReviews = prepaidReviews
             #endif
             loadFailed = false

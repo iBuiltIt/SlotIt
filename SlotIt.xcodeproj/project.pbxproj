@@ -77,7 +77,6 @@
 		DD0000000000000000000209 /* PhoneHelpPictureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000209 /* PhoneHelpPictureView.swift */; };
 		DD000000000000000000020A /* PhoneHelpTopics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020A /* PhoneHelpTopics.swift */; };
 		DD000000000000000000020B /* PhoneHelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020B /* PhoneHelpView.swift */; };
-		DD0000000000000000000210 /* manual in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* manual */; };
 		DD0000000000000000000211 /* GRDB-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000022 /* GRDB-LICENSE.txt */; };
 		DD0000000000000000000212 /* SlotIt-Terms.txt in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000024 /* SlotIt-Terms.txt */; };
 		DD0000000000000000000213 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000025 /* LICENSE */; };
@@ -114,7 +113,6 @@
 		DD0000000000000000000013 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* CalendarView.swift */; };
 		DD00000000000000000000B1 /* PracticeBackupCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000B1 /* PracticeBackupCommands.swift */; };
 		DD0000000000000000000014 /* HelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* HelpView.swift */; };
-		DD0000000000000000000015 /* manual in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* manual */; };
 		DD0000000000000000000016 /* ClientsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000006 /* ClientsView.swift */; };
 		DD0000000000000000000017 /* ProfileUndoMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000007 /* ProfileUndoMenu.swift */; };
 		DD0000000000000000000018 /* ProfileDraftGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* ProfileDraftGuard.swift */; };
@@ -531,7 +529,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DD0000000000000000000210 /* manual in Resources */,
 				DD0000000000000000000217 /* Assets.xcassets in Resources */,
 				DD0000000000000000000211 /* GRDB-LICENSE.txt in Resources */,
 				DD0000000000000000000212 /* SlotIt-Terms.txt in Resources */,
@@ -543,7 +540,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DD0000000000000000000015 /* manual in Resources */,
 				DD0000000000000000000032 /* GRDB-LICENSE.txt in Resources */,
 				DD0000000000000000000034 /* SlotIt-Terms.txt in Resources */,
 				DD0000000000000000000035 /* LICENSE in Resources */,
@@ -559,24 +555,24 @@
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ("$(SRCROOT)/tools/validate_manual.py", "$(SRCROOT)/manual");
-			name = "Validate Help";
-			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HelpTopics.json");
+			inputPaths = ("$(SRCROOT)/tools/validate_manual.py", "$(SRCROOT)/manual/mac");
+			name = "Build Mac Help";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HelpTopics.json", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/manual");
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/usr/bin/python3 \"$SRCROOT/tools/validate_manual.py\" --output \"$SCRIPT_OUTPUT_FILE_0\"";
+			shellScript = "/usr/bin/python3 \"$SRCROOT/tools/validate_manual.py\" --platform mac --bundle-resources \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"";
 		};
 		DD0000000000000000000113 /* Validate Help */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ("$(SRCROOT)/tools/validate_manual.py", "$(SRCROOT)/manual");
-			name = "Validate Help";
-			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HelpTopics.json");
+			inputPaths = ("$(SRCROOT)/tools/validate_manual.py", "$(SRCROOT)/manual/ios");
+			name = "Build iPhone Help";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HelpTopics.json", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/manual");
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/usr/bin/python3 \"$SRCROOT/tools/validate_manual.py\" --output \"$SCRIPT_OUTPUT_FILE_0\"";
+			shellScript = "/usr/bin/python3 \"$SRCROOT/tools/validate_manual.py\" --platform ios --bundle-resources \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 

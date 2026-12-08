@@ -123,7 +123,7 @@ enum MacVisitConflictReview: Identifiable {
     case trialAttendance(UUID, SoloAttendanceTrialAccess)
     case attendanceMove(Appointment, AttendanceMoveTrialAccess)
     case billing(Client)
-    #if DEBUG
+    #if DEBUG || SLOTIT_CUSTOMER_SYNC
     case prepaidSession(UUID, PrepaidSessionReviewAccess)
     #endif
 
@@ -135,7 +135,7 @@ enum MacVisitConflictReview: Identifiable {
         case .trialAttendance(let id, _): "trial-attendance-\(id)"
         case .attendanceMove(let visit, _): "attendance-move-\(visit.id)"
         case .billing(let client): "billing-\(client.id)"
-        #if DEBUG
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
         case .prepaidSession(let id, _): "prepaid-session-\(id)"
         #endif
         }
@@ -171,7 +171,7 @@ enum MacVisitConflictReview: Identifiable {
             BillingPolicyConflictReview(store: practice.store, reader: practice.reader, client: client) {
                 practice.refreshPackageBalances()
             }
-        #if DEBUG
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
         case .prepaidSession(let id, let access):
             MacPrepaidSessionReview(visitID: id, access: access, store: practice.store, reader: practice.reader,
                                     ledgerRevision: practice.ledgerRevision, planningRevision: practice.visitPlanningRevision) {
@@ -357,8 +357,8 @@ struct CalendarView: View {
             let includesPaid = soloAttendanceAccess?.includesFirstSoloPrepaidAttendance == true
             let includesClear = soloAttendanceAccess?.includesSequentialNoShowClear == true
             let includesRecording = soloAttendanceTrial.isScoped
-            #if DEBUG
-            let prepaidAccess = MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceAccess)
+            #if DEBUG || SLOTIT_CUSTOMER_SYNC
+            let prepaidAccess = MacPrepaidSessionReview.reviewAccess(for: soloAttendanceAccess)
             let canReviewPrepaid = prepaidAccess?.isAvailable() == true
             #endif
             let review = try? await practice.reader.read { store in
@@ -368,11 +368,11 @@ struct CalendarView: View {
                     return review.hasLedgerConflict || review.hasPendingOutcome
                 }
                 var prepaid: Set<UUID> = []
-                #if DEBUG
+                #if DEBUG || SLOTIT_CUSTOMER_SYNC
                 if let prepaidAccess, canReviewPrepaid {
                     prepaid = Set(dayAppointments.filter {
                         (disputed.contains($0.id) || reviews[$0.id]?.decision?.packagePayment?.purchaseID != nil) &&
-                        (try? MacPrepaidReviewTrial.comparison(for: $0.id, access: prepaidAccess, in: store)) != nil
+                        (try? MacPrepaidSessionReview.comparison(for: $0.id, access: prepaidAccess, in: store)) != nil
                     }.map(\.id))
                 }
                 #endif
@@ -519,8 +519,8 @@ struct CalendarView: View {
                     Spacer()
                     Button("Review Conflict…") { conflictReview = .booking(hold.id) }
                         .accessibilityLabel("Review booking conflict for \(hold.name)")
-                    #if DEBUG
-                    if hold.hasPrepaidReview, let access = MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceAccess) {
+                    #if DEBUG || SLOTIT_CUSTOMER_SYNC
+                    if hold.hasPrepaidReview, let access = MacPrepaidSessionReview.reviewAccess(for: soloAttendanceAccess) {
                         Button("Review Prepaid Session…") {
                             guard access.isAvailable() else { return }
                             conflictReview = .prepaidSession(hold.id, access)
@@ -536,8 +536,8 @@ struct CalendarView: View {
     }
 
     private func loadBookingHolds(_ query: ConflictQuery) async {
-        #if DEBUG
-        let prepaidAccess = MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceAccess)
+        #if DEBUG || SLOTIT_CUSTOMER_SYNC
+        let prepaidAccess = MacPrepaidSessionReview.reviewAccess(for: soloAttendanceAccess)
         let canReviewPrepaid = prepaidAccess?.isAvailable() == true
         #endif
         do {
@@ -550,7 +550,7 @@ struct CalendarView: View {
                         .sorted { $0.start < $1.start }
                     guard !times.isEmpty else { return nil }
                     var hasPrepaidReview = false
-                    #if DEBUG
+                    #if DEBUG || SLOTIT_CUSTOMER_SYNC
                     if let prepaidAccess, canReviewPrepaid, let candidate = PrepaidSessionReviewAccess.Candidate(state) {
                         hasPrepaidReview = (try? prepaidAccess.review(candidate, in: store)) != nil
                     }
@@ -1665,8 +1665,8 @@ private struct DayTimeline: View {
                 }
                 .accessibilityIdentifier("review-attendance-move")
             }
-            #if DEBUG
-            if prepaidReview, let access = MacPrepaidReviewTrial.reviewAccess(for: soloAttendanceTrial.access) {
+            #if DEBUG || SLOTIT_CUSTOMER_SYNC
+            if prepaidReview, let access = MacPrepaidSessionReview.reviewAccess(for: soloAttendanceTrial.access) {
                 Button("Review Prepaid Session…") {
                     guard access.isAvailable() else { return }
                     reviewConflict(.prepaidSession(appointment.id, access))

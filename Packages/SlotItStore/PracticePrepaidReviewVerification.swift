@@ -23,22 +23,7 @@ public enum PracticePrepaidReviewVerification {
         }
     }
 
-    public enum Review: Equatable, Sendable {
-        case transfer(BoundPersonalTransferConflictReview)
-        case direct(BoundDirectPrepaidConflictReview)
-        case reuse(BoundGroupAssignmentReuseConflictReview)
-
-        public var claims: [(visitID: UUID, clientID: UUID, decision: AttendanceDecision)] {
-            switch self {
-            case .transfer(let review):
-                review.review.claims.map { ($0.evidence.visitID, $0.clientID, $0.decision) }
-            case .direct(let review):
-                review.claims.map { ($0.visitID, review.clientID, $0.decision) }
-            case .reuse(let review):
-                review.claims.map { ($0.visitID, review.clientID, $0.decision) }
-            }
-        }
-    }
+    public typealias Review = PracticePrepaidSessionReview
 
     public static func account(for workspaceID: UUID, scenario: Scenario = .transfer) -> PracticeSyncAccount {
         let prefix = scenario == .direct ? "FakeDirectPrepaidReview-" : "FakePrepaidReview-"

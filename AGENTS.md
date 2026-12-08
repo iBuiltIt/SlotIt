@@ -79,10 +79,10 @@ account to sync and each works from a local copy.
   Every line should name an action, report a meaningful outcome, or explain a
   consequence the user needs. Skip restatements of facts that still hold
   unless they affect the current choice. See [user-facing language](docs/user-facing-language.md).
-- The production apps bundle [offline Help](docs/help.md) from one manual
-  source. Edit the manual and refresh pictures in an owner-authorized manual
-  pass, or when explicitly included in the agreed slice. Verify the result
-  in bundled Help before closing its backlog entry.
+- Each app bundles its own [offline Help](docs/help.md). Edit the manual and
+  refresh pictures in an owner-authorized manual pass, or when explicitly
+  included in the agreed slice. Verify the result in bundled Help before
+  closing its backlog entry.
 - When writing a Help task, inspect its current UI actions and relevant
   source and tests. Cover practical ways to do it, including gestures,
   menus, and keyboard actions where available. Lead with the simplest
@@ -96,4 +96,5 @@ account to sync and each works from a local copy.
 - `SlotIt.xcodeproj` builds the product Mac app in `Apps/SlotItMac/`.
   `Packages/` holds its shared Swift domain, store, and tests.
   See the [build and test guide](docs/building.md) for entry points.
-- `manual/` contains the shared Help source. The Mac app bundles it at build time.
+- `manual/mac/` and `manual/ios/` contain the Help sources. Each app bundles
+  its own edition at build time.

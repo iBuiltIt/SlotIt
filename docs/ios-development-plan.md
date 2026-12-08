@@ -136,7 +136,7 @@ plan, and corrections to group attendance. Preserve booked rosters and
 recorded charges. Define and replay competing initial stop dates for the same
 attendee plan before importing those edits from another device. Keep a stale
 or disputed roster visible and guard attendance while it needs review.
-[Group workflows](../manual/groups.md) · [Planned attendee contract](Phase-B-design.md#planned-attendees)
+[Group workflows](../manual/ios/groups.md) · [Planned attendee contract](Phase-B-design.md#planned-attendees)
 
 ## 6. Handle purchases, payment follow-up, and Overview
 
@@ -158,7 +158,7 @@ including payer change, upgrade, buy and apply, and no-charge choices. Recheck
 an open quote after prices or available credit change, and reject a repeated
 or stale save. Compare worked and expected hours and amounts for all four
 Overview periods, including separate currencies and per-visit rounding.
-[Purchase and pricing Help](../manual/purchases.md) · [Payment review](Phase-B-design.md#review-payment)
+[Purchase and pricing Help](../manual/ios/purchases.md) · [Payment review](Phase-B-design.md#review-payment)
 · [Overview contract](Phase-B-design.md#mac-overview)
 
 ## 7. Settle competing edits

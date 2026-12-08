@@ -116,18 +116,21 @@ extension EnvironmentValues {
     }
 }
 
-#if DEBUG
-extension PracticePrepaidReviewVerification.Review {
+#if DEBUG || SLOTIT_CUSTOMER_SYNC
+extension PracticePrepaidSessionReview {
     func transferEffect(keeping visitID: UUID) -> String? {
-        guard case .transfer(let review) = self,
-              let direct = review.review.claims.first(where: { $0.evidence.transferID == review.review.purchaseID })
+        guard case .transfer(let bound) = self,
+              let kept = bound.review.claims.first(where: { $0.evidence.visitID == visitID })
         else { return nil }
-        return direct.evidence.visitID == visitID ? "Releases the transfer" : "Keeps the transfer"
+        if bound.review.claims.allSatisfy({ $0.evidence.transferID != bound.review.purchaseID }) {
+            return "Keeps this transfer and releases the other transfer."
+        }
+        return kept.evidence.transferID == bound.review.purchaseID ? "Releases the transfer" : "Keeps the transfer"
     }
 }
 
 struct PrepaidSessionReviewAccess: Sendable {
-    typealias Review = PracticePrepaidReviewVerification.Review
+    typealias Review = PracticePrepaidSessionReview
 
     struct Candidate: Sendable {
         let visitID: UUID
@@ -150,6 +153,7 @@ struct PrepaidSessionReviewAccess: Sendable {
         try review(candidate.visitID, candidate.bookingHeads, store)
     }
 
+    #if DEBUG
     static func local(workspaceID: UUID, scenario: PracticePrepaidReviewVerification.Scenario,
                       expectedBinding: PracticeSyncBinding? = nil) -> Self {
         Self(review: { visit, heads, store in
@@ -163,6 +167,8 @@ struct PrepaidSessionReviewAccess: Sendable {
                 workspaceID: workspaceID, scenario: scenario, in: store)
         }, didCommit: {})
     }
+
+    #endif
 
     static func connected(_ attendance: SoloAttendanceTrialAccess) -> Self? {
         guard attendance.includesFirstSoloPrepaidAttendance else { return nil }
