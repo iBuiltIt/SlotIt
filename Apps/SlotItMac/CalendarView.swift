@@ -2323,8 +2323,9 @@ struct BookingEditor: View {
     var didSave: (Date) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
-    @State private var exactStartTime = ""
-    @State private var invalidStartTime: String?
+    @State private var startTimeText = ""
+    @State private var formattedStartTime: String?
+    @State private var startTimeError: String?
     @State private var movePreview: BookingMovePreview?
     @State private var standingPreview: StandingRevisionPreview?
     @State private var endPreview: StandingDeletionPreview?
@@ -2463,15 +2464,15 @@ struct BookingEditor: View {
                                (selectedRecurrence != nil && !startsRepeating ? "First date" : "Date"),
                            selection: $draft.day, displayedComponents: .date)
                     .disabled(startsRepeating || endsRepeats)
-                TextField("Start time", text: $exactStartTime, prompt: Text("e.g. 10 or 7 pm"))
+                TextField("Start time", text: startTimeField, prompt: Text("e.g. 10 or 7 pm"))
                     .monospacedDigit()
                     .focused($focusExactTime)
                     .disabled(startsRepeating || endsRepeats)
                     .onChange(of: focusExactTime) {
                         if !focusExactTime { _ = commitStartTime() }
                     }
-                if invalidStartTime == exactStartTime {
-                    Text("Enter a start time like 10, 7 am, or 20:00.")
+                if let startTimeError {
+                    Text(startTimeError)
                         .foregroundStyle(.red)
                 }
                 LabeledContent("Duration in minutes") {
@@ -2532,10 +2533,13 @@ struct BookingEditor: View {
                 resetScheduleFields(to: scope == .repeats ? continuation.time : draft.originalTime)
             }
         }
+        .onChange(of: draft.day) {
+            if formattedStartTime != nil || startTimeError != nil { _ = commitStartTime() }
+        }
         .onAppear {
-            if exactStartTime.isEmpty {
+            if startTimeText.isEmpty {
                 let clock = CalendarView.clock.dateComponents([.hour, .minute], from: draft.clockTime)
-                exactStartTime = String(format: "%02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
+                startTimeText = String(format: "%02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
             }
             if draft.isNew {
                 suggestDuration()
@@ -2553,19 +2557,37 @@ struct BookingEditor: View {
         draft.day = time.start
         draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(time.minuteOfDay * 60))
         draft.duration = String(time.duration)
-        exactStartTime = String(format: "%02d:%02d", time.minuteOfDay / 60, time.minuteOfDay % 60)
-        invalidStartTime = nil
+        startTimeText = String(format: "%02d:%02d", time.minuteOfDay / 60, time.minuteOfDay % 60)
+        formattedStartTime = nil
+        startTimeError = nil
+    }
+
+    private var startTimeField: Binding<String> {
+        Binding(get: { formattedStartTime ?? startTimeText }, set: { text in
+            startTimeText = text
+            formattedStartTime = nil
+            startTimeError = nil
+        })
     }
 
     private func commitStartTime() -> Bool {
-        guard let minute = AppointmentTime.parseClockMinute(exactStartTime) else {
-            invalidStartTime = exactStartTime
+        let weekday = practice.calendar.component(.weekday, from: draft.day)
+        let windows = practice.hours.windows(on: weekday)
+        switch AppointmentTime.resolveClockEntry(startTimeText, practiceWindows: windows) {
+        case .minute(let minute):
+            startTimeError = nil
+            formattedStartTime = String(format: "%02d:%02d", minute / 60, minute % 60)
+            draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
+            return true
+        case .needsPeriod:
+            formattedStartTime = nil
+            startTimeError = "Add am or pm to choose a start time."
+            return false
+        case .invalid:
+            formattedStartTime = nil
+            startTimeError = "Enter a start time like 10, 7 am, or 20:00."
             return false
         }
-        invalidStartTime = nil
-        exactStartTime = String(format: "%02d:%02d", minute / 60, minute % 60)
-        draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60))
-        return true
     }
 
     private var sessionsRemaining: Int? {

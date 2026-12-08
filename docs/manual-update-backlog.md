@@ -7,6 +7,10 @@ Remove the entry when the revised text and pictures are in the
 
 ## Open items
 
+- Mac, **Find a visit or change the schedule** and **Quick reference**.
+  Replace the fixed AM and PM cutoff with the Practice Hours rule for the
+  selected date. Include `7:30`, using Tab to check the result, and adding
+  `am` or `pm` when neither time fits or when booking outside usual hours.
 - Mac and iPhone, **Record attendance and add a note**. Explain that Day
   lets you mark someone present 15 minutes before the scheduled start.
   **No-show** opens at the start, including when nobody is marked present

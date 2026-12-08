@@ -53,6 +53,12 @@ public struct Appointment: Identifiable, Equatable, Sendable {
 }
 
 public struct AppointmentTime: Equatable, Sendable {
+    public enum ClockEntry: Equatable, Sendable {
+        case minute(Int)
+        case needsPeriod
+        case invalid
+    }
+
     public let civilDate: String
     public let minuteOfDay: Int
     public let zone: TimeZone
@@ -62,22 +68,36 @@ public struct AppointmentTime: Equatable, Sendable {
     public var end: Date { start.addingTimeInterval(TimeInterval(duration * 60)) }
 
     public static func parseClockMinute(_ input: String) -> Int? {
+        guard case .minute(let minute) = resolveClockEntry(input, practiceWindows: nil) else { return nil }
+        return minute
+    }
+
+    /// Pass the selected weekday’s Practice Hours, including an empty list for a day with no hours.
+    public static func resolveClockEntry(_ input: String, practiceWindows: [Range<Int>]?) -> ClockEntry {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let match = text.wholeMatch(of: /([0-9]{1,2})(?::([0-9]{2}))?(?:[ \t]*([ap])m?)?/),
               let hour = Int(match.1), hour < 24
-        else { return nil }
+        else { return .invalid }
         let minute = match.2.flatMap { Int($0) } ?? 0
-        guard minute < 60 else { return nil }
+        guard minute < 60 else { return .invalid }
 
         if let period = match.3 {
-            guard (1...12).contains(hour) else { return nil }
-            return (hour % 12 + (period == "p" ? 12 : 0)) * 60 + minute
+            guard (1...12).contains(hour) else { return .invalid }
+            return .minute((hour % 12 + (period == "p" ? 12 : 0)) * 60 + minute)
+        }
+
+        if let practiceWindows, match.1.count == 1, (1...9).contains(hour) {
+            let morning = hour * 60 + minute
+            let evening = morning + 12 * 60
+            if practiceWindows.contains(where: { $0.contains(morning) }) { return .minute(morning) }
+            if practiceWindows.contains(where: { $0.contains(evening) }) { return .minute(evening) }
+            return .needsPeriod
         }
 
         // A zero-padded time with minutes preserves an explicit early-morning time.
         let isPaddedClock = match.1.first == "0" && match.2 != nil
         let resolvedHour = (1...7).contains(hour) && !isPaddedClock ? hour + 12 : hour
-        return resolvedHour * 60 + minute
+        return .minute(resolvedHour * 60 + minute)
     }
 
     public init(day: Date, minuteOfDay: Int, zone: TimeZone, duration: Int) throws {

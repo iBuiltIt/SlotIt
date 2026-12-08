@@ -1978,12 +1978,15 @@ is back in the verification app.
 
 ### Appointment start time entry
 
-The owner tried and accepted shorthand in the Mac **Start time** field.
-Tab resolves bare hours, AM and PM suffixes, and 24-hour input. Return uses
-the same rules. The isolated walkthrough checked the owner’s examples, a
-new booking entered as `7`, a move entered as `8:30 am`, and the inline
-correction for `13 am` without saving.
-[Scheduling contract](Phase-B-design.md#first-pass-scheduling-and-manual-changes)
+The owner approved using the selected date’s Practice Hours for single-digit
+hours in the Mac **Start time** field, with or without minutes. Tab and
+Return use the earliest matching start or ask for AM or PM when neither
+fits. The isolated Mac walkthrough checked `6`, `7`, and `7:30` with hours
+from 07:00 to 20:00, plus explicit suffixes and `19`. Changing the date after
+Tab updated `07:30` to `19:30` on a day with split hours. Return showed the
+AM or PM prompt for a gap and a day without hours. An explicit `7:30a`
+saved on the day without hours. The focused parser checks passed.
+[Scheduling contract](Phase-B-design.md#first-pass-scheduling-and-manual-changes) · [Help backlog](manual-update-backlog.md)
 
 ### Client search text suggestions
 

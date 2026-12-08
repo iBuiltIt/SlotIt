@@ -19,6 +19,25 @@ func appointmentClockEntryRejectsInvalidInput(_ input: String) {
     #expect(AppointmentTime.parseClockMinute(input) == nil)
 }
 
+@Test(arguments: [
+    ("6", 1080), ("7", 420), ("7:30", 450), ("8", 480), ("9", 540),
+    ("7a", 420), ("7p", 1140), ("7pm", 1140), ("19", 1140),
+    ("6 am", 360), ("06:30", 390), ("20:00", 1200), ("0", 0), ("10", 600), ("12", 720),
+])
+func appointmentClockEntryUsesPracticeHours(_ input: String, expectedMinute: Int) {
+    #expect(AppointmentTime.resolveClockEntry(input, practiceWindows: [420..<1200]) == .minute(expectedMinute))
+}
+
+@Test func appointmentClockEntryChecksSplitAndEmptyPracticeHours() {
+    let splitHours = [420..<480, 540..<600, 1140..<1200, 1230..<1320]
+    #expect(AppointmentTime.resolveClockEntry("7:30", practiceWindows: splitHours) == .minute(450))
+    #expect(AppointmentTime.resolveClockEntry("8:30", practiceWindows: splitHours) == .minute(1230))
+    #expect(AppointmentTime.resolveClockEntry("8", practiceWindows: splitHours) == .needsPeriod)
+    #expect(AppointmentTime.resolveClockEntry("7:30", practiceWindows: []) == .needsPeriod)
+    #expect(AppointmentTime.resolveClockEntry("7:30 am", practiceWindows: []) == .minute(450))
+    #expect(AppointmentTime.resolveClockEntry("7:60", practiceWindows: []) == .invalid)
+}
+
 @Test func bookingAndClientSurviveReopeningAfterMove() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
