@@ -34,6 +34,22 @@ Run `swift test` for the shared domain and store tests. The tests use
 temporary SQLite stores and fake clients. The Mac app uses a separate
 local container.
 
+### Notarize a Mac distribution build
+
+Sign the app with **Developer ID Application** and the hardened runtime.
+This Mac stores Apple notarization credentials under the `machines-notary`
+keychain profile, also used by SpentIt. On another Mac, set
+`APPLE_NOTARY_PROFILE` to the local profile name.
+
+```sh
+xcrun notarytool submit SlotIt.dmg --keychain-profile "${APPLE_NOTARY_PROFILE:-machines-notary}" --wait
+xcrun stapler staple SlotIt.dmg
+xcrun stapler validate SlotIt.dmg
+```
+
+Check the exact stapled image with Gatekeeper, then install the app from it
+and check first launch with a clean workspace and fake data.
+
 ### Isolated Mac walkthroughs
 
 Keep the regular Mac app at `dev.slotit.SlotIt` and always build the

@@ -1,5 +1,7 @@
 # Your first week with SlotIt
 
+On a fresh local Mac install, SlotIt opens an empty calendar and Settings. You can set your hours and pricing there or close Settings and add your first client.
+
 Sam comes to see you for an hour every Wednesday at three. This week, Sam asks, “Could we make it noon?” You move just this week’s visit. Next Wednesday still shows three o’clock.
 
 That’s the idea behind SlotIt. Put your clients’ usual times on the calendar, then change a visit when someone’s plans change.

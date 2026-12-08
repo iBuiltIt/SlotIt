@@ -4,6 +4,20 @@ Updated 2026-12-07.
 
 ## Current focus
 
+The owner approved the first local Mac tester prerelease at **0.1 (1)**,
+with a clean-install fake-data check. The shared Help update refreshed
+eight illustrations. All eight enlarged in the isolated Mac app and the
+iPhone Simulator. The Release build bundles the updated files. The
+universal Mac disk image and the app copied from it passed
+Developer ID signature, stapled-ticket and Gatekeeper checks. With the
+original workspace moved aside, the exact signed app opened with an empty
+calendar and client list. A fake client and a one-hour visit both survived
+quitting and reopening. The original workspace was returned to its usual
+path afterward. The prerelease is separate from Release 1. The prepaid-session
+review UI is compiled only in Debug. Remaining illustrations and connected
+workflow checks are in the
+[Help backlog](manual-update-backlog.md).
+
 The owner approved a **Needs Attention** toggle in Mac and iPhone Clients.
 The count follows the current Active or Archived list. A fresh **History**
 opens with **Needs Attention** for a client with an awake issue. Back and

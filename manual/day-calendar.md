@@ -6,6 +6,8 @@ On iPhone, tap **Menu → Calendar**. Choose **Day**, **Week**, **Month**, or **
 
 ![iPhone Month shows December 3 selected and a preview with an Open Day button. Back is available and Forward is dimmed.](images/ios-calendar-periods.png "Tap the visit in the preview to select it in Day.")
 
+![At the largest text size, iPhone Day shows Thursday and the date above the arrows, followed by Times in Eastern Time.](images/ios-day-large-text.png "Use the arrows below the date when the text needs more room.")
+
 In **Calendar**, use the date picker to go straight to a date. Choose **Day**, **Week**, **Month**, or **Year** to see that date in context. **Today** brings you back to today in the calendar time zone.
 
 From Calendar, Clients, or a client’s history, press **⌘1**, **⌘2**, **⌘3**, or **⌘4** to open Calendar in Day, Week, Month, or Year. When you’re in Overview, those keys change the report period.

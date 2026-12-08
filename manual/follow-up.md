@@ -1,8 +1,8 @@
 # Follow up on a visit
 
-A red dot on **Clients** in Calendar means someone has a visit to check. Open **Clients**, choose a name with a dot, then choose **History → Needs Attention**. Each row tells you why it’s there. Open **Actions** beside the visit you want.
+A red dot on **Clients** in Calendar means someone has a visit to check. Open **Clients** and turn on **Needs Attention** to find those clients. Open a client’s **History**. SlotIt selects **Needs Attention** when there’s something to check now. Open **Actions** beside the visit you want. Turn off the filter in **Clients** to return to the full list.
 
-On iPhone, open **Clients** through **Menu**, then open the client’s **History** and select **Needs Attention**. Tap the action button beside a visit. When available, **Record Attendance…**, **Add Note…** or **Edit Note…**, and **Delete Visit…** work from that list. To keep a booking when asked to confirm a deletion, choose **Keep Visit**.
+On iPhone, open **Clients** through **Menu**. In the client’s **History**, tap the action button beside a visit. When available, **Record Attendance…**, **Add Note…** or **Edit Note…**, and **Delete Visit…** work from **Needs Attention**. To keep a booking when asked to confirm a deletion, choose **Keep Visit**.
 
 ![An iPhone Needs Attention row has its menu open with Record Attendance, Add Note and Delete Visit.](images/ios-needs-attention-actions.png "Open the actions beside the visit you want to follow up on.")
 

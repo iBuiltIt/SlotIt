@@ -6,6 +6,8 @@ After Sam’s Wednesday visit, record who came. This is when Sam uses a session.
 
 On iPhone, tap the action button beside Sam’s finished visit in **Day**, choose **Attendance…**, then select the outcome and save. You can also open Sam’s **History → Needs Attention** and choose **Record Attendance…** from the row’s actions.
 
+![In iPhone Day, a visit’s actions include Attendance and Add Note.](images/ios-visit-actions.png "Use the button beside the visit to open its actions.")
+
 Once the hour is over, right-click Sam’s card in **Day** and choose **Record Attendance…**. Check the name, date, and time. Leave Sam checked and choose **Save Attendance**.
 
 Open Sam’s client card. If Sam had five prepaid one-hour solo sessions, **Available Sessions** now shows four. Open **History** to find Wednesday’s visit. Hover over **Yes** under **Charged** to see which package paid for it.
@@ -34,6 +36,8 @@ If nothing covers the visit, you can still save who came. The unpaid amount appe
 
 On iPhone, reopen **Attendance…** from the visit’s actions in Day. Update the saved outcome and save. If **Clear Attendance…** is offered, review the session change before confirming. The visit keeps its booked time.
 
+For a synced, uncharged no-show, choose **Clear Attendance…** from the visit’s actions in **Day**. Confirm that the visit stays booked and the session balance stays the same, then choose **Clear Attendance**.
+
 Open the visit’s menu in Day or its **Actions** menu in the Session Log. For a simple solo visit, **Change to Attended** corrects a no-show. To change an attended solo visit to a no-show, choose **Clear attendance**, then record it again with the client unchecked. The menu tells you how many sessions the correction will use or return.
 
 For a group or a visit recorded with drop-ins, choose **Edit Attendance…**. Check the people who came and uncheck anyone recorded by mistake. Read which session will be kept, returned, or used, then choose **Save Attendance**. To start over, select **Clear recorded attendance** and save. You can find a finished booking with cleared attendance in **Needs Attention**.
@@ -41,6 +45,10 @@ For a group or a visit recorded with drop-ins, choose **Edit Attendance…**. Ch
 ## Keep a note for next time
 
 On iPhone, open the visit’s actions and choose **Add Note…** or **Edit Note…**. To read an earlier eligible visit’s note, choose **Previous Visit Note** in Day. If you reopen SlotIt with a note unfinished, return to the draft and save it when you’re ready.
+
+![The iPhone Visit Note editor shows Avery Example, the visit date and time, and an empty note field.](images/ios-visit-note.png "Check the visit before you start writing.")
+
+![An unfinished iPhone Visit Note reopens with Bring the practice log in the note field and Save available.](images/ios-resumed-note.png "Review your unfinished note before saving it.")
 
 Right-click the visit in Day and choose **Add Note…**. You can also use **Actions → Add Note…** in the Session Log. Write a reminder for your next meeting and choose **Save** or press **⌘S**. If the date is still an unbooked repeat, choose **Book Visit & Save Note** to save that date and its note together.
 

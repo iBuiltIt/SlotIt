@@ -9,30 +9,13 @@ and pictures have been checked in bundled Help. Follow the
 
 ## Open items
 
-- In [Clients and History](../manual/client-history.md) and
-  [Follow up on a visit](../manual/follow-up.md), show how to turn the
-  **Needs Attention** client filter on and off. Explain when **History**
-  opens with **Needs Attention** selected and how to choose **History**
-  for attended visits. Add `mac-clients-needs-attention.png` and
-  `ios-clients-needs-attention.png` to Clients and History showing the
-  toggle on and a fake client with an awake issue. The existing
-  Session Log pictures still depict selectable filters and follow-up actions.
-
-- In [Follow up on a visit](../manual/follow-up.md), add **Needs Attention →
-  Actions → Review Prepaid Session…** when two visits claim the same prepaid
-  session. Explain that both visits stay attended and the other visit needs
-  payment.
-
-- In [Groups](../manual/groups.md), clarify that the client whose card
-  opened the Mac **Create Group** form appears without a short ID.
-
-- In [Add a client and book a visit](../manual/add-client-book-visit.md),
-  retake `ios-new-client.png` with the **Name** heading and **Sessions**
-  above **Contact** visible together.
+- When the prepaid-session review is available in Release, add the Mac
+  **Needs Attention → Actions → Review Prepaid Session…** route to
+  [Follow up on a visit](../manual/follow-up.md). Explain that both visits
+  stay attended and the other visit needs payment.
 
 - In [Clients and History](../manual/client-history.md), capture
-  `mac-client-profile-dates.png` showing **Birthday** and **Start date**,
-  and `ios-client-profile.png` with **Sessions** before **Contact**.
+  `ios-client-profile.png` with **Sessions** before **Contact**.
 
 - In [Set up SlotIt](../manual/practice-setup.md), capture
   `mac-practice-sync-settings.png` showing **Settings → iCloud** and
@@ -43,9 +26,7 @@ and pictures have been checked in bundled Help. Follow the
 - In [Day Calendar](../manual/day-calendar.md), expand the fake
   `ios-calendar-periods.png` example with a purple repeat and a blue
   one-time booking. Show the lock and blackout cues in
-  `ios-day-calendar-sample.png`. Include a large-text Day example with
-  the weekday, date, and arrows visible. When the time zone differs from
-  the phone, show it above Today’s schedule.
+  `ios-day-calendar-sample.png`.
 - In [Day Calendar](../manual/day-calendar.md), add `ios-move-visit.png`
   showing the iPhone time editor. Refresh `ios-schedule-actions.png` to
   add Undo or Redo alongside **Skipped Repeats**. Capture
@@ -59,12 +40,8 @@ and pictures have been checked in bundled Help. Follow the
   `ios-skipped-blackout.png` showing the
   **Restore Blackout** confirmation. Use a fake booked visit to show that
   the restored time block pauses the visit again.
-- In [Attendance and notes](../manual/attendance.md), capture
-  `ios-visit-actions.png` with the phone’s visit menu, a phone version of
-  the editor pictured in `attendance-note.png`, and `ios-resumed-note.png`
-  with an unfinished fake note reopened.
 - In [Attendance and notes](../manual/attendance.md), verify the connected
-  iPhone clear-no-show path when available in the product build.
+  iPhone clear-no-show instructions in the customer build.
   Capture `ios-clear-no-show.png` with the confirmation showing that the
   visit stays booked and the session balance stays the same.
 - In [Record a missed visit](../manual/attendance.md#record-a-missed-visit),
@@ -107,8 +84,8 @@ and pictures have been checked in bundled Help. Follow the
   **Needs Attention** route to undoing a standalone **Review Payment**
   purchase. Capture `ios-undo-payment-purchase.png` with **Undo Purchase**
   in the Day schedule actions and a fake receipt.
-- In [Purchases](../manual/purchases.md), add the route from iPhone group
-  details to the conflict review for a group-owned receipt. Capture
+- In [Purchases](../manual/purchases.md), verify the documented route from
+  iPhone group details to a disputed group-owned receipt. Capture
   `mac-purchase-conflict.png` with the date and price choices, and
   `ios-purchase-conflict.png` with a deletion choice and the retained receipt.
   Capture `mac-purchase-shape-discount-conflict.png` with a smaller package
@@ -153,8 +130,7 @@ and pictures have been checked in bundled Help. Follow the
   with a remaining package and Save Choice disabled for Keep Disband.
   Capture `mac-disband-cutoff-conflict.png` with the two exact cutoff dates,
   the affected booked visit, and the choice blocked because the visit began.
-- In [Groups](../manual/groups.md), explain when a disputed session assignment
-  holds credit and blocks disbanding. Capture `mac-group-assignment-conflict.png`
+- In [Groups](../manual/groups.md), capture `mac-group-assignment-conflict.png`
   and `ios-group-assignment-conflict.png` with competing fake recipients and
   **Save Choice** visible. Refresh the disband pictures with the assignment
   review message when that is the outstanding step. Show the affected visit
@@ -162,7 +138,7 @@ and pictures have been checked in bundled Help. Follow the
   In [Purchases](../manual/purchases.md), show the original charge labeled
   **Released session charge** beside the current **Needs Payment** entry.
   Capture `mac-released-assignment-charge.png` and
-  `ios-released-assignment-charge.png`. The visit still appears in History.
+  `ios-released-assignment-charge.png`.
   Show **Keep Payment for This Visit** when a mixed onward transfer has one
   remaining session and two paid visits. Capture
   `mac-mixed-assignment-payment-choice.png` and
@@ -215,8 +191,8 @@ and pictures have been checked in bundled Help. Follow the
   with both named payers, and `mac-complimentary-place-choice.png` and
   `ios-complimentary-place-choice.png` with a named drop-in and an
   anonymous guest as the competing choices.
-- When connected recurring guests enter the product build, illustrate the
-  booked iPhone Day guest label in [Groups](../manual/groups.md). Capture
+- In [Groups](../manual/groups.md), verify the connected recurring guest
+  instructions in the customer build and illustrate the booked iPhone Day label. Capture
   `ios-synced-recurring-guest.png`
   with a fake solo booking and its planned guest.
 - In [Groups](../manual/groups.md), capture `mac-attendee-field-conflict.png`
@@ -275,7 +251,8 @@ and pictures have been checked in bundled Help. Follow the
 - In [Purchases](../manual/purchases.md), capture `mac-refund-conflict.png`
   and `ios-refund-conflict.png` showing **Review Refund Conflict** with
   fake receipts and prior refunds visible.
-- When the shared prepaid-session review enters the product build, show
+- The prepaid-session review UI is currently compiled only in Debug on
+  Mac and iPhone. When it is available in Release, show
   **Review Prepaid Session…** from either visit and how to open payment
   review for the released visit in [Purchases](../manual/purchases.md).
   Capture `mac-prepaid-session-review.png` and

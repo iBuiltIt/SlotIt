@@ -8,7 +8,7 @@ Start in **Clients**. Open the card of the person who will usually pay and choos
 
 On iPhone, tap **Add Member** and choose the other person. Enter a group name if you want one, choose **Default session length**, and tap **Create**. The group then appears in the [New Visit picker](day-calendar.md#book-an-appointment).
 
-On Mac, drag the other person from the client list into **Members**. You can also search by name, highlight the right person with the arrow keys, and press **⌘Return**. Press Return by itself to look at a card first. Choose **Add [name] to Group**, then **Review Group** to return to your list. If two names match, compare the details under each one. In the Mac group draft, a short ID beside an added member helps when another name in the draft has the same identifying details.
+On Mac, drag the other person from the client list into **Members**. You can also search by name, highlight the right person with the arrow keys, and press **⌘Return**. Press Return by itself to look at a card first. Choose **Add [name] to Group**, then **Review Group** to return to your list. If two names match, compare the details under each one. A short ID may appear beside an added member whose details match someone else in the draft. The client whose card you used to open **Create Group** appears without a short ID.
 
 Give the pair a name, such as **Demo Partners**, or leave the name blank to use the members’ names. Choose a **Default session length**. If the owner already has personal repeats that the pair will share, select **Transfer personal repeats to the group**. Check the start date and times shown. From that date, unbooked visits use the group. Dates already booked stay personal.
 
@@ -37,6 +37,8 @@ To check a name while you plan, right-click the person and choose **View**, or c
 Open **Planned Attendees…** on the first repeat the person will join. Choose the repeat button beside **Other attendees** (**Add Recurring Attendee**), then select a client or **Guest**. Choose **Number of visits** or **End date**. Check the dates listed, choose **Use Schedule**, then **Save Planned Attendees**.
 
 A moved visit takes its drop-in along. Skipped and cancelled visits don’t count toward the number you chose. If the visit takes place and the drop-in misses it, it still counts as one of their planned dates.
+
+In iPhone **Day**, a booked repeat with a synced guest can show **1 planned guest**. Open **Planned Attendees…** from the visit’s actions to check who is expected.
 
 To change the remaining dates, open the visit where the change should start. Choose the calendar button beside the person, change their schedule, and save both the schedule and the attendee list. To remove someone from just one date, use the minus beside their name on that visit.
 
@@ -72,4 +74,6 @@ For a booked visit with a disputed attendee list, choose **Review Attendee Plan 
 
 Open **Review Group Ownership…** in the sync controls when an ownership transfer competes with an archive. Compare the effective date of **Keep Ownership Transfer**. If you choose **Keep Client Archived**, select an eligible owner for each affected group before saving.
 
-For competing group credit assignments, open **Review Session Assignments…** in the sync controls. Check who receives the sessions and which visits have already used them. If a paid visit would lose its session, check the **Will Need Payment** list. Choose which visit the credit should cover before saving.
+For competing group credit assignments, open **Review Session Assignments…** in the sync controls. Disputed sessions stay on hold, and the group may need this review before you can disband it. Check who receives the sessions and how many you can assign. If several requests fit, choose the assignments to keep.
+
+If a remaining session could cover more than one visit, choose the visit under **Keep Payment for This Visit**. If there’s also a session from a different purchase, check both **Use the Session from the Other Purchase** and **Use the Group Session** before saving. Read **Will Need Payment** for any visit that would lose its funding. The attendance stays in History.

@@ -32,7 +32,7 @@ Choose **Purchases** on the client card. Find the purchase by date, then click t
 
 ## Correct or remove a purchase
 
-On iPhone, open the receipt and choose **Edit Purchase…** or **Delete Purchase…** when available. If you just recorded a standalone purchase through **Review Payment** in History, use **Calendar → Day → Calendar actions → Undo Purchase** to undo it while the action is available.
+On iPhone, open the receipt and choose **Edit Purchase…** or **Delete Purchase…** when available. If you just recorded a standalone purchase through **Review Payment** in History, go to **Calendar → Day** and choose **Undo Purchase** under **Calendar actions**. Open **More** first if **Calendar actions** is tucked away.
 
 If you just recorded a purchase on a client card by mistake, choose **Edit → Undo Purchase** (**⌘Z**). This removes the payment and its unused sessions. **Redo Purchase** (**⇧⌘Z**) puts them back during the same app session.
 
@@ -55,3 +55,7 @@ If a visit has already happened and still needs payment, you can [buy sessions a
 ## Review conflicting changes to a receipt
 
 Open the receipt in personal or group purchase history. If **Review Purchase Conflict…** appears, compare the saved alternatives and check the package, date, price and total before keeping one. When SlotIt offers **Review Refund Conflict**, check what has already been refunded and how many sessions remain before choosing a refund.
+
+On iPhone, for a group-owned receipt, open the group from a member’s profile. Under **Purchases**, tap **Review Purchase Conflict…** beside the receipt date.
+
+After a group assignment review releases a charge, look for **Released session charge** in the purchase’s history. If the visit needs payment, you can open **Review Payment…** from Day. Its attendance still appears in the client’s History.

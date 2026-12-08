@@ -10,13 +10,19 @@ Choose **Clients** or press **⌥2**, then type a name or nickname in **Search c
 
 At the top of the card, **Available Sessions** shows what the person has left. For example, **4 × 60 min · 1 person** means Sam has four one-hour solo sessions. Choose **Purchases** to see what Sam bought or transferred. Choose **History** for dates and attendance.
 
+In **Clients**, turn on **Needs Attention** to show only people with a visit that needs follow-up now. The count is for the **Active** or **Archived** list you’re viewing. You can still search by name. Turn the filter off to see everyone in that list again, including when the count falls to zero.
+
+![The Mac Clients list shows Needs Attention selected and one client with a red dot.](images/mac-clients-needs-attention.png "Turn on Needs Attention to find clients who need follow-up.")
+
+![The iPhone Clients list shows Needs Attention selected and Avery Example below it with a red dot.](images/ios-clients-needs-attention.png "Tap the switch again to see the full client list.")
+
 To look up someone who usually comes with Sam, click their group name on the card, then choose the member you want. **Back** (**⌘[**) takes you back the way you came. **Forward** (**⌘]**) retraces the next step.
 
 ## Find a visit in the Session Log
 
 Under **History: Sam Reed**, enter **Wednesday** in **Search sessions** to narrow Sam’s list, or type a full date such as **2026-12-02**. You can also search for a group, another attendee, a time, or words such as **repeating** or **no-show**. Clear the search with the × to see the full list again.
 
-The filter beside the search box decides which visits to look through.
+When you open a client’s **History**, SlotIt selects **Needs Attention** if they have an issue to check now. To see attended visits, choose **History** in the filter beside the search box on Mac or under **Show sessions** on iPhone.
 
 **History** shows visits this person attended, newest first, including visits they joined as a named drop-in. Read across for the date, start time, and duration. A **+2** beside a group name means two extra people actually attended, including any unnamed guests.
 
@@ -53,6 +59,8 @@ Everyone in a group shares the visit note. Use **Notes** on a client’s profile
 On the card choose **Edit Profile** (**⌘E**). Enter a changed phone number, update **Notes**, or choose a **Price plan** for future purchases. Choose **No Charge** if the person attends without using a prepaid session. Tab and Shift-Tab move between fields. In **Notes**, Return starts a new line. Choose **Save Profile** or press **⌘S**.
 
 On either device, turn on **Start date** near **Birthday** and choose the client’s first active date, or turn it off to clear the date. Tap **Save** on iPhone. The start date limits when you can make new bookings for this client. Existing bookings keep their dates.
+
+![The Mac profile editor shows Birthday and Start date immediately above Notes.](images/mac-client-profile-dates.png "Choose Start date to set the client’s first active date.")
 
 To keep a document handy, use the plus beside **Files** and choose the file on this Mac. Under **URLs**, use the plus for a web address. Give each link a name you’ll recognize and save the profile. Click the name on the card to open it. You can also open the links from **Files** or **URLs** on a booked Day card when available.
 
