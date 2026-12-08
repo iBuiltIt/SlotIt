@@ -16,9 +16,10 @@ clients returned. The iPhone Simulator checked the same zero-count
 behavior after recording a no-show, and a fresh **History** then opened
 to attended visits. Calendar Back restored **Needs Attention** and
 Forward reselected the visit. Payment-review undo and redo passed from
-both filters. The separate landscape Simulator navigation-layout check
-failed its Back button position assertion. The signed **SlotIt Test**
-build was installed and launched on the iPhone 13. See the
+both filters. The iPhone Duo landscape navigation test passed with the
+position assertions measured against the visible window. The old test used
+the portrait-sized application frame. The signed **SlotIt Test** build
+was installed and launched on the iPhone 13. See the
 [Session Log contract](Phase-B-design.md#personal-session-log) and
 [Help backlog](manual-update-backlog.md).
 

@@ -875,13 +875,18 @@ final class PhoneBookingTests: XCTestCase {
         let backButton = app.buttons["calendar.back"]
         let forwardButton = app.buttons["calendar.forward"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5), file: file, line: line)
+        // On iPhone Duo, the application frame can retain its portrait dimensions.
+        let window = app.windows.firstMatch.frame
         XCTAssertEqual(app.buttons.matching(identifier: "calendar.back").count, 1, file: file, line: line)
         XCTAssertEqual(app.buttons.matching(identifier: "calendar.forward").count, 1, file: file, line: line)
         XCTAssertEqual(backButton.isEnabled, back, file: file, line: line)
         XCTAssertEqual(forwardButton.isEnabled, forward, file: file, line: line)
-        XCTAssertLessThan(menu.frame.minX, app.frame.width / 5, file: file, line: line)
-        XCTAssertLessThan(menu.frame.maxY, app.frame.height / 4, file: file, line: line)
-        XCTAssertGreaterThan(backButton.frame.midY, app.frame.height * 0.85, file: file, line: line)
+        XCTAssertTrue(window.contains(backButton.frame), file: file, line: line)
+        XCTAssertTrue(window.contains(forwardButton.frame), file: file, line: line)
+        XCTAssertLessThan(menu.frame.minX - window.minX, window.width / 5, file: file, line: line)
+        XCTAssertLessThan(menu.frame.maxY - window.minY, window.height / 4, file: file, line: line)
+        XCTAssertLessThan(backButton.frame.minX - window.minX, window.width / 5, file: file, line: line)
+        XCTAssertGreaterThan(backButton.frame.midY - window.minY, window.height * 0.85, file: file, line: line)
         XCTAssertEqual(backButton.frame.midY, forwardButton.frame.midY, accuracy: 1, file: file, line: line)
         XCTAssertLessThan(backButton.frame.midX, forwardButton.frame.midX, file: file, line: line)
         XCTAssertFalse(app.buttons["BackButton"].exists, file: file, line: line)
