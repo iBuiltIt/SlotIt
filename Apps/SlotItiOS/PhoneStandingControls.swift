@@ -177,6 +177,8 @@ enum PhoneStandingFormatting {
             "A visit has a locked time. Unlock it before moving it."
         case BookingError.visitHasRecordedOutcome:
             "A visit has recorded attendance. Review it before changing the visit."
+        case BookingError.repeatConversionAlreadyStarted:
+            "You can change whether a visit repeats before it starts."
         case BookingError.standingRevisionDate:
             "Choose a new first date after the earlier repeats."
         case BookingError.standingRevisionUnchanged:

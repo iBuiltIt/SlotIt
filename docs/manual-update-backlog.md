@@ -7,6 +7,14 @@ Remove the entry when the revised text and pictures are in the
 
 ## Open items
 
+- In [Day Calendar on iPhone](../manual/ios/day-calendar.md), use **Edit
+  Visit…** for moves and repeat changes. Describe **This Visit**,
+  **This and Future Repeats**, and choosing **Never** to keep one visit.
+  Refresh `ios-move-visit.png` with the **Edit Visit** title and the date,
+  time, and duration fields. Capture `ios-keep-visit-end-repeats.png`
+  with the date being kept, a later locked booking with a note, and the
+  **Keep Visit and End Repeats** button.
+
 - In [Day Calendar on Mac](../manual/mac/day-calendar.md), replace the old
   move and edit labels with **Edit Appointment…** and **Save Changes**.
   Show how to start repeats on a one-off and choose **Never** under

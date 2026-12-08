@@ -6,6 +6,7 @@ struct PhoneStandingEndReview: View {
     let practice: PhonePractice
     let visit: StandingVisit
     var entireSeries = false
+    var writesEnabled: () -> Bool = { true }
     let onSave: (PhoneStandingChange) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +21,7 @@ struct PhoneStandingEndReview: View {
         NavigationStack {
             List {
                 if let preview {
-                    details(preview)
+                    PhoneStandingDeletionDetails(preview: preview)
                 } else if error == nil {
                     ProgressView("Reviewing the schedule…")
                 }
@@ -39,7 +40,7 @@ struct PhoneStandingEndReview: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("End Repeats", role: .destructive) { save() }
-                        .disabled(preview?.canDelete != true || saving || saved)
+                        .disabled(!writesEnabled() || preview?.canDelete != true || saving || saved)
                         .accessibilityIdentifier("standing.end.save")
                 }
             }
@@ -47,56 +48,9 @@ struct PhoneStandingEndReview: View {
         }
     }
 
-    @ViewBuilder
-    private func details(_ preview: StandingDeletionPreview) -> some View {
-        Section {
-            Text(visit.slot.displayName).font(.headline)
-            if preview.keepsEarlierRepeats {
-                LabeledContent("Ends from", value: cutoffLabel(preview.effectiveDate))
-                Text("Earlier repeats stay on the calendar.")
-            }
-            if preview.cancelledIDs.isEmpty {
-                Text("No booked visits will be cancelled.")
-            } else {
-                Text("Booked visits listed below will be cancelled without a charge.")
-            }
-            if !preview.canDelete {
-                Text("Review competing edits before ending this schedule.")
-            }
-        }
-        if !preview.visits.isEmpty {
-            Section("Booked Visits") {
-                ForEach(preview.visits) { item in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.times.map(PhoneStandingFormatting.dateTime).joined(separator: "\n"))
-                        Text(disposition(item)).foregroundStyle(.secondary)
-                        if item.isConfirmed { Text("Time locked").foregroundStyle(.secondary) }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-        }
-    }
-
-    private func disposition(_ item: StandingDeletionPreview.Visit) -> String {
-        switch item.disposition {
-        case .cancel: "Will be cancelled"
-        case .keepAttendance: "Recorded attendance stays"
-        case .needsReview: "Needs review"
-        }
-    }
-
     private var selectedDate: Date {
         (try? AppointmentTime(civilDate: visit.civilDate, minuteOfDay: 720,
                               zone: practice.store.timeZone, duration: 1).start) ?? visit.slot.firstTime.start
-    }
-
-    private func cutoffLabel(_ civilDate: String) -> String {
-        guard let cutoff = try? AppointmentTime(civilDate: civilDate, minuteOfDay: 720,
-                                                zone: practice.store.timeZone, duration: 1) else { return civilDate }
-        var format = Date.FormatStyle(date: .abbreviated, time: .omitted)
-        format.timeZone = practice.store.timeZone
-        return cutoff.start.formatted(format)
     }
 
     private func load() async {
@@ -117,7 +71,7 @@ struct PhoneStandingEndReview: View {
     }
 
     private func save() {
-        guard let preview, preview.canDelete, !saving, !saved else { return }
+        guard writesEnabled(), let preview, preview.canDelete, !saving, !saved else { return }
         saving = true
         defer { saving = false }
         do {
@@ -130,6 +84,72 @@ struct PhoneStandingEndReview: View {
             self.error = PhoneStandingFormatting.error(error)
             if case BookingError.appointmentChanged = error { self.preview = nil }
         }
+    }
+}
+
+struct PhoneStandingDeletionDetails: View {
+    let preview: StandingDeletionPreview
+
+    var body: some View {
+        Section {
+            if let kept = preview.keptTime {
+                Text("Keep This Visit and End Repeats")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("standing.keep.title")
+                Text(preview.slot.displayName).font(.headline)
+                Text(PhoneStandingFormatting.dateTime(kept))
+                    .accessibilityIdentifier("standing.keep.date")
+                Text("Later repeats and their planned attendees will leave the calendar.")
+            } else {
+                Text(preview.slot.displayName).font(.headline)
+                if preview.keepsEarlierRepeats {
+                    LabeledContent("Ends from", value: cutoffLabel)
+                    Text("Earlier repeats stay on the calendar.")
+                }
+            }
+            if preview.cancelledIDs.isEmpty {
+                Text("No booked visits will be cancelled.")
+            } else {
+                Text("The marked bookings will be cancelled without charge.")
+                if preview.keptTime != nil { Text("Saved notes stay with the cancelled visits.") }
+            }
+            if !preview.canDelete { Text("Review competing edits before ending this schedule.") }
+        }
+        if !preview.visits.isEmpty {
+            Section("Booked Visits") {
+                ForEach(preview.visits) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.times.map(PhoneStandingFormatting.dateTime).joined(separator: "\n"))
+                        Text(disposition(item)).foregroundStyle(.secondary)
+                        if item.isConfirmed { Text("Time locked").foregroundStyle(.secondary) }
+                        if preview.keptTime != nil {
+                            if item.wasMoved { Text("Moved visit").foregroundStyle(.secondary) }
+                            if item.hasNote { Text("Session note").foregroundStyle(.secondary) }
+                            if item.hasAttendeeChanges { Text("Planned attendee changes").foregroundStyle(.secondary) }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("standing.end.visit.\(item.id)")
+                }
+            }
+        }
+    }
+
+    private func disposition(_ item: StandingDeletionPreview.Visit) -> String {
+        switch item.disposition {
+        case .cancel: "Will be cancelled"
+        case .keepAttendance: "Recorded attendance stays"
+        case .needsReview: "Needs review"
+        }
+    }
+
+    private var cutoffLabel: String {
+        let zone = preview.slot.firstTime.zone
+        let civilDate = preview.effectiveDate
+        guard let cutoff = try? AppointmentTime(civilDate: civilDate, minuteOfDay: 720, zone: zone, duration: 1)
+        else { return civilDate }
+        return cutoff.start.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: zone))
     }
 }
 

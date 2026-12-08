@@ -291,7 +291,7 @@ final class PhoneBookingTests: XCTestCase {
         element("standing.skip.save", in: app).tap()
         XCTAssertTrue(proposal.waitForNonExistence(timeout: 8), app.debugDescription)
 
-        element("day.schedule-actions", in: app).tap()
+        openDayScheduleActions(in: app)
         labelled("Skipped Repeats…", in: app).tap()
         let skipped = element("standing.skipped.\(identity)", in: app)
         XCTAssertTrue(skipped.waitForExistence(timeout: 8), app.debugDescription)
@@ -1289,7 +1289,7 @@ final class PhoneBookingTests: XCTestCase {
         let originalLabel = visit.label
         let id = String(visitID.dropFirst("day.visit.".count))
         element("visit-actions-\(id)", in: app).tap()
-        labelled("Move Visit…", in: app).tap()
+        labelled("Edit Visit…", in: app).tap()
         let duration = app.textFields["standing.duration"]
         XCTAssertTrue(duration.waitForExistence(timeout: 5))
         duration.tap()
@@ -1305,13 +1305,118 @@ final class PhoneBookingTests: XCTestCase {
         let changedLabel = changedVisit.label
         XCTAssertNotEqual(changedLabel, originalLabel)
 
-        let schedule = element("day.schedule-actions", in: app)
-        schedule.tap()
+        openDayScheduleActions(in: app)
         labelled("Undo Move Visit", in: app).tap()
         XCTAssertTrue(changedVisit.wait(for: \.label, toEqual: originalLabel, timeout: 5))
-        schedule.tap()
+        openDayScheduleActions(in: app)
         labelled("Redo Move Visit", in: app).tap()
         XCTAssertTrue(changedVisit.wait(for: \.label, toEqual: changedLabel, timeout: 5))
+    }
+
+    @MainActor
+    func testEditVisitConvertsBothWaysAndReviewsLaterBookingsBeforeCancelling() {
+        let app = launchSamplePractice()
+        let next = element("day.next", in: app)
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        next.tap()
+        let keptID = bookMorningVisit(at: 540, in: app)
+        let kept = element("day.visit.\(keptID)", in: app)
+        let keptActions = element("visit-actions-\(keptID)", in: app)
+        keptActions.tap()
+        labelled("Lock Time", in: app).tap()
+        XCTAssertTrue(labelledVisit("day.visit.\(keptID)", containing: "Time locked", in: app).waitForExistence(timeout: 5))
+
+        keptActions.tap()
+        labelled("Edit Visit…", in: app).tap()
+        let picker = element("standing.repeat", in: app)
+        XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
+        picker.tap()
+        labelled("Daily", in: app).tap()
+        element("standing.save", in: app).tap()
+        XCTAssertTrue(labelledVisit("day.visit.\(keptID)", containing: "Repeating appointment", in: app)
+            .waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(kept.label.contains("Time locked"))
+
+        next.tap()
+        let proposal = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "day.standing.")).firstMatch
+        XCTAssertTrue(proposal.waitForExistence(timeout: 8), app.debugDescription)
+        let laterID = String(proposal.identifier.dropFirst("day.standing.".count))
+        let laterActions = element("visit-actions-\(laterID)", in: app)
+        laterActions.tap()
+        labelled("Add Note…", in: app).tap()
+        let note = app.textViews["visit-note-text"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        note.tap()
+        note.typeText("Bring the practice log.")
+        element("save-visit-note", in: app).tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(element("day.visit.\(laterID)", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        laterActions.tap()
+        labelled("Lock Time", in: app).tap()
+        let later = labelledVisit("day.visit.\(laterID)", containing: "Time locked", in: app)
+        XCTAssertTrue(later.waitForExistence(timeout: 8), app.debugDescription)
+
+        let previous = element("day.previous", in: app)
+        previous.tap()
+        openKeepVisitReview(keptActions, in: app)
+        let cancellation = element("standing.end.visit.\(laterID)", in: app)
+        XCTAssertTrue(cancellation.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(cancellation.label.contains("Will be cancelled"))
+        XCTAssertTrue(cancellation.label.contains("Time locked"))
+        XCTAssertTrue(cancellation.label.contains("Session note"))
+        keepScreenshot(app, named: "Edit Visit cancellation review")
+
+        let cancel = element("standing.cancel", in: app)
+        cancel.tap()
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(kept.waitForExistence(timeout: 8))
+        next.tap()
+        XCTAssertTrue(later.waitForExistence(timeout: 8), app.debugDescription)
+
+        previous.tap()
+        openKeepVisitReview(keptActions, in: app)
+        let confirm = element("standing.keep.save", in: app)
+        for _ in 0..<3 where !confirm.isHittable { app.swipeUp() }
+        XCTAssertTrue(confirm.isHittable, app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(kept.waitForExistence(timeout: 8))
+        XCTAssertTrue(kept.label.contains("Time locked"))
+        XCTAssertFalse(kept.label.contains("Repeating appointment"))
+        next.tap()
+        XCTAssertTrue(element("day.open.540", in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(later.exists)
+        XCTAssertFalse(proposal.exists)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        next.tap()
+        XCTAssertTrue(kept.waitForExistence(timeout: 8))
+        XCTAssertFalse(kept.label.contains("Repeating appointment"))
+    }
+
+    @MainActor
+    private func openKeepVisitReview(_ actions: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        actions.tap()
+        labelled("Edit Visit…", in: app).tap()
+        let scope = element("standing.scope", in: app)
+        XCTAssertTrue(scope.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(scope.label.contains("This Visit") || (scope.value as? String) == "This Visit", app.debugDescription)
+        scope.tap()
+        labelled("This and Future Repeats", in: app).tap()
+        element("standing.repeat", in: app).tap()
+        labelled("Never", in: app).tap()
+        element("standing.save", in: app).tap()
+        XCTAssertTrue(element("standing.keep.title", in: app).waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
+    private func labelledVisit(_ id: String, containing status: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id)
+            .matching(NSPredicate(format: "label CONTAINS %@", status)).firstMatch
     }
 
     @MainActor
@@ -1329,7 +1434,7 @@ final class PhoneBookingTests: XCTestCase {
         let visitID = visit.identifier
         let bookingID = String(visitID.dropFirst("day.visit.".count))
 
-        element("day.schedule-actions", in: app).tap()
+        openDayScheduleActions(in: app)
         labelled("Add Blackout…", in: app).tap()
         let title = app.textFields["blackout.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
@@ -1385,7 +1490,7 @@ final class PhoneBookingTests: XCTestCase {
             format: "identifier == %@ AND label CONTAINS %@", visitID, "Time locked")).firstMatch
         XCTAssertTrue(locked.waitForExistence(timeout: 8), app.debugDescription)
 
-        element("day.schedule-actions", in: app).tap()
+        openDayScheduleActions(in: app)
         labelled("Add Blackout…", in: app).tap()
         let save = element("blackout.save", in: app)
         XCTAssertTrue(save.waitForExistence(timeout: 8), app.debugDescription)
@@ -1550,6 +1655,21 @@ final class PhoneBookingTests: XCTestCase {
     @MainActor
     private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor
+    private func openDayScheduleActions(in app: XCUIApplication) {
+        let actions = element("day.schedule-actions", in: app)
+        if actions.exists, actions.isHittable {
+            actions.tap()
+            return
+        }
+        let more = app.buttons["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
+        more.tap()
+        let menu = actions.exists ? actions : labelled("Calendar actions", in: app)
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+        menu.tap()
     }
 
     @MainActor

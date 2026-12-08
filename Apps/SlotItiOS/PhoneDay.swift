@@ -8,6 +8,7 @@ struct PhoneDay: Sendable {
     let groups: [ClientGroup]
     let entries: [Entry]
     let pausedBookingIDs: Set<UUID>
+    let repeatingBookingIDs: Set<UUID>
     let trainerBlocks: [TrainerBlock]
     let skippedBlackouts: [TrainerBlock.Occurrence]
     let notes: CalendarSessionNotes
@@ -94,7 +95,8 @@ struct PhoneDay: Sendable {
         let attendeePlans = includesVisitDetails ? try? store.dayAttendeePlans() : nil
         let attendance = includesVisitDetails ? try? store.attendanceSnapshot() : nil
         return Self(date: day.start, clients: clients, groups: groups, entries: entries,
-                    pausedBookingIDs: pausedBookingIDs, trainerBlocks: trainerBlocks, skippedBlackouts: skippedBlackouts, notes: notes,
+                    pausedBookingIDs: pausedBookingIDs, repeatingBookingIDs: try store.repeatingBookingIDs(for: states),
+                    trainerBlocks: trainerBlocks, skippedBlackouts: skippedBlackouts, notes: notes,
                     attendeePlans: attendeePlans, attendance: attendance)
     }
 

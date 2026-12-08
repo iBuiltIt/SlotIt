@@ -157,9 +157,9 @@ struct PhoneBlackoutEditor: View {
             .sheet(item: $visitAction) { action in
                 switch action {
                 case .move(.booking(let booking)):
-                    PhoneStandingTimeEditor(practice: practice, purpose: .moveBooking(booking, resolvingBlackout: true), onSave: visitChanged)
+                    PhoneStandingTimeEditor(practice: practice, purpose: .visit(.booking(booking), resolvingBlackout: true), onSave: visitChanged)
                 case .move(.proposal(let visit)):
-                    PhoneStandingTimeEditor(practice: practice, purpose: .moveProposal(visit), onSave: visitChanged)
+                    PhoneStandingTimeEditor(practice: practice, purpose: .visit(.proposal(visit), resolvingBlackout: true), onSave: visitChanged)
                 case .cancelBooking(let booking, let heads):
                     PhoneBlackoutCancellationReview(practice: practice, booking: booking, revisionIDs: heads, onSave: visitChanged)
                 case .skip(let visit):
@@ -284,7 +284,7 @@ struct PhoneBlackoutEditor: View {
 
     private func visitMenu(_ row: ImpactedVisit) -> some View {
         Menu {
-            Button("Move Visit…") { visitAction = .move(row) }
+            Button("Edit Visit…") { visitAction = .move(row) }
             switch row {
             case .booking(let booking):
                 if let heads = current?.bookingRevisions[booking.id] {

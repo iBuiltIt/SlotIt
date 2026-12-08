@@ -2,6 +2,17 @@ import Foundation
 import SlotItDomain
 
 extension PracticeStore {
+    public func repeatingBookingIDs(for states: [BookingState]) throws -> Set<UUID> {
+        let slots = try standingSlots()
+        let today = now()
+        let kept = Set(slots.compactMap(\.keptAppointmentID))
+        let continuing = Set(slots.filter { $0.hasVisits(onOrAfter: today) }.compactMap(\.continuingAppointmentID))
+        return Set(states.filter { state in
+            continuing.contains(state.id) ||
+                (!kept.contains(state.id) && state.heads.contains { $0.standingSlotID != nil })
+        }.map(\.id))
+    }
+
     public func startRepeating(_ appointment: Appointment, recurrence: StandingRecurrence,
                                capture: ((StandingEditReceipt) -> Void)? = nil) throws {
         try writeStandingEdit(capture) { db, capture in

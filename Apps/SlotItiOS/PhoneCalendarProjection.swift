@@ -111,7 +111,9 @@ struct PhoneCalendarProjection: Sendable {
         calendar.timeZone = store.timeZone
         let dayKeys = Set(days.map { AppointmentTime.dayKey($0, in: calendar) })
         let clients = try Dictionary(uniqueKeysWithValues: store.clients().map { ($0.id, $0) })
-        let states = try Dictionary(uniqueKeysWithValues: store.bookingStates().map { ($0.id, $0) })
+        let bookingStates = try store.bookingStates()
+        let states = Dictionary(uniqueKeysWithValues: bookingStates.map { ($0.id, $0) })
+        let repeatingIDs = try store.repeatingBookingIDs(for: bookingStates)
         let blocks = try store.trainerBlocks()
         let previousDay = days.first.flatMap { calendar.date(byAdding: .day, value: -1, to: $0) }
         let projectionDates = [previousDay].compactMap { $0 } + days
@@ -142,7 +144,7 @@ struct PhoneCalendarProjection: Sendable {
         let pausedBookingIDs = Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
         for booking in try store.appointments() {
             let state = states[booking.id]
-            let repeating = state?.heads.contains { $0.standingSlotID != nil } == true
+            let repeating = repeatingIDs.contains(booking.id)
             let locked = state?.phase == .confirmed
             let status: Visit.Status = if state?.overlappingBookingIDs.isEmpty == false { .needsReview }
                 else if pausedBookingIDs.contains(booking.id) { .paused }

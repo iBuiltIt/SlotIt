@@ -3,37 +3,47 @@ import SlotItStore
 import SwiftUI
 
 struct PhoneStandingTimeEditor: View {
-    enum Purpose {
+    enum Purpose: Sendable {
         case create(date: Date, clients: [Client], clientID: UUID? = nil, opening: AppointmentTime? = nil)
-        case revise(StandingVisit)
-        case moveProposal(StandingVisit)
-        case moveBooking(Appointment, resolvingBlackout: Bool = false)
+        case visit(PlannedAttendeesTarget, resolvingBlackout: Bool = false)
 
         var originalTime: AppointmentTime? {
             switch self {
             case .create(_, _, _, let opening): opening
-            case .revise(let visit), .moveProposal(let visit): visit.time
-            case .moveBooking(let booking, _): booking.time
+            case .visit(.proposal(let visit), _): visit.time
+            case .visit(.booking(let booking), _): booking.time
             }
         }
 
-        var title: String {
-            switch self {
-            case .create: "New Standing Appointment"
-            case .revise: "This and Future Repeats"
-            case .moveProposal, .moveBooking: "Move Visit"
-            }
+        var subject: PlannedAttendeesTarget? {
+            if case .visit(let target, _) = self { return target }
+            return nil
+        }
+
+        var resolvingBlackout: Bool {
+            if case .visit(_, let resolving) = self { return resolving }
+            return false
         }
     }
+
+    private struct VisitSchedule: Sendable {
+        let occurrence: StandingVisit?
+        let isSingle: Bool
+        let isLocked: Bool
+    }
+
+    private enum Scope: Hashable { case thisVisit, repeats }
 
     private enum Review {
         case revision(StandingRevisionPreview)
         case move(BookingMovePreview)
+        case keep(StandingDeletionPreview)
     }
 
     let practice: PhonePractice
     let purpose: Purpose
     let writesEnabled: () -> Bool
+    let allowsRepeatEdits: Bool
     let onSave: (PhoneStandingChange) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -44,6 +54,8 @@ struct PhoneStandingTimeEditor: View {
     @State private var minute: Int
     @State private var duration: String
     @State private var recurrence: StandingRecurrence?
+    @State private var visitSchedule: VisitSchedule?
+    @State private var scope = Scope.thisVisit
     @State private var movesBookedVisits = false
     @State private var review: Review?
     @State private var error: String?
@@ -52,10 +64,12 @@ struct PhoneStandingTimeEditor: View {
     @State private var finished = false
 
     init(practice: PhonePractice, purpose: Purpose, writesEnabled: @escaping () -> Bool = { true },
+         allowsRepeatEdits: Bool = true,
          onSave: @escaping (PhoneStandingChange) -> Void) {
         self.practice = practice
         self.purpose = purpose
         self.writesEnabled = writesEnabled
+        self.allowsRepeatEdits = allowsRepeatEdits
         self.onSave = onSave
 
         let time = purpose.originalTime
@@ -66,16 +80,16 @@ struct PhoneStandingTimeEditor: View {
             _date = State(initialValue: date)
             _clientID = State(initialValue: clientID)
             _recurrence = State(initialValue: .weekly)
-        case .revise(let visit), .moveProposal(let visit):
+        case .visit(.proposal(let visit), _):
             let day = try? AppointmentTime(civilDate: visit.civilDate, minuteOfDay: 720,
                                            zone: practice.store.timeZone, duration: 1).start
             _date = State(initialValue: day ?? visit.slot.firstTime.start)
-            _recurrence = State(initialValue: visit.slot.recurrence)
+            _visitSchedule = State(initialValue: VisitSchedule(occurrence: visit, isSingle: false, isLocked: false))
             if time == nil {
                 _minute = State(initialValue: visit.slot.firstTime.minuteOfDay)
                 _duration = State(initialValue: String(visit.slot.firstTime.duration))
             }
-        case .moveBooking(let booking, _):
+        case .visit(.booking(let booking), _):
             _date = State(initialValue: booking.time.start)
         }
     }
@@ -99,9 +113,16 @@ struct PhoneStandingTimeEditor: View {
                             .listRowBackground(Color.clear)
                         revisionReview(preview)
                     case .move(let preview): moveReview(preview)
+                    case .keep(let preview):
+                        PhoneStandingDeletionDetails(preview: preview)
+                        Button("Keep Visit and End Repeats", role: .destructive) { perform(submit) }
+                            .disabled(!writesEnabled() || !preview.canDelete || submitting || finished)
+                            .accessibilityIdentifier("standing.keep.save")
                     }
-                } else {
+                } else if hasEditableFields {
                     fields.disabled(!writesEnabled())
+                } else if error == nil {
+                    ProgressView("Opening visit…")
                 }
                 if let error {
                     Section {
@@ -112,7 +133,7 @@ struct PhoneStandingTimeEditor: View {
                     }
                 }
             }
-            .id(isReviewingRepeats)
+            .id(review != nil)
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -124,16 +145,20 @@ struct PhoneStandingTimeEditor: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("standing.cancel")
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(actionTitle) { perform(submit) }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!writesEnabled() || submitting || finished || (review == nil && !canSubmitFields))
-                        .accessibilityIdentifier("standing.save")
+                if !isKeepingVisit {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(actionTitle) { perform(submit) }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!writesEnabled() || submitting || finished || (review == nil && !canSubmitFields))
+                            .accessibilityIdentifier("standing.save")
+                    }
                 }
             }
         }
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
+        .task { await loadVisitSchedule() }
+        .onChange(of: scope) { setScopeFields() }
         .onChange(of: date) {
             if case .create = purpose, let clientID, !activeClients.contains(where: { $0.id == clientID }) {
                 self.clientID = nil
@@ -163,31 +188,30 @@ struct PhoneStandingTimeEditor: View {
             } else if let participantName {
                 LabeledContent("Visit", value: participantName)
             }
-            DatePicker(repeats ? "First date" : "Date", selection: $date, displayedComponents: .date)
-                .accessibilityIdentifier("standing.date")
-            PhoneStandingClockField(title: "Start time", minute: $minute)
-                .accessibilityIdentifier("standing.time")
-            if case .revise = purpose, !movesBookedVisits {
-                LabeledContent("Duration", value: "\(originalDuration) min")
-            } else {
-                HStack {
-                    Text("Duration")
-                    Spacer()
-                    TextField("Duration in minutes", text: $duration)
-                        .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
-                        .focused($durationFocused)
-                        .accessibilityIdentifier("standing.duration")
-                    Text("min").foregroundStyle(.secondary).accessibilityHidden(true)
+            if seriesOccurrence != nil {
+                Picker("Apply Changes To", selection: $scope) {
+                    Text("This Visit").tag(Scope.thisVisit)
+                    Text("This and Future Repeats").tag(Scope.repeats)
                 }
+                .pickerStyle(.navigationLink)
+                .accessibilityIdentifier("standing.scope")
+            }
+            if (startsRepeating || keepsOneVisit), let time = purpose.originalTime {
+                LabeledContent("Keep", value: PhoneStandingFormatting.dateTime(time))
+            } else {
+                timeFields.disabled(isMoveLocked)
             }
         }
-        if repeats {
+        if isMoveLocked {
+            Section { Text("Unlock this visit’s time in Calendar to move it.") }
+        }
+        if showsRepeatFields {
             Section {
-                PhoneStandingRepeatFields(recurrence: $recurrence, date: date, calendar: practice.calendar)
+                PhoneStandingRepeatFields(recurrence: $recurrence, date: recurrenceDate, calendar: practice.calendar,
+                                          allowsNever: canStartRepeats || (scope == .repeats && canConvert))
             }
         }
-        if case .revise = purpose {
+        if scope == .repeats && !keepsOneVisit {
             Section {
                 Toggle("Move booked visits", isOn: $movesBookedVisits)
                     .accessibilityIdentifier("standing.moveBooked")
@@ -197,26 +221,95 @@ struct PhoneStandingTimeEditor: View {
         }
     }
 
-    private var repeats: Bool {
-        switch purpose {
-        case .create, .revise: true
-        case .moveProposal, .moveBooking: false
+    @ViewBuilder
+    private var timeFields: some View {
+        DatePicker(isCreating || scope == .repeats ? "First date" : "Date", selection: $date, displayedComponents: .date)
+            .accessibilityIdentifier("standing.date")
+        PhoneStandingClockField(title: "Start time", minute: $minute)
+            .accessibilityIdentifier("standing.time")
+        if scope == .repeats, !movesBookedVisits {
+            LabeledContent("Duration", value: "\(seriesDuration) min")
+        } else {
+            HStack {
+                Text("Duration")
+                Spacer()
+                TextField("Duration in minutes", text: $duration)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.numberPad)
+                    .focused($durationFocused)
+                    .accessibilityIdentifier("standing.duration")
+                Text("min").foregroundStyle(.secondary).accessibilityHidden(true)
+            }
         }
+    }
+
+    private var isCreating: Bool { purpose.subject == nil }
+    private var hasEditableFields: Bool { isCreating || visitSchedule != nil }
+    private var seriesOccurrence: StandingVisit? {
+        allowsRepeatEdits && !purpose.resolvingBlackout ? visitSchedule?.occurrence : nil
+    }
+    private var canConvert: Bool {
+        allowsRepeatEdits && !purpose.resolvingBlackout &&
+            purpose.originalTime.map { $0.start > practice.now } == true
+    }
+    private var canStartRepeats: Bool { canConvert && visitSchedule?.isSingle == true }
+    private var startsRepeating: Bool { canStartRepeats && recurrence != nil }
+    private var keepsOneVisit: Bool { scope == .repeats && recurrence == nil }
+    private var isMoveLocked: Bool {
+        scope == .thisVisit && visitSchedule?.isLocked == true && !purpose.resolvingBlackout && !startsRepeating
+    }
+    private var showsRepeatFields: Bool { isCreating || scope == .repeats || canStartRepeats }
+    private var recurrenceDate: Date { canStartRepeats ? (purpose.originalTime?.start ?? date) : date }
+    private var seriesDuration: Int {
+        seriesOccurrence?.time?.duration ?? seriesOccurrence?.slot.firstTime.duration ?? 60
     }
 
     private var participantName: String? {
-        switch purpose {
-        case .create: nil
-        case .revise(let visit), .moveProposal(let visit): visit.slot.displayName
-        case .moveBooking(let booking, _): booking.displayName
+        switch purpose.subject {
+        case .proposal(let visit): visit.slot.displayName
+        case .booking(let booking): booking.displayName
+        case nil: nil
         }
     }
 
-    private var originalDuration: Int {
-        switch purpose {
-        case .revise(let visit), .moveProposal(let visit): visit.time?.duration ?? visit.slot.firstTime.duration
-        case .create, .moveBooking: purpose.originalTime?.duration ?? 60
+    private func loadVisitSchedule() async {
+        guard case .booking(let booking) = purpose.subject, visitSchedule == nil else { return }
+        let showsRepeats = allowsRepeatEdits && !purpose.resolvingBlackout
+        do {
+            let loaded = try await practice.reader.read { store in
+                guard let state = try store.bookingStates().first(where: { $0.id == booking.id }),
+                      state.canEdit, state.time == booking.time, state.group == booking.group,
+                      state.clientID == booking.client.id, state.overlappingBookingIDs.isEmpty
+                else { throw BookingError.appointmentChanged }
+                let locked = state.phase == .confirmed
+                guard showsRepeats else { return VisitSchedule(occurrence: nil, isSingle: false, isLocked: locked) }
+                let occurrence = try store.firstContinuation(for: booking) ?? store.editableStandingOccurrence(for: booking)
+                let repeating = try store.repeatingBookingIDs(for: [state])
+                return VisitSchedule(occurrence: occurrence, isSingle: occurrence == nil && repeating.isEmpty, isLocked: locked)
+            }
+            if !Task.isCancelled { visitSchedule = loaded }
+        } catch {
+            if !Task.isCancelled { self.error = PhoneStandingFormatting.error(error) }
         }
+    }
+
+    private func setScopeFields() {
+        if scope == .repeats, let visit = seriesOccurrence {
+            date = visit.time?.start ?? ((try? AppointmentTime(civilDate: visit.civilDate, minuteOfDay: 720,
+                zone: practice.store.timeZone, duration: 1))?.start ?? visit.slot.firstTime.start)
+            minute = visit.time?.minuteOfDay ?? visit.slot.firstTime.minuteOfDay
+            duration = String(seriesDuration)
+            recurrence = visit.slot.recurrence
+        } else {
+            if let time = purpose.originalTime {
+                date = time.start
+                minute = time.minuteOfDay
+                duration = String(time.duration)
+            }
+            recurrence = nil
+        }
+        durationFocused = false
+        error = nil
     }
 
     private var activeClients: [Client] {
@@ -227,12 +320,14 @@ struct PhoneStandingTimeEditor: View {
     }
 
     private var canSubmitFields: Bool {
+        guard hasEditableFields, !isMoveLocked else { return false }
         if case .create = purpose, !activeClients.contains(where: { $0.id == clientID }) { return false }
-        return !repeats || recurrence?.acceptsFirstDate(date, calendar: practice.calendar) == true
+        if keepsOneVisit { return canConvert }
+        return recurrence?.acceptsFirstDate(recurrenceDate, calendar: practice.calendar) != false
     }
 
-    private var isReviewingRepeats: Bool {
-        if case .revision = review { return true }
+    private var isKeepingVisit: Bool {
+        if case .keep = review { return true }
         return false
     }
 
@@ -240,7 +335,8 @@ struct PhoneStandingTimeEditor: View {
         switch review {
         case .revision: ""
         case .move: "Review Move"
-        case nil: purpose.title
+        case .keep: "Review Changes"
+        case nil: isCreating ? "New Standing Appointment" : "Edit Visit"
         }
     }
 
@@ -248,12 +344,11 @@ struct PhoneStandingTimeEditor: View {
         switch review {
         case .revision(let preview): return preview.movesBookedVisits ? "Save Changes" : "Save Schedule"
         case .move(let preview): return preview.otherVisits.isEmpty ? "Save Move" : "Move and Keep Both Visits"
+        case .keep: return "Keep Visit and End Repeats"
         case nil:
-            switch purpose {
-            case .create: return "Save"
-            case .revise: return "Review Changes"
-            case .moveProposal, .moveBooking: return "Move Visit"
-            }
+            if scope == .repeats { return "Review Changes" }
+            if startsRepeating { return "Start Repeating" }
+            return "Save"
         }
     }
 
@@ -334,20 +429,41 @@ struct PhoneStandingTimeEditor: View {
             complete(PhoneStandingChange(title: "Change Repeating Schedule", date: date, visitID: visitID, receipt: receipt))
         case .move(let preview):
             try saveMove(preview, acceptingSameDayVisits: true)
+        case .keep(let preview):
+            guard preview.canDelete, let time = preview.keptTime else { throw BookingError.appointmentChanged }
+            var receipt: PhoneStandingChange.Receipt?
+            _ = try practice.store.saveStandingDeletion(preview, id: operationID) { receipt = .standing($0) }
+            complete(PhoneStandingChange(title: "Keep One Visit", date: time.start,
+                                         visitID: purpose.subject?.id, receipt: receipt))
         case nil:
             try submitFields()
         }
     }
 
     private func submitFields() throws {
+        if keepsOneVisit, let target = purpose.subject, let occurrence = seriesOccurrence {
+            review = .keep(try practice.store.previewKeepingOnly(target, from: occurrence))
+            return
+        }
+        if startsRepeating, case .booking(let booking) = purpose.subject, let recurrence {
+            var receipt: PhoneStandingChange.Receipt?
+            try practice.store.startRepeating(booking, recurrence: recurrence) { receipt = .standing($0) }
+            complete(PhoneStandingChange(title: "Start Repeating", date: booking.time.start, visitID: booking.id, receipt: receipt))
+            return
+        }
         let minutes: Int
-        if case .revise = purpose, !movesBookedVisits {
-            minutes = originalDuration
+        if scope == .repeats, !movesBookedVisits {
+            minutes = seriesDuration
         } else {
             guard let value = PhoneStandingFormatting.duration(duration) else { throw ScheduleError.invalidDuration }
             minutes = value
         }
         let time = try AppointmentTime(day: date, minuteOfDay: minute, zone: practice.store.timeZone, duration: minutes)
+        if scope == .repeats, let visit = seriesOccurrence {
+            review = .revision(try practice.store.previewStandingRevision(from: visit, startingAt: time,
+                recurrence: recurrence, movingBookedVisits: movesBookedVisits))
+            return
+        }
         switch purpose {
         case .create:
             guard let clientID, let recurrence else { throw ScheduleError.clientUnavailable }
@@ -356,12 +472,9 @@ struct PhoneStandingTimeEditor: View {
                                                                      recurrence: recurrence, id: operationID) { receipt = .standing($0) }
             complete(PhoneStandingChange(title: "Book Standing Appointment", date: saved.firstVisit.time.start,
                                          visitID: saved.firstVisit.id, receipt: receipt))
-        case .revise(let visit):
-            review = .revision(try practice.store.previewStandingRevision(from: visit, startingAt: time,
-                recurrence: recurrence, movingBookedVisits: movesBookedVisits))
-        case .moveProposal(let visit):
+        case .visit(.proposal(let visit), _):
             try prepareMove(practice.store.previewStandingVisitMove(visit, to: time))
-        case .moveBooking(let booking, let resolvingBlackout):
+        case .visit(.booking(let booking), let resolvingBlackout):
             let preview = try practice.store.previewBookingMove(appointmentID: booking.id, to: time, resolvingBlackout: resolvingBlackout)
             guard preview.changes.first?.originalTime == booking.time else { throw BookingError.appointmentChanged }
             try prepareMove(preview)
@@ -392,7 +505,12 @@ struct PhoneStandingTimeEditor: View {
         defer { submitting = false }
         do { error = nil; try action() }
         catch {
-            self.error = PhoneStandingFormatting.error(error)
+            if isKeepingVisit, error as? BookingError == .appointmentChanged {
+                review = nil
+                self.error = "A visit changed. Review the schedule again before saving."
+            } else {
+                self.error = PhoneStandingFormatting.error(error)
+            }
             errorFocused = true
         }
     }

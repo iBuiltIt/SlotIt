@@ -4,16 +4,19 @@ Updated 2026-12-08.
 
 ## Current focus
 
-The owner approved **Edit Appointment…** on Mac. For an upcoming visit,
-change **Repeats** to start a series from the saved booking or keep a
-selected repeat as a one-off. The cancellation review shows later saved
-bookings, with locks, moves, notes and changed attendee plans called out.
-The isolated Mac walkthrough kept the time lock in both directions,
-backed out of the review with a later locked and noted booking intact,
-then confirmed cancellation. Store checks covered solo and group details,
-stale reviews, interrupted saves, past visits and Undo. The adapter checked
-the order of the kept booking and its schedule change on a peer. Signed
-device verification and the iPhone editor are open.
+The owner approved **Edit Appointment…** on Mac and **Edit Visit…** in
+iPhone Day. For an upcoming visit, change **Repeats** to start a series
+from the saved booking or keep a selected repeat as a one-off. The
+cancellation review calls out later bookings with locks, moves, notes,
+and changed attendee plans. The Mac slice is committed as `fe9c69a`.
+The isolated Mac walkthrough verified both conversions and that backing
+out leaves the later booking intact. The iPhone simulator checked both
+conversions, the retained time lock, the later note in the review, backing
+out, and the saved result after relaunch. The signed iPhone 13 launched
+the updated **SlotIt Test** in a disposable fake workspace. Store and
+adapter checks covered solo and group details, stale reviews, interrupted
+saves, Undo, and delivery when a conversion arrives ahead of its kept
+booking. Signed Mac–iPhone sync for the conversion is still open.
 See the [scheduling contract](Phase-B-design.md#standing-schedule-and-exceptions)
 and [Help backlog](manual-update-backlog.md).
 

@@ -58,8 +58,9 @@ change. Earlier visits keep their times. Each edited repeat retains its
 occurrence identity. A booked, moved, or skipped occurrence uses its place
 in the series. [Series editing](#mac-calendar-sessions-and-purchase-follow-up)
 
-On Mac, use **Edit Appointment…** to change **Repeats** before a visit
-starts. Starting repeats keeps the existing dated booking, along with its
+Use **Edit Appointment…** on Mac or **Edit Visit…** in iPhone Day to
+change **Repeats** before a visit starts. For a repeat, the editor opens on
+**This Visit**. Starting repeats keeps the existing dated booking, along with its
 time lock, note, and visit-specific attendees. The rule projects later dates
 on the chosen cadence. To keep a single visit from a series, choose **This
 and Future Repeats**, then **Never**. Keep the selected visit, booking it if

@@ -314,9 +314,10 @@ struct DayView: View {
     private func scheduleEditor(_ kind: ScheduleSheet.Kind) -> some View {
         switch kind {
         case .edit(let purpose):
-            PhoneStandingTimeEditor(practice: practice, purpose: purpose, writesEnabled: canWrite, onSave: apply)
+            PhoneStandingTimeEditor(practice: practice, purpose: purpose, writesEnabled: canWrite,
+                                    allowsRepeatEdits: showsPracticeActions, onSave: apply)
         case .end(let visit):
-            PhoneStandingEndReview(practice: practice, visit: visit, onSave: apply)
+            PhoneStandingEndReview(practice: practice, visit: visit, writesEnabled: canWrite, onSave: apply)
         case .skip(let visit):
             PhoneStandingSkipReview(practice: practice, action: .skip(visit), onSave: apply)
         case .skipped:
@@ -417,7 +418,7 @@ struct DayView: View {
             let moveNeedsReview = offersAttendanceMoveReview && attendanceMoveReviews.contains(booking.id)
             let prepaidNeedsReview = hasPrepaidReview(for: booking.id)
             let soloAttendance = currentDay?.attendance?.solo[booking.id]
-            let repeating = state?.heads.contains { $0.standingSlotID != nil } == true
+            let repeating = currentDay?.repeatingBookingIDs.contains(booking.id) == true
             let locked = state?.phase == .confirmed
             let connectedAccess = !paused && !hasOverlap && !moveNeedsReview && !prepaidNeedsReview && state?.canEdit == true &&
                 soloAttendanceTrialActions[booking.id] != nil ? soloAttendanceAccess : nil
@@ -461,14 +462,14 @@ struct DayView: View {
                         Button("Clear Attendance…") { visitSheet = VisitSheet(kind: .groupAttendance(.booking(booking))) }
                     }
                 } else if paused, let state, state.canEdit {
-                    Button("Move Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveBooking(booking, resolvingBlackout: true))) }
+                    Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.booking(booking), resolvingBlackout: true))) }
                     Button("Cancel Without Charge…", role: .destructive) {
                         cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs),
                                                     fromBlackout: true)
                     }
                 } else if let state, state.canEdit {
-                    Button("Move Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveBooking(booking))) }
-                        .disabled(state.phase == .confirmed)
+                    Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.booking(booking)))) }
+                        .disabled(locked && !repeating && booking.time.start <= practice.now)
                     Button(state.phase == .confirmed ? "Unlock Time" : "Lock Time") { setLock(for: booking, state: state) }
                     Button("Cancel Visit…", role: .destructive) {
                         cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
@@ -503,8 +504,7 @@ struct DayView: View {
                      noteRequest: request, visitID: visit.id, roster: roster, group: visit.slot.group?.roster,
                      showsActions: showsPracticeActions, isPaused: paused, isRepeating: true) {
                 if showsPracticeActions {
-                    Button("Move This Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.moveProposal(visit))) }
-                    Button("Edit This and Future Repeats…") { scheduleSheet = ScheduleSheet(kind: .edit(.revise(visit))) }
+                    Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.proposal(visit)))) }
                     Button("Skip This Visit…") { scheduleSheet = ScheduleSheet(kind: .skip(visit)) }
                     Button("End Repeats…", role: .destructive) { scheduleSheet = ScheduleSheet(kind: .end(visit)) }
                     attendeePlanAction(.proposal(visit), standing: visit.slot, roster: roster)
