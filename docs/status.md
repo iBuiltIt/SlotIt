@@ -8,15 +8,22 @@ The owner approved **Edit Appointment…** on Mac and **Edit Visit…** in
 iPhone Day. For an upcoming visit, change **Repeats** to start a series
 from the saved booking or keep a selected repeat as a one-off. The
 cancellation review calls out later bookings with locks, moves, notes,
-and changed attendee plans. The Mac slice is committed as `fe9c69a`.
+and changed attendee plans. Mac is committed as `fe9c69a` and iPhone
+as `e4b56f7`.
 The isolated Mac walkthrough verified both conversions and that backing
 out leaves the later booking intact. The iPhone simulator checked both
 conversions, the retained time lock, the later note in the review, backing
-out, and the saved result after relaunch. The signed iPhone 13 launched
-the updated **SlotIt Test** in a disposable fake workspace. Store and
-adapter checks covered solo and group details, stale reviews, interrupted
-saves, Undo, and delivery when a conversion arrives ahead of its kept
-booking. Signed Mac–iPhone sync for the conversion is still open.
+out, and the saved result after relaunch. Store and adapter checks covered
+solo and group details, stale reviews, interrupted saves, Undo, and
+delivery when a conversion arrives ahead of its kept booking.
+
+On December 8, the signed Mac and physical iPhone 13 each authored both
+repeat conversions across two fake visits in the shared development workspace. Both
+devices kept the selected fake visits locked. The later booked visits
+stayed visible until confirmation, then disappeared along with later
+projected repeats. Mac History showed both cancelled visits with notes and
+**Charged** set to **No**. The Mac used **Sync Now** to receive the iPhone
+edits. The iPhone received the Mac edits without a manual refresh.
 See the [scheduling contract](Phase-B-design.md#standing-schedule-and-exceptions)
 and [Help backlog](manual-update-backlog.md).
 
