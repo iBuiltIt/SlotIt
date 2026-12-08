@@ -50,6 +50,10 @@ When two devices saved different notes, open the visit’s actions in Day and ch
 
 For two different results on a solo visit, choose **Review Attendance Conflict…** from Day. For a group, choose **Edit Attendance…** and compare the choices above the attendee list. Compare the outcome and which session or receipt, if any, it uses. If a **Linked receipt** is shown alongside a transferred session, check the transfer’s source and date. For a group visit, also compare who attended and who pays. Save the result you want to keep. The booked time stays the same.
 
+![The attendance review compares Attended with one prepaid session and No-show with no charge. Both show the same booked time.](images/mac-solo-attendance-conflict.png "Check the session effect of the outcome you select before saving.")
+
+![One attendance choice uses a linked receipt and the other uses a session transferred from Taylor.](images/mac-attendance-funding-conflict.png "Compare the receipt date with the transfer’s source and date.")
+
 ![The group attendance editor compares keeping Taylor and Robin’s attendance with clearing it and returning the session.](images/mac-group-attendance-conflict.png "Choose the recorded outcome you want to keep and check the session effect before saving.")
 
 If you see **Review Moved Visit…**, compare the original and new time with the recorded outcome. Check the payment change before choosing **Keep Outcome** or **Clear Attendance…**. Clearing keeps the moved booking and returns any prepaid session used for the visit. If attendance was already cleared and a later move still needs review, choose **Keep Attendance Cleared** to keep that outcome.
@@ -63,6 +67,8 @@ If you see **Review Moved Visit…**, compare the original and new time with the
 ![The moved group visit is booked at 11 a.m. Attendance for three people was recorded at 9 a.m. with one prepaid session charged.](images/mac-moved-group-attendance-review.png "Keep Outcome keeps the attendance and charge with the new time. Clear Attendance returns the session to the balance that paid for it.")
 
 When **Review Billing Conflict…** appears in the attendance editor, compare the saved rates or charging policies before recording the outcome. If **Review Payment…** opens with competing payment decisions, compare which receipt, payer or no-charge choice belongs to this visit before saving.
+
+![Review Billing Conflict shows two visit rates under Account defaults.](images/mac-billing-policy-conflict.png "Choose which value to keep. If another setting needs review, SlotIt opens it after you save.")
 
 For a cancellation saved on one device and a move saved on another, open the moved visit’s menu in Day. Check the session change beside **Clear cancellation outcome** before choosing it.
 

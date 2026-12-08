@@ -48,7 +48,7 @@ You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours)
 
 A standing visit appears on each date it’s due. Looking at the calendar leaves it on the standing schedule. To book one of those dates in advance, open the client’s **History**, choose **Scheduled**, then **Actions → Book This Visit**. To promise a particular time, right-click the Day card and choose **Lock Time**. This also books that date if needed.
 
-right-click a Day visit and choose **Open Client** to open the solo client or the group owner. Choose **Back** or press **⌘[** to return to that visit.
+Right-click a Day visit and choose **Open Client** to open the solo client or the group owner. Choose **Back** or press **⌘[** to return to that visit.
 
 ## Move an appointment
 
@@ -58,21 +58,27 @@ To move a visit to another time on the same day, drag its card up or down in **D
 
 If the time you want is out of view, hold the card near the top or bottom of the calendar to scroll. Press Escape before you release it if you change your mind. If moving the visit would shift other bookings, SlotIt shows their old and new times. Choose **Save moves** to accept them or **Cancel** to keep the original times. A locked visit stays put. If it’s in the way, choose another time.
 
-To change the date, duration, or exact start time, double-click the card. You can also select it and press Return, or right-click it and choose **Edit Date & Time…**. For a one-time booking, make your changes and choose **Move Appointment**. For one visit in a repeating schedule, choose **This Visit**, then **Move This Visit**.
+To change the date, duration, or exact start time, double-click the card. You can also select it and press Return, or right-click it and choose **Edit Appointment…**. For a repeating appointment, leave **Apply Changes To** on **This Visit** to change one date. Enter the new date, time, or duration and choose **Save Changes**.
 
-If the card says **Time locked**, right-click it and choose **Unlock Time** before dragging. If a blackout has displaced the visit, choose **Move Visit…**. Moving it clears its old time lock.
+If the card says **Time locked**, right-click it and choose **Unlock Time** before moving it. If a blackout paused the visit, you can move it through **Edit Appointment…** while it is still locked. Moving it clears the old time lock.
 
 If SlotIt shows another standing visit on the new date, review both times. Choose **Move and Keep Both Visits** to keep both appointments, or **Cancel** to leave the booking where it was.
 
 ## Change the repeating schedule
 
-Start on the first date you want to change. Right-click that visit, choose **Edit Date & Time…**, then **This and Future Repeats**. Change the start date, time, duration, or **Repeats**. If Sam will now come every other Wednesday, choose **Biweekly**.
+To start a series from an upcoming one-time booking, right-click it and choose **Edit Appointment…**. Choose a pattern under **Repeats**, then choose **Start Repeating**. The first visit keeps its booked date, time, duration, and any time lock.
+
+To change an existing series, start on the first date you want to change. Open **Edit Appointment…**, then choose **This and Future Repeats**. Change the start date, time, duration, or **Repeats**. If Sam will now come every other Wednesday, choose **Biweekly**.
 
 For **Monthly**, use **Repeat by** to choose **Date of the Month** or **Weekday of the Month**. A visit on the 31st skips shorter months. A visit on the fifth Wednesday skips months with only four Wednesdays.
 
 For **Weekdays**, choose a first date from Monday through Friday. For **Weekends**, start on Saturday or Sunday. For **Custom…**, set the number of weeks between repeats and choose the days under **Repeat on**. The first date must fall on a selected day. For example, [start a Monday and Wednesday pattern on Wednesday](add-client-book-visit.md#if-the-visit-repeats) to skip the earlier Monday in that first week.
 
 Choose **Review Changes**. Compare the old and new patterns and check the new first date. Look through any booked visits listed. A time that moves may also unlock. Visits that have already ended keep their booked times. Choose **Save Changes** when the review matches what you agreed.
+
+To keep an upcoming visit and end its series after that date, open **Edit Appointment… → This and Future Repeats** and set **Repeats** to **Never**. Choose **Review Changes**. Check the visit under **Keep** and any later bookings listed for cancellation. Those bookings are cancelled without charge, and their notes stay in History. Choose **Keep Visit and End Repeats** to confirm. Earlier dates stay in place.
+
+![The Mac review shows the visit being kept and a later locked booking with a session note.](images/mac-keep-visit-end-repeats.png "Check the date under Keep and the bookings listed for cancellation before you confirm.")
 
 ## Skip one visit or end the series
 
@@ -94,7 +100,7 @@ Choose **Review Blackout**. Check the affected bookings and standing repeats bef
 
 ![The Mac blackout review lists Morgan’s 9 a.m. booking and Taylor’s 9:30 a.m. standing repeat.](images/blackout-review.png "The review shows both visits that the Workshop blackout will pause.")
 
-An overlapping visit shows **Paused by blackout**, even if you already confirmed it. Choose **Move Visit…** to rebook it, even if its time was locked. Choose **Cancel Without Charge…** for a booked visit or **Skip This Visit…** for an unbooked repeat if the client won’t come. Shortening or removing the blackout resumes eligible visits at their previous times and restores their time locks.
+An overlapping visit shows **Paused by blackout**, even if you already confirmed it. Choose **Edit Appointment…** to move it. Choose **Cancel Without Charge…** for a booked visit or **Skip This Visit…** for an unbooked repeat if the client won’t come. Shortening or removing the blackout resumes eligible visits at their previous times and restores their time locks.
 
 ![Mac Day shows Morgan and Taylor marked Paused by blackout in the Workshop time block.](images/mac-paused-blackout.png "The blackout shades the blocked time and keeps both visits in place.")
 
@@ -109,6 +115,8 @@ To bring back a skipped break, open that date in Day. Use **Skipped Blackouts** 
 ## Review a time held for a booking conflict
 
 If Day shows **Time held for review**, open that row or choose **Review Booking Conflict…** from the visit’s actions. You can also choose the affected booking in **Review Sync Issues**. Compare the saved times before deciding where the visit should go. If you need to review a disputed calendar rule instead, open [Review Calendar Changes](practice-setup.md#review-changes-from-another-device).
+
+![Mac Day shows red dots beside Clients and Review Sync Issues, with Taylor’s disputed booking below.](images/mac-sync-issues.png "Open Review Sync Issues or choose Review Conflict beside the booking.")
 
 If SlotIt lists two versions of one booking, select a time under **Competing Changes**, then choose **Use Selected Change → Save Change**. Close the review to see the saved time in Day. To leave the competing times on hold while you check with the client, choose **Done** before saving.
 

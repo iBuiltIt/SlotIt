@@ -14,6 +14,10 @@ If Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’
 
 In the attendance editor, select **No-show**. If **Charge for the missed visit** is available, check how many sessions it uses before saving. Leave it off if you aren’t charging. Clearing a charged no-show returns the session.
 
+![Charge for the missed visit is on, Uses 1 session is shown and Save is available.](images/ios-no-show-charge.png "Check which visit will use a session before tapping Save.")
+
+![Clear attendance is selected and Returns 1 session appears above Recorded as no-show.](images/ios-clear-charged-no-show.png "Check the session return before tapping Save.")
+
 ## Record a group or a drop-in
 
 Open **Attendance…** and turn on each person who came. Expected regulars start selected. Planned drop-ins and regulars marked away start unselected. Tap **Add Drop-in** for someone who joined at the last minute, then choose their name or **Guest**.
@@ -52,9 +56,13 @@ In Day, open the visit’s actions and tap **Compare Note Versions…**. Select 
 
 For a disputed solo outcome, tap **Review Attendance Conflict…**. For a group, open **Attendance…** and compare the **Recorded Choices**. Compare who came, who paid, and which session or receipt each choice uses. Check the source and date if the payment was transferred from someone else.
 
-![The group attendance editor compares keeping Taylor and Robin’s attendance with clearing it and returning the session.](images/ios-group-attendance-conflict.png "Tap the recorded outcome you want to keep and check the session effect before saving.")
+![The attendance review compares Attended with one prepaid session and No-show with no charge. Both show the same booked time.](images/ios-solo-attendance-conflict.png "Check the session effect of the outcome you select before saving.")
 
-![The attendance review lists the booked time and a prepaid session transferred from Taylor, with the transfer date.](images/ios-attendance-funding-conflict.png "Check where the session came from. Scroll to compare the other outcome.")
+![At the largest text size, the full Review Attendance Conflict heading appears below Done and Use.](images/ios-solo-attendance-conflict-large-text.png "Scroll to compare the choices. Tap Use to review the selected outcome.")
+
+![One attendance choice uses a linked receipt and the other uses a session transferred from Taylor.](images/ios-attendance-funding-conflict.png "Compare the receipt date with the transfer’s source and date.")
+
+![The group attendance editor compares keeping Taylor and Robin’s attendance with clearing it and returning the session.](images/ios-group-attendance-conflict.png "Tap the recorded outcome you want to keep and check the session effect before saving.")
 
 In **Review Moved Visit…**, compare the original and new times with the recorded outcome. **Keep Outcome** keeps the recorded attendance. **Clear Attendance…** keeps the move and returns any prepaid session used for the visit. If the outcome was already cleared, use **Keep Attendance Cleared** when offered.
 
@@ -71,6 +79,8 @@ In **Review Moved Visit…**, compare the original and new times with the record
 ![The clear attendance confirmation says prepaid sessions return to the balances that paid for the visit.](images/ios-clear-moved-group-attendance.png "Check where the sessions will go before confirming.")
 
 In **Review Billing Conflict…** or **Review Payment…**, compare the saved rates, policies or payment choices before saving. For a move competing with a cancellation, use **Review Cancellation Outcome…** in Day to see the session effect. If an overlapping group booking offers **Clear Attendance…**, check the returned session, clear attendance and reopen the schedule review.
+
+![After a visit rate is saved, Review Billing Conflict shows two guest prices that still need a decision.](images/ios-billing-policy-conflict.png "Choose which value to keep. If another setting needs review, SlotIt opens it after you save.")
 
 ![Clear Attendance offers to return one session to Cameron’s two-person package before the overlapping visit can move.](images/ios-clear-recorded-group-overlap.png "Check where the session returns. After clearing attendance, reopen the schedule review.")
 

@@ -16,6 +16,8 @@ Choose the file in Files. In **Restore Preview**, check the backup date, number 
 
 ![iPhone Restore Preview shows the backup date, three clients, one booking and a Restore Backup button.](images/ios-files-restore-preview.png "Check the backup date and record counts before restoring the file you opened.")
 
+![After restoring a backup, the iPhone calendar shows Taylor’s booking and the menu button at the top left.](images/ios-restored-practice.png "Check the restored booking in Day. Use Menu to return to Settings or open Clients.")
+
 ## Restore a shared iCloud workspace
 
 Start a shared workspace restore on your Mac. If SlotIt asks you to open the restored data on this iPhone, tap **Menu → Review Sync Issues → Open Restored Data**.

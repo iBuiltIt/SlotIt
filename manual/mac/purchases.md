@@ -64,6 +64,8 @@ If one edit reduced a package and the other added a fixed discount, check the to
 
 After a group assignment review releases a charge, look for **Released session charge** in the purchase’s history. If the visit needs payment, you can open **Review Payment…** from Day. Its attendance still appears in the client’s History.
 
+![Cameron’s Purchases lists Released session charge and Needs Payment for the same solo visit.](images/mac-released-assignment-charge.png "The released charge stays in Purchases after the visit returns to Needs Payment.")
+
 ## Choose which visit keeps a prepaid session
 
 In Day, right-click either visit and choose **Review Prepaid Session…**. On the client’s card, you can also use **History → Needs Attention → Actions → Review Prepaid Session…**. Compare the booked and recorded times and read what each choice does to the payment or transfer.

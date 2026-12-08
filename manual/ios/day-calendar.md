@@ -32,19 +32,25 @@ A standing visit appears on each date it’s due. Viewing the date leaves the vi
 
 ## Move an appointment
 
-Tap the visit’s action button in Day and choose **Move Visit…** or **Move This Visit…**. If the booked time is locked, choose **Unlock Time** before moving it. Select the date, time and duration, then tap **Move Visit**. If you see a review, check both visits before saving.
+Tap the visit’s action button in Day and choose **Edit Visit…**. For a repeating visit, leave **Apply Changes To** on **This Visit** to change one date. If the booked time is locked, choose **Unlock Time** before moving it. Set the date, start time and duration, then tap **Save**. If a review opens, check the proposed times before tapping **Save Move** or **Move and Keep Both Visits**.
 
-![The iPhone Move Visit editor shows Avery Example and the Date, Start time and Duration fields.](images/ios-move-visit.png "Check the date and time before tapping Move Visit.")
+![Edit Visit shows Taylor Example and the Date, Start time and Duration fields.](images/ios-move-visit.png "Check the date, start time and duration before tapping Save.")
 
 To undo or redo a recent schedule edit, open **Calendar actions** in Day and choose the action by name. Tap **More** first if needed.
 
 ## Change the repeating schedule
 
-Tap the action button beside the first repeat you want to change and choose **Edit This and Future Repeats…**. Set the new first date, start time and pattern. For Mondays and Wednesdays every three weeks, choose **Custom…**, set the interval to three weeks, and select both weekdays. Start on one of the days you chose.
+To start a series from an upcoming one-time booking, open **Edit Visit…**. Choose a pattern under **Repeats**, then tap **Start Repeating**. The first visit keeps its booked date, time, duration, and any time lock.
 
-Booked visits keep their times unless you choose **Move booked visits**. Tap **Review Changes** and compare the old and new patterns and any affected bookings. Tap the save button once the review matches what you agreed.
+To change an existing series, open **Edit Visit…** on the first repeat you want to change. Under **Apply Changes To**, choose **This and Future Repeats**. Set the new first date, start time and pattern. For Mondays and Wednesdays every three weeks, choose **Custom…**, set the interval to three weeks, and select both weekdays. Start on one of the days you chose.
+
+Booked visits keep their times unless you turn on **Move booked visits**. Tap **Review Changes** and compare the old and new patterns and any affected bookings. Tap **Save Schedule** or **Save Changes** when the review matches what you agreed.
 
 ![The iPhone repeating schedule review shows the previous and new patterns, the first date, and the message that booked visits keep their dates and times.](images/ios-repeating-schedule-review.png "Check the first date and what happens to booked visits before saving the schedule.")
+
+To keep an upcoming visit and end its series after that date, open **Edit Visit… → Apply Changes To → This and Future Repeats**. Under **Repeats**, choose **Never**, then tap **Review Changes**. Check the visit under **Keep** and any later bookings listed for cancellation. Those bookings are cancelled without charge, and their notes stay in History. Tap **Keep Visit and End Repeats** to confirm. Earlier dates stay in place.
+
+![The iPhone review shows the visit being kept and a later locked booking with a session note above Keep Visit and End Repeats.](images/ios-keep-visit-end-repeats.png "Check both dates before tapping Keep Visit and End Repeats.")
 
 ## Skip one visit or end the series
 
@@ -58,7 +64,7 @@ In Day, tap **Calendar actions → Add Blackout…**. Enter the hours or turn on
 
 ![Review Blackout on iPhone lists Morgan’s booked visit and Taylor’s standing appointment under Visits This Blackout Will Pause.](images/ios-blackout-review.png "Check the visits affected before you tap Save.")
 
-An overlapping visit shows **Paused by blackout**, even if you already locked its time. From its actions, tap **Move Visit…** to rebook it. If the client won’t come, choose **Cancel Without Charge…** on a booked visit or **Skip This Visit…** on an unbooked repeat.
+An overlapping visit shows **Paused by blackout**, even if you already locked its time. From its actions, tap **Edit Visit…** to move it. If the client won’t come, choose **Cancel Without Charge…** on a booked visit or **Skip This Visit…** on an unbooked repeat.
 
 ![iPhone Day shows the Workshop blackout and both paused visits. A lock icon is visible on Morgan’s booking.](images/ios-day-calendar-sample.png "A locked visit can still be paused by a blackout.")
 

@@ -58,9 +58,13 @@ Open **Menu → Settings → Connect to iCloud**. If both copies have work, read
 
 Once connected, check the **iCloud** section in Settings or tap **Sync Now**. You can also pull down in Clients or History. If an update is needed to sync, update SlotIt and reopen it. If a moved visit is waiting for its attendance record, let the other device finish syncing and check again.
 
+![The iCloud section of Settings shows one change waiting to sync and a move waiting for its recorded attendance.](images/ios-attendance-sync-hold.png "Open Settings to check which changes still need to sync.")
+
 ## Review changes from another device
 
 Tap **Menu → Review Sync Issues** and choose the item that needs your decision. In **Review Calendar Changes…**, compare the saved hours, blackout, repeating appointment or other rule. Choose **Save Choice** to use the selected version or **Skip for Now** to come back later.
+
+![The iPhone menu is open over Day with red dots beside Clients and Review Sync Issues.](images/ios-sync-issues.png "Tap Review Sync Issues to see the changes that need a decision.")
 
 In **Review Billing Settings…** or **Review Pricing Conflict…**, compare the affected plan, currency, price or discount. If a duration or maximum group size changed, check which rates each choice keeps. If a plan was removed, check the default plan. Compare the quantities and rates for a disputed discount band. Where ranges are listed separately, review each one. Saving one choice can leave another issue open.
 
@@ -77,5 +81,7 @@ In **Review Billing Settings…** or **Review Pricing Conflict…**, compare the
 ### Compare billing for a booked visit
 
 Open **Review Billing Settings…**. Choose the account defaults, a client or a dated booking when those subjects are listed. For a disputed guest price, check the booked visit and both amounts before saving.
+
+![The billing settings menu lists Account defaults, Taylor Example and Taylor’s booked visit.](images/ios-billing-review-subjects.png "Choose the account, client or visit you want to review.")
 
 ![Review Billing Conflict shows a booked visit for Taylor with guest prices of $14 and $18.](images/ios-billing-settings-review.png "Check the visit and the guest price you want to keep before using Save Choice.")

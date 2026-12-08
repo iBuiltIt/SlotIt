@@ -28,6 +28,8 @@ Open **Planned Attendees…** on the first repeat the person will join. Tap **Ad
 
 A moved visit takes its guest along. Skipped and cancelled visits don’t count toward the number you chose. A booked repeat in Day can show **1 planned guest**.
 
+![A booked repeat for Taylor in iPhone Day shows 1 planned guest.](images/ios-recurring-guest-day.png "In Day, check that the guest appears on the expected date.")
+
 ![Planned Attendees lists Guest under Other Attendees, with Recurring and 1 visit from here below the name.](images/ios-synced-recurring-guest.png "Reopen Planned Attendees to check which repeat has the saved guest.")
 
 To change the remaining dates, open the visit where the change should start. Select the person’s schedule, change the dates, then save the schedule and attendee list. To end a plan, open **Recurring Attendees…**, choose **End Plan…** beside the person and confirm. Earlier attendance and charges stay in place.
@@ -75,6 +77,8 @@ Before choosing **Keep Disband**, check the cutoff and bookings to cancel. Choos
 ![A message under Keep Disband directs the person to Review Session Assignments before saving.](images/ios-disband-assignment-hold.png "Settle the competing assignments in the sync controls before you disband the group.")
 
 If Day shows **Attendee plan needs review**, tap **Review Attendee Plan Conflict…** in the visit’s actions and compare the guest, dates and payer. Finish that review before recording attendance. For competing recurring end dates, tap **Review End Dates…** in **Menu → Review Sync Issues** and check the first date the guest will stop appearing.
+
+![Review Attendee Plans confirms that a choice has been saved and shows two alternatives for another drop-in.](images/ios-attendee-field-conflict.png "Review the remaining drop-in separately before saving a second choice.")
 
 ![At large iPhone text size, the end-date review shows December 19 and December 22 as the choices, with Save above them.](images/ios-recurring-end-date-review.png "The selected date is the first date the attendee will no longer be planned to join.")
 

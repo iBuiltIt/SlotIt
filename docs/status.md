@@ -32,16 +32,12 @@ edits. The iPhone received the Mac edits without a manual refresh.
 See the [scheduling contract](Phase-B-design.md#standing-schedule-and-exceptions)
 and [Help backlog](manual-update-backlog.md).
 
-The owner approved separate [Mac Help](../manual/mac/index.md) and
-[iPhone Help](../manual/ios/index.md), transparent screenshot edges, and a
-pass through the [Help backlog](manual-update-backlog.md) with fake data.
-Each Xcode target validates and bundles its own edition.
-The verification bundles match all 75 Mac and 99 iPhone PNG sources and
-their Help indexes. The owner approved a
-[manual-only workflow](help.md#generate-help) that reads the code, opens
-the screens needed for pictures, and generates each affected Help edition.
-Manual passes run zero tests. The Help backlog tracks remaining pictures.
-The existing signed and notarized Mac tester disk image is **0.1 (1)** and
+The [Mac Help](../manual/mac/index.md) and [iPhone Help](../manual/ios/index.md)
+backlog is clear. The owner-approved [manual pass](help.md#generate-help)
+added the repeat editing steps and prepared 23 pictures with fake data.
+Both offline editions generated successfully and match the source pictures
+and chapter links. Each Xcode target bundles its own edition on the next
+build. The existing signed and notarized Mac tester disk image is **0.1 (1)** and
 predates the split.
 
 The Mac blackout check restored the original booking time lock after a

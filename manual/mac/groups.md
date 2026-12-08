@@ -80,6 +80,8 @@ Before choosing **Keep Disband**, read the dates under **End repeats from** and 
 
 For a booked visit with a disputed attendee list, choose **Review Attendee Plan Conflict…** from its actions. Review the drop-ins, dates, lengths and who pays. Choosing one disputed detail can leave another choice open. For a disputed recurring drop-in date or length, also check [Review Calendar Changes](practice-setup.md#review-changes-from-another-device). If **Review End Dates…** appears in **Review Sync Issues**, compare the two dates. Planned visits from the date you choose onward omit that attendee.
 
+![Review Attendee Plans confirms that a choice has been saved and shows two alternatives for another drop-in.](images/mac-attendee-field-conflict.png "Review the remaining drop-in separately before saving a second choice.")
+
 ### Review disputed ownership
 
 Open **Review Group Ownership…** in the sync controls when an ownership transfer competes with an archive. Check when the client was archived. **Keep Ownership Transfer** reverses the archive from that date. If you choose **Keep Client Archived**, select an eligible owner for each affected group before saving.

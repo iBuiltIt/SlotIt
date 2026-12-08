@@ -80,4 +80,6 @@ For a disputed band, compare the session quantities and rates together. If separ
 
 Open **Review Billing Settings…**. Choose the account defaults, a client or a dated booking when those subjects are listed. For a disputed guest price, check the booked visit and both amounts before saving.
 
+![The billing settings menu lists Account defaults, Taylor Example and Taylor’s booked visit.](images/mac-billing-review-subjects.png "Choose the account, client or visit you want to review.")
+
 ![Review Billing Conflict shows a booked visit for Taylor with guest prices of $14 and $18.](images/mac-billing-settings-review.png "Check the visit and the guest price you want to keep before using Save Choice.")
