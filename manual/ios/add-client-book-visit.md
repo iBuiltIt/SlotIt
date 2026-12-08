@@ -4,9 +4,11 @@ Sam would like to come every Wednesday at three for an hour. Start by adding Sam
 
 ## Add a client
 
-Tap **Menu → Clients**, then tap **+** to open **New Client**. Enter a first or last name. Under **Sessions**, choose a **Default session length** if you usually meet for the same amount of time. **Price plan** starts with the plan you chose in Settings. Tap **Save**. To add contact details later, open the card and tap **Edit Profile**.
+Tap **Menu → Clients**, then tap **+** to open **New Client**. Enter a first or last name. Under **Sessions**, set a default length if you usually meet for the same amount of time. If you track payments, **Price plan** starts with the plan you chose in Settings. Tap **Save**. To add contact details later, open the card and tap **Edit Profile**.
 
 ![The iPhone New Client form shows Name, Sessions, and Contact in that order.](images/ios-new-client.png "Enter the client’s name and check their session settings. Contact details are optional.")
+
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), you can add clients and book visits without setting prices. Enter a usual length in **Default session length (minutes)**, or set the duration when you book.
 
 ## Book an appointment
 

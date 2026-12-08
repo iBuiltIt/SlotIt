@@ -40,7 +40,7 @@ In **Block Time**, **Return** opens **Review Blackout**. Once you’ve checked t
 
 In **Search people or groups**, type a name. Use **↓** or **↑** to highlight a match and **Return** to choose it. If there’s only one match, Return chooses it straight away.
 
-In **Start time**, type **3 pm** or **15:00** for three in the afternoon. Bare hours **1–7** mean afternoon or evening, **8–11** mean morning, and **12** means noon. For seven in the morning, enter **7 am**. **Tab** shows the time SlotIt understood and moves you to the next field.
+In **Start time**, type **3 pm** or **15:00** for three in the afternoon. With a single-digit hour such as **7:30**, SlotIt uses the first time within **Practice Hours** for the selected date. Press **Tab** to check it. Add **am** or **pm** when neither time fits or when booking outside your usual hours.
 
 **Return** activates the form’s main button when it’s ready. Check the label first. **Book Appointment** saves the visit, while **Review Changes** shows you the proposed changes to a repeat. **Escape** takes you back from a review or cancels the form. [Move one visit or change a repeat](day-calendar.md#move-an-appointment)
 

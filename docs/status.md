@@ -35,8 +35,9 @@ Updated 2026-12-08.
   checks with fake data. The Mac returned to regular Settings with
   **Track payments** checked. iPhone continued an interrupted erase after
   relaunch. Mac could cancel one through **Review Sync Issues**.
-- Bundled Mac and iPhone Help have separate editions. Track changes that
-  need new wording or pictures in the [Help backlog](manual-update-backlog.md).
+- Generated Mac and iPhone Help include working with payments off, early
+  attendance, and **Start Over…**. The [Help backlog](manual-update-backlog.md)
+  has no open items.
 
 ## Verification and release
 

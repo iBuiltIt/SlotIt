@@ -12,9 +12,13 @@ Tap **Menu → Overview** and choose **Day**, **Week**, **Month**, or **Year**. 
 
 **Total hours** adds hours worked and hours still to work. If a visit crosses into another day, each day gets its share.
 
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), use **Overview** to see your hours and the visits behind them. Tap a visit in **Day** to open it in Calendar.
+
+![iPhone Overview shows one hour worked for the week and lists Demo Partners.](images/ios-overview-payments-off.png "Use the hours and visit list to review your week when tracking is off.")
+
 ## Read the money
 
-**Earned** shows the value of sessions you’ve charged for, excluding sales tax. If Sam paid $375 before tax for five visits, using one session adds $75. For a discounted package, each visit earns its share of the discounted price. See [Sam’s receipt](purchases.md#find-a-receipt) for the sale.
+If you track payments, **Earned** shows the value of sessions you’ve charged for, excluding sales tax. If Sam paid $375 before tax for five visits, using one session adds $75. For a discounted package, each visit earns its share of the discounted price. See [Sam’s receipt](purchases.md#find-a-receipt) for the sale.
 
 **Expected total** adds upcoming visits to what you’ve earned. It uses current rates for estimates, including the full estimated charge for a visit in progress. A visit’s value belongs to the date it started. Different currencies have separate totals.
 

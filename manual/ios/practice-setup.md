@@ -1,12 +1,18 @@
 # Set up SlotIt
 
-Tap **Menu → Settings**. To sell Sam five one-hour visits, you’ll need a price for one person for 60 minutes.
+Tap **Menu → Settings** to set your practice hours and choose whether to track payments.
 
 ![The iPhone workspace menu is open over Day, listing Calendar, Clients, Overview and Settings.](images/ios-workspace-menu.png "Open Settings here when you need Help or want to sync.")
 
 ![At large text size, the iPhone workspace menu shows Calendar, Clients, Overview and Settings.](images/ios-workspace-menu-large-text.png "The menu is in the same place at large text sizes.")
 
-![Connected iPhone Settings shows Backup & Restore under Account, Sync Now under iCloud, and Help under SlotIt.](images/ios-practice-settings.png "Use Backup & Restore to save a copy. Use Sync Now to check for changes when the workspace is connected.")
+![Connected iPhone Settings shows Track payments under Account, Start Over below Backup & Restore, and Sync Now under iCloud.](images/ios-practice-settings.png "Under Account, tap Backup & Restore to save a copy.")
+
+## Choose whether to track payments
+
+SlotIt starts with **Track payments** on. If you only need the schedule and attendance, turn it off under **Account**. You can skip Pricing and [add your first client](add-client-book-visit.md).
+
+The setting applies to new attendance records, including visits you’ve already booked. Turning it back on brings back your saved pricing. You can still [look up earlier payments](client-history.md#check-a-charge-or-come-back-to-an-issue) while tracking is off.
 
 ## Open your practice on iPhone
 
@@ -24,7 +30,7 @@ Practice Hours set the initial range and available times in Day. You can still b
 
 ## Set your first rate
 
-Tap **Pricing** in Settings. Choose **Currency**, enter 60 under **Duration in minutes**, and tap **Add Duration**. Set **Maximum people** to the largest group you price.
+If you track payments, tap **Pricing** in Settings. To sell Sam five one-hour visits, set a price for one person for 60 minutes. Choose **Currency**, enter 60 under **Duration in minutes**, and tap **Add Duration**. Set **Maximum people** to the largest group you price.
 
 Tap **Add Plan** and enter a name you’ll recognize. Under **Session Price**, choose 60 minutes and enter the price for one person. For a two-person rate, enter the price for the whole visit. Leave a combination blank if you don’t sell it. Enter 0 if you offer it for free.
 

@@ -26,6 +26,8 @@ Tap a visit or choose **Show in Calendar** from its actions to open the day. Tap
 
 ## Check a charge or come back to an issue
 
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), **History** still shows attended visits, their durations, and guest counts. **Needs Attention** still lists missing attendance and scheduling issues. To see charges from before you turned tracking off, turn on **Billing history** when it appears in History. To see earlier receipts, transfers, and balances, tap **Purchase History** on the client’s card when available.
+
 Read the charge shown on the visit. **Charged · No** can mean someone else paid, the client came at no charge, or payment is due. Upcoming visits may show how many sessions they’re expected to use.
 
 In **Needs Attention**, open the visit’s actions to [review a payment](follow-up.md#apply-a-session-to-an-unpaid-visit) or [set a reminder](follow-up.md#come-back-to-a-visit-later).

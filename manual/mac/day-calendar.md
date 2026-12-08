@@ -38,7 +38,7 @@ If this is someone’s first visit, [add their client card](add-client-book-visi
 
 In Calendar, press **⌘N** to start a booking on the selected date. If you can see the time you want in **Day**, right-click it and choose **New Appointment…** to fill in the start time to the nearest quarter hour. [Choose the client or group and set the repeat pattern](add-client-book-visit.md#book-an-appointment).
 
-Enter a start time such as **3 pm** or **15:00**. If you enter just the hour, 1 through 7 mean afternoon or evening, 8 through 11 mean morning, and 12 means noon. For an early start, type **7 am** or **07:30**. Press Tab to check how SlotIt read the time. When the rest of the form is ready, Return accepts it.
+Enter a start time such as **3 pm** or **15:00**. For a single-digit hour with no **am** or **pm**, SlotIt uses the first matching time within your **Practice Hours** for the selected date. If your hours are 8 a.m. to 10 p.m. that day, **7:30** means 7:30 p.m. If both times fit, SlotIt uses the morning time. Press **Tab** to check the result. Add **am** or **pm** when neither time fits or when booking outside your usual hours. When the rest of the form is ready, press **Return**.
 
 When you travel, the Calendar, **New Appointment**, and **Block Time** show the calendar time zone. If your practice is in New York and you’re visiting Vancouver, enter the time your client expects in New York.
 

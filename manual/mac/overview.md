@@ -14,9 +14,13 @@ Use the arrows beside the date or press **⌥←** or **⌥→** to move one day
 
 **Total hours** adds hours worked and hours still to work. If a visit crosses into another day, each day gets its share of the time.
 
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), use **Overview** to see your hours and the visits behind them. Click a visit in **Day** to open it in Calendar.
+
+![Mac Day Overview shows one hour worked and Demo Partners marked Attended.](images/mac-overview-payments-off.png "Use the hours and visit list to review your day when tracking is off.")
+
 ## Read the money
 
-**Earned** shows the value of the sessions you’ve charged for, excluding sales tax. Sam paid $375 before tax for five visits. When Sam uses one on Wednesday, $75 counts toward Wednesday’s earnings. If you gave a package discount, each visit earns its share of the discounted price. The full sale is on [Sam’s receipt](purchases.md#find-a-receipt). An upgrade you’ve charged for also counts.
+If you track payments, **Earned** shows the value of the sessions you’ve charged for, excluding sales tax. Sam paid $375 before tax for five visits. When Sam uses one on Wednesday, $75 counts toward Wednesday’s earnings. If you gave a package discount, each visit earns its share of the discounted price. The full sale is on [Sam’s receipt](purchases.md#find-a-receipt). An upgrade you’ve charged for also counts.
 
 **Expected total** adds upcoming visits to what you’ve earned. It includes the full estimate for a visit in progress, even if only a few minutes are left. SlotIt uses the payer’s current rates for these estimates. What you actually earn can differ, for example when someone uses a discounted package. A visit’s value belongs to the date it started. If you’ve charged in more than one currency, you’ll see separate totals.
 

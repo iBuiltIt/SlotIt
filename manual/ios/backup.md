@@ -26,6 +26,14 @@ If you kept unsent edits and drafts when starting the restore, check them on thi
 
 ![Preserved Work on iPhone lists one visit move, one attendance change and one unfinished draft.](images/ios-preserved-work.png "Check what this iPhone set aside when it opened the restored practice.")
 
+## Start over on all devices
+
+To erase a connected workspace, go online and tap **Menu → Settings → Account → Start Over…**. If you want to keep a copy, [save a verified backup](#save-a-backup) first. Let the other devices finish syncing if you need their latest changes in the backup.
+
+Tap **Erase SlotIt Data on All Devices** to confirm. This erases the workspace’s clients, appointments, payments, and other saved records. The iPhone shows **Starting over…** while it clears the shared workspace. Your other devices open an empty calendar the next time they sync and discard unsent changes from the old workspace.
+
+If the erase was interrupted, return to **Settings → Account** on the iPhone that started it and tap **Review Interrupted Erase…**. Tap **Continue Erase** to finish, or **Cancel Erase and Keep Data** if that option is still available.
+
 ## If SlotIt can’t open the backup
 
 If SlotIt already has saved work on this iPhone, keep that copy. A local restore needs an empty copy of SlotIt.

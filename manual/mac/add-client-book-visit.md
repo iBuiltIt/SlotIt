@@ -10,6 +10,8 @@ In **Clients**, choose **Active**, then the **+** beside the client list or pres
 
 Choose **Save Client**. Sam’s card opens in **Clients**. You can add contact details later with **Edit Profile**.
 
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), you can add clients and book visits without setting prices. If you want a usual length for Sam, enter it in **Default session length (minutes)**. You can also enter the duration when you book.
+
 ## Book an appointment
 
 Start from the client’s card or the calendar.

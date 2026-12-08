@@ -1,22 +1,28 @@
 # Record attendance and add a note
 
-After Sam’s Wednesday visit, record who came. This is when Sam uses a session. Moving the visit to noon, locking the time, or letting the hour pass leaves all five sessions available.
+Record who came from Day. If you track payments, SlotIt works out which prepaid session to use when you save attendance.
 
 ## Mark Sam as attended
 
-Once the hour is over, right-click Sam’s card in **Day** and choose **Record Attendance…**. Check the name, date, and time. Leave Sam checked and choose **Save Attendance**.
+Starting 15 minutes before the scheduled start, right-click Sam’s card in **Day** and choose **Record Attendance…**. Check the name, date, and time. Leave Sam checked and choose **Save Attendance**.
 
-Open Sam’s client card. If Sam had five prepaid one-hour solo sessions, **Available Sessions** now shows four. Open **History** to find Wednesday’s visit. Hover over **Yes** under **Charged** to see which package paid for it.
+If you track payments and Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s client card now shows four. Open **History** to find Wednesday’s visit. Hover over **Yes** under **Charged** to see which package paid for it.
 
 You can also record attendance from the client card. Choose **History → Needs Attention**, find the finished booking, and choose **Actions → Record Attendance…**. A first repeating appointment that you saved after it ended will be here too. Later dates on the standing schedule appear in this list for missing attendance only if they were booked.
 
 ## Record a missed visit
 
-Open **Record Attendance…**, uncheck Sam, and choose **Save Attendance**. With nobody marked present, SlotIt records **No Show** and leaves the sessions available. Find the visit under **Skipped and Cancelled** in Sam’s Session Log.
+At the scheduled start, you can save a **No-show**. Open **Record Attendance…**, uncheck Sam, and choose **Save Attendance**. The same start-time rule applies to a group with nobody marked present. Find the visit under **Skipped and Cancelled** in Sam’s Session Log.
 
 ## Record a group or a drop-in
 
 Open **Record Attendance…** and check who actually came. Expected regulars start checked. Planned drop-ins and people marked away start unchecked. To include someone who joined at the last minute, choose **Add Drop-in…**, then choose their name or **Guest**.
+
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), check each person and guest who came, then choose **Save Attendance**. The visit uses zero prepaid sessions. Named drop-ins can find the visit in their own **History**. An unnamed guest counts toward the visit’s headcount.
+
+![The Mac Record Attendance editor for Demo Partners shows Avery and Blair checked, one guest, and Save Attendance.](images/mac-attendance-payments-off.png "Check who came, include any guests, then save attendance.")
+
+### If you track payments
 
 Say a regular pair brings a guest. If the owner is covering all three, leave them together on the owner’s bill. If a guest with a client card is using their own session, select **Charge Self** beside their name. The owner then covers the pair. The owner can still pay when they’re away. On a solo visit, the booked client usually covers their guest.
 

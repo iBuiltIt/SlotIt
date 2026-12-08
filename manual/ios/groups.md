@@ -4,19 +4,23 @@ If two clients usually come together, book them as a group. To include someone o
 
 ## Book a regular pair
 
-Tap **Menu → Clients** and open the card of the person who usually pays. Under **Groups**, tap **Create Group…**. That client becomes the owner.
+Tap **Menu → Clients** and open either person’s card. If you track payments, open the usual payer’s card. Under **Groups**, tap **Create Group…**. That client becomes the owner.
 
 ![Avery’s iPhone client card shows Create Group under Groups and Buy Sessions under Purchases.](images/ios-client-groups.png "Start a group from the usual payer’s card.")
 
-Tap **Add Member** and choose the other client. Set **Default session length** and add a name if you want one. If the owner already has repeats you want to share, review the option to transfer their personal repeats. Booked visits keep their existing names and times. Tap **Create**.
+Tap **Add Member** and choose the other client. Add a name if you want one. If you track payments, choose a **Default session length**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), type the length directly in **Default session length (minutes)**.
 
-In Day, open [New Visit](day-calendar.md#book-an-appointment), choose the group, and set the date and time. For a regular meeting, choose its pattern under **Repeats**. Tap **Save**. For a pair meeting for an hour, look for a 60-minute package that covers two or more people on the owner’s card. The visit’s actual charge is worked out when you record who came.
+![The iPhone Create Group form lists Avery and Blair as members of Demo Partners and shows 60 in the session length field.](images/ios-group-payments-off.png "Enter the length in minutes here when tracking is off.")
+
+If the owner already has repeats you want to share, review the option to transfer their personal repeats. Booked visits keep their existing names and times. Tap **Create**.
+
+In Day, open [New Visit](day-calendar.md#book-an-appointment), choose the group, and set the date and time. For a regular meeting, choose its pattern under **Repeats**. Tap **Save**. If you track payments for a pair meeting for an hour, look for a 60-minute package that covers two or more people on the owner’s card. SlotIt works out the charge when you record who came.
 
 ## Mark someone away or add a guest
 
 Tap the action button beside the visit in Day, then tap **Planned Attendees…**. Turn off a regular who will be away. They stay in the group for next time.
 
-Under **Other Attendees**, tap **Add for This Visit** and choose the person or **Guest**. If a named guest will use their own session, choose **Charge Self**. Tap **Save**. These plans stay with the visit if you move it.
+Under **Other Attendees**, tap **Add for This Visit** and choose the person or **Guest**. If you track payments and a named guest will use their own session, choose **Charge Self**. Tap **Save**. These plans stay with the visit if you move it.
 
 ![At the largest iPhone text size, Planned Attendees shows both members of a dated pair. Cancel and Save stay above the form.](images/ios-planned-attendees-large-text.png "Scroll to review the attendees. Save becomes available once you make a change.")
 
@@ -38,7 +42,7 @@ To change the remaining dates, open the visit where the change should start. Sel
 
 [Compare competing attendance results](attendance.md#compare-saved-notes-or-attendance) when the group visit has a recorded choice on each device.
 
-Tap **Attendance…** in the visit’s actions, or **Record Attendance…** from an eligible row in **History → Needs Attention**. [Check who came and who pays](attendance.md#record-a-group-or-a-drop-in) before tapping **Save**.
+Tap **Attendance…** in the visit’s actions, or **Record Attendance…** from a finished visit in **History → Needs Attention**. [Check who came](attendance.md#record-a-group-or-a-drop-in) before tapping **Save**. If you track payments, also review who pays.
 
 ![The iPhone group attendance form lists two regular attendees, Add Drop-in, and Payment Review for Avery Example.](images/ios-group-attendance.png "Check who came and review how the visit will be paid before saving.")
 

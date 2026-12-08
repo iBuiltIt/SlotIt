@@ -1,6 +1,12 @@
 # Set up SlotIt
 
-Open **SlotIt → Settings…**. To sell Sam five one-hour visits, you’ll need a price for one person for 60 minutes.
+Open **SlotIt → Settings…** to set your practice hours and choose whether to track payments.
+
+## Choose whether to track payments
+
+SlotIt starts with **Track payments** checked. If you only need the schedule and attendance, clear **Track payments** directly above **Currency**. You can skip pricing setup and [add your first client](add-client-book-visit.md).
+
+The setting applies to new attendance records, including visits you’ve already booked. Turning it back on brings back your saved pricing. You can still [look up earlier payments](client-history.md#check-a-charge-or-come-back-to-an-issue) while tracking is off.
 
 ## Set your practice hours
 
@@ -12,13 +18,13 @@ The hours set the initial range and available times you see in Day. You can stil
 
 ## Set your first rate
 
-Choose the **Currency** you charge in. With the list open, you can type a currency code and press Return. Under **Sessions**, enter 60 in **Minutes** and choose **Add Duration** or press Return. Add any other lengths you sell the same way. Leave **Maximum people per session** at 1 for solo visits, or enter the largest number of people one session can cover.
+If you track payments, choose the **Currency** you charge in. To sell Sam five one-hour visits, set a price for one person for 60 minutes. With the currency list open, you can type a code and press Return. Under **Sessions**, enter 60 in **Minutes** and choose **Add Duration** or press Return. Add any other lengths you sell the same way. Leave **Maximum people per session** at 1 for solo visits, or enter the largest number of people one session can cover.
 
 Under **Pricing Plans**, choose **Add Plan** and give it a name you’ll recognize, such as Standard. Choose the plan you usually use under **Default price plan**. New client cards start with that plan.
 
 Under **Session Prices**, choose the **Plan** you want to price. Find the **60 min** row and enter your price in the one-person column. If you offer a two-person session, enter the price for the whole visit in the two-person column. Leave a box blank if you don’t sell that combination. Enter 0 if you offer it for free.
 
-![Mac SlotIt Settings with Practice Hours above pricing. The Example Rates plan shows a 60-minute solo rate of $88.](images/pricing-setup.png "Choose the plan under Session Prices before entering its rates.")
+![Mac Settings with Track payments checked directly above Currency. The Example Rates plan shows a 60-minute solo rate of $88.](images/pricing-setup.png "Choose the plan under Session Prices before entering its rates.")
 
 ## Set tax and package discounts
 
@@ -44,7 +50,7 @@ To open shared data on a Mac you’ve just set up, choose **Sync Existing SlotIt
 
 If your build offers iCloud and is connected, open **Settings** and look under **iCloud** for the sync status or choose **Sync Now**. If SlotIt says an update is needed to sync, install the update, reopen SlotIt and sync again. Previously saved edits are still on the device. If a moved visit is waiting for its attendance record, let the other device finish syncing the attendance and check the status again.
 
-![Mac Settings shows the last sync time and the Sync Now button under iCloud.](images/mac-practice-sync-settings.png "Open Settings and choose Sync Now to check for changes on a connected Mac.")
+![Connected Mac Settings shows the last sync time and Sync Now under iCloud, with Track payments checked directly above Currency.](images/mac-practice-sync-settings.png "Open Settings and choose Sync Now to check for changes on a connected Mac.")
 
 ## Review changes from another device
 

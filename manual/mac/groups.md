@@ -4,15 +4,19 @@ If two clients usually come together, you can book them as a group. If someone i
 
 ## Book a regular pair
 
-Start in **Clients**. Open the card of the person who will usually pay and choose **Create Group…**. That person becomes the group’s first owner.
+Start in **Clients**. Open either person’s card and choose **Create Group…**. The person whose card you open becomes the group’s first owner. If you track payments, start from the usual payer’s card.
 
-drag the other person from the client list into **Members**. You can also search by name, highlight the right person with the arrow keys, and press **⌘Return**. Press Return by itself to look at a card first. Choose **Add [name] to Group**, then **Review Group** to return to your list. If two names match, compare the details under each one. A short ID may appear beside an added member whose details match someone else in the draft. The client whose card you used to open **Create Group** appears without a short ID.
+Drag the other person from the client list into **Members**. You can also search by name, highlight the right person with the arrow keys, and press **⌘Return**. Press Return by itself to look at a card first. Choose **Add [name] to Group**, then **Review Group** to return to your list. If two names match, compare the details under each one. A short ID may appear beside an added member whose details match someone else in the draft. The client whose card you used to open **Create Group** appears without a short ID.
 
-Give the pair a name, such as **Demo Partners**, or leave the name blank to use the members’ names. Choose a **Default session length**. If the owner already has personal repeats that the pair will share, select **Transfer personal repeats to the group**. Check the start date and times shown. From that date, unbooked visits use the group. Dates already booked stay personal.
+Give the pair a name, such as **Demo Partners**, or leave it blank to use the members’ names. If you track payments, choose a **Default session length**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), type the length directly in **Default session length (minutes)**.
+
+![The Mac Create Group form lists Avery and Blair as members of Demo Partners and shows 60 in the session length field.](images/mac-group-payments-off.png "With tracking off, enter the length in minutes in the group form.")
+
+If the owner already has personal repeats that the pair will share, select **Transfer personal repeats to the group**. Check the start date and times shown. From that date, unbooked visits use the group. Dates already booked stay personal.
 
 Choose **Create Group**. In **Calendar**, open **File → New Appointment…** and select the group in **Search people or groups**. Choose the date, time, and duration. For a single visit choose **Book Appointment**. For a regular meeting choose the pattern under **Repeats**, check the first date, and choose **Save Repeating Appointment**.
 
-The booking form and Day card show how many of the owner’s sessions cover the group. For a pair meeting for an hour, a 60-minute package for two or more people can count. A solo package or a 30-minute package can’t cover that booking. The count is a guide while booking. SlotIt works out the charge when you save who came.
+With tracking on, the booking form and Day card show how many of the owner’s sessions cover the group. For a pair meeting for an hour, a 60-minute package for two or more people can count. The count is a guide while booking. SlotIt works out the charge when you save who came.
 
 ## Mark someone away or add a guest
 
@@ -24,7 +28,7 @@ If one of the regulars will be away, clear **Attending** beside their name. They
 
 If Day says **Planned attendees may be out of date**, it is showing the last list it could read. **Planned attendees are unavailable** means there’s no list to show. Choose **Retry Attendees** to check who’s expected.
 
-For a named drop-in using their own sessions, select **Charge Self**. Otherwise the usual payer covers them. Choose **Save Planned Attendees** when the list looks right. The list stays with the visit if you move it.
+If you track payments and a named drop-in is using their own sessions, select **Charge Self**. Otherwise the usual payer covers them. Choose **Save Planned Attendees** when the list looks right. The list stays with the visit if you move it.
 
 To check a name while you plan, right-click the person and choose **View**, or click the group name to see its members. Use **Back** (**⌘[**) to return to your draft.
 
@@ -44,7 +48,7 @@ If Day shows **Attendee plan needs review**, SlotIt has different saved lists fo
 
 [Compare competing attendance results](attendance.md#compare-saved-notes-or-attendance) when the group visit has a recorded choice on each device.
 
-After the visit, right-click the group’s card in Day and choose **Record Attendance…**. [Check who came and who pays](attendance.md#record-a-group-or-a-drop-in), including anyone who joined at the last minute.
+In Day, right-click the group’s card and choose **Record Attendance…**. [Check who came](attendance.md#record-a-group-or-a-drop-in), including anyone who joined at the last minute. If you track payments, check whose session will be used.
 
 ## Change the members or the owner
 

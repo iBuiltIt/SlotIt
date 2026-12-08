@@ -34,7 +34,11 @@ When you open a client’s **History**, SlotIt selects **Needs Attention** if th
 
 To see a visit alongside the rest of that day, choose **Actions → Show in Calendar**. SlotIt opens **Day**, selects the visit, and brings it into view when its card is available. To book another visit for this client, choose **New Appointment** at the top of the log.
 
+To resize a column, drag the divider between its heading and the next one. Double-click the divider to fit the current results. Hover over clipped text in a cell to read it in full.
+
 ## Check a charge or come back to an issue
+
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), **History** still shows attended visits, their durations, and guest counts. **Needs Attention** still lists missing attendance and scheduling issues. To see charges from before you turned tracking off, check **Billing history** when it appears in the Session Log. To see earlier receipts, transfers, and balances, choose **Purchase History** on the client’s card when available.
 
 In **History**, **Yes** under **Charged** means this client used a prepaid session. Hover over **Yes** to see which package paid and how much was used. **No** can mean someone else paid, the client came at no charge, or payment is still due. In **Scheduled**, **Expected Charge** tells you whether you expect this client to use a session.
 

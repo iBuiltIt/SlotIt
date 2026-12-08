@@ -28,6 +28,16 @@ Leave **Discard unsent changes and drafts from before this restore** cleared to 
 
 If the replacement was interrupted, open **Review Sync Issues** on the Mac to continue it.
 
+## Start over on all devices
+
+To erase a connected workspace, go online and choose **File → Start Over…**. If you want to keep a copy, [save a verified backup](#save-a-backup) first. A backup made on this Mac can include only the changes from other devices that have already synced to it.
+
+Choose **Erase SlotIt Data on All Devices** to confirm. SlotIt shows the **Starting over…** sheet while it clears your clients, appointments, payments, and other saved records. Your other devices open an empty calendar the next time they sync and discard unsent changes from the old workspace.
+
+The Mac that started the erase opens its regular **Settings**, with **Track payments** checked directly above **Currency**. If the erase was interrupted, open **Review Sync Issues** on the Mac to review the unfinished erase.
+
+![After Start Over, Mac Settings shows Track payments checked above Currency and an empty Sessions list.](images/mac-start-over-settings.png "Review the default settings before you start using the empty workspace.")
+
 ## If SlotIt can’t open the backup
 
 If SlotIt already has saved work on this device, keep that copy. To recover a local backup, open it in an empty copy of SlotIt.

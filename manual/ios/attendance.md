@@ -1,18 +1,18 @@
 # Record attendance and add a note
 
-Record who came after the visit. That’s when SlotIt works out which prepaid session to use.
+Record who came from Day. If you track payments, SlotIt works out which prepaid session to use when you save attendance.
 
 ## Mark Sam as attended
 
-In **Menu → Calendar → Day**, tap the action button beside Sam’s finished visit and choose **Attendance…**. Choose **Attended** and tap **Save**. You can also use **Record Attendance…** from the visit’s actions in **History → Needs Attention**.
+Starting 15 minutes before the scheduled start, tap the action button beside Sam’s visit in **Menu → Calendar → Day** and choose **Attendance…**. Choose **Attended** and tap **Save**. For a finished visit, you can also use **Record Attendance…** from the visit’s actions in **History → Needs Attention**.
 
 ![In iPhone Day, a visit’s actions include Attendance and Add Note.](images/ios-visit-actions.png "Use the button beside the visit to open its actions.")
 
-If Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s client card now shows four. Open **History** to find the recorded visit and its charge.
+If you track payments and Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s client card now shows four. Open **History** to find the recorded visit and its charge.
 
 ## Record a missed visit
 
-In the attendance editor, select **No-show**. If **Charge for the missed visit** is available, check how many sessions it uses before saving. Leave it off if you aren’t charging. Clearing a charged no-show returns the session.
+At the scheduled start, you can save a **No-show**. For a solo visit, select **No-show** in the attendance editor. For a group, saving with nobody marked present also records a no-show, starting at the scheduled time. If **Charge for the missed visit** is available, check how many sessions it uses before saving. Leave it off if you aren’t charging. Clearing a charged no-show returns the session.
 
 ![Charge for the missed visit is on, Uses 1 session is shown and Save is available.](images/ios-no-show-charge.png "Check which visit will use a session before tapping Save.")
 
@@ -21,6 +21,12 @@ In the attendance editor, select **No-show**. If **Charge for the missed visit**
 ## Record a group or a drop-in
 
 Open **Attendance…** and turn on each person who came. Expected regulars start selected. Planned drop-ins and regulars marked away start unselected. Tap **Add Drop-in** for someone who joined at the last minute, then choose their name or **Guest**.
+
+With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), check who came and tap **Save**. The visit uses zero prepaid sessions. Named drop-ins can find the visit in their own **History**. An unnamed guest counts toward the visit’s headcount.
+
+![The iPhone Attendance editor for Demo Partners shows Avery and Blair selected, one guest, and Save.](images/ios-attendance-payments-off.png "Include anyone who joined the group before tapping Save.")
+
+### If you track payments
 
 If a guest uses a session of their own, turn on **Charge Self** beside their name. Otherwise the usual payer covers them. An attendee with **No Charge** on their profile can be marked present without using anyone’s credit.
 
