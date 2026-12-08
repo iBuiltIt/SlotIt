@@ -19,10 +19,12 @@ only the ID. Set `SLOTIT_DEVELOPMENT_TEAM` to override that selection.
 
 The app targets macOS 14 and uses an ad-hoc signature for local development.
 The SlotIt target compiles `Apps/SlotItMac/AppIcon.icon` into the app bundle.
-The Icon Composer document uses the supplied 1024-pixel light and dark PNGs.
-Its crop keeps the original outer border out of the system mask, and its
-white backing fills transparent areas of the calendar and lettering. Xcode
-generates the light icon fallback for older macOS versions.
+The Icon Composer document uses the 1024-pixel light and dark artwork at
+its prepared scale. The artwork fills the square canvas so macOS can
+apply its icon shape. Xcode generates the light icon fallback for older
+macOS versions. The customer Mac and iPhone targets use the same
+purple artwork and larger wordmark. The owner-practice configuration
+selects the separate purple **SlotIt Test** icon.
 
 **Help > SlotIt Help** opens the bundled manual. Xcode runs
 `python3 tools/validate_manual.py` before bundling the source. Run it from

@@ -1700,15 +1700,20 @@ saved note and price. An unchanged note sheet allowed immediate Quit.
 
 ### Mac app icons
 
-The owner-approved light and dark app icons ship in the Mac build. Xcode
-packages both styles for macOS 26 and later and generates a light fallback
-for older supported versions. The isolated Debug and Release builds
-contained both styles and the fallback. Apple’s renderer previewed both
-styles for macOS 26 and 27. The launcher updates the bundle timestamp
-before opening SlotIt. An in-place rebuild over the old iconless
-verification app kept the generic icon until the timestamp changed. The
-running app then showed the SlotIt icon. Switching styles in the live
-Dock remains to be checked.
+The owner approved a Mac Dock readability pass for the May 2025 icon.
+The Mac uses purple backgrounds and a larger wordmark with white **Slot**
+and red (`#FD0512`) **It**. The default icon uses `#3B2568` behind the red
+for better contrast at Dock size.
+The isolated build passed, and the purple tile and larger wordmark were
+visible in the Dock at the owner's current size. Xcode still produces an
+icon fallback for older macOS versions. The launcher updates the bundle
+timestamp before opening SlotIt so the Dock refreshes after replacement.
+
+The owner approved the same purple artwork for the customer iPhone app.
+The signed Release with the production iCloud entitlement installed in
+place on the iPhone 13 with all six SQLite paths preserved. The new icon
+appeared in both Default and Dark on the physical Home Screen. The purple
+SlotIt Test iPhone icon identifies the separate test workspace.
 [Build guide](building.md#slotit-for-mac)
 
 ### Year calendar view
