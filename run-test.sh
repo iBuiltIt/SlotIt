@@ -2,20 +2,26 @@
 set -e
 
 usage() {
-  printf '%s\n' 'Usage: ./run-test.sh [--clean]' \
-    '  --clean  Delete the local test copy and open the first-launch choices.'
+  printf '%s\n' 'Usage: ./run-test.sh [--clean] [--test-workspace UUID]' \
+    '  --clean  Delete the local test copy and open the first-launch choices.' \
+    '  --test-workspace UUID  Open a disposable workspace in a separate iCloud zone.'
 }
 
-if [ "$#" -gt 1 ]; then
+if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
+  usage
+  exit 0
+fi
+
+reset=false
+if [ "${1-}" = --clean ]; then
+  reset=true
+  shift
+fi
+
+if [ "$#" -ne 0 ] && { [ "$#" -ne 2 ] || [ "$1" != --test-workspace ]; }; then
   usage >&2
   exit 2
 fi
-
-case "${1-}" in
-  ''|--clean) ;;
-  --help) usage; exit 0 ;;
-  *) usage >&2; exit 2 ;;
-esac
 
 cd "$(dirname "$0")"
 
@@ -83,8 +89,11 @@ perror("Could not replace the staged SlotIt app")
 exit(1)
 ' "$bundle_id" "$staged_app" "$app_bundle"
 
-if [ "${1-}" = --clean ]; then
-  open "$app_bundle" --args --reset-owner-practice
+if [ "$reset" = true ]; then
+  set -- --reset-owner-practice "$@"
+fi
+if [ "$#" -gt 0 ]; then
+  open "$app_bundle" --args "$@"
 else
   open "$app_bundle"
 fi

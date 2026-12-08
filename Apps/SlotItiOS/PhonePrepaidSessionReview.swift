@@ -15,9 +15,7 @@ struct PhonePrepaidReviewLaunch {
 
     static func selected(arguments: [String] = ProcessInfo.processInfo.arguments,
                          bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> Self? {
-        let incompatible: Set<String> = ["--development-sync", "--open-development-practice",
-                                         "--development-setup-workspace", "--fake-practice",
-                                         "--verification-workspace", "--local-verification-workspace"]
+        let incompatible: Set<String> = ["--fake-practice", "--verification-workspace", "--local-verification-workspace"]
         guard bundleIdentifier == "dev.slotit.SlotIt.iOS", incompatible.isDisjoint(with: arguments),
               let selection = PracticePrepaidReviewVerification.Scenario.selection(in: arguments) else { return nil }
         return Self(workspaceID: selection.workspaceID, scenario: selection.scenario)

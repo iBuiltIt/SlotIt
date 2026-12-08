@@ -2,7 +2,7 @@
 import SlotItStore
 import SlotItSync
 
-/// Used only by the development trial's first-connection actions.
+/// Connects a local practice or opens a verified copy from iCloud.
 @MainActor
 struct PhoneDevelopmentFirstConnection {
     typealias Sample = DevelopmentPracticeSyncSession.PhoneFirstPracticeSource
@@ -55,7 +55,7 @@ struct PhoneDevelopmentFirstConnection {
         try await session.inspectHead(access: access)
     }
 
-    /// Finds the account's unpublished or published Phone-first sample.
+    /// Finds the account's unpublished or published iPhone-first workspace.
     func existingSample(access: DevelopmentPracticeSyncAccess) throws -> Sample? {
         try session.openPhoneFirstSample(access: access)
     }
@@ -105,25 +105,21 @@ struct PhoneDevelopmentFirstConnection {
     private func reopen(_ sample: Sample, selected: PracticeSyncBinding, location: PhonePractice.DevelopmentLocation = .phoneFirst) throws
         -> (practice: PhonePractice, binding: PracticeSyncBinding) {
         let accepted = try PhonePractice.acceptedDevelopmentBinding(in: sample.store, selected: selected)
-        return (PhonePractice.openDevelopmentSample(sample, location: location), accepted)
+        return (PhonePractice.openPublicationSource(sample, location: location), accepted)
     }
 
     /// This action prepares a local-only fixture. It can be edited before an
     /// explicit decision to publish it to the development container.
-    func createSample(access: DevelopmentPracticeSyncAccess, seedExample: Bool = true) throws -> Sample {
-        guard let sample = try session.openPhoneFirstSample(access: access, createIfMissing: true) else {
+    func createPractice(access: DevelopmentPracticeSyncAccess) throws -> Sample {
+        guard let source = try session.openPhoneFirstSample(access: access, createIfMissing: true) else {
             throw PracticeSyncError.initializationUnavailable
         }
-        let state = try sample.initializationState()
-        if seedExample, state.acceptedBinding == nil, state.journal == nil, try sample.store.clients().isEmpty {
-            try sample.store.addClient(name: "Avery Example")
-        }
-        return sample
+        return source
     }
 
     /// Call only from the confirmed Publish or Retry action. Creating,
     /// inspecting or reopening a sample never sends it to iCloud.
-    func publishConfirmedSample(_ sample: Sample, access: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
+    func publishConfirmedPractice(_ sample: Sample, access: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
         try await session.publishFirstPractice(sample, access: access)
     }
 }

@@ -409,7 +409,7 @@ struct DayView: View {
 
     private var showsSampleLabel: Bool {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-        return practice.isFake && !DevelopmentSyncHost.usesSharedPracticeSetup
+        return false
         #else
         return practice.isFake
         #endif

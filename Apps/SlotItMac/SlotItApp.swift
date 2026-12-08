@@ -56,7 +56,7 @@ struct SlotItApp: App {
 
     private var pricingSettings: some View {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-        PricingSettingsView(practice: practice, sync: DevelopmentSyncHost.runsDevelopmentTrial ? sync : nil)
+        PricingSettingsView(practice: practice, sync: sync)
         #else
         PricingSettingsView(practice: practice)
         #endif
@@ -78,13 +78,9 @@ struct SlotItApp: App {
     @ViewBuilder
     private var standardWindow: some View {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-        if DevelopmentSyncHost.runsDevelopmentTrial {
-            MacDevelopmentTrial(profileDraftGuard: profileUndoMenu.profileDraftGuard,
-                                practice: $practice,
-                                openAttempt: $openAttempt, sync: sync)
-        } else {
-            calendarWindow
-        }
+        MacDevelopmentTrial(profileDraftGuard: profileUndoMenu.profileDraftGuard,
+                            practice: $practice,
+                            openAttempt: $openAttempt, sync: sync)
         #else
         calendarWindow
         #endif
@@ -350,11 +346,10 @@ let newerPracticeMessage = "Update SlotIt to open your data."
 
 private var macPracticeURL: URL {
     #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-    if DevelopmentSyncHost.runsDevelopmentTrial {
-        return DevelopmentSyncHost.macPracticeDirectory.appending(path: "Practice.sqlite")
-    }
-    #endif
+    return DevelopmentSyncHost.macPracticeDirectory.appending(path: "Practice.sqlite")
+    #else
     return URL.applicationSupportDirectory.appending(path: "SlotIt", directoryHint: .isDirectory).appending(path: "Practice.sqlite")
+    #endif
 }
 
 func openMacPracticeStore() throws -> PracticeStore {
@@ -384,11 +379,6 @@ private func openMacPractice() throws -> (store: PracticeStore, url: URL) {
 private actor MacPracticeLoader {
     func open() async throws -> sending (PracticeStore, PracticeReader, PracticeWorkspaceSnapshot) {
         let (store, url) = try openMacPractice()
-        #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-        if DevelopmentSyncHost.runsDevelopmentTrial, !DevelopmentSyncHost.usesSharedPracticeSetup {
-            try MacDevelopmentTrial.prepareSample(store)
-        }
-        #endif
         let reader = try PracticeReader(url: url)
         let snapshot = try await reader.read { try $0.workspaceSnapshot() }
         return (store, reader, snapshot)

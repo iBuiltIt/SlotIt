@@ -4,7 +4,7 @@ import Foundation
 import SlotItStore
 import SlotItSync
 
-/// Opening a phone-published sample is an explicit choice in the Mac development trial.
+/// Opens a verified iCloud workspace while preserving existing local work.
 @MainActor
 struct MacDevelopmentPracticeAdoption {
     struct Opened {
@@ -33,12 +33,11 @@ struct MacDevelopmentPracticeAdoption {
                        legacyDirectory: DevelopmentSyncHost.macPracticeDirectory)
     }
 
-    /// Treat an existing legacy workspace or interrupted write as local work.
-    /// The check runs before the normal trial calendar can seed that workspace.
+    /// An existing local workspace or an interrupted write can contain local work.
     func hasSeparateMacWorkspace() throws -> Bool {
-        try requireDevelopmentTrial()
+        try checkStorageDirectory()
         let directory = DevelopmentSyncHost.macPracticeDirectory
-        for name in ["Practice.sqlite", "Practice.sqlite-wal", "Practice.sqlite-shm", "Practice.sqlite-journal", "SampleReady"] {
+        for name in ["Practice.sqlite", "Practice.sqlite-wal", "Practice.sqlite-shm", "Practice.sqlite-journal"] {
             if try Self.attributes(at: directory.appending(path: name)) != nil { return true }
         }
         return false
@@ -88,10 +87,7 @@ struct MacDevelopmentPracticeAdoption {
         return try storage.open(located)
     }
 
-    private func requireDevelopmentTrial() throws {
-        guard DevelopmentSyncHost.runsDevelopmentTrial else {
-            throw DevelopmentPracticeSyncSessionError.entitlementUnavailable
-        }
+    private func checkStorageDirectory() throws {
         if let existing = try Self.attributes(at: DevelopmentSyncHost.directory),
            existing[.type] as? FileAttributeType != .typeDirectory {
             throw StorageError.unexpectedFile
@@ -99,7 +95,7 @@ struct MacDevelopmentPracticeAdoption {
     }
 
     private func requireAccess(_ access: DevelopmentPracticeSyncAccess, for binding: PracticeSyncBinding) throws {
-        try requireDevelopmentTrial()
+        try checkStorageDirectory()
         try session.verifyLocalAccess(access)
         guard binding.account == access.account else { throw PracticeSyncError.wrongAccount }
     }

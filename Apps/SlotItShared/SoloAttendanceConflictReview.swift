@@ -213,15 +213,14 @@ struct PrepaidSessionReviewAccess: Sendable {
 #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 extension DevelopmentSyncHost {
     func soloAttendanceTrial(in store: PracticeStore, foreground: @escaping @MainActor @Sendable () -> Bool) -> SoloAttendanceTrial {
-        guard Self.includesSoloAttendanceChoices else { return .ordinary }
         let restricted = ProcessInfo.processInfo.arguments.contains("--sync-development-solo-attendance")
         guard let access, let binding = cachedBinding else { return restricted ? .scoped(nil) : .connected(nil) }
         let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
             guard let self, let store, foreground(), self.access != nil, self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
-        let review = SoloAttendanceTrialAccess(binding: binding, includesFirstSoloPrepaidAttendance: Self.includesFirstSoloPrepaidAttendance,
-            includesSequentialNoShowClear: Self.includesSequentialNoShowClear, isAvailable: isAvailable, verify: { [weak self] in
+        let review = SoloAttendanceTrialAccess(binding: binding, includesFirstSoloPrepaidAttendance: true,
+            includesSequentialNoShowClear: true, isAvailable: isAvailable, verify: { [weak self] in
             guard let self, isAvailable() else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
         }, didCommit: { [weak self] in self?.localEditCommitted() })

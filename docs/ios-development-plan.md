@@ -84,7 +84,7 @@ same local copy of SlotIt after termination. Save submits it and checks the save
 revision. A labelled Mac-only reference stays visible. The phone opens
 HTTPS links and shows the address of an existing HTTP link. Opening or
 relinking the same document on iPhone would need its own decision.
-[Client file choices](ios-scope-and-risks.md#decide-how-client-files-work-on-iphone)
+[Client file choices](ios-scope-and-risks.md#client-files-on-iphone)
 
 **Check.** Cover Active and Archived search, same-name clients, full profile
 editing, labelled references, solo booking and restore, time lock, note
@@ -190,10 +190,8 @@ Compare IDs, balances, and open issues on both apps after convergence.
 
 Complete the migration for every saved SlotIt record in the
 [complete SlotIt sync contract](Phase-B-design.md#complete-slotit-sync-coverage).
-The [verified name-and-phone slice](status.md#signed-name-and-phone-walkthrough)
-is the starting implementation. Track each normal app command, operation and editable field in the
-[acceptance matrix](sync-acceptance-matrix.md). Keep the migration open until
-the whole inventory meets the contract.
+The [acceptance matrix](sync-acceptance-matrix.md) records each normal app
+command, operation and editable field. It also records the checks still due.
 
 - **Make the inventory an acceptance matrix.** Cross-check both apps'
   normal commands, the store schema and write methods, the backup
@@ -349,5 +347,5 @@ environment with fake records after approval. [Representative data check](buildi
   fails. Once the workflow syncs, try receiving a change while its draft or
   review is open.
 - Record Help work as screens change, naming affected pictures and what to
-  capture. Use the one shared manual source when the Help pass is approved.
+  capture. Use the platform’s Help source when the Help pass is approved.
   [Manual update backlog](manual-update-backlog.md)

@@ -40,9 +40,8 @@ the current platform floors.
   startup, view refreshes, command coordination, and Undo. Share portable
   coordination where it preserves the same behavior, especially save reviews,
   stale-edit checks, parsing, and refresh after a committed change.
-- The Mac’s default workspace is local. Both app targets share a sync
-  adapter for signed fake-practice trials in the dedicated development
-  container. The archived iPhone project and adapter record the earlier
+- The Mac’s default workspace is local. Both app targets use the shared sync adapter.
+  Run signed fake-data checks with [SlotIt Test](building.md#try-the-shared-test-workspace). The archived iPhone project and adapter record the earlier
   prototype data model and container.
   [Prototype archive and findings](PoC-findings.md)
 
@@ -82,7 +81,7 @@ where **Sync Now** is also available.
 | Purchases and pricing | Record purchases with the buyer’s plan or a one-off override. Show receipt terms, payments, available sessions by duration and headcount, and transfer history for both people. Correct or remove eligible receipts, transfer unused sessions, and preserve the effects of already-used or transferred credit. Include the Mac pricing settings for currency, durations, prices by headcount, plans and default, tax, and quantity discounts. Preserve saved receipt terms and handle locale-specific number entry. [Purchases](../manual/ios/purchases.md) · [Pricing setup](../manual/ios/practice-setup.md) |
 | Overview | Show Day sessions and Week, Month, and Year totals by client and group, with expandable visits, worked and upcoming hours, actual and expected amounts, currencies, and missing-data or review states. Keep the visit jump and return path. Use the same forecast, exact credit values, and per-visit rounding. [Overview contract](Phase-B-design.md#mac-overview) |
 | Undo, drafts, and safe saves | Provide a discoverable route to the edits covered by Mac Undo and Redo. Preserve text editing, stale-edit and dependency checks, and explicit approval of destructive or multi-visit changes. Keep draft recovery, save failures, and refresh retry visible during navigation and across phone lifecycle events. [Undo contract](Phase-B-design.md#mac-keyboard-driving-and-undo--redo) · [Draft safeguards](Phase-B-design.md#mac-profile-draft-safeguards) |
-| Local recovery, Help, and About | Carry over the outcomes of verified export and restore into an empty copy of SlotIt, with preview, pending-edit count, verification, and clear failure or retry states. Provide offline Help with iPhone steps and images, searchable topics, links, and enlargeable pictures. Include version/build copying, terms, the full Unlicense, dependency notices, and the SlotIt icon. [Recovery](Phase-B-design.md#first-local-mac-recovery-trial) · [Help contract](help.md) · [About](status.md#about-slotit) · [App icon](status.md#mac-app-icons) |
+| Local recovery, Help, and About | Carry over the outcomes of verified export and restore into an empty copy of SlotIt, with preview, pending-edit count, verification, and clear failure or retry states. Provide offline Help with iPhone steps and images, searchable topics, links, and enlargeable pictures. Include version/build copying, terms, the full Unlicense, dependency notices, and the SlotIt icon. [Recovery](Phase-B-design.md#first-local-mac-recovery-trial) · [Help contract](help.md) · [Build guide](building.md) |
 
 Use the Mac profile editor as the field-order baseline on both platforms.
 Show name, session defaults, contact, address, dates, notes, and references
@@ -121,8 +120,8 @@ messages visible on affected visits.
 ### First connection and recovery roles
 
 The owner approved creating a local copy of SlotIt on iPhone and later publishing
-it so an empty Mac can open it. The first signed trial starts on Mac. First
-connection checks for an existing copy in iCloud and preserves both copies
+it so an empty Mac can open it. First connection checks for an existing
+copy in iCloud and preserves both copies
 when they differ. The owner can choose to open the copy in iCloud or continue
 locally. Mac can replace the shared data with a backup. Either platform can
 start over with an empty shared workspace and adopts verified replacements.
@@ -175,7 +174,7 @@ recurrence, attendance, refund, and other ledger
 conflicts have an actionable path on either device. Include duplicate
 attendance, a move against a cancellation, and independent bookings claiming
 the same time. A visible hold blocks another booking, and repeated attendance
-consumes at most one eligible charge. [Local findings](code-review-20261201.md#completed-work)
+consumes at most one eligible charge.
 · [Reducer checks](Phase-B-design.md#automated-domain-and-local-store-cases)
 
 ### Decide what freshness the owner needs

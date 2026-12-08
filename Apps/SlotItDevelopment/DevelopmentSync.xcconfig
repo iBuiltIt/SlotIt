@@ -1,8 +1,0 @@
-// Pass this configuration explicitly for signed fake-practice checks.
-SLOTIT_MAC_SIGN_STYLE = Automatic
-SLOTIT_MAC_SIGN_IDENTITY = Apple Development
-SLOTIT_MAC_ENTITLEMENTS = Apps/SlotItDevelopment/Mac.entitlements
-SLOTIT_MAC_BUNDLE_ID = dev.slotit.KeyboardVerification
-SLOTIT_PHONE_ENTITLEMENTS[sdk=iphoneos*] = Apps/SlotItDevelopment/iPhone.entitlements
-SLOTIT_PHONE_INFO_PLIST = Apps/SlotItDevelopment/iPhoneInfo.plist
-SLOTIT_DEVELOPMENT_CONDITION = SLOTIT_DEVELOPMENT_SYNC

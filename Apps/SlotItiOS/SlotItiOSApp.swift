@@ -34,12 +34,12 @@ struct SlotItiOSApp: App {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         #if DEBUG && SLOTIT_DEVELOPMENT_SYNC
         let arguments = ProcessInfo.processInfo.arguments
-        let usesVerificationFixture = arguments.contains("--fake-practice") && arguments.contains("--verification-workspace")
+        let usesVerificationFixture = arguments.contains("--local-verification-workspace")
+            || (arguments.contains("--fake-practice") && arguments.contains("--verification-workspace"))
         #else
         let usesVerificationFixture = false
         #endif
-        if !usesVerificationFixture &&
-            (DevelopmentSyncHost.usesSharedPracticeSetup || (!PhonePractice.requestsDevelopmentSetup && PhoneDevelopmentTrial.isSelected)) {
+        if !usesVerificationFixture && !PhonePractice.requestsDevelopmentSetup {
             PhoneDevelopmentTrial()
         } else {
             PhoneWorkspace()
@@ -174,7 +174,7 @@ private struct PhoneWorkspace: View {
                 defer {
                     if (try? source.store.syncInitializationStore.requiresVerifiedAccount()) != false { showConnectedWorkspace() }
                 }
-                _ = try await connection.publishConfirmedSample(source, access: access)
+                _ = try await connection.publishConfirmedPractice(source, access: access)
             }
         }
         #endif

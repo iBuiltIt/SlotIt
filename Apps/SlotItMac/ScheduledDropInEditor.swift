@@ -445,7 +445,7 @@ private struct PlannedAttendeesEditor: View {
     private func save() {
         do {
             #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-            if let developmentSync, DevelopmentSyncHost.includesScopedRecurringPlanRoots,
+            if let developmentSync,
                let plan = scopedRecurringGuest {
                 guard let access = developmentSync.access, let binding = developmentSync.cachedBinding,
                       developmentSync.session.canPresentLocalReview(in: practice.store, binding: binding, access: access)

@@ -12,7 +12,7 @@ struct MacDevelopmentTrial: View {
     let sync: DevelopmentSyncHost
     @State private var initialized = false
     @State private var resetFailed = false
-    @State private var usesLegacyWorkspace = false
+    @State private var opensLocalWorkspace = false
     @State private var hasSeparateWorkspace = false
     @State private var choosing = false
     @State private var cloudChoice: PracticeSyncBinding?
@@ -36,16 +36,11 @@ struct MacDevelopmentTrial: View {
     @State private var pendingActivationSync: PracticeSyncBinding?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openSettings) private var openSettings
-    private let ownerPractice = DevelopmentSyncHost.usesSharedPracticeSetup
-
-    private var requestsTrialPublication: Bool {
-        DevelopmentSyncHost.deployment.environment == .development
-            && ProcessInfo.processInfo.arguments.contains("--publish-development-practice")
-    }
 
     private static let localReset = Result<Void, any Error> {
-        guard DevelopmentSyncHost.opensOwnerPractice,
+        guard DevelopmentSyncHost.deployment.environment == .development,
               ProcessInfo.processInfo.arguments.contains("--reset-owner-practice") else { return }
+        _ = try DevelopmentSyncHost.testWorkspace.get()
         do { try FileManager.default.removeItem(at: DevelopmentSyncHost.directory) }
         catch let error as CocoaError where error.code == .fileNoSuchFile { }
     }
@@ -101,13 +96,12 @@ struct MacDevelopmentTrial: View {
 
     private var workspaceWithSyncObservers: some View {
         restoreViews
-        .confirmationDialog(ownerPractice ? "Connect to iCloud?" : "Publish the sample data to iCloud?",
+        .confirmationDialog("Connect to iCloud?",
                             isPresented: $askingToPublish, titleVisibility: .visible) {
-            Button(ownerPractice ? "Connect to iCloud" : "Publish Sample Data") { Task { await connectOrPublish(allowPublish: true) } }
+            Button("Connect to iCloud") { Task { await connectOrPublish(allowPublish: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(ownerPractice ? "Open SlotIt on your iPhone with the same Apple Account to use your data."
-                 : "The signed iPhone build can open the sample data using the same Apple Account.")
+            Text("Open SlotIt on your iPhone with the same Apple Account to use your data.")
         }
         .task {
             guard !initialized else { return }
@@ -119,8 +113,8 @@ struct MacDevelopmentTrial: View {
             await verify()
         }
         .task(id: practice.map(ObjectIdentifier.init)) {
-            if usesLegacyWorkspace, practice != nil {
-                await connectOrPublish(allowPublish: publishOnOpen || requestsTrialPublication)
+            if opensLocalWorkspace, practice != nil {
+                await connectOrPublish(allowPublish: publishOnOpen)
             }
         }
         .task(id: syncIssueRequest) { await refreshSyncIssues() }
@@ -128,25 +122,21 @@ struct MacDevelopmentTrial: View {
         .onChange(of: practice?.groups) { sync.localEditCommitted() }
         .onChange(of: practice?.ledgerRevision) { sync.localEditCommitted() }
         .onChange(of: practice?.clientProfileRevisions) {
-            if DevelopmentSyncHost.includesClientProfiles { sync.localEditCommitted() }
+            sync.localEditCommitted()
         }
         .onChange(of: practice?.visitPlanningRevision) {
-            if DevelopmentSyncHost.includesDatedBlackouts || DevelopmentSyncHost.includesSessionAttention {
-                sync.localEditCommitted()
-            }
+            sync.localEditCommitted()
         }
         .onChange(of: practice?.pricingSettingsRevision) {
-            if DevelopmentSyncHost.includesSessionPricing { sync.localEditCommitted() }
+            sync.localEditCommitted()
         }
         .onChange(of: sync.revision) {
             practice?.refreshAfterSessionBookingEdit(refreshingBlackouts: true)
             practice?.refreshPackageBalances()
-            if DevelopmentSyncHost.includesSessionPricing { practice?.refreshDevelopmentPricingSettings() }
-            if DevelopmentSyncHost.includesClientProfiles {
-                Task {
-                    await practice?.refreshDevelopmentClientProfiles()
-                    await practice?.refreshDevelopmentSchedulesAndGroups()
-                }
+            practice?.refreshDevelopmentPricingSettings()
+            Task {
+                await practice?.refreshDevelopmentClientProfiles()
+                await practice?.refreshDevelopmentSchedulesAndGroups()
             }
         }
     }
@@ -157,32 +147,26 @@ struct MacDevelopmentTrial: View {
             if resetFailed {
                 ContentUnavailableView("Couldn’t clear this Mac’s copy", systemImage: "exclamationmark.triangle",
                                        description: Text("Quit SlotIt and try the clean launch again."))
-            } else if sync.access != nil, usesLegacyWorkspace || practice != nil {
+            } else if sync.access != nil, opensLocalWorkspace || practice != nil {
                 CalendarWindow(profileDraftGuard: profileDraftGuard, practice: $practice, openAttempt: $openAttempt)
                     .environment(sync)
                     .environment(\.attendanceMoveTrialAccess, attendanceMoveTrialAccess)
                     .environment(\.soloAttendanceTrial, soloAttendanceTrial)
                     .environment(\.sessionNoteComparisonAccess, noteComparisonAccess)
-                    .environment(\.requiresVerifiedSessionNoteEditing, DevelopmentSyncHost.includesSessionNotes)
+                    .environment(\.requiresVerifiedSessionNoteEditing, true)
                     .environment(\.macSyncReview, needsSyncReview ? { showingSyncIssues = true } : nil)
                     .environment(\.macSyncEditsPaused, sync.editsPaused)
                     .id(sync.cachedBinding?.generation.zone.zoneName)
             } else {
                 ContentUnavailableView {
-                    Label(ownerPractice ? "Set Up SlotIt" : "Development Workspace", systemImage: "icloud")
+                    Label("Set Up SlotIt", systemImage: "icloud")
                 } description: {
-                    if ownerPractice {
-                        if cloudChoice != nil {
-                            Text("You already have SlotIt data in iCloud. Starting over erases that data on all your devices.")
-                        } else if canCreatePractice {
-                            Text("Use the same Apple Account on your iPhone to open your SlotIt data.")
-                        } else if choosing {
-                            Text("Checking iCloud for your SlotIt data…")
-                        }
-                    } else if cloudChoice != nil && hasSeparateWorkspace {
-                        Text("Opening the iCloud sample keeps this Mac’s sample in its own local copy.")
-                    } else {
-                        Text("Open sample data to check iCloud sync.")
+                    if cloudChoice != nil {
+                        Text("You already have SlotIt data in iCloud. Starting over erases that data on all your devices.")
+                    } else if canCreatePractice {
+                        Text("Use the same Apple Account on your iPhone to open your SlotIt data.")
+                    } else if choosing {
+                        Text("Checking iCloud for your SlotIt data…")
                     }
                     if let failure = sync.failure { Text(failure) }
                 } actions: {
@@ -190,21 +174,16 @@ struct MacDevelopmentTrial: View {
                         Button("Verify iCloud Account") { Task { await verify() } }
                     } else {
                         if let cloudChoice {
-                            Button(ownerPractice ? "Sync Existing SlotIt Data" : "Open iCloud Sample") { Task { await adopt(cloudChoice) } }
-                            if ownerPractice {
-                                Button("Restore Backup…") { showingReplacementBackup = true }
-                                Button("Start Over…", role: .destructive) { confirmingStartOver = cloudChoice }
-                            }
-                        } else if ownerPractice, canCreatePractice {
+                            Button("Sync Existing SlotIt Data") { Task { await adopt(cloudChoice) } }
+                            Button("Restore Backup…") { showingReplacementBackup = true }
+                            Button("Start Over…", role: .destructive) { confirmingStartOver = cloudChoice }
+                        } else if canCreatePractice {
                             Button(hasSeparateWorkspace ? "Connect to iCloud" : "Set Up SlotIt") {
                                 publishOnOpen = true
-                                openLegacy()
+                                openLocalWorkspace()
                             }
                         } else {
                             Button("Check iCloud Again") { Task { await verify() } }
-                        }
-                        if !ownerPractice {
-                            Button(hasSeparateWorkspace ? "Keep This Mac Sample" : "Create Mac Sample", action: openLegacy)
                         }
                     }
                 }
@@ -221,7 +200,6 @@ struct MacDevelopmentTrial: View {
     }
 
     private var soloAttendanceTrial: SoloAttendanceTrial {
-        guard DevelopmentSyncHost.includesSoloAttendanceChoices else { return .ordinary }
         guard let practice else { return .scoped(nil) }
         return sync.soloAttendanceTrial(in: practice.store) {
             scenePhase == .active && !choosing && !showingReplacementBackup && restoreReview == nil
@@ -236,7 +214,7 @@ struct MacDevelopmentTrial: View {
     }
 
     private var recurringEndDateAccess: RecurringAttendeeStopInventoryAccess? {
-        guard DevelopmentSyncHost.includesRecurringEndDateReview, let practice else { return nil }
+        guard let practice else { return nil }
         return sync.recurringAttendeeStopInventoryAccess(in: practice.store) {
             scenePhase == .active && !choosing && !showingReplacementBackup && restoreReview == nil
         }
@@ -406,10 +384,10 @@ struct MacDevelopmentTrial: View {
     }
 
     private var sharedRestoreAction: SharedPracticeRestore? {
-        guard openedWorkspace != nil || (ownerPractice && cloudChoice != nil) else { return nil }
+        guard openedWorkspace != nil || cloudChoice != nil else { return nil }
         let canRestore = sync.access?.canSync == true && !choosing && !startingOver && !sync.session.isBusy && !sync.editsPaused
         let startOver: (() -> Void)?
-        if ownerPractice, canRestore, let binding = openedWorkspace?.binding, sync.session.binding == binding {
+        if canRestore, let binding = openedWorkspace?.binding, sync.session.binding == binding {
             startOver = { confirmingStartOver = binding }
         } else {
             startOver = nil
@@ -468,7 +446,7 @@ struct MacDevelopmentTrial: View {
         startingOver = false
         settingsAfterStartOver = nil
         clearSyncReviews()
-        usesLegacyWorkspace = false
+        opensLocalWorkspace = false
         cloudChoice = nil
     }
 
@@ -481,7 +459,7 @@ struct MacDevelopmentTrial: View {
         } else if let binding = sync.cachedBinding {
             pendingActivationSync = binding
             syncAfterActivationIfReady()
-        } else if initialized, !usesLegacyWorkspace, practice == nil {
+        } else if initialized, !opensLocalWorkspace, practice == nil {
             Task { await verify() }
         }
     }
@@ -512,10 +490,6 @@ struct MacDevelopmentTrial: View {
                 try await connect(opened)
                 return
             }
-            if requestsTrialPublication {
-                openLegacy()
-                return
-            }
             cloudChoice = nil
             canCreatePractice = false
             guard access.canSync else { return }
@@ -525,16 +499,16 @@ struct MacDevelopmentTrial: View {
             case .absent, .uninitialized:
                 canCreatePractice = true
             case .staging, .cutover:
-                if ownerPractice, hasSeparateWorkspace {
+                if hasSeparateWorkspace {
                     publishOnOpen = true
-                    openLegacy()
+                    openLocalWorkspace()
                 }
             }
         } catch { sync.display(error) }
     }
 
-    private func openLegacy() {
-        usesLegacyWorkspace = true
+    private func openLocalWorkspace() {
+        opensLocalWorkspace = true
         cloudChoice = nil
     }
 
@@ -552,7 +526,7 @@ struct MacDevelopmentTrial: View {
         choosing = true
         defer { choosing = false }
         let opened = try await MacDevelopmentPracticeAdoption(session: sync.session).adopt(selected: binding, access: access,
-            intoRegularPractice: ownerPractice && !hasSeparateWorkspace)
+            intoRegularPractice: !hasSeparateWorkspace)
         try await connect(opened)
     }
 
@@ -590,16 +564,14 @@ struct MacDevelopmentTrial: View {
         let loaded = try await CalendarPractice.openDevelopmentAdoption(opened)
         let location = try JSONEncoder().encode(opened.location)
         try await sync.connect(loaded.store, binding: opened.binding, location: location)
-        if DevelopmentSyncHost.includesSessionPricing {
-            loaded.pricingSyncBinding = { [weak sync = sync, weak loaded] in
-                guard let sync, let loaded, let access = sync.access, let binding = sync.cachedBinding,
-                      sync.session.canPresentLocalReview(in: loaded.store, binding: binding, access: access)
-                else { throw PracticeSyncError.headChanged }
-                return binding
-            }
+        loaded.pricingSyncBinding = { [weak sync = sync, weak loaded] in
+            guard let sync, let loaded, let access = sync.access, let binding = sync.cachedBinding,
+                  sync.session.canPresentLocalReview(in: loaded.store, binding: binding, access: access)
+            else { throw PracticeSyncError.headChanged }
+            return binding
         }
         openedWorkspace = opened
-        usesLegacyWorkspace = false
+        opensLocalWorkspace = false
         practice = loaded
         cloudChoice = nil
         if sync.access?.canSync == true { await sync.syncNow() }
@@ -698,37 +670,6 @@ struct MacDevelopmentTrial: View {
         } catch {
             sync.display(error)
         }
-    }
-
-    nonisolated static func prepareSample(_ store: PracticeStore) throws {
-        let marker = DevelopmentSyncHost.directory.appending(path: "SampleReady")
-        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
-        let existing = try store.clients()
-        let client: Client
-        if let sample = existing.first(where: { $0.name == "Avery Example" }) {
-            client = sample
-        } else {
-            client = try store.addClient(name: "Avery Example")
-        }
-        if !existing.contains(where: { $0.name == "Robin Example" }) {
-            _ = try store.addClient(name: "Robin Example")
-        }
-        if try store.appointments().isEmpty {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = store.timeZone
-            guard let next = calendar.date(byAdding: .day, value: 1, to: .now) else {
-                throw ScheduleError.invalidTime
-            }
-            let first = try AppointmentTime(day: next, minuteOfDay: 540, zone: store.timeZone, duration: 60)
-            let slot: StandingSlot
-            if let existing = try store.standingSlots().first {
-                slot = existing
-            } else {
-                slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
-            }
-            _ = try store.bookStandingVisit(slotID: slot.id, on: slot.firstTime.start)
-        }
-        try Data().write(to: marker, options: .atomic)
     }
 }
 

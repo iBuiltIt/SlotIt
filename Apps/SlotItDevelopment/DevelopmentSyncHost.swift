@@ -46,8 +46,7 @@ struct PracticeSyncIssues: Sendable {
         }.sorted { $0.time.start < $1.time.start }
         return try Self(profiles: clients.filter(\.hasProfileConflict), bookings: bookings,
             pricing: store.reviewSessionPricingConflict(),
-            hasEndDates: DevelopmentSyncHost.includesRecurringEndDateReview
-                && store.unresolvedRecurringAttendeeStops(binding: binding).contains {
+            hasEndDates: store.unresolvedRecurringAttendeeStops(binding: binding).contains {
                     $0.review.status != .waitingForDependencies
                 },
             hasCalendar: ScheduleConflictButton.hasReviews(in: store),
@@ -64,32 +63,10 @@ final class DevelopmentSyncHost {
     private static let updateRequiredMessage = "Update SlotIt to sync your data. Your edits are saved here."
     private static let unreadableChangeMessage = "Couldn’t read an iCloud change. Your edits are saved here."
     private static var diagnosticURL: URL? {
-        guard deployment.environment == .development, includesFirstSoloPrepaidAttendance,
+        guard deployment.environment == .development,
               ProcessInfo.processInfo.arguments.contains("--capture-development-sync-failure") else { return nil }
         return URL.cachesDirectory.appending(path: "SlotItDevelopmentSyncFailure.txt", directoryHint: .notDirectory)
     }
-    nonisolated static var runsDevelopmentTrial: Bool {
-        if usesSharedPracticeSetup { return true }
-        #if os(macOS)
-        guard Bundle.main.bundleIdentifier == "dev.slotit.KeyboardVerification" else { return false }
-        return ProcessInfo.processInfo.arguments.contains("--development-sync")
-        #else
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--fake-practice") || arguments.contains("--local-verification-workspace") { return false }
-        return arguments.contains("--development-sync") || arguments.contains("--development-setup-workspace")
-            || UserDefaults.standard.bool(forKey: "opensDevelopmentSync")
-            || UserDefaults.standard.string(forKey: "opensDevelopmentSetupWorkspace") != nil
-        #endif
-    }
-
-    nonisolated static var opensOwnerPractice: Bool {
-        #if SLOTIT_OWNER_PRACTICE
-        return true
-        #else
-        return false
-        #endif
-    }
-
     nonisolated static var deployment: PracticeSyncDeployment {
         #if SLOTIT_CUSTOMER_SYNC
         return .customer
@@ -98,64 +75,39 @@ final class DevelopmentSyncHost {
         #endif
     }
 
-    nonisolated static var usesSharedPracticeSetup: Bool { deployment.environment == .production || opensOwnerPractice }
+    private enum TestWorkspaceError: Error { case invalidID }
+
+    nonisolated static let testWorkspace: Result<UUID?, any Error> = Result {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard deployment.environment == .development,
+              let option = arguments.firstIndex(of: "--test-workspace") else { return nil }
+        let value = arguments.index(after: option)
+        guard arguments.indices.contains(value), let id = UUID(uuidString: arguments[value]),
+              id != sharedTestScope else {
+            throw TestWorkspaceError.invalidID
+        }
+        return id
+    }
+
+    private nonisolated static let sharedTestScope = UUID(uuid: (
+        0xa8, 0x9d, 0x35, 0xeb, 0xd8, 0xb6, 0x4b, 0xd9, 0x98, 0x28, 0xf0, 0x77, 0x9c, 0x79, 0x3d, 0x52
+    ))
 
     private nonisolated static var developmentScope: UUID? {
-        guard opensOwnerPractice else { return nil }
-        return UUID(uuid: (0xa8, 0x9d, 0x35, 0xeb, 0xd8, 0xb6, 0x4b, 0xd9,
-                           0x98, 0x28, 0xf0, 0x77, 0x9c, 0x79, 0x3d, 0x52))
-    }
-
-    nonisolated static var includesClientProfiles: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesDatedBlackouts: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesSessionNotes: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesSessionAttention: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesRecurringEndDateReview: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesSoloAttendanceChoices: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesFirstSoloPrepaidAttendance: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesScopedRecurringPlanRoots: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesSequentialNoShowClear: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesMovedVisitComparisons: Bool {
-        runsDevelopmentTrial
-    }
-
-    nonisolated static var includesSessionPricing: Bool {
-        runsDevelopmentTrial
+        guard deployment.environment == .development else { return nil }
+        return (try? testWorkspace.get()) ?? sharedTestScope
     }
 
     nonisolated static var directory: URL {
         if deployment.environment == .production {
             return URL.applicationSupportDirectory.appending(path: "SlotIt/Cloud", directoryHint: .isDirectory)
         }
-        let path = opensOwnerPractice ? "SlotIt/OwnerPractice" : "SlotIt/Verification/DevelopmentSync"
-        return URL.applicationSupportDirectory.appending(path: path, directoryHint: .isDirectory)
+        if let workspace = try? testWorkspace.get() {
+            return URL.applicationSupportDirectory
+                .appending(path: "SlotIt/Verification/Connected", directoryHint: .isDirectory)
+                .appending(path: workspace.uuidString, directoryHint: .isDirectory)
+        }
+        return URL.applicationSupportDirectory.appending(path: "SlotIt/OwnerPractice", directoryHint: .isDirectory)
     }
 
     nonisolated static var macPracticeDirectory: URL {
@@ -232,7 +184,7 @@ final class DevelopmentSyncHost {
             if let held { return held }
             if session.pendingCount > 0 { return "Saved here. \(pendingChanges(session.pendingCount))" }
             if access == nil { return "Verify your Apple Account." }
-            return Self.usesSharedPracticeSetup ? "Apple Account verified." : "Development workspace"
+            return "Apple Account verified."
         case .pending:
             let pending = pendingChanges(session.pendingCount)
             if let held { return "\(pending) \(held)" }
@@ -287,29 +239,22 @@ final class DevelopmentSyncHost {
 
     func attendanceMoveTrialAccess(in store: PracticeStore,
                                    foreground: @escaping @MainActor @Sendable () -> Bool) -> AttendanceMoveTrialAccess? {
-        let comparesSyncedMoves = Self.includesMovedVisitComparisons
-        let comparesLocalMoves = Self.deployment.environment == .development
-            && ProcessInfo.processInfo.arguments.contains("--review-development-moved-visits")
         guard let access, let binding = cachedBinding else { return nil }
         let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
             guard let self, let store, foreground(), self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
-        return AttendanceMoveTrialAccess(isAvailable: isAvailable, includesScopedReview: comparesSyncedMoves || comparesLocalMoves,
+        return AttendanceMoveTrialAccess(isAvailable: isAvailable, includesScopedReview: true,
             keepOutcome: { [weak self, weak store] review, id in
             guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
             if try store.canSettleAttendanceAfterMove(review) {
                 try self.session.verifyLocalAccess(access)
                 try store.settleAttendanceAfterMove(review, keepingAttendance: true, id: id)
                 self.localEditCommitted()
-            } else if comparesSyncedMoves {
+            } else {
                 try self.session.verifyLocalAccess(access)
                 try store.keepConnectedRecordedAttendanceAfterMove(review, for: binding, id: id)
                 self.localEditCommitted()
-            } else if comparesLocalMoves {
-                try store.keepRecordedAttendanceAfterMove(review, id: id)
-            } else {
-                throw AttendanceError.outcomeChanged
             }
         }, clearOutcome: { [weak self, weak store] review, id in
             guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
@@ -337,20 +282,7 @@ final class DevelopmentSyncHost {
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
         }
         guard isAvailable() else { return nil }
-        let saveEdit: (@MainActor @Sendable (SessionNoteComparisonAccess.Edit) throws -> Void)?
-        if Self.includesSessionNotes {
-            saveEdit = { [weak self, weak store] edit in
-                guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
-                try self.session.verifyLocalAccess(access)
-                try store.saveSessionNote(edit.text, for: edit.visitID, expectedRevisionID: edit.expectedRevisionID,
-                                          completingDraft: edit.draftID, inBoundPractice: binding)
-                self.revision += 1
-                self.localEditCommitted()
-            }
-        } else {
-            saveEdit = nil
-        }
-        return SessionNoteComparisonAccess(allowsEdits: saveEdit != nil, isAvailable: isAvailable, load: { [weak self, weak store] visitID in
+        return SessionNoteComparisonAccess(allowsEdits: true, isAvailable: isAvailable, load: { [weak self, weak store] visitID in
             guard let self, let store else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
             guard isAvailable() else { throw PracticeSyncError.headChanged }
@@ -380,14 +312,21 @@ final class DevelopmentSyncHost {
             }
             if isAvailable() {
                 self.revision += 1
-                if Self.includesSessionNotes { self.localEditCommitted() }
+                self.localEditCommitted()
             }
-        }, saveEdit: saveEdit)
+        }, saveEdit: { [weak self, weak store] edit in
+            guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
+            try self.session.verifyLocalAccess(access)
+            try store.saveSessionNote(edit.text, for: edit.visitID, expectedRevisionID: edit.expectedRevisionID,
+                                      completingDraft: edit.draftID, inBoundPractice: binding)
+            self.revision += 1
+            self.localEditCommitted()
+        })
     }
 
     func recurringAttendeeStopInventoryAccess(in store: PracticeStore,
                                               foreground: @escaping @MainActor @Sendable () -> Bool) -> RecurringAttendeeStopInventoryAccess? {
-        guard Self.runsDevelopmentTrial, let access, let binding = cachedBinding else { return nil }
+        guard let access, let binding = cachedBinding else { return nil }
         let isAvailable: @MainActor @Sendable () -> Bool = { [weak self, weak store] in
             guard let self, let store, foreground(), self.access != nil, self.cachedBinding == binding else { return false }
             return self.session.canPresentLocalReview(in: store, binding: binding, access: access)
@@ -416,7 +355,7 @@ final class DevelopmentSyncHost {
                 expectedHeads: resolution.expectedHeads, binding: binding, id: resolution.attemptID)
             if isAvailable(), let self {
                 self.revision += 1
-                if Self.includesRecurringEndDateReview { self.localEditCommitted() }
+                self.localEditCommitted()
             }
         })
 
@@ -452,6 +391,7 @@ final class DevelopmentSyncHost {
 
     func verifyAccount() async throws {
         failure = nil
+        _ = try Self.testWorkspace.get()
         #if os(iOS)
         let settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory)
         let verified = try await session.resolveAccount(cachedIdentity: settings.cachedIdentity())
@@ -505,14 +445,14 @@ final class DevelopmentSyncHost {
 
     #if os(macOS)
     func reviewPendingSessionPricing(in store: PracticeStore) -> PracticeSyncOperation? {
-        guard Self.includesSessionPricing, let access, let binding = cachedBinding,
+        guard let access, let binding = cachedBinding,
               session.canPresentLocalReview(in: store, binding: binding, access: access),
               let revisionID = try? store.sessionPricing().revisionID else { return nil }
         return try? store.previewPendingSessionPricingRevision(revisionID, for: binding)
     }
 
     func shareSessionPricing(_ reviewed: PracticeSyncOperation, in store: PracticeStore) async {
-        guard Self.includesSessionPricing, let access else { return }
+        guard let access else { return }
         failure = nil
         do {
             try await session.sharePendingSessionPricing(reviewed, in: store, access: access)
@@ -553,16 +493,17 @@ final class DevelopmentSyncHost {
             Self.logger.error("Sync error: \(String(describing: syncError), privacy: .public).")
         }
         switch error {
+        case TestWorkspaceError.invalidID:
+            failure = "Launch SlotIt Test with a valid workspace ID."
         case PracticeSyncError.wrongAccount:
             access = nil
             failure = "Verify the Apple Account you used to sync your SlotIt data."
         case PracticeSyncError.missingHead, PracticeSyncError.initializationUnavailable:
-            failure = Self.usesSharedPracticeSetup ? "There’s no SlotIt data in iCloud." : "There’s no sample data in iCloud."
+            failure = "There’s no SlotIt data in iCloud."
         case PracticeSyncError.wrongPractice:
-            failure = Self.usesSharedPracticeSetup ? "iCloud already has a different set of SlotIt data." : "iCloud already has a different set of sample data."
+            failure = "iCloud already has a different set of SlotIt data."
         case PracticeSyncError.initializationInProgress:
-            failure = Self.usesSharedPracticeSetup ? "SlotIt is setting up or restoring your data in iCloud."
-                : "SlotIt is setting up or restoring the sample data in iCloud."
+            failure = "SlotIt is setting up or restoring your data in iCloud."
         case PracticeSyncError.invalidBaseline:
             failure = "Couldn’t verify the iCloud copy. Try publishing again."
         case PracticeSyncError.sourceChanged:
@@ -578,14 +519,12 @@ final class DevelopmentSyncHost {
         case is PracticeSyncImportError:
             failure = "This version of SlotIt can’t open one of the saved records."
         case DevelopmentPracticeSyncSessionError.entitlementUnavailable:
-            failure = Self.usesSharedPracticeSetup ? "This build can’t use iCloud. Check that SlotIt is signed for iCloud."
-                : "Install the signed development build to use iCloud."
+            failure = "This build can’t use iCloud. Check that SlotIt is signed for iCloud."
         case DevelopmentPracticeSyncSessionError.busy, is CancellationError:
             break
         default:
             if !whileSyncing || access == nil || cachedBinding == nil {
-                failure = Self.usesSharedPracticeSetup ? "Couldn’t open or sync your data. Try again."
-                    : "Couldn’t open or sync the sample data. Try again."
+                failure = "Couldn’t open or sync your data. Try again."
             }
         }
     }

@@ -15,7 +15,7 @@ struct MacPrepaidReviewTrial: Sendable {
     }
 
     static func selected(arguments: [String], bundleIdentifier: String?) -> Self? {
-        guard bundleIdentifier == "dev.slotit.KeyboardVerification", !arguments.contains("--development-sync"),
+        guard bundleIdentifier == "dev.slotit.KeyboardVerification", !arguments.contains("--test-workspace"),
               let selection = PracticePrepaidReviewVerification.Scenario.selection(in: arguments)
         else { return nil }
         return Self(workspaceID: selection.workspaceID, scenario: selection.scenario)

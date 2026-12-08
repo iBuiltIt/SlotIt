@@ -161,25 +161,10 @@ final class PhonePractice {
     }
 
     #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-    private static let developmentSetupDefaultsKey = "opensDevelopmentSetupWorkspace"
-
     private static let developmentSetupSelection: Result<PhoneSetupDevelopmentWorkspace?, any Error> = Result {
-        guard DevelopmentSyncHost.deployment.environment == .development else { return nil }
-        let arguments = ProcessInfo.processInfo.arguments
-        if let index = arguments.firstIndex(of: "--development-setup-workspace") {
-            let argument = arguments.index(after: index)
-            guard arguments.indices.contains(argument), let id = UUID(uuidString: arguments[argument]) else {
-                throw ScheduleError.invalidReference
-            }
-            return PhoneSetupDevelopmentWorkspace(id: id)
-        }
-        if arguments.contains("--development-sync") || arguments.contains("--fake-practice") {
-            UserDefaults.standard.removeObject(forKey: developmentSetupDefaultsKey)
-            return nil
-        }
-        guard !arguments.contains("--local-verification-workspace"),
-              let saved = UserDefaults.standard.string(forKey: developmentSetupDefaultsKey), let id = UUID(uuidString: saved)
-        else { return nil }
+        guard DevelopmentSyncHost.deployment.environment == .development,
+              ProcessInfo.processInfo.arguments.contains("--local-first") else { return nil }
+        guard let id = try DevelopmentSyncHost.testWorkspace.get() else { throw ScheduleError.invalidReference }
         return PhoneSetupDevelopmentWorkspace(id: id)
     }
 
@@ -202,7 +187,6 @@ final class PhonePractice {
             allowedDevelopmentContainer: DevelopmentPracticeSyncSession.containerIdentifier)
         let practice = try open(in: directory, zone: .current, isFake: true, clock: Date.init,
                                 workspaceSelection: selection, developmentLocation: .setupLocal(workspace.id))
-        UserDefaults.standard.set(workspace.id.uuidString, forKey: developmentSetupDefaultsKey)
         return practice
     }
 
@@ -221,8 +205,8 @@ final class PhonePractice {
                         downloadedBinding: binding, download: download)
     }
 
-    static func openDevelopmentSample(_ sample: PhoneDevelopmentFirstConnection.Sample,
-                                      location: DevelopmentLocation = .phoneFirst) -> PhonePractice {
+    static func openPublicationSource(_ sample: PhoneDevelopmentFirstConnection.Sample,
+                                       location: DevelopmentLocation = .phoneFirst) -> PhonePractice {
         PhonePractice(store: sample.store, reader: sample.reader,
                       isFake: DevelopmentSyncHost.deployment.environment == .development, clock: Date.init,
                       workspaceSelection: nil, developmentLocation: location)

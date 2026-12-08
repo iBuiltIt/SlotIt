@@ -781,7 +781,6 @@ pricing plan or tax later leaves recorded amounts intact. [Pricing and packages]
 
 ### Personal Session Log
 
-[Slice status](status.md#mac-client-card-and-session-log)
 
 **History** on the client card opens the Session Log with **History:**
 followed by the client’s name. Put the filter selector and search field
@@ -1150,7 +1149,6 @@ payment application, and overage settlement use the recorded payer. From
 member for that visit. **Apply Prepaid Session** is a separate confirmation.
 Recheck attendance and payment at save, preserve competing ledger edits for
 review, and apply each successful debit once.
-[Slice status](status.md#mac-client-card-and-session-log)
 
 #### Disband a group
 
