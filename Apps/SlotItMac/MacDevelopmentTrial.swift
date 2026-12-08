@@ -24,6 +24,7 @@ struct MacDevelopmentTrial: View {
     @State private var attemptedReplacement: PracticeSyncBinding?
     @State private var showingReplacementBackup = false
     @State private var confirmingStartOver: PracticeSyncBinding?
+    @State private var startingOver = false
     @State private var showingRecurringEndDates = false
     @State private var restoreReview: RestoreReview?
     @State private var syncIssues = PracticeSyncIssues()
@@ -407,7 +408,7 @@ struct MacDevelopmentTrial: View {
 
     private var sharedRestoreAction: SharedPracticeRestore? {
         guard openedWorkspace != nil || (ownerPractice && cloudChoice != nil) else { return nil }
-        let canRestore = sync.access?.canSync == true && !choosing && !sync.session.isBusy && !sync.editsPaused
+        let canRestore = sync.access?.canSync == true && !choosing && !startingOver && !sync.session.isBusy && !sync.editsPaused
         let startOver: (() -> Void)?
         if ownerPractice, canRestore, let binding = openedWorkspace?.binding, sync.session.binding == binding {
             startOver = { confirmingStartOver = binding }
@@ -433,19 +434,25 @@ struct MacDevelopmentTrial: View {
                     })
                 }
             }
+            .sheet(isPresented: $startingOver) {
+                VStack(spacing: 12) {
+                    ProgressView().progressViewStyle(.circular)
+                    Text("Starting over…").font(.headline)
+                    Text("SlotIt is clearing your data from iCloud.")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(24)
+                .accessibilityElement(children: .combine)
+                .interactiveDismissDisabled()
+            }
             .focusedSceneValue(\.sharedPracticeRestore, sharedRestoreAction)
             .focusedSceneValue(\.connectPracticeToICloud, connectPracticeToICloud)
             .confirmationDialog("Erase your SlotIt data on all devices?", isPresented: Binding(
                 get: { confirmingStartOver != nil }, set: { if !$0 { confirmingStartOver = nil } }
             ), titleVisibility: .visible, presenting: confirmingStartOver) { binding in
                 Button("Erase SlotIt Data on All Devices", role: .destructive) {
-                    Task {
-                        do {
-                            try await replaceSharedPractice(binding, discardUnsent: true) {
-                                try $0.prepareEmptyPracticeReplacement(replacing: binding)
-                            }
-                        } catch { sync.display(error) }
-                    }
+                    startingOver = true
+                    Task { await eraseSharedPractice(binding) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
@@ -459,6 +466,7 @@ struct MacDevelopmentTrial: View {
         attemptedReplacement = nil
         showingReplacementBackup = false
         confirmingStartOver = nil
+        startingOver = false
         clearSyncReviews()
         usesLegacyWorkspace = false
         cloudChoice = nil
@@ -557,6 +565,19 @@ struct MacDevelopmentTrial: View {
         }
     }
 
+    private func eraseSharedPractice(_ binding: PracticeSyncBinding) async {
+        do {
+            try await replaceSharedPractice(binding, discardUnsent: true) {
+                try $0.prepareEmptyPracticeReplacement(replacing: binding)
+            }
+            // Keep the sheet open through the automatic adoption of the empty copy.
+            if sync.session.replacementRequired == nil { startingOver = false }
+        } catch {
+            startingOver = false
+            sync.display(error)
+        }
+    }
+
     private func connect(_ opened: MacDevelopmentPracticeAdoption.Opened) async throws {
         let loaded = try await CalendarPractice.openDevelopmentAdoption(opened)
         let location = try JSONEncoder().encode(opened.location)
@@ -631,7 +652,10 @@ struct MacDevelopmentTrial: View {
               sync.session.replacementRequired == target else { return }
         attemptedReplacement = target
         choosing = true
-        defer { choosing = false }
+        defer {
+            choosing = false
+            startingOver = false
+        }
         do {
             let accepted = try previous.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
             let replacement: PracticeSyncBinding

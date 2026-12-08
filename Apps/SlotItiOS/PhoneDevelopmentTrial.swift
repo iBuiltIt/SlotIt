@@ -19,6 +19,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var navigation = PhoneWorkspaceNavigation()
     @State private var checked = false
     @State private var loading = false
+    @State private var replacementProgress: ReplacementProgress?
     @State private var foregroundRequest: UUID?
     @State private var verifyingForeground = false
     @State private var foregroundVerificationFailed = false
@@ -44,6 +45,10 @@ struct PhoneDevelopmentTrial: View {
         var interrupted: DevelopmentPracticeReplacementReview?
     }
 
+    private enum ReplacementProgress {
+        case startingOver, updatingFromICloud
+    }
+
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
          onOpenLocal: (() -> Void)? = nil) {
         self.setupWorkspace = setupWorkspace
@@ -61,6 +66,28 @@ struct PhoneDevelopmentTrial: View {
 
     var body: some View {
         workspace
+        .accessibilityHidden(replacementProgress != nil)
+        .disabled(replacementProgress != nil)
+        .overlay {
+            if let replacementProgress {
+                VStack(spacing: 12) {
+                    ProgressView().progressViewStyle(.circular)
+                    Text(replacementProgress == .startingOver ? "Starting over…" : "Updating SlotIt from iCloud…")
+                        .font(.headline)
+                    if replacementProgress == .startingOver {
+                        Text("SlotIt is clearing your data from iCloud.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    Color(uiColor: .systemBackground).ignoresSafeArea()
+                }
+            }
+        }
         .background {
             PhoneTrialPrivacyCover(suspended: privacyCoverNeeded, onDeactivate: suspendForeground)
                 .allowsHitTesting(false)
@@ -237,6 +264,7 @@ struct PhoneDevelopmentTrial: View {
             cloudChoice = nil
             eraseReview = nil
             eraseFailure = nil
+            replacementProgress = nil
             hasParkedSetupPractice = false
             showingPublish = false
             preservedWork = nil
@@ -641,6 +669,7 @@ struct PhoneDevelopmentTrial: View {
         guard eraseBinding == review.binding, let current = practice, let access = sync.access else { return }
         guard review.interrupted == nil ? canStartOver : sync.session.initiatingReplacement else { return }
         loading = true
+        if !cancel { replacementProgress = .startingOver }
         defer { loading = false }
         do {
             if let interrupted = review.interrupted {
@@ -656,7 +685,10 @@ struct PhoneDevelopmentTrial: View {
             }
             try await connect(current, binding: review.binding)
             await sync.syncNow()
+            // Keep the erase message until this iPhone opens the empty copy.
+            if sync.session.replacementRequired == nil { replacementProgress = nil }
         } catch {
+            replacementProgress = nil
             if sync.access?.account == access.account, sync.session.binding == nil {
                 try? await connect(current, binding: review.binding)
             }
@@ -675,7 +707,11 @@ struct PhoneDevelopmentTrial: View {
               sync.session.replacementRequired == target else { return }
         attemptedReplacement = target
         loading = true
-        defer { loading = false }
+        if replacementProgress == nil { replacementProgress = .updatingFromICloud }
+        defer {
+            loading = false
+            replacementProgress = nil
+        }
         do {
             let accepted = try current.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
             let replacement: PracticeSyncBinding
