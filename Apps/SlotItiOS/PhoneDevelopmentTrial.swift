@@ -20,11 +20,11 @@ struct PhoneDevelopmentTrial: View {
     @State private var checked = false
     @State private var loading = false
     @State private var replacementProgress: ReplacementProgress?
-    @State private var openPricingAfterStartOver = false
     @State private var foregroundRequest: UUID?
     @State private var verifyingForeground = false
     @State private var foregroundVerificationFailed = false
     @State private var attemptedReplacement: PracticeSyncBinding?
+    @State private var offersPaymentSetup = true
     @State private var preservedWork: PracticePreservedWorkSummary?
     @State private var showingPreservedWork = false
     @State private var showingRecurringEndDates = false
@@ -266,7 +266,7 @@ struct PhoneDevelopmentTrial: View {
             eraseReview = nil
             eraseFailure = nil
             replacementProgress = nil
-            openPricingAfterStartOver = false
+            offersPaymentSetup = true
             hasParkedSetupPractice = false
             showingPublish = false
             preservedWork = nil
@@ -283,7 +283,9 @@ struct PhoneDevelopmentTrial: View {
     private func trialWorkspace(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
         return PhoneWorkspacePages(practice: practice, revision: revision, navigation: navigation,
-                                   hasSyncIssues: needsSyncAttention) { page in
+                                   hasSyncIssues: needsSyncAttention,
+                                   canChangePaymentTracking: { offersPaymentSetup && canEditWorkspace },
+                                   paymentTrackingDidChange: localEdit) { page in
             switch page {
             case .calendar:
                 calendar(practice)
@@ -311,7 +313,6 @@ struct PhoneDevelopmentTrial: View {
                     PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
                         history: scheduleHistory, syncRevision: revision, didSave: localEdit,
                         syncStatus: sync.statusMessage, canSync: canSyncNow, syncNow: syncNow,
-                        openPricingAfterStartOver: $openPricingAfterStartOver,
                         showsStartOver: ownerPractice, canStartOver: canStartOver,
                         startOver: {
                             if canStartOver, let binding = eraseBinding { eraseReview = EraseReview(binding: binding) }
@@ -324,6 +325,11 @@ struct PhoneDevelopmentTrial: View {
                     NavigationStack {
                         List {
                             Section("Account") {
+                                PaymentTrackingToggle(enabled: (try? practice.store.tracksPayments()) ?? true,
+                                                      canWrite: canEditWorkspace) { enabled in
+                                    try practice.store.setTracksPayments(enabled)
+                                    localEdit()
+                                }
                                 Button("Practice Hours", systemImage: "clock") { showingLocalHours = true }
                                     .disabled(!canEditWorkspace)
                             }
@@ -715,7 +721,7 @@ struct PhoneDevelopmentTrial: View {
             loading = false
             replacementProgress = nil
         }
-        let opensPricing = sync.session.startedOverLocally(from: source, to: target)
+        let startedHere = sync.session.startedOverLocally(from: source, to: target)
         do {
             let accepted = try current.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
             let replacement: PracticeSyncBinding
@@ -723,12 +729,9 @@ struct PhoneDevelopmentTrial: View {
             else { replacement = try await sync.adoptRequiredReplacement(in: current.store) }
             guard let opened = try connection.reopenSelected(binding: source, location: location, access: access),
                   opened.binding == replacement else { throw PracticeSyncError.headChanged }
+            offersPaymentSetup = startedHere
             try await connect(opened.practice, binding: replacement)
             await sync.syncNow()
-            if opensPricing, sync.cachedBinding == replacement, sync.access?.account == replacement.account {
-                navigation.open(.settings)
-                openPricingAfterStartOver = true
-            }
         } catch { sync.display(error) }
     }
 
@@ -844,7 +847,6 @@ private struct PhoneDevelopmentPricingSettings: View {
     let syncStatus: String
     let canSync: Bool
     let syncNow: @MainActor () async -> Void
-    @Binding var openPricingAfterStartOver: Bool
     let showsStartOver: Bool
     let canStartOver: Bool
     let startOver: () -> Void
@@ -860,16 +862,22 @@ private struct PhoneDevelopmentPricingSettings: View {
     @State private var showingHours = false
     @State private var showingHelp = false
     @State private var showingAbout = false
+    @Environment(\.tracksPayments) private var tracksPayments
 
     var body: some View {
         NavigationStack {
             List {
                 Section("Account") {
+                    PaymentTrackingToggle(enabled: tracksPayments, canWrite: syncAccess.binding() != nil) { enabled in
+                        guard syncAccess.binding() != nil else { throw PracticeSyncError.headChanged }
+                        try practice.store.setTracksPayments(enabled)
+                        didSave()
+                    }
                     Button("Practice Hours", systemImage: "clock") { showingHours = true }
                         .disabled(syncAccess.binding() == nil)
-                    if let pricingConflict {
+                    if tracksPayments, let pricingConflict {
                         Button("Review Pricing Conflict…", systemImage: "exclamationmark.circle") { shownConflict = pricingConflict }
-                    } else {
+                    } else if tracksPayments {
                         Button("Pricing", systemImage: "tag") { editing = true }
                             .disabled(syncAccess.binding() == nil)
                         if let undo = history.undoTitle {
@@ -921,12 +929,6 @@ private struct PhoneDevelopmentPricingSettings: View {
             .sheet(isPresented: $editing) {
                 PhonePricingSettingsView(practice: practice, onEdit: history.record, didSave: didSave,
                                          syncAccess: syncAccess, syncRevision: syncRevision)
-            }
-            .task(id: openPricingAfterStartOver) {
-                if openPricingAfterStartOver {
-                    openPricingAfterStartOver = false
-                    editing = true
-                }
             }
             .sheet(isPresented: Binding(get: { shownConflict != nil }, set: { if !$0 { shownConflict = nil } })) {
                 if let shownConflict, let binding = syncAccess.binding() {

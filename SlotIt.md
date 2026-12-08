@@ -206,6 +206,10 @@ Explore controls for exact times, time ranges, and broad periods (morning/aftern
 
 ## 7. Appointment status, confirmation, and attendance
 
+For a workplace that does not charge clients, turn off **Track payments**.
+The same calendar, groups, attendance, and session history work without
+setting up prices or prepaid sessions.
+
 **Do not equate "the appointment time has passed" with "the client attended."** Missed appointments happen.
 
 Consider a simple, explicit lifecycle with at least:

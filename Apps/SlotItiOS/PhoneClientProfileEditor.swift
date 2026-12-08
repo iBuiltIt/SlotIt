@@ -15,6 +15,7 @@ struct PhoneClientProfileEditor: View {
     private let draftID: UUID
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tracksPayments) private var tracksPayments
     @State private var draft: PhoneClientProfileDraft
     @State private var baseline: PhoneClientProfileDraft
     @State private var saveFailure: String?
@@ -71,12 +72,17 @@ struct PhoneClientProfileEditor: View {
                         .accessibilityIdentifier("profile-nickname")
                 }
                 Section("Sessions") {
-                    sessionLengthPicker
-                    pricePlanPicker
-                    Toggle("No Charge", isOn: Binding(
-                        get: { draft.details.noCharge == true },
-                        set: { draft.details.noCharge = $0 ? true : nil }
-                    ))
+                    if tracksPayments {
+                        sessionLengthPicker
+                        pricePlanPicker
+                        Toggle("No Charge", isOn: Binding(
+                            get: { draft.details.noCharge == true },
+                            set: { draft.details.noCharge = $0 ? true : nil }
+                        ))
+                    } else {
+                        TextField("Default session length (minutes)", value: $draft.details.soloSessionLength, format: .number)
+                            .keyboardType(.numberPad)
+                    }
                 }
                 Section("Contact") {
                     TextField("Phone", text: text($draft.details.phone))

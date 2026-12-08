@@ -146,8 +146,8 @@ struct PracticeOverviewView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
+            if practice.tracksPayments {
+                Divider()
                 HStack(alignment: .top, spacing: 16) {
                     metric("Earned") { MoneyValues(amounts: report.totals.earned, currencies: displayCurrencies) }
                     metric("Expected total") { MoneyValues(amounts: report.totals.expected, currencies: displayCurrencies) }
@@ -159,8 +159,8 @@ struct PracticeOverviewView: View {
                 Text("Excluding sales tax. Expected total adds upcoming sessions at current rates.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                issueSummary(report)
             }
+            issueSummary(report)
             Divider()
             if report.visits.isEmpty {
                 Text("No sessions in this period.").foregroundStyle(.secondary)
@@ -198,8 +198,10 @@ struct PracticeOverviewView: View {
             GridRow {
                 Text(mode == .day ? "Session" : "Client or group")
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Earned").gridColumnAlignment(.trailing)
-                Text("Expected total").gridColumnAlignment(.trailing)
+                if practice.tracksPayments {
+                    Text("Earned").gridColumnAlignment(.trailing)
+                    Text("Expected total").gridColumnAlignment(.trailing)
+                }
             }
             .font(.callout.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
@@ -245,10 +247,14 @@ struct PracticeOverviewView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(subject.name)
-            .accessibilityValue("\(isExpanded ? "Expanded" : "Collapsed"), Earned \(earned.spokenAmounts), Expected total \(expected.spokenAmounts)")
+            .accessibilityValue([isExpanded ? "Expanded" : "Collapsed",
+                practice.tracksPayments ? "Earned \(earned.spokenAmounts), Expected total \(expected.spokenAmounts)" : nil]
+                .compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint(isExpanded ? "Hide sessions" : "Show sessions")
-            earned.contentShape(Rectangle()).onTapGesture(perform: toggle).accessibilityHidden(true)
-            expected.contentShape(Rectangle()).onTapGesture(perform: toggle).accessibilityHidden(true)
+            if practice.tracksPayments {
+                earned.contentShape(Rectangle()).onTapGesture(perform: toggle).accessibilityHidden(true)
+                expected.contentShape(Rectangle()).onTapGesture(perform: toggle).accessibilityHidden(true)
+            }
         }
         .fontWeight(.medium)
     }
@@ -273,11 +279,14 @@ struct PracticeOverviewView: View {
             .buttonStyle(.plain)
             .focused($focusedVisitID, equals: visit.id)
             .accessibilityLabel("\(visit.name), \(date), \(detail)")
-            .accessibilityValue("Earned \(earned.spokenAmounts), Expected total \(expected.spokenAmounts)")
+            .accessibilityValue(practice.tracksPayments
+                ? "Earned \(earned.spokenAmounts), Expected total \(expected.spokenAmounts)" : "")
             .help("Show in Calendar")
             .id(visit.id)
-            earned.contentShape(Rectangle()).onTapGesture(perform: open).accessibilityHidden(true)
-            expected.contentShape(Rectangle()).onTapGesture(perform: open).accessibilityHidden(true)
+            if practice.tracksPayments {
+                earned.contentShape(Rectangle()).onTapGesture(perform: open).accessibilityHidden(true)
+                expected.contentShape(Rectangle()).onTapGesture(perform: open).accessibilityHidden(true)
+            }
         }
     }
 

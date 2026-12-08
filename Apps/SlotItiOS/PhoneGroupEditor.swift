@@ -23,7 +23,7 @@ struct PhoneGroupEditor: View {
     @State private var showingSaveError = false
 
     private struct Options: Sendable {
-        let offer: GroupPurchaseOffer
+        let offer: PracticeStore.GroupSchedulingOptions
         let profiles: [ClientProfile]
         let handover: GroupScheduleHandover?
     }
@@ -42,7 +42,8 @@ struct PhoneGroupEditor: View {
     private var canSave: Bool {
         guard let options else { return false }
         return hasChanges && draft.duration != nil && memberCount >= (group == nil ? 2 : 1) &&
-            memberCount <= options.offer.pricing.maximumPeople && !saving
+            memberCount <= (options.offer.pricing?.maximumPeople ?? Int.max) &&
+            (1...1440).contains(draft.duration ?? 0) && !saving
     }
 
     var body: some View {
@@ -155,30 +156,35 @@ struct PhoneGroupEditor: View {
                 }
             }
             Button("Add Member", systemImage: "person.badge.plus") { choosingMember = true }
-                .disabled(memberCount >= options.offer.pricing.maximumPeople)
+                .disabled(memberCount >= (options.offer.pricing?.maximumPeople ?? Int.max))
                 .accessibilityIdentifier("add-group-member")
         } header: {
             Text("Members")
         } footer: {
             if draft.removal != nil {
-                Text("Booked visits keep their rosters. Each member keeps their prepaid sessions.")
-            } else if memberCount >= options.offer.pricing.maximumPeople {
+                Text("Booked visits keep their rosters.")
+            } else if memberCount >= (options.offer.pricing?.maximumPeople ?? Int.max) {
                 Text("This group has reached the maximum people per session.")
             }
         }
     }
 
-    private func defaultsSection(_ pricing: SessionPricing) -> some View {
+    private func defaultsSection(_ pricing: SessionPricing?) -> some View {
         Section {
             TextField("Group name (optional)", text: $draft.name)
-            Picker("Default session length", selection: $draft.duration) {
-                if draft.duration == nil { Text("Choose a duration").tag(nil as Int?) }
-                ForEach(pricing.durations, id: \.self) { duration in
-                    Text("\(duration) minutes").tag(Optional(duration))
+            if let pricing {
+                Picker("Default session length", selection: $draft.duration) {
+                    if draft.duration == nil { Text("Choose a duration").tag(nil as Int?) }
+                    ForEach(pricing.durations, id: \.self) { duration in
+                        Text("\(duration) minutes").tag(Optional(duration))
+                    }
                 }
+            } else {
+                TextField("Default session length (minutes)", value: $draft.duration, format: .number)
+                    .keyboardType(.numberPad)
             }
         } footer: {
-            if pricing.durations.isEmpty { Text("Add a session length in Pricing Settings to save the group.") }
+            if pricing?.durations.isEmpty == true { Text("Add a session length in Pricing Settings to save the group.") }
         }
     }
 
@@ -214,8 +220,7 @@ struct PhoneGroupEditor: View {
         error = nil
         do {
             let data = try await practice.reader.read { store in
-                let account: PackagePurchaseAccount = groupID.map { .group($0) } ?? .personal(clientID)
-                let offer = try store.packagePurchaseOffer(for: account)
+                let offer = try store.groupSchedulingOptions(clientID: clientID, groupID: groupID)
                 guard offer.group?.id == groupID else { throw ClientGroupError.groupChanged }
                 return Options(offer: offer, profiles: try store.clientProfiles(),
                                handover: groupID == nil ? try store.groupScheduleHandover(for: clientID) : nil)
@@ -223,7 +228,7 @@ struct PhoneGroupEditor: View {
             guard !Task.isCancelled else { return }
             let offer = data.offer
             let next = Draft(name: offer.group?.defaults.name ?? "",
-                             duration: offer.pricing.durations.first { $0 == offer.defaultDuration })
+                             duration: offer.defaultDuration)
             options = data
             initial = next
             draft = next

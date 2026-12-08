@@ -7,6 +7,7 @@ struct PhonePracticeSettings: View {
     let didRestore: () -> Void
     var cloudSetup: (() -> PhonePracticeSetupView)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.tracksPayments) private var tracksPayments
     @ScaledMetric(relativeTo: .body) private var iconWidth = 24.0
     @State private var sheet: Sheet?
 
@@ -19,8 +20,12 @@ struct PhonePracticeSettings: View {
         NavigationStack {
             List {
                 Section("Account") {
+                    PaymentTrackingToggle(enabled: tracksPayments) { enabled in
+                        try practice.store.setTracksPayments(enabled)
+                        didChange()
+                    }
                     settingsButton("Practice Hours", icon: "clock", opens: .hours)
-                    settingsButton("Pricing", icon: "tag", opens: .pricing)
+                    if tracksPayments { settingsButton("Pricing", icon: "tag", opens: .pricing) }
                     settingsButton("Backup & Restore", icon: "externaldrive", opens: .backup)
                     if cloudSetup != nil {
                         settingsButton("Connect to iCloud", icon: "icloud", opens: .cloud)

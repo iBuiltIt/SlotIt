@@ -65,12 +65,17 @@ public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
     public let upgrade: VisitSessionUpgrade?
     private let individualPayments: [UUID: GroupAttendeePayment]?
     private let complimentaryGuestCount: Int?
+    private let paymentTrackingDisabled: Bool?
 
     public var headcount: Int { attendeeIDs.count + (guestCount ?? 0) }
     public var attendeePayments: [UUID: GroupAttendeePayment] { individualPayments ?? [:] }
     public var noChargeGuestCount: Int { complimentaryGuestCount ?? 0 }
+    public var wasRecordedWithPaymentsOff: Bool { paymentTrackingDisabled == true }
     public var billedHeadcount: Int { headcount - attendeePayments.count - noChargeGuestCount }
     public var needsPayment: Bool { billedHeadcount > 0 && purchaseID == nil }
+    public var hasRecordedBilling: Bool {
+        billedHeadcount > 0 || attendeePayments.values.contains { $0 != .noCharge }
+    }
     package var hasOpenGroupPayment: Bool {
         if case .open = overage { return true }
         return needsPayment
@@ -79,7 +84,8 @@ public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
 
     public init(attendeeIDs: Set<UUID>, purchaseID: UUID?, guestCount: Int = 0,
                 overage: GroupAttendanceOverage? = nil, attendeePayments: [UUID: GroupAttendeePayment] = [:],
-                payerID: UUID? = nil, noChargeGuestCount: Int = 0, upgrade: VisitSessionUpgrade? = nil) {
+                payerID: UUID? = nil, noChargeGuestCount: Int = 0, upgrade: VisitSessionUpgrade? = nil,
+                wasRecordedWithPaymentsOff: Bool = false) {
         self.attendeeIDs = attendeeIDs
         self.purchaseID = purchaseID
         self.guestCount = guestCount == 0 ? nil : guestCount
@@ -88,6 +94,7 @@ public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
         self.upgrade = upgrade
         individualPayments = attendeePayments.isEmpty ? nil : attendeePayments
         complimentaryGuestCount = noChargeGuestCount == 0 ? nil : noChargeGuestCount
+        paymentTrackingDisabled = wasRecordedWithPaymentsOff ? true : nil
     }
 
     package func groupBilledDropIns(in roster: GroupRoster) -> Set<UUID> {

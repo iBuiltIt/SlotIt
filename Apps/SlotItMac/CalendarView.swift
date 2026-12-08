@@ -1042,6 +1042,7 @@ struct CalendarView: View {
 }
 
 private struct DayTimeline: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let day: DateInterval
     let calendar: Calendar
     let hours: PracticeHours
@@ -1709,7 +1710,8 @@ private struct DayTimeline: View {
                 Button("Clear Attendance…") { openGroupAttendance(appointment, .attendance) }
             } else if !soloAttendanceTrial.isScoped && ordinaryAttendance {
                 attendanceActions(for: appointment)
-            } else if !soloAttendanceTrial.isScoped && !card.isPaused && outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
+            } else if tracksPayments && !soloAttendanceTrial.isScoped && !card.isPaused &&
+                        outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
                 Button("Review Payment…") { reviewPayment(appointment) }
             }
             let recurringSlot = bookedStandingStarts[appointment.id]?.slot
@@ -1809,7 +1811,11 @@ private struct DayTimeline: View {
         else if card.isPaused { scheduling = "Paused by blackout" }
         else if card.proposalIssue != nil { scheduling = "Needs a new time" }
         else { scheduling = confirmed ? "Time locked" : nil }
-        let attendance = outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
+        let attendance = if !tracksPayments, outcome?.hasPaymentIssue == true {
+            VisitAttendance.attended.rawValue
+        } else {
+            outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
+        }
         let plan = conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
         let moveReview = attendanceMoveReviews.contains(card.id) ? "Moved visit needs review" : nil
         return [scheduling, plan, moveReview, attendance].compactMap { $0 }

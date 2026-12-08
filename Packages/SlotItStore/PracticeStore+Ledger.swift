@@ -80,6 +80,16 @@ extension PracticeStore {
         }
     }
 
+    public func hasBillingHistory(for clientID: UUID) throws -> Bool {
+        try sessionLog(for: clientID, includingCharges: true).contains { entry in
+            switch entry.activity {
+            case .visit(let decision): decision.quarterUnits > 0
+            case .groupVisit: false
+            default: true
+            }
+        }
+    }
+
     public func sessionLog(for clientID: UUID, includingCharges: Bool = false) throws -> [SessionLogEntry] {
         try db.read { db in
             _ = try Self.client(withID: clientID, in: db)
@@ -296,11 +306,12 @@ extension PracticeStore {
         try validateLedgerDate(date)
         return try db.read { db in
             let snapshot = try ledgerSnapshot(db)
+            let tracksPayments = snapshot.tracksPayments
             let recorded = snapshot.outcomes.values.compactMap(\.decision)
                 .filter { $0.visitDate == date }.reduce(0) { $0 + $1.value }
             let projected = try bookingStates(in: db).reduce(into: 0) { total, booking in
                 let outcome = snapshot.outcomes[booking.id]
-                guard booking.group == nil, booking.time?.civilDate == date, booking.overlappingBookingIDs.isEmpty,
+                guard tracksPayments, booking.group == nil, booking.time?.civilDate == date, booking.overlappingBookingIDs.isEmpty,
                       !snapshot.noChargeClientIDs.contains(booking.clientID), !snapshot.conflictedProfileIDs.contains(booking.clientID),
                       snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true,
                       outcome?.decision == nil, outcome?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id)
@@ -392,6 +403,29 @@ extension PracticeStore {
 
     public func practiceBilling() throws -> PracticeBilling {
         try db.read { try ledgerSnapshot($0).practiceBilling().settings }
+    }
+
+    public func tracksPayments() throws -> Bool {
+        try db.read { try ledgerSnapshot($0).tracksPayments }
+    }
+
+    public func needsPaymentTrackingSetup() throws -> Bool {
+        try db.read { db in
+            guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM current_client)") != true else { return false }
+            let ledger = try ledgerSnapshot(db)
+            return try ledger.billingPolicy(.practice).heads.isEmpty &&
+                sessionPricing(from: ledger).revisionID == nil
+        }
+    }
+
+    public func setTracksPayments(_ enabled: Bool) throws {
+        try db.write { db in
+            let settings = try ledgerSnapshot(db).practiceBilling().settings
+            let updated = PracticeBilling(visitRate: settings.visitRate, guest: settings.guest,
+                allowsLateCancellationCharge: settings.allowsLateCancellationCharge,
+                allowsNoShowCharge: settings.allowsNoShowCharge, tracksPayments: enabled)
+            try writeBilling(.practice(updated), clientID: nil, in: db)
+        }
     }
 
     public func clientBilling(clientID: UUID) throws -> ClientBilling {
@@ -812,7 +846,8 @@ extension PracticeStore {
                                              binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool = false,
                                              in db: Database) throws {
         guard snapshot.outcomes[booking.id] == nil,
-              input.kind != .attended || snapshot.noChargeClientIDs.contains(booking.clientID) || includesFirstSoloPrepaidAttendance,
+              input.kind != .attended || !snapshot.tracksPayments ||
+                snapshot.noChargeClientIDs.contains(booking.clientID) || includesFirstSoloPrepaidAttendance,
               try isEligibleSoloAttendanceTrialBooking(booking, binding: binding, in: db),
               try PracticeSoloAttendanceConflictSync.canReview(booking, for: binding, in: self, db: db)
         else { throw AttendanceError.outcomeChanged }
@@ -1062,8 +1097,17 @@ extension PracticeStore {
             else { throw AttendanceError.appointmentNotEligible }
             observed = time
         }
-        if historical == nil, snapshot.conflictedProfileIDs.contains(booking.clientID) {
+        let tracksPayments = snapshot.tracksPayments
+        if historical == nil, tracksPayments, snapshot.conflictedProfileIDs.contains(booking.clientID) {
             throw PracticeRevisionConflict.client(booking.clientID)
+        }
+        let addsAttendanceWithoutBilling = !tracksPayments && (historical?.quarterUnits ?? 0) == 0 &&
+            historical?.packagePayment == nil
+        if addsAttendanceWithoutBilling ||
+            (historical?.noCharge == true && !input.chargeMissedVisit) {
+            guard !input.chargeMissedVisit else { throw AttendanceError.invalidEntry }
+            return AttendanceDecision(input: input, scheduled: observed, regularValue: 0, guestValue: 0,
+                                      guestUsage: .none, policyRevision: nil, noCharge: true)
         }
         let noCharge = historical.map { $0.noCharge == true } ?? snapshot.noChargeClientIDs.contains(booking.clientID)
         if noCharge {

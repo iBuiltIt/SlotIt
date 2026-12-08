@@ -264,15 +264,18 @@ extension PracticeStore {
                   reassignPayerTo == nil, recordedChoiceID == nil else { throw AttendanceError.appointmentNotEligible }
         }
         let roster = session.roster
+        let previous = session.review?.decision
+        let keepsPaymentsOff = previous?.wasRecordedWithPaymentsOff == true ||
+            (!snapshot.tracksPayments && previous?.hasRecordedBilling != true)
         var affectedClients = Set(roster.members.map(\.id)).union(attendees ?? [])
         affectedClients.insert(session.appointment.client.id)
         if let reassignPayerTo { affectedClients.insert(reassignPayerTo) }
-        if let disputed = affectedClients.intersection(snapshot.conflictedProfileIDs).sorted(by: { $0.uuidString < $1.uuidString }).first {
+        if !keepsPaymentsOff,
+           let disputed = affectedClients.intersection(snapshot.conflictedProfileIDs).sorted(by: { $0.uuidString < $1.uuidString }).first {
             throw PracticeRevisionConflict.client(disputed)
         }
         let soloHost = session.appointment.group == nil ? session.appointment.client.id : nil
         guard session.review?.hasPendingOperations != true else { throw AttendanceError.outcomeNeedsReview }
-        let previous = session.review?.decision
         if let recordedChoiceID {
             guard let choice = session.review?.recordedChoices.first(where: { $0.id == recordedChoiceID }),
                   choice.decision?.attendeeIDs == attendees, (choice.decision?.guestCount ?? 0) == guestCount
@@ -343,6 +346,21 @@ extension PracticeStore {
         }
         guard selfChargingMembers?.isSubset(of: (attendees ?? []).intersection(roster.members.map(\.id))) != false,
               soloHost == nil || selfChargingMembers?.isEmpty != false else { throw AttendanceError.invalidEntry }
+        if keepsPaymentsOff {
+            let decision = attendees.map {
+                GroupAttendanceDecision(attendeeIDs: $0, purchaseID: nil, guestCount: guestCount,
+                    attendeePayments: Dictionary(uniqueKeysWithValues: $0.map { ($0, .noCharge) }),
+                    noChargeGuestCount: guestCount, wasRecordedWithPaymentsOff: true)
+            }
+            let operation = GroupAttendanceOperation(appointmentID: session.id, roster: roster,
+                scheduled: session.appointment.time, bookingHeads: session.bookingHeads,
+                predecessors: session.review?.headIDs ?? [], decision: decision, soloHostID: soloHost)
+            return GroupAttendancePreview(operation: operation, previousPackage: nil, previousOwnerName: nil,
+                selectedPackage: nil, smallerPackage: nil, selectedOwnerName: nil, appliesPrepaidSession: false,
+                appliesPersonalSessionFor: nil, useSmallerPackage: useSmallerPackage,
+                additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
+                reassignPayerTo: nil, recordedChoiceID: nil)
+        }
         let duration = session.appointment.time.duration
         let priorPurchase = previous?.purchaseID.flatMap { snapshot.byID[$0] }
         let legacyGroupCredit = soloHost == nil && previous?.payerID == nil && priorPurchase != nil && priorPurchase?.clientID == nil

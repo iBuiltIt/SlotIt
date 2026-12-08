@@ -77,7 +77,8 @@ extension PracticeStore {
                     } else if let solo, !ledger.soloPackageConflicts.contains(visit.id) {
                         switch solo.packagePayment {
                         case .prepaid(let id): earned = packageValues.charge(id)
-                        case .needsPayment: flags.insert(.payment)
+                        case .needsPayment:
+                            if ledger.tracksPayments { flags.insert(.payment) }
                         case nil:
                             if solo.value != 0 { earned[.canadianDollar] = solo.value }
                         }

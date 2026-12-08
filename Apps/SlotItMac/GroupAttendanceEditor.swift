@@ -45,6 +45,10 @@ struct GroupAttendanceEditor: View {
     }
 
     private var isCorrection: Bool { session.review?.blocksBookingEdit == true }
+    private var showsBilling: Bool {
+        let prior = session.review?.decision
+        return prior?.wasRecordedWithPaymentsOff != true && (practice.tracksPayments || prior?.hasRecordedBilling == true)
+    }
     private var selection: Set<UUID>? { clearing ? nil : attendees }
     private var memberIDs: Set<UUID> { Set(session.roster.members.map(\.id)) }
     private var scheduledClientIDs: Set<UUID> {
@@ -152,14 +156,14 @@ struct GroupAttendanceEditor: View {
                 Toggle("Clear recorded attendance", isOn: $clearing).toggleStyle(.checkbox)
             }
         }
-        Divider()
-        if let smaller = preview?.smallerPackage, !clearing {
-            Toggle("Use 1 session from \(smaller.label) and record overage", isOn: smallerPackageSelection)
-                .toggleStyle(.checkbox)
-        }
         if let soloKind {
             if soloKind == .noShow, canSave { Text("Record a no-show for this visit.").font(.callout) }
-        } else if let preview {
+        } else if showsBilling, let preview {
+            Divider()
+            if let smaller = preview.smallerPackage, !clearing {
+                Toggle("Use 1 session from \(smaller.label) and record overage", isOn: smallerPackageSelection)
+                    .toggleStyle(.checkbox)
+            }
             Text(effectText(preview)).font(.callout.weight(.medium))
             personalPaymentRows(preview)
         }
@@ -252,7 +256,7 @@ struct GroupAttendanceEditor: View {
     }
 
     private func showsMemberSelfCharge(_ memberID: UUID) -> Bool {
-        guard let group = session.appointment.group, attendees.contains(memberID),
+        guard showsBilling, let group = session.appointment.group, attendees.contains(memberID),
               session.review?.decision?.attendeePayments[memberID] != .noCharge,
               !practice.noChargeClientIDs.contains(memberID) else { return false }
         let payer = session.review?.decision?.payerID ?? practice.groups.first { $0.id == group.id }?.ownerID
@@ -277,7 +281,7 @@ struct GroupAttendanceEditor: View {
                         Text(detail).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if session.review?.decision?.attendeeIDs.contains(client.id) != true,
+                    if showsBilling, session.review?.decision?.attendeeIDs.contains(client.id) != true,
                        !practice.noChargeClientIDs.contains(client.id) {
                         Toggle("Charge Self", isOn: Binding(
                             get: { ownSessions.contains(client.id) },
@@ -413,7 +417,7 @@ struct GroupAttendanceEditor: View {
             case .review(let updated):
                 guard choice == nil else { throw AttendanceError.outcomeChanged }
                 self.preview = updated
-                notice = "The available sessions changed. Review the updated charge before saving."
+                notice = "The attendance details changed. Review them before saving."
             }
         } catch AttendanceError.attendeesNeedReview {
             notice = "Planned attendees changed. Reopen this visit to review the updated list."

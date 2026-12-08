@@ -19,17 +19,20 @@ struct PricingSettingsView: View {
     @State private var needsReload = false
     @State private var showingHours = false
 
-    private var canSave: Bool { saved != nil && draft != saved && !needsReload }
+    private var canSave: Bool { practice?.tracksPayments != false && saved != nil && draft != saved && !needsReload }
     private var hasChanges: Bool { saved != nil && (draft != saved || !newDuration.isEmpty) }
 
     var body: some View {
         Group {
-            if let saved {
+            if practice?.tracksPayments == false {
+                ScrollView {
+                    settingsHeader.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                }
+            } else if let saved {
                 settings(saved)
             } else {
                 VStack {
-                    practiceHoursButton
-                    iCloudSettings.padding([.horizontal, .top], 20)
+                    settingsHeader.padding([.horizontal, .top], 20)
                     if let message {
                         ContentUnavailableView {
                             Label("Pricing settings are unavailable", systemImage: "exclamationmark.circle")
@@ -60,7 +63,9 @@ struct PricingSettingsView: View {
         .background { QuitDraftObserver { hasChanges ? "pricing settings" : nil } }
         .focusedSceneValue(\.settingsSaveAction, saveAction)
         .focusedSceneValue(\.profileUndoContext, practice.map { ProfileUndoContext(practice: $0, editingProfile: canSave) })
-        .task { if saved == nil { load() } }
+        .task(id: practice?.tracksPayments) {
+            if saved == nil, practice?.tracksPayments != false { load() }
+        }
         .onChange(of: draft) {
             if draft != saved && !needsReload { message = nil }
         }
@@ -72,6 +77,18 @@ struct PricingSettingsView: View {
             } else {
                 load()
             }
+        }
+    }
+
+    private var settingsHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let practice {
+                PaymentTrackingToggle(enabled: practice.tracksPayments, canWrite: canEditPracticeHours(),
+                                      save: practice.setTracksPayments)
+                    .toggleStyle(.checkbox)
+            }
+            practiceHoursButton
+            iCloudSettings
         }
     }
 
@@ -109,8 +126,7 @@ struct PricingSettingsView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    practiceHoursButton
-                    iCloudSettings
+                    settingsHeader
                     currency
                     HStack(alignment: .top, spacing: 16) {
                         sessionSetup.frame(maxWidth: .infinity)

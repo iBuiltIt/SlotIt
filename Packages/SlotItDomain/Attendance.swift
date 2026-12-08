@@ -55,17 +55,23 @@ public struct PracticeBilling: Equatable, Codable, Sendable {
     public let guest: GuestTerms
     public let allowsLateCancellationCharge: Bool
     public let allowsNoShowCharge: Bool
+    private let paymentsDisabled: Bool?
+
+    public var tracksPayments: Bool { paymentsDisabled != true }
 
     public init(visitRate: Int = 0, guest: GuestTerms = GuestTerms(),
-                allowsLateCancellationCharge: Bool = false, allowsNoShowCharge: Bool = false) {
+                allowsLateCancellationCharge: Bool = false, allowsNoShowCharge: Bool = false,
+                tracksPayments: Bool = true) {
         self.visitRate = visitRate
         self.guest = guest
         self.allowsLateCancellationCharge = allowsLateCancellationCharge
         self.allowsNoShowCharge = allowsNoShowCharge
+        paymentsDisabled = tracksPayments ? nil : true
     }
 
     public func permitsCharge(for kind: AttendanceKind) -> Bool {
-        (kind == .lateCancellation && allowsLateCancellationCharge) || (kind == .noShow && allowsNoShowCharge)
+        tracksPayments && ((kind == .lateCancellation && allowsLateCancellationCharge) ||
+                           (kind == .noShow && allowsNoShowCharge))
     }
 }
 

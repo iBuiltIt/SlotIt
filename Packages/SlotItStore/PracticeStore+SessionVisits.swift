@@ -67,9 +67,12 @@ extension PracticeStore {
 
     /// Bookings are available across all dates. Project only standing visits that
     /// have yet to finish, using the same schedule and attendee plans as Calendar.
-    public func sessionVisits(for clientID: UUID, projecting days: [Date]) throws -> [SessionVisit] {
+    public func sessionVisits(for clientID: UUID, projecting days: [Date], includingBilling: Bool = false) throws -> [SessionVisit] {
         let cutoff = now()
-        return try db.read { try sessionVisits(for: clientID, projecting: days, asOf: cutoff, in: $0)[clientID] ?? [] }
+        return try db.read {
+            try sessionVisits(for: clientID, projecting: days, asOf: cutoff,
+                includingBilling: includingBilling, in: $0)[clientID] ?? []
+        }
     }
 
     public func sessionAttentionSummary() throws -> (clientIDs: Set<UUID>, refreshAt: Date) {
@@ -116,7 +119,8 @@ extension PracticeStore {
             case .booking: days = []
             case .proposal: days = [visit.time.start]
             }
-            let rows = try sessionVisits(for: clientID, projecting: days, asOf: cutoff, matching: visit.id, in: db)
+            let rows = try sessionVisits(for: clientID, projecting: days, asOf: cutoff, matching: visit.id,
+                                         includingBilling: true, in: db)
             guard expected.kind.canSleep,
                   let current = rows[clientID]?.first?.attentionIssues(at: cutoff).first(where: { $0.key == expected.key }),
                   current == expected, current.isSleeping(at: cutoff) == (date == nil) else {
@@ -134,9 +138,12 @@ extension PracticeStore {
 
     func sessionVisits(for clientID: UUID? = nil, projecting days: [Date], asOf cutoff: Date,
                        matching visitID: UUID? = nil, during period: DateInterval? = nil,
-                       snapshot: LedgerSnapshot? = nil, in db: Database) throws -> [UUID: [SessionVisit]] {
+                       includingBilling: Bool = false, snapshot: LedgerSnapshot? = nil,
+                       in db: Database) throws -> [UUID: [SessionVisit]] {
         let bookings = try bookingStates(in: db)
         let ledger = try snapshot ?? ledgerSnapshot(db)
+        let tracksPayments = ledger.tracksPayments
+        let showsBilling = tracksPayments || includingBilling
         let clients = try Row.fetchAll(db, sql: "SELECT * FROM current_client").map(PracticeDataRecords.client)
         let people = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
         if let clientID, people[clientID] == nil { throw ScheduleError.clientUnavailable }
@@ -192,7 +199,8 @@ extension PracticeStore {
             let hasOutcome = decision != nil || solo?.decision != nil
             let disputedProfile = !attached.isDisjoint(with: ledger.conflictedProfileIDs) ||
                 (soloHostID ?? owners[roster.id]).map(ledger.conflictedProfileIDs.contains) == true
-            let allowExpectedCharge = !disputed && !disputedProfile && !hasOutcome && !blocked && blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
+            let allowExpectedCharge = tracksPayments && !disputed && !disputedProfile && !hasOutcome && !blocked &&
+                blackouts.isEmpty && booking?.phase != .cancelled && time.end > cutoff
             let expectedPayer = soloHostID ?? owners[roster.id] ?? (period == nil ? nil : booking?.clientID)
             let recordedPayer = decision?.payerID ?? shared?.settled?.soloHostID ??
                 decision?.purchaseID.flatMap { ledger.byID[$0]?.clientID }
@@ -212,8 +220,10 @@ extension PracticeStore {
                        absences.contains { absence in regularIDs.contains { absence.overlaps(clientID: $0, time: time) } })) {
                 sharedIssues.append(.needsNewTime)
             }
-            if ((!hasOutcome && disputed) || disputedProfile) || solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true ||
-                solo?.hasActiveCancellation == true || shared?.needsReview == true {
+            if (!hasOutcome && disputed) || (showsBilling && disputedProfile) ||
+                solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true || solo?.hasActiveCancellation == true ||
+                shared?.hasPendingOperations == true || shared?.hasAttendanceConflict == true ||
+                (showsBilling && shared?.hasPackageConflict == true) {
                 sharedIssues.append(.attendanceReview)
             }
             let plannedIDs = attached.filter { !disputed && saved?.away.contains(.client($0)) != true }
@@ -239,11 +249,13 @@ extension PracticeStore {
             for person in relevantPeople {
                 let isParticipant = attached.contains(person)
                 var issues = sharedIssues
-                if let decision, recordedPayer == person, case .open = decision.overage { issues.append(.overage) }
-                if (isParticipant && solo?.decision?.packagePayment == .needsPayment) ||
-                    (recordedPayer == person && decision?.needsPayment == true) ||
-                    decision?.attendeePayments[person] == .needsPayment {
-                    issues.append(.needsPayment)
+                if showsBilling {
+                    if let decision, recordedPayer == person, case .open = decision.overage { issues.append(.overage) }
+                    if (isParticipant && solo?.decision?.packagePayment == .needsPayment) ||
+                        (recordedPayer == person && decision?.needsPayment == true) ||
+                        decision?.attendeePayments[person] == .needsPayment {
+                        issues.append(.needsPayment)
+                    }
                 }
                 var kinds = issues
                 if booking != nil && isParticipant && outcome == nil && !wasRemoved && blackouts.isEmpty {

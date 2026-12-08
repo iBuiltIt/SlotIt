@@ -6,7 +6,6 @@ import SlotItStore
 @main
 struct SlotItApp: App {
     @NSApplicationDelegateAdaptor(ProfileUndoMenu.self) private var profileUndoMenu
-    @State private var checkedStartupSettings = false
     @State private var practice: CalendarPractice?
     @State private var openAttempt = 0
     #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
@@ -81,7 +80,7 @@ struct SlotItApp: App {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
         if DevelopmentSyncHost.runsDevelopmentTrial {
             MacDevelopmentTrial(profileDraftGuard: profileUndoMenu.profileDraftGuard,
-                                checkedStartupSettings: $checkedStartupSettings, practice: $practice,
+                                practice: $practice,
                                 openAttempt: $openAttempt, sync: sync)
         } else {
             calendarWindow
@@ -93,7 +92,7 @@ struct SlotItApp: App {
 
     private var calendarWindow: some View {
         CalendarWindow(profileDraftGuard: profileUndoMenu.profileDraftGuard,
-                       checkedStartupSettings: $checkedStartupSettings, practice: $practice, openAttempt: $openAttempt)
+                       practice: $practice, openAttempt: $openAttempt)
     }
 }
 
@@ -306,18 +305,17 @@ private struct HelpCommand: View {
 
 struct CalendarWindow: View {
     let profileDraftGuard: ProfileDraftGuard
-    @Binding var checkedStartupSettings: Bool
     @Binding var practice: CalendarPractice?
-    @Environment(\.openSettings) private var openSettings
+    var offersPaymentSetup = true
     @State private var openFailure: String?
     @Binding var openAttempt: Int
 
     var body: some View {
         Group {
             if let practice {
-                WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard)
+                WorkspaceView(practice: practice, profileDraftGuard: profileDraftGuard,
+                              offersPaymentSetup: offersPaymentSetup)
                     .id(ObjectIdentifier(practice))
-                    .task { showStartupSettingsIfNeeded(for: practice) }
             } else if let openFailure {
                 ContentUnavailableView {
                     Label(openFailure, systemImage: "calendar.badge.exclamationmark")
@@ -332,14 +330,6 @@ struct CalendarWindow: View {
             }
         }
         .task(id: openAttempt) { if practice == nil { await open() } }
-    }
-
-    private func showStartupSettingsIfNeeded(for practice: CalendarPractice) {
-        guard !checkedStartupSettings else { return }
-        checkedStartupSettings = true
-        if practice.clients.isEmpty, let pricing = try? practice.store.sessionPricing(), pricing.revisionID == nil {
-            openSettings()
-        }
     }
 
     private func open() async {
@@ -375,6 +365,15 @@ func openMacPracticeStore() throws -> PracticeStore {
 
 private func openMacPractice() throws -> (store: PracticeStore, url: URL) {
     #if DEBUG
+    let arguments = ProcessInfo.processInfo.arguments
+    if Bundle.main.bundleIdentifier == "dev.slotit.KeyboardVerification",
+       let option = arguments.firstIndex(of: "--local-verification-workspace") {
+        guard arguments.indices.contains(option + 1), let id = UUID(uuidString: arguments[option + 1])
+        else { throw ScheduleError.invalidReference }
+        let url = URL.applicationSupportDirectory.appending(path: "SlotIt/Verification", directoryHint: .isDirectory)
+            .appending(path: id.uuidString, directoryHint: .isDirectory).appending(path: "Practice.sqlite")
+        return (try PracticeStore(url: url), url)
+    }
     if MacPrepaidReviewTrial.isRequested {
         guard let trial = MacPrepaidReviewTrial.current else { throw PracticeSyncError.invalidHead }
         return try trial.open()
@@ -430,6 +429,7 @@ private struct WorkspacePlanning: Identifiable {
 struct WorkspaceView: View {
     let practice: CalendarPractice
     let profileDraftGuard: ProfileDraftGuard
+    let offersPaymentSetup: Bool
     @Environment(\.macSyncReview) private var macSyncReview
     @Environment(\.macSyncEditsPaused) private var macSyncEditsPaused
     @Environment(\.timeZone) private var deviceTimeZone
@@ -455,9 +455,10 @@ struct WorkspaceView: View {
     @State private var clientSearchRequest = 0
     @State private var planningHistory: [UUID: WorkspacePlanning] = [:]
 
-    init(practice: CalendarPractice, profileDraftGuard: ProfileDraftGuard) {
+    init(practice: CalendarPractice, profileDraftGuard: ProfileDraftGuard, offersPaymentSetup: Bool = true) {
         self.practice = practice
         self.profileDraftGuard = profileDraftGuard
+        self.offersPaymentSetup = offersPaymentSetup
         #if DEBUG
         if MacPrepaidReviewTrial.current != nil, let first = practice.appointments.min(by: { $0.time.start < $1.time.start }) {
             _day = State(initialValue: first.time.start)
@@ -479,6 +480,9 @@ struct WorkspaceView: View {
             workspaceContent.disabled(macSyncEditsPaused)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .environment(\.tracksPayments, practice.tracksPayments)
+        .modifier(PaymentTrackingSetup(reader: practice.reader,
+            canWrite: { offersPaymentSetup && !macSyncEditsPaused }, save: practice.setTracksPayments))
         .sheet(item: planningPresentation) { planning in
             planning.sheet.content(practice: practice, draft: planning.draft,
                                    viewPerson: { open(.clients($0)) }, viewGroup: { open(.group($0)) })
@@ -957,6 +961,7 @@ final class CalendarPractice {
     let store: PracticeStore
     let reader: PracticeReader
     private(set) var hours: PracticeHours
+    private(set) var tracksPayments: Bool
     private(set) var practiceHoursRevision = 0
     private(set) var clients: [Client]
     private var clientIdentityDetails: [UUID: String]
@@ -1032,6 +1037,7 @@ final class CalendarPractice {
         self.store = store
         self.reader = reader
         hours = snapshot.hours
+        tracksPayments = snapshot.tracksPayments
         let profiles = snapshot.profiles
         clients = profiles.map(\.client)
         clientIdentityDetails = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, Self.identityDetail(for: $0)) })
@@ -1110,7 +1116,7 @@ final class CalendarPractice {
             let profile = try? store.clientProfile(id: client.id)
             return String(profile?.details.soloSessionLength ?? 60)
         case .group(let group):
-            guard weekly, let balances = try? store.groupPackageBalances(groupID: group.id) else {
+            guard tracksPayments, weekly, let balances = try? store.groupPackageBalances(groupID: group.id) else {
                 return String(group.defaults.duration)
             }
             return String(GroupPackage.preferredWeeklyDuration(defaultMinutes: group.defaults.duration,
@@ -1467,6 +1473,7 @@ final class CalendarPractice {
     func refreshPackageBalances() {
         // Day, history and reports read the committed ledger independently of the balance snapshot.
         ledgerRevision += 1
+        if let enabled = try? store.tracksPayments() { tracksPayments = enabled }
         balanceRefresh?.cancel()
         balanceRefresh = Task {
             do {
@@ -1486,6 +1493,12 @@ final class CalendarPractice {
                 if !Task.isCancelled { balanceRefreshFailed = true }
             }
         }
+    }
+
+    func setTracksPayments(_ enabled: Bool) throws {
+        _ = try pricingSyncBinding?()
+        try store.setTracksPayments(enabled)
+        refreshPackageBalances()
     }
 
     func recordPackagePurchase(_ purchase: GroupPackagePurchase, for account: PackagePurchaseAccount,
@@ -1540,6 +1553,7 @@ final class CalendarPractice {
     }
 
     func sessionsRemaining(for clientID: UUID?, group roster: GroupRoster?, duration: Int?) -> Int? {
+        guard tracksPayments else { return nil }
         guard let roster else { return clientID.flatMap { soloSessionsRemaining(for: $0, duration: duration) } }
         guard let ownerID = groupOwnerID(for: roster), let duration, (1...1440).contains(duration) else { return nil }
         let sessions = GroupPackage.remainingSessions(duration: duration, headcount: roster.members.count,

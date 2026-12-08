@@ -322,7 +322,7 @@ private struct PlannedAttendeesEditor: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if case .client(let id) = person.person {
+            if practice.tracksPayments, case .client(let id) = person.person {
                 VStack(alignment: .leading, spacing: 1) {
                     if practice.noChargeClientIDs.contains(id) {
                         Text("No Charge").font(.caption).foregroundStyle(.secondary)
@@ -584,7 +584,7 @@ private struct ScheduledDropInEditor: View {
                     }
                 }
             }
-            if case .client(let id) = person {
+            if practice.tracksPayments, case .client(let id) = person {
                 if practice.noChargeClientIDs.contains(id) {
                     Text("No Charge").font(.callout).foregroundStyle(.secondary)
                 } else {

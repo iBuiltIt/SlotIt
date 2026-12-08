@@ -16,6 +16,7 @@ struct GroupPackagesView: View {
     @State private var purchaseRecorded = false
     @State private var unassigned: [GroupPackage: Int] = [:]
     @State private var hasLegacyPurchases = false
+    @State private var hasBillingHistory = false
     @State private var showsCreditMove = false
     @State private var overageCount = 0
     @State private var overageHistory: [GroupOverageAdjustment] = []
@@ -31,30 +32,32 @@ struct GroupPackagesView: View {
                         HStack { sessionActions }
                         VStack(alignment: .leading) { sessionActions }
                     }
-                    Text("Available Sessions").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    let available = balances?.filter { $0.value > 0 }
-                    if let available, !available.isEmpty {
-                        let countColumnSample = max(999, available.values.max() ?? 0).formatted()
-                        ForEach(available.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
-                            let count = (available[package] ?? 0).formatted()
-                            HStack(spacing: 4) {
-                                ZStack(alignment: .trailing) {
-                                    Text(countColumnSample).hidden()
-                                    Text(count)
+                    if practice.tracksPayments {
+                        Text("Available Sessions").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        let available = balances?.filter { $0.value > 0 }
+                        if let available, !available.isEmpty {
+                            let countColumnSample = max(999, available.values.max() ?? 0).formatted()
+                            ForEach(available.keys.sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
+                                let count = (available[package] ?? 0).formatted()
+                                HStack(spacing: 4) {
+                                    ZStack(alignment: .trailing) {
+                                        Text(countColumnSample).hidden()
+                                        Text(count)
+                                    }
+                                    .monospacedDigit()
+                                    Text("× \(package.label)")
                                 }
-                                .monospacedDigit()
-                                Text("× \(package.label)")
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(count) × \(package.label)")
                             }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("\(count) × \(package.label)")
                         }
-                    }
-                    if let earlier = practice.sessionBalances[memberID], earlier.remainingQuarterUnits > 0 {
-                        PackageDetailRow(label: "Earlier sessions", value: sessionCountText(earlier.remainingQuarterUnits))
-                    } else if practice.sessionBalances[memberID] == nil {
-                        Button("Reload Earlier Sessions", action: practice.refreshPackageBalances)
-                    } else if balances != nil, available?.isEmpty == true {
-                        Text("No available sessions").foregroundStyle(.secondary)
+                        if let earlier = practice.sessionBalances[memberID], earlier.remainingQuarterUnits > 0 {
+                            PackageDetailRow(label: "Earlier sessions", value: sessionCountText(earlier.remainingQuarterUnits))
+                        } else if practice.sessionBalances[memberID] == nil {
+                            Button("Reload Earlier Sessions", action: practice.refreshPackageBalances)
+                        } else if balances != nil, available?.isEmpty == true {
+                            Text("No available sessions").foregroundStyle(.secondary)
+                        }
                     }
                 }
             } else {
@@ -62,7 +65,7 @@ struct GroupPackagesView: View {
                     if let openPurchaseHistory, hasLegacyPurchases {
                         Button("Group Purchase History", action: openPurchaseHistory)
                     }
-                    if unassigned.values.contains(where: { $0 > 0 }) {
+                    if practice.tracksPayments, unassigned.values.contains(where: { $0 > 0 }) {
                         ForEach(unassigned.keys.filter { unassigned[$0, default: 0] > 0 }
                             .sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }, id: \.self) { package in
                             PackageDetailRow(label: package.label, value: "\(unassigned[package, default: 0]) unassigned")
@@ -115,11 +118,15 @@ struct GroupPackagesView: View {
             .accessibilityValue(needsAttention ? "Needs Attention" : "")
             .accessibilityHint("Open the session log")
         }
-        if let openPurchaseHistory { Button("Purchases", action: openPurchaseHistory) }
-        Button("Buy", action: openPurchase).accessibilityLabel("Buy Sessions").disabled(archived)
-        Button("Transfer") { showsCreditMove = true }
-            .accessibilityLabel("Transfer Sessions")
-            .disabled(balances?.values.contains(where: { $0 > 0 }) != true)
+        if let openPurchaseHistory, practice.tracksPayments || hasBillingHistory {
+            Button(practice.tracksPayments ? "Purchases" : "Purchase History", action: openPurchaseHistory)
+        }
+        if practice.tracksPayments {
+            Button("Buy", action: openPurchase).accessibilityLabel("Buy Sessions").disabled(archived)
+            Button("Transfer") { showsCreditMove = true }
+                .accessibilityLabel("Transfer Sessions")
+                .disabled(balances?.values.contains(where: { $0 > 0 }) != true)
+        }
     }
 
     private func openPurchase() {
@@ -146,6 +153,9 @@ struct GroupPackagesView: View {
                 hasLegacyPurchases = !legacy.history.isEmpty
             } else {
                 balances = try practice.store.soloPackages(clientID: memberID).balances
+                if !practice.tracksPayments {
+                    hasBillingHistory = try practice.store.hasBillingHistory(for: memberID)
+                }
             }
             let overages = try group.map { try practice.store.groupOverageSummary(groupID: $0.id) }
             overageCount = overages?.openCount ?? 0

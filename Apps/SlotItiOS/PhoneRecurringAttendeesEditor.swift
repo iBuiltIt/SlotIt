@@ -3,6 +3,7 @@ import SlotItStore
 import SwiftUI
 
 struct PhoneRecurringAttendeeScheduleEditor: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let practice: PhonePractice
     let start: StandingBookingStart
     let person: DropInPerson
@@ -98,7 +99,7 @@ struct PhoneRecurringAttendeeScheduleEditor: View {
                             .environment(\.calendar, practice.calendar)
                             .environment(\.timeZone, practice.calendar.timeZone)
                     }
-                    if case .client(let id) = person {
+                    if tracksPayments, case .client(let id) = person {
                         if catalog.isNoCharge(id) {
                             Text("No Charge").foregroundStyle(.secondary)
                         } else {

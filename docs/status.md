@@ -4,6 +4,27 @@ Updated 2026-12-08.
 
 ## Current focus
 
+The owner approved a workspace-wide **Track payments** switch for Mac and
+iPhone. It is available in first setup and Settings. With payments off,
+new clients and groups can be scheduled without Pricing, including guests
+and standing visits. New attendance, no-shows, and cancellations use no
+prepaid sessions. History and Overview keep attendance and hours. Earlier
+payment issues and receipts are available from **Billing history** and
+**Purchase History**. Update both connected apps before changing the switch.
+The isolated Mac walkthrough created two fake clients and a 45-minute
+group, booked a visit, saved attendance with an unnamed guest, and showed
+the guest in History and 45 minutes worked in Overview. It saved a weekly
+group booking and recorded its first visit as a no-show. The iPhone
+Simulator saved the first-use choice across relaunch. A separate check
+used Settings to turn off payments, created and booked a group, and
+recorded attendance with an unnamed guest without a payment prompt.
+The focused shared tests passed for standing visits, guests, correcting
+uncharged no-shows with payments off, billing history, duplicate and
+out-of-order delivery, and pending backup restore. Both iCloud-enabled
+app configurations compiled.
+Signed-device delivery remains open.
+[Payment tracking contract](Phase-B-design.md#work-without-payments)
+
 The owner approved individual **Attended** from 15 minutes before the
 scheduled start and **No-show** from the scheduled start in Mac and iPhone
 Calendar. Group attendance uses the same cutoffs, including standing visits.
@@ -20,15 +41,13 @@ See the [attendance contract](Phase-B-design.md#3-attendance-and-prepaid-session
 and [Help backlog](manual-update-backlog.md).
 
 **Start Over…** is in the connected Mac **File** menu and under
-**Settings > Account** on iPhone. The owner approved opening **Settings** on
-Mac or **Pricing Settings** on iPhone after a successful erase, on the device
-that started it. Both show **Starting over…** during the erase. The iPhone
+**Settings > Account** on iPhone. After a successful erase, the device
+that started it opens the payment choice in the new workspace. Both show
+**Starting over…** during the erase. The iPhone
 shows **Updating SlotIt from iCloud…** when opening another device’s
-replacement. In an isolated signed workspace, each initiator opened its
-editor and the receiving device stayed in Calendar. Both confirmation
-cancellations kept the current screen. The Mac-authored 60-minute solo and
-two-person rates reached iPhone, and the iPhone-authored 45-minute solo
-rate reached Mac after **Sync Now**. Previous signed interruption checks
+replacement. The signed erase walkthrough predates the payment choice.
+Both confirmation cancellations kept the current screen. Changes made
+after a completed erase reached the other device. Signed interruption checks
 verified that iPhone can continue a staged erase after relaunch and Mac can
 cancel it through **Review Sync Issues**. All 29 focused preparation,
 adoption, and recovery tests passed, including the check that keeps the

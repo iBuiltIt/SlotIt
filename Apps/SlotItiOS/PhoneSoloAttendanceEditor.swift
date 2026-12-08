@@ -3,6 +3,7 @@ import SlotItStore
 import SwiftUI
 
 struct PhoneSoloAttendanceEditor: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let practice: PhonePractice
     let appointment: Appointment
     var trialAccess: SoloAttendanceTrialAccess? = nil
@@ -181,10 +182,12 @@ struct PhoneSoloAttendanceEditor: View {
                 Toggle("Charge for the missed visit", isOn: $chargeMissedVisit)
             }
             if let preview, previewChoice == request {
-                Label(effect(of: preview), systemImage: "checkmark.circle")
-                    .accessibilityIdentifier("attendance-effect")
+                if tracksPayments || preview.balanceChangeInQuarterUnits != 0 {
+                    Label(effect(of: preview), systemImage: "checkmark.circle")
+                        .accessibilityIdentifier("attendance-effect")
+                }
             } else if choice != nil && error == nil {
-                ProgressView("Checking sessions")
+                ProgressView(tracksPayments ? "Checking sessions" : "Checking attendance")
             }
         } footer: {
             if let previous = session.review.decision {
@@ -241,8 +244,8 @@ struct PhoneSoloAttendanceEditor: View {
                           roster.scheduledDropIns.isEmpty, roster.plannedAway.isEmpty
                     else { throw AttendanceError.attendeesNeedReview }
                 }
-                return Session(bookingHeads: booking.headIDs, review: review,
-                               allowsNoShowCharge: try store.practiceBilling().permitsCharge(for: .noShow),
+                let allowsCharge = try store.tracksPayments() && store.practiceBilling().permitsCharge(for: .noShow)
+                return Session(bookingHeads: booking.headIDs, review: review, allowsNoShowCharge: allowsCharge,
                                trialChoices: nil)
             }
             guard !Task.isCancelled, accessIsAvailable else { return }

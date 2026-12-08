@@ -294,6 +294,7 @@ struct PhoneClientsView: View {
 }
 
 private struct PhoneClientDetailView: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let practice: PhonePractice
     let identity: String?
     let pricing: SessionPricing?
@@ -499,8 +500,10 @@ private struct PhoneClientDetailView: View {
         }
         Section("Sessions") {
             LabeledContent("Default session length", value: length)
-            LabeledContent("Price plan", value: plan)
-            if details.noCharge == true { LabeledContent("Billing", value: "No Charge") }
+            if tracksPayments {
+                LabeledContent("Price plan", value: plan)
+                if details.noCharge == true { LabeledContent("Billing", value: "No Charge") }
+            }
         }
         if details.phone != nil || details.email != nil || address != nil {
             Section("Contact") {

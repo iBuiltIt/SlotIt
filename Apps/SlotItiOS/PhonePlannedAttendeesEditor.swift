@@ -3,6 +3,7 @@ import SlotItStore
 import SwiftUI
 
 struct PhonePlannedAttendeesEditor: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let practice: PhonePractice
     let target: PlannedAttendeesTarget
     var recurringSlot: StandingSlot?
@@ -299,7 +300,9 @@ struct PhonePlannedAttendeesEditor: View {
 
     @ViewBuilder
     private func payerControl(_ attendee: PlannedDropIn, id: UUID, plan: ScheduledDropInPlan?, review: PlannedAttendeesReview) -> some View {
-        if catalog.isNoCharge(id) {
+        if !tracksPayments {
+            EmptyView()
+        } else if catalog.isNoCharge(id) {
             Text("No Charge").font(.caption).foregroundStyle(.secondary)
         } else {
             if plan == nil {

@@ -857,8 +857,10 @@ private struct ClientProfileView: View {
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
                 detail("Nickname", details.greetingName ?? client.name.split(whereSeparator: \.isWhitespace).first.map(String.init))
                 detail("Default session length", details.soloSessionLength.map { "\($0) minutes" })
-                detail("Price plan", pricePlanName(for: details))
-                if details.noCharge == true { detail("Billing", "No Charge") }
+                if practice.tracksPayments {
+                    detail("Price plan", pricePlanName(for: details))
+                    if details.noCharge == true { detail("Billing", "No Charge") }
+                }
                 detail("Phone", details.phone)
                 detail("Email", details.email)
                 detail("Address", formattedAddress(details))
@@ -979,6 +981,7 @@ private struct ClientProfileView: View {
 }
 
 private struct ClientProfileFields: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     private enum Field: Hashable {
         case firstName, lastName, nickname, phone, email, addressLine1, addressLine2, city, postalCode, birthday, startDate, notes
         case pricingPlan, sessionLength, noCharge
@@ -1002,12 +1005,17 @@ private struct ClientProfileFields: View {
                 focus(.firstName, TextField("First name", text: $fields.firstName))
                 focus(.lastName, TextField("Last name", text: $fields.lastName))
                 focus(.nickname, TextField("Nickname", text: $fields.nickname))
-                sessionLengthEditor
-                pricePlanEditor
-                focus(.noCharge, Toggle("No Charge", isOn: Binding(
-                    get: { fields.details.noCharge == true },
-                    set: { fields.details.noCharge = $0 ? true : nil }
-                )).toggleStyle(.checkbox))
+                if tracksPayments {
+                    sessionLengthEditor
+                    pricePlanEditor
+                    focus(.noCharge, Toggle("No Charge", isOn: Binding(
+                        get: { fields.details.noCharge == true },
+                        set: { fields.details.noCharge = $0 ? true : nil }
+                    )).toggleStyle(.checkbox))
+                } else {
+                    focus(.sessionLength, TextField("Default session length (minutes)",
+                        value: $fields.details.soloSessionLength, format: .number))
+                }
                 focus(.phone, TextField("Phone", text: text($fields.details.phone)))
                 focus(.email, TextField("Email", text: text($fields.details.email)))
 

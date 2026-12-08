@@ -4,23 +4,26 @@ import SwiftUI
 struct PhoneOverviewTotals: View {
     let report: PracticeOverview
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.tracksPayments) private var tracksPayments
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if dynamicType.isAccessibilitySize {
                 worked
-                earned
+                if tracksPayments { earned }
                 remaining
-                expected
+                if tracksPayments { expected }
             } else {
                 Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 10) {
                     GridRow {
                         worked.frame(maxWidth: .infinity, alignment: .leading)
                         remaining.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    GridRow {
-                        earned
-                        expected
+                    if tracksPayments {
+                        GridRow {
+                            earned
+                            expected
+                        }
                     }
                 }
             }
@@ -33,9 +36,11 @@ struct PhoneOverviewTotals: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Text("Excluding sales tax")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if tracksPayments {
+                Text("Excluding sales tax")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
             ForEach(PracticeOverview.Issue.allCases, id: \.self) { issue in
                 if let count = report.issueCounts[issue] {
                     Text(PhoneOverviewLabels.issue(issue, count: count))
@@ -107,6 +112,7 @@ struct PhoneOverviewVisitRow: View {
 }
 
 struct PhoneOverviewMoneyPair: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let totals: PracticeOverview.Totals
     let defaultCurrency: BillingCurrency
     let showsCurrencyCode: Bool
@@ -117,9 +123,11 @@ struct PhoneOverviewMoneyPair: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         let currencies = PhoneOverviewLabels.currencies(totals, defaultCurrency: defaultCurrency)
-        layout {
-            metric("Earned", amounts: totals.earned, currencies: currencies)
-            metric("Expected total", amounts: totals.expected, currencies: currencies)
+        if tracksPayments {
+            layout {
+                metric("Earned", amounts: totals.earned, currencies: currencies)
+                metric("Expected total", amounts: totals.expected, currencies: currencies)
+            }
         }
     }
 

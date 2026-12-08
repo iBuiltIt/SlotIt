@@ -20,10 +20,14 @@ public struct GroupDefaults: Equatable, Codable, Sendable {
         self.name = trimmed?.isEmpty == false ? trimmed : nil
     }
 
-    public func validate(pricing: SessionPricing, memberCount: Int) throws {
+    public func validate(pricing: SessionPricing?, memberCount: Int) throws {
         guard memberCount > 0 else { throw ClientGroupError.keepGroupMember }
-        guard memberCount <= pricing.maximumPeople else { throw ClientGroupError.capacityExceeded }
-        guard pricing.durations.contains(duration) else { throw ClientGroupError.selectDuration }
+        if let pricing {
+            guard memberCount <= pricing.maximumPeople else { throw ClientGroupError.capacityExceeded }
+            guard pricing.durations.contains(duration) else { throw ClientGroupError.selectDuration }
+        } else if !(1...1440).contains(duration) {
+            throw ClientGroupError.selectDuration
+        }
     }
 }
 

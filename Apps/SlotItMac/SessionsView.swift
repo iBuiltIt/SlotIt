@@ -129,6 +129,7 @@ struct SessionsView: View {
         let notes: Int
         let ledger: Int
         let refresh: Int
+        let showsBilling: Bool
         #if DEBUG || SLOTIT_CUSTOMER_SYNC
         var canReviewPrepaid = false
         var prepaidBinding: PracticeSyncBinding?
@@ -196,6 +197,9 @@ struct SessionsView: View {
 
     private var filter: VisitFilter { reading.filter }
     private var search: String { reading.search }
+    @State private var hasBillingHistory = false
+    @State private var showsBillingHistory = false
+    private var showsBilling: Bool { practice.tracksPayments || showsBillingHistory }
 
     private var calendar: Calendar { practice.calendar }
     private var format: Date.FormatStyle {
@@ -254,6 +258,9 @@ struct SessionsView: View {
                 .frame(maxWidth: 245)
                 .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
                 Spacer()
+                if !practice.tracksPayments && hasBillingHistory {
+                    Toggle("Billing history", isOn: $showsBillingHistory).toggleStyle(.checkbox)
+                }
                 Button("New Appointment") {
                     draft = .new(day: .now, participant: client.map(BookingParticipant.client))
                 }
@@ -373,64 +380,76 @@ struct SessionsView: View {
     }
 
     private func visitColumns(_ rows: [SessionVisit], width: CGFloat, asOf now: Date) -> some View {
-        let dateWidth: CGFloat = 96
-        let timeWidth: CGFloat = 62
-        let durationWidth: CGFloat = 52
         let chargeWidth: CGFloat = filter == .scheduled ? 98 : 63
-        let actionsWidth: CGFloat = 65
-        // The table adds space for insets between each column and for its scroll bar.
-        let remaining = max(128, width - dateWidth - timeWidth - durationWidth - chargeWidth - actionsWidth - 133)
-        let groupWidth = remaining * 0.54
-        return Table(rows) {
-            TableColumn(TextColumn.date.rawValue) { row in
-                SessionCellText(cellText(.date, for: row, asOf: now))
-            }
-            .width(min: 54, ideal: dateWidth, max: 180)
-            TableColumn(TextColumn.start.rawValue) { row in
-                SessionCellText(cellText(.start, for: row, asOf: now))
-            }
-            .width(min: 48, ideal: timeWidth, max: 120)
-            TableColumn(TextColumn.duration.rawValue) { row in
-                SessionCellText(cellText(.duration, for: row, asOf: now))
-            }
-            .width(min: 52, ideal: durationWidth, max: 110)
-            TableColumn(TextColumn.group.rawValue) { row in
-                if let name = row.groupName {
-                    let count = row.attendedDropIns
-                    let label = count == 0 ? name : "\(name), \(count) \(count == 1 ? "drop-in" : "drop-ins") attended"
-                    HStack(spacing: Self.groupSpacing) {
-                        SessionCellText(name)
-                        if count > 0 { Text("+\(count)").fixedSize().help(label) }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(label)
+        // Allow room for the divider insets and scroller.
+        let remaining = max(128, width - 96 - 62 - 52 - (showsBilling ? chargeWidth : 0) - 65 - 133)
+        return Group {
+            if showsBilling {
+                Table(rows) {
+                    visitDetailsColumns(remaining: remaining, asOf: now)
+                    TableColumn(chargeHeading) { row in chargeCell(for: row, asOf: now) }
+                        .width(min: chargeWidth, ideal: chargeWidth, max: 170)
+                    visitActionsColumn(asOf: now)
+                }
+            } else {
+                Table(rows) {
+                    visitDetailsColumns(remaining: remaining, asOf: now)
+                    visitActionsColumn(asOf: now)
                 }
             }
-            .width(min: 55, ideal: groupWidth)
-            TableColumn(TextColumn.status.rawValue) { row in
-                HStack(spacing: Self.statusSpacing) {
-                    SessionCellText(cellText(.status, for: row, asOf: now), detail: status(for: row, asOf: now))
-                    if let text = row.note?.text {
-                        SessionNoteButton(text: text) { noteRequest = sessionNoteRequest(for: row) }
-                    }
-                }
-            }
-            .width(min: 58, ideal: remaining - groupWidth)
-            TableColumn(chargeHeading) { row in
-                chargeCell(for: row, asOf: now)
-            }
-            .width(min: chargeWidth, ideal: chargeWidth, max: 170)
-            TableColumn("Actions") { row in
-                Menu("Actions") { actions(for: row, asOf: now) }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .accessibilityLabel("Actions for \(row.time.start.formatted(format.month().day().hour().minute()))")
-            }
-            .width(min: actionsWidth, ideal: actionsWidth, max: 130)
         }
         .background(SessionColumnFitting { title in
             fittedContentWidth(for: title, rows: rows, asOf: now)
         })
+    }
+
+    @TableColumnBuilder<SessionVisit, Never>
+    private func visitDetailsColumns(remaining: CGFloat, asOf now: Date) -> some TableColumnContent<SessionVisit, Never> {
+        let groupWidth = remaining * 0.54
+        TableColumn(TextColumn.date.rawValue) { row in
+            SessionCellText(cellText(.date, for: row, asOf: now))
+        }
+        .width(min: 54, ideal: 96, max: 180)
+        TableColumn(TextColumn.start.rawValue) { row in
+            SessionCellText(cellText(.start, for: row, asOf: now))
+        }
+        .width(min: 48, ideal: 62, max: 120)
+        TableColumn(TextColumn.duration.rawValue) { row in
+            SessionCellText(cellText(.duration, for: row, asOf: now))
+        }
+        .width(min: 52, ideal: 52, max: 110)
+        TableColumn(TextColumn.group.rawValue) { row in
+            if let name = row.groupName {
+                let count = row.attendedDropIns
+                let label = count == 0 ? name : "\(name), \(count) \(count == 1 ? "drop-in" : "drop-ins") attended"
+                HStack(spacing: Self.groupSpacing) {
+                    SessionCellText(name)
+                    if count > 0 { Text("+\(count)").fixedSize().help(label) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+            }
+        }
+        .width(min: 55, ideal: groupWidth)
+        TableColumn(TextColumn.status.rawValue) { row in
+            HStack(spacing: Self.statusSpacing) {
+                SessionCellText(cellText(.status, for: row, asOf: now), detail: status(for: row, asOf: now))
+                if let text = row.note?.text {
+                    SessionNoteButton(text: text) { noteRequest = sessionNoteRequest(for: row) }
+                }
+            }
+        }
+        .width(min: 58, ideal: remaining - groupWidth)
+    }
+
+    private func visitActionsColumn(asOf now: Date) -> some TableColumnContent<SessionVisit, Never> {
+        TableColumn("Actions") { row in
+            Menu("Actions") { actions(for: row, asOf: now) }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("Actions for \(row.time.start.formatted(format.month().day().hour().minute()))")
+        }
+        .width(min: 65, ideal: 65, max: 130)
     }
 
     private func cellText(_ column: TextColumn, for row: SessionVisit, asOf now: Date) -> String {
@@ -844,7 +863,8 @@ struct SessionsView: View {
     private var request: SessionRequest {
         let request = SessionRequest(clientID: clientID, daysAhead: includesProjections ? daysAhead : 0,
             searchDay: includesProjections ? searchDay : nil, planning: practice.visitPlanningRevision,
-            notes: practice.sessionNotesRevision, ledger: practice.ledgerRevision, refresh: refresh)
+            notes: practice.sessionNotesRevision, ledger: practice.ledgerRevision, refresh: refresh,
+            showsBilling: showsBilling)
         #if DEBUG || SLOTIT_CUSTOMER_SYNC
         var query = request
         query.canReviewPrepaid = prepaidReviewAccess?.isAvailable() == true
@@ -862,13 +882,13 @@ struct SessionsView: View {
             #if DEBUG || SLOTIT_CUSTOMER_SYNC
             let prepaidAccess = query.canReviewPrepaid ? prepaidReviewAccess : nil
             #endif
-            let (rows, menus, plans, conflicts, prepaidReviews) = try await practice.reader.read { store in
+            let (rows, menus, plans, conflicts, prepaidReviews, hasBillingHistory) = try await practice.reader.read { store in
                 var days: [Date] = []
                 if query.daysAhead > 0 {
                     days = store.sessionProjectionDates(asOf: .now, daysAhead: query.daysAhead)
                     if let date = query.searchDay, let first = days.first, date >= first { days.append(date) }
                 }
-                let visits = try store.sessionVisits(for: query.clientID, projecting: days)
+                let visits = try store.sessionVisits(for: query.clientID, projecting: days, includingBilling: query.showsBilling)
                 let recorded = Set(visits.filter { $0.outcome != nil }.map(\.id))
                 let soloConflicts = Set(visits.compactMap { row -> UUID? in
                     guard row.issues.contains(.attendanceReview), case .booking(let booking) = row.source,
@@ -885,10 +905,11 @@ struct SessionsView: View {
                 }
                 #endif
                 return (visits, try store.attendanceCorrectionMenus(for: recorded), try? store.dayAttendeePlans(),
-                        soloConflicts, prepaidReviews)
+                        soloConflicts, prepaidReviews, try store.hasBillingHistory(for: query.clientID))
             }
             guard !Task.isCancelled, query == request else { return }
             visits = rows
+            self.hasBillingHistory = hasBillingHistory
             corrections = menus
             if let plans { attendeePlans = plans }
             attendeePlansUnavailable = plans == nil

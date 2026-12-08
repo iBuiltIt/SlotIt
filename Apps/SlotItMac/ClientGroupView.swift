@@ -321,7 +321,7 @@ private struct GroupDisbandReview: View {
 struct InlineGroupDraft {
     let client: Client
     let group: ClientGroup?
-    let pricing: SessionPricing
+    let pricing: SessionPricing?
     let scheduleHandover: GroupScheduleHandover?
     private let originalDuration: Int?
     var duration: Int?
@@ -331,12 +331,12 @@ struct InlineGroupDraft {
     var useWeeklySchedule = false
     var message: String?
 
-    init(client: Client, offer: GroupPurchaseOffer, scheduleHandover: GroupScheduleHandover?) {
+    init(client: Client, offer: PracticeStore.GroupSchedulingOptions, scheduleHandover: GroupScheduleHandover?) {
         self.client = client
         group = offer.group
         pricing = offer.pricing
         self.scheduleHandover = scheduleHandover
-        originalDuration = offer.pricing.durations.first { $0 == offer.defaultDuration }
+        originalDuration = offer.defaultDuration
         duration = originalDuration
         name = offer.group?.defaults.name ?? ""
     }
@@ -344,13 +344,14 @@ struct InlineGroupDraft {
     var title: String { group?.roster.name ?? "a new group for \(client.name)" }
     var members: [Client] { group?.members ?? [client] }
     var memberCount: Int { members.filter { $0.id != removedMemberID }.count + additions.count }
+    var hasRoom: Bool { memberCount < (pricing?.maximumPeople ?? Int.max) }
     var hasChanges: Bool {
         useWeeklySchedule || removedMemberID != nil || !additions.isEmpty ||
             duration != originalDuration || name != (group?.defaults.name ?? "")
     }
     var canSave: Bool {
-        hasChanges && memberCount >= (group == nil ? 2 : 1) && memberCount <= pricing.maximumPeople &&
-            duration != nil
+        hasChanges && memberCount >= (group == nil ? 2 : 1) &&
+            memberCount <= (pricing?.maximumPeople ?? Int.max) && (1...1440).contains(duration ?? 0)
     }
 }
 
@@ -364,8 +365,7 @@ final class InlineGroupEdits {
     func open(for client: Client, group: ClientGroup?, in practice: CalendarPractice) throws {
         let id = group?.id ?? client.id
         if drafts[id] == nil {
-            let account = group.map { PackagePurchaseAccount.group($0.id) } ?? .personal(client.id)
-            let offer = try practice.store.packagePurchaseOffer(for: account)
+            let offer = try practice.store.groupSchedulingOptions(clientID: client.id, groupID: group?.id)
             guard offer.group?.id == group?.id else { throw ClientGroupError.groupChanged }
             let handover = group == nil ? try practice.store.groupScheduleHandover(for: client.id) : nil
             drafts[id] = InlineGroupDraft(client: client, offer: offer, scheduleHandover: handover)
@@ -385,7 +385,7 @@ final class InlineGroupEdits {
             message = "\(client.name) is already on the member list."
         } else if !client.isActive(on: AppointmentTime.dayKey(now, in: practice.calendar)) {
             message = "\(client.name) must be active to join a group."
-        } else if draft.memberCount >= draft.pricing.maximumPeople {
+        } else if !draft.hasRoom {
             message = "This group has reached the maximum people per session in Settings."
         } else {
             draft.additions.append(clientID)
@@ -520,13 +520,17 @@ struct InlineGroupEditor: View {
             }
 
             TextField("Group name (optional)", text: $draft.name)
-            Picker("Default session length", selection: $draft.duration) {
-                if draft.duration == nil { Text("Choose a duration").tag(nil as Int?) }
-                ForEach(draft.pricing.durations, id: \.self) { Text("\($0) minutes").tag(Optional($0)) }
+            if let pricing = draft.pricing {
+                Picker("Default session length", selection: $draft.duration) {
+                    if draft.duration == nil { Text("Choose a duration").tag(nil as Int?) }
+                    ForEach(pricing.durations, id: \.self) { Text("\($0) minutes").tag(Optional($0)) }
+                }
+            } else {
+                TextField("Default session length (minutes)", value: $draft.duration, format: .number)
             }
             if let message = draft.message {
                 Text(message).foregroundStyle(.secondary)
-            } else if draft.pricing.durations.isEmpty {
+            } else if draft.pricing?.durations.isEmpty == true {
                 Text("Add session lengths in SlotIt Settings.").foregroundStyle(.secondary)
             }
             HStack {

@@ -172,6 +172,42 @@ still applies to that schedule effect.
 
 ## 3. Attendance and prepaid sessions
 
+### Work without payments
+
+During first setup, choose **Use Without Payments** or **Track Payments**.
+Change the workspace's **Track payments** setting in Mac Settings or
+iPhone **Settings → Account**. Existing workspaces track payments until
+the owner turns them off. The setting follows the workspace through iCloud
+sync and backup. It can be changed while working offline. If devices
+disagree about the switch, new attendance is free until the owner resolves
+the billing setting. An attendance record carries its saved payment terms,
+so syncing a setting never changes an outcome already saved elsewhere.
+
+With tracking off, create clients and groups without opening Pricing.
+Enter a group's default visit length on the group itself. The group's
+roster is independent of pricing capacity. Book and repeat visits, mark
+attendance, and add named drop-ins and unnamed guests. Attended, no-show,
+and cancellation outcomes use zero credit and create no payment issue.
+Calendar, History, and Overview keep scheduling, attendance, and hours.
+**Needs Attention** keeps missing attendance and scheduling conflicts.
+
+The switch applies to newly recorded outcomes, including already booked
+dates. Corrections keep any billing already recorded for the visit.
+Correcting an uncharged no-show while tracking is off saves free
+attendance. On a visit recorded with tracking off, corrections can add
+attendees and guests without a charge after tracking is turned back on.
+Prior receipts and balances remain in **Purchase History**. In client
+**History**, turn on
+**Billing history** to inspect charges and review existing payment issues.
+Turning tracking back on resumes the saved pricing and client settings.
+
+Verify on Mac and iPhone by creating clients and a group in a fresh
+workspace, saving a one-time and a standing visit, and recording attendance
+with a named and an unnamed guest. Verify the visit and guest count in
+History, zero credit use, and the absence of payment prompts in Overview
+and **Needs Attention**. Also check switching with paid and unpaid history,
+out-of-order offline delivery, and restore.
+
 Keep schedule, confirmation, and outcome visible as distinct facts. A past appointment is Unrecorded until the owner chooses an outcome. Default eligible bulk reconciliation to dated, uncancelled, conflict-free bookings whose scheduled end has passed. A past proposal can be booked and reconciled in one explicit action. Store actual start/duration when supplied, along with the scheduled time known when attendance was recorded. Preserve that context across a later schedule resolution.
 
 In Mac and iPhone Calendar, individual **Attended** opens 15 minutes before

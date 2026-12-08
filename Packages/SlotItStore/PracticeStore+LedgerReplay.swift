@@ -183,6 +183,12 @@ extension PracticeStore {
                       (0...guests).contains(decision.noChargeGuestCount) else {
                     throw AttendanceError.invalidEntry
                 }
+                if decision.wasRecordedWithPaymentsOff {
+                    guard decision.billedHeadcount == 0, decision.purchaseID == nil, decision.payerID == nil,
+                          decision.overage == nil, decision.upgrade == nil,
+                          decision.attendeePayments.values.allSatisfy({ $0 == .noCharge })
+                    else { throw AttendanceError.invalidEntry }
+                }
                 if let upgrade = decision.upgrade {
                     guard upgrade.isValid, operation.soloHostID == nil, decision.overage == nil, decision.purchaseID != nil,
                           upgrade.quote.groupID == (decision.payerID ?? operation.roster.id),

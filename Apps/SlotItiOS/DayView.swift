@@ -3,6 +3,7 @@ import SlotItDomain
 import SlotItStore
 
 struct DayView: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let practice: PhonePractice
     let selectedVisit: UUID?
     let dataRevision: Int
@@ -240,7 +241,11 @@ struct DayView: View {
             Button("Keep Visit", role: .cancel) {}
         } message: { request in
             if request.fromBlackout {
-                Text("Cancel \(request.appointment.displayName)’s visit. Their session balance stays the same.")
+                if tracksPayments {
+                    Text("Cancel \(request.appointment.displayName)’s visit. Their session balance stays the same.")
+                } else {
+                    Text("Cancel \(request.appointment.displayName)’s visit.")
+                }
             } else {
                 Text("\(request.appointment.displayName) will keep the cancelled visit in History.")
             }
@@ -436,6 +441,7 @@ struct DayView: View {
             let moveNeedsReview = offersAttendanceMoveReview && attendanceMoveReviews.contains(booking.id)
             let prepaidNeedsReview = hasPrepaidReview(for: booking.id)
             let soloAttendance = currentDay?.attendance?.solo[booking.id]
+            let groupAttendance = currentDay?.attendance?.shared[booking.id]
             let repeating = currentDay?.repeatingBookingIDs.contains(booking.id) == true
             let locked = state?.phase == .confirmed
             let connectedAccess = !paused && !hasOverlap && !moveNeedsReview && !prepaidNeedsReview && state?.canEdit == true &&
@@ -447,6 +453,10 @@ struct DayView: View {
             let attendance: String? = if moveNeedsReview { "Moved visit needs review" }
                 else if prepaidNeedsReview { "Prepaid session needs review" }
                 else if soloAttendance?.hasLedgerConflict == true { "Attendance needs review" }
+                else if !tracksPayments, groupAttendance?.hasAttendanceConflict == true { "Attendance needs review" }
+                else if !tracksPayments, let decision = groupAttendance?.decision {
+                    decision.headcount > 0 ? "Attended" : "No Show"
+                }
                 else if soloAttendance?.decision?.kind == .attended { "Attended" }
                 else if soloAttendance?.decision?.kind == .noShow { "No Show" }
                 else { nil }
@@ -608,7 +618,7 @@ struct DayView: View {
                 }
             }
         }
-        if (now >= booking.time.end || solo?.hasActiveCancellation == true), shared?.requiresPaymentChoice != true,
+        if tracksPayments, (now >= booking.time.end || solo?.hasActiveCancellation == true), shared?.requiresPaymentChoice != true,
            needsPayment(shared?.decision) || solo?.decision?.packagePayment == .needsPayment {
             Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
         }

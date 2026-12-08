@@ -138,6 +138,7 @@ struct BillingPolicyConflictReview: View {
         case .allowsLateCancellationCharge: "Charge for late cancellations"
         case .allowsNoShowCharge: "Charge for missed visits"
         case .guestAttending: "Guest attendance"
+        case .tracksPayments: "Track payments"
         }
     }
 
@@ -163,6 +164,8 @@ struct BillingPolicyConflictReview: View {
             return allowed ? "Allow a charge" : "Keep this free"
         case .guestAttending(let attending):
             return attending ? "Include the guest" : "Remove the guest"
+        case .tracksPayments(let tracks):
+            return tracks ? "Track payments" : "Turn off payment tracking"
         }
     }
 }

@@ -30,6 +30,10 @@ struct PhoneClientHistoryView: View {
     @Environment(\.phoneWorkspaceNavigation) private var navigation
     @Environment(\.phoneConnectedHistoryCanWrite) private var connectedCanWrite
     @Environment(\.sessionNoteComparisonAccess) private var noteAccess
+    @Environment(\.tracksPayments) private var tracksPayments
+    @State private var hasBillingHistory = false
+    @State private var showsBillingHistory = false
+    private var showsBilling: Bool { tracksPayments || showsBillingHistory }
     @State private var returnRows: [UUID] = []
     @State private var noteEdit: NoteEdit?
     @State private var deletion: Deletion?
@@ -86,6 +90,7 @@ struct PhoneClientHistoryView: View {
         var refresh: Int
         var daysAhead: Int
         var searchDay: Date?
+        var showsBilling: Bool
     }
 
     private struct SleepRequest: Identifiable {
@@ -243,7 +248,7 @@ struct PhoneClientHistoryView: View {
 
     private var request: Request {
         Request(workspaceRevision: workspaceRevision, refresh: refresh, daysAhead: filter.includesRepeats ? daysAhead : 0,
-                searchDay: filter.includesRepeats ? searchDay : nil)
+                searchDay: filter.includesRepeats ? searchDay : nil, showsBilling: showsBilling)
     }
 
     private var searchDay: Date? {
@@ -266,8 +271,11 @@ struct PhoneClientHistoryView: View {
                     ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .accessibilityIdentifier("session-log-filter")
-                if let balance {
+                if showsBilling, let balance {
                     LabeledContent("Sessions left", value: phoneSessionCount(balance.remainingQuarterUnits))
+                }
+                if !tracksPayments && hasBillingHistory {
+                    Toggle("Billing history", isOn: $showsBillingHistory)
                 }
             } header: {
                 Text(client.name)
@@ -323,8 +331,10 @@ struct PhoneClientHistoryView: View {
                     if let text = visit.note?.text {
                         Label(text, systemImage: "note.text").lineLimit(2).foregroundStyle(.secondary)
                     }
-                    Text(chargeLabel(for: visit, expected: expected))
-                        .font(.callout).foregroundStyle(.secondary)
+                    if showsBilling {
+                        Text(chargeLabel(for: visit, expected: expected))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -694,7 +704,7 @@ struct PhoneClientHistoryView: View {
         let cutoff = practice.now
         let clientID = client.id
         do {
-            let (visits, balance, availability) = try await practice.reader.read { store in
+            let (visits, balance, availability, hasBillingHistory) = try await practice.reader.read { store in
                 var days: [Date] = []
                 if request.daysAhead > 0 {
                     days = store.sessionProjectionDates(asOf: cutoff, daysAhead: request.daysAhead)
@@ -702,7 +712,7 @@ struct PhoneClientHistoryView: View {
                         days.append(date)
                     }
                 }
-                let visits = try store.sessionVisits(for: clientID, projecting: days)
+                let visits = try store.sessionVisits(for: clientID, projecting: days, includingBilling: request.showsBilling)
                 let plans = visits.isEmpty ? [] : (try? store.dayAttendeePlans().conflicts) ?? []
                 let conflicts = visits.compactMap { visit -> UUID? in
                     guard visit.issues.contains(.attendanceReview), case .booking(let booking) = visit.source,
@@ -715,11 +725,13 @@ struct PhoneClientHistoryView: View {
                     reviewIDs.contains(id) && review.requiresPaymentChoice ? id : nil
                 }
                 return (visits, try store.sessionBalance(for: clientID),
-                        ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts), groupPayments: Set(paymentIDs)))
+                        ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts), groupPayments: Set(paymentIDs)),
+                        try store.hasBillingHistory(for: clientID))
             }
             guard !Task.isCancelled, request == self.request else { return }
             self.visits = visits
             self.balance = balance
+            self.hasBillingHistory = hasBillingHistory
             reviewAvailability = availability
             loadedRequest = request
             loadFailed = false

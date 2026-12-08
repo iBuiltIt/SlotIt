@@ -3028,6 +3028,113 @@ func absentDropInKeepsThePlannedDatesAndUsesTheActualHeadcount(byCount: Bool) th
     #expect(try store.attendanceReview(appointmentID: booking.id).decision == saved)
 }
 
+@Test func paymentTrackingOffSupportsBookingGroupsAndGuestsWithoutConfiguredPricing() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-31")
+    #expect(try store.needsPaymentTrackingSetup())
+    try store.setTracksPayments(false)
+    #expect(try !store.needsPaymentTrackingSetup())
+    #expect(try store.sessionPricing().revisionID == nil)
+    let host = try store.addClient(name: "Avery Example")
+    let member = try store.addClient(name: "Robin Example")
+    let dropIn = try store.addClient(name: "Cameron Example")
+    #expect(try store.groupSchedulingOptions(clientID: host.id, groupID: nil).defaultDuration == 60)
+    let group = try store.createClientGroup(memberIDs: [host.id, member.id], defaults: .init(duration: 45))
+    let start = try practice.time("2026-12-01", duration: 45)
+    let slot = try store.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: start)
+    let booking = try store.bookStandingVisit(slotID: slot.id, on: start.start)
+    let solo = try store.book(clientID: host.id, at: practice.time("2026-12-02"))
+    let missed = try store.book(clientID: member.id, at: practice.time("2026-12-03"))
+    let cancelled = try store.book(clientID: member.id, at: practice.time("2026-12-04"))
+    try store.recordAttendance(.init(.attended), appointmentID: solo.id)
+    try store.recordAttendance(.init(.noShow), appointmentID: missed.id)
+    let cancellation = try store.bookingStates().first { $0.id == cancelled.id }
+    try store.cancelBookingRecordingOutcome(appointmentID: cancelled.id, reason: "Client cancelled",
+        outcome: .init(.lateCancellation), expectedBookingHeads: #require(cancellation).headIDs)
+    let session = try store.groupAttendanceSession(for: booking)
+    let selected: Set<UUID> = [host.id, member.id, dropIn.id]
+    let preview = try store.previewGroupAttendance(selected, guestCount: 2, additionalOwnSessions: [dropIn.id], in: session)
+    _ = try store.saveGroupAttendance(preview, in: session)
+    let decision = try #require(try store.groupAttendanceReviews()[booking.id]?.decision)
+    #expect(decision.attendeeIDs == selected)
+    #expect(decision.guestCount == 2 && decision.noChargeGuestCount == 2)
+    #expect(decision.billedHeadcount == 0 && decision.purchaseID == nil)
+    #expect(try store.attendanceLog(for: dropIn.id).count == 1)
+    for visit in [solo, missed, cancelled] {
+        let result = try #require(try store.attendanceReview(appointmentID: visit.id).decision)
+        #expect(result.noCharge == true && result.quarterUnits == 0 && result.value == 0)
+    }
+    #expect(try store.sessionAttentionSummary().clientIDs.isEmpty)
+    #expect(try store.sessionPricing().revisionID == nil)
+
+    let reopened = try practice.open(asOf: "2026-12-31")
+    #expect(try !reopened.tracksPayments())
+    try reopened.setTracksPayments(true)
+    let correction = try reopened.groupAttendanceSession(for: booking)
+    let corrected = try reopened.previewGroupAttendance(selected, guestCount: 3, in: correction)
+    #expect(corrected.operation.decision?.billedHeadcount == 0)
+    #expect(corrected.operation.decision?.noChargeGuestCount == 3)
+    _ = try reopened.saveGroupAttendance(corrected, in: correction)
+    #expect(try reopened.groupAttendanceReviews()[booking.id]?.decision?.wasRecordedWithPaymentsOff == true)
+}
+
+@Test func paymentTrackingOffPreservesPaidHistoryAndSeparatesOldPaymentIssues() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-31")
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 1, cents: 8_000)])
+    try practice.setPricing(in: store, plans: [plan])
+    let client = try store.addClient(name: "Avery Example")
+    let package = GroupPackage(duration: 60, people: 1)
+    let account = PackagePurchaseAccount.personal(client.id)
+    let receipt = try #require(try store.packagePurchaseOffer(for: account).quote(package, sessions: 1, date: "2026-12-01"))
+    let receiptID = UUID()
+    try store.recordPackagePurchase(receipt, for: account, id: receiptID)
+    let paid = try store.book(clientID: client.id, at: practice.time("2026-12-03"))
+    let unpaid = try store.book(clientID: client.id, at: practice.time("2026-12-04"))
+    let bookedBeforeSwitch = try store.book(clientID: client.id, at: practice.time("2026-12-05"))
+    let soloMissed = try store.book(clientID: client.id, at: practice.time("2026-12-06"))
+    try store.recordAttendance(.init(.noShow), appointmentID: soloMissed.id)
+    let partner = try store.addClient(name: "Robin Example")
+    let roster: Set<UUID> = [client.id, partner.id]
+    let group = try store.createClientGroup(memberIDs: [client.id, partner.id], defaults: .init(duration: 60))
+    let groupMissed = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                                     at: practice.time("2026-12-07"))
+    let initialGroupAttendance = try store.groupAttendanceSession(for: groupMissed)
+    let noShow = try store.previewGroupAttendance([], in: initialGroupAttendance)
+    _ = try store.saveGroupAttendance(noShow, in: initialGroupAttendance)
+    let input = AttendanceInput(.attended)
+    for visit in [paid, unpaid] { try store.recordAttendance(input, appointmentID: visit.id) }
+    let stale = try #require(try store.previewAttendance(input, appointmentID: bookedBeforeSwitch.id).proposed)
+    #expect(stale.packagePayment == .needsPayment)
+
+    try store.setTracksPayments(false)
+    let heads = try #require(try store.bookingStates().first { $0.id == bookedBeforeSwitch.id }).headIDs
+    #expect(throws: AttendanceError.outcomeChanged) {
+        try store.recordAttendance(input, appointmentID: bookedBeforeSwitch.id, expectedBookingHeads: heads,
+                                   expectedDecision: stale, id: UUID())
+    }
+    try store.recordAttendance(input, appointmentID: bookedBeforeSwitch.id)
+    let soloReview = try store.attendanceReview(appointmentID: soloMissed.id)
+    try store.correctAttendance(appointmentID: soloMissed.id, expectedHeads: soloReview.headIDs, replacement: input,
+                                note: "Corrected the no-show")
+    #expect(try store.attendanceReview(appointmentID: soloMissed.id).decision?.noCharge == true)
+    let groupReview = try store.groupAttendanceSession(for: groupMissed)
+    let correctedGroupAttendance = try store.previewGroupAttendance(roster, guestCount: 1, in: groupReview)
+    #expect(correctedGroupAttendance.operation.decision?.billedHeadcount == 0)
+    _ = try store.saveGroupAttendance(correctedGroupAttendance, in: groupReview)
+    #expect(try store.sessionAttentionSummary().clientIDs.isEmpty)
+    let billingHistory = try store.sessionVisits(for: client.id, projecting: [], includingBilling: true)
+    #expect(billingHistory.first { $0.id == unpaid.id }?.issues.contains(.needsPayment) == true)
+    #expect(try store.hasBillingHistory(for: client.id))
+    #expect(try store.attendanceReview(appointmentID: paid.id).decision?.packagePayment == .prepaid(receiptID))
+    #expect(try store.soloPackages(clientID: client.id).balances[package] == 0)
+
+    try store.setTracksPayments(true)
+    #expect(try store.sessionAttentionSummary().clientIDs == [client.id])
+    #expect(try store.attendanceReview(appointmentID: bookedBeforeSwitch.id).decision?.noCharge == true)
+    #expect(try store.clientProfile(id: client.id).details.soloPricingPlanID == plan.id)
+}
+
 @Test func personalCreditsAreSharedBetweenSoloAndGroupAttendanceClaims() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-31")

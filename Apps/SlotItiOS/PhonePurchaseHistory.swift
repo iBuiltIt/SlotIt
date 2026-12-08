@@ -21,9 +21,11 @@ struct PhonePurchaseSection: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    @Environment(\.tracksPayments) private var tracksPayments
     @State private var snapshot: Balances?
     @State private var loadFailed = false
     @State private var refresh = 0
+    @State private var hasBillingHistory = false
 
     private struct Balances: Sendable {
         let packages: [GroupPackage: Int]
@@ -36,9 +38,32 @@ struct PhonePurchaseSection: View {
     }
 
     var body: some View {
-        Section("Purchases") {
-            NavigationLink("Purchase History", value: PhoneClientDestination.detail(.purchases(client, allowsEdits: mode.allowsHistoryEdits)))
+        Group {
+            if tracksPayments {
+                billingSections
+            } else if hasBillingHistory {
+                Section {
+                    purchaseHistory
+                }
+            }
+        }
+        .task(id: refresh) { await load() }
+        .onChange(of: dataRevision) { refresh += 1 }
+        .onChange(of: tracksPayments) { refresh += 1 }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
+        }
+    }
+
+    private var purchaseHistory: some View {
+        NavigationLink("Purchase History", value: PhoneClientDestination.detail(.purchases(client, allowsEdits: mode.allowsHistoryEdits)))
             .accessibilityIdentifier("open-purchase-history")
+    }
+
+    @ViewBuilder
+    private var billingSections: some View {
+        Section("Purchases") {
+            purchaseHistory
             Button("Buy Sessions", systemImage: "cart.badge.plus", action: buy)
                 .disabled(client.isArchived(on: today) || !canBuy)
                 .accessibilityIdentifier("buy-sessions")
@@ -69,11 +94,6 @@ struct PhonePurchaseSection: View {
                 ProgressView("Loading sessions")
             }
         }
-        .task(id: refresh) { await load() }
-        .onChange(of: dataRevision) { refresh += 1 }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refresh += 1 }
-        }
     }
 
     private var today: String { AppointmentTime.dayKey(practice.now, in: practice.calendar) }
@@ -82,6 +102,11 @@ struct PhonePurchaseSection: View {
         let clientID = client.id
         let request = refresh
         do {
+            if !tracksPayments {
+                let history = try await practice.reader.read { try $0.hasBillingHistory(for: clientID) }
+                if !Task.isCancelled, request == refresh { hasBillingHistory = history }
+                return
+            }
             let balances = try await practice.reader.read { store in
                 Balances(packages: try store.soloPackages(clientID: clientID).balances,
                          earlier: try store.sessionBalance(for: clientID).remainingQuarterUnits)

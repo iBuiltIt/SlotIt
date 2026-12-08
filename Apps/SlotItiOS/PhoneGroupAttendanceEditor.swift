@@ -3,6 +3,7 @@ import SlotItStore
 import SwiftUI
 
 struct PhoneGroupAttendanceEditor: View {
+    @Environment(\.tracksPayments) private var tracksPayments
     let practice: PhonePractice
     let target: PlannedAttendeesTarget
     var startWithDropIn = false
@@ -210,7 +211,7 @@ struct PhoneGroupAttendanceEditor: View {
                     }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("group-attending-\(client.id.uuidString)")
-                    if draft.attendees.contains(client.id) {
+                    if showsBilling(session), draft.attendees.contains(client.id) {
                         if noCharge {
                             payerLabel("No Charge")
                         } else if session.appointment.group != nil, !context.catalog.isNoCharge(client.id),
@@ -243,7 +244,7 @@ struct PhoneGroupAttendanceEditor: View {
                         }
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("group-attending-\(id.uuidString)")
-                        if draft.attendees.contains(id) {
+                        if showsBilling(session), draft.attendees.contains(id) {
                             if hasNoCharge(id, in: context) { payerLabel("No Charge") }
                             else if planned.usesOwnSessions { payerLabel("Charge Self") }
                         }
@@ -261,9 +262,9 @@ struct PhoneGroupAttendanceEditor: View {
             ForEach(addedClients(context, draft: draft)) { client in
                 VStack(alignment: .leading, spacing: 6) {
                     PhoneGroupPersonLabel(client: client, detail: identities[client.id])
-                    if hasNoCharge(client.id, in: context) {
+                    if showsBilling(session), hasNoCharge(client.id, in: context) {
                         payerLabel("No Charge")
-                    } else if session.review?.decision?.attendeeIDs.contains(client.id) != true {
+                    } else if showsBilling(session), session.review?.decision?.attendeeIDs.contains(client.id) != true {
                         Toggle("Charge Self", isOn: flag(draft.personalDropIns.contains(client.id)) { enabled in
                             change { $0.setPersonalDropIn(client.id, paying: enabled) }
                         })
@@ -293,6 +294,11 @@ struct PhoneGroupAttendanceEditor: View {
         .disabled(!canChange)
     }
 
+    private func showsBilling(_ session: GroupAttendanceSession) -> Bool {
+        let prior = session.review?.decision
+        return prior?.wasRecordedWithPaymentsOff != true && (tracksPayments || prior?.hasRecordedBilling == true)
+    }
+
     @ViewBuilder
     private func paymentSections(_ context: Context, draft: PhoneGroupAttendanceDraft) -> some View {
         if PhoneGroupAttendanceDraft.isPlainSolo(draft, session: context.session) {
@@ -300,7 +306,7 @@ struct PhoneGroupAttendanceEditor: View {
                 Text("Add a drop-in, or close this editor and use Record Attendance for the solo visit.")
                     .foregroundStyle(.secondary)
             }
-        } else if let preview = currentPreview {
+        } else if let preview = currentPreview, showsBilling(context.session) {
             if let smaller = preview.smallerPackage, !draft.clearing {
                 Section {
                     Toggle("Use \(phoneGroupPackageLabel(smaller)) and record overage",
@@ -314,11 +320,11 @@ struct PhoneGroupAttendanceEditor: View {
             PhoneGroupAttendanceChargePreview(session: context.session, preview: preview) { id in
                 context.client(id).name
             }
-            if let notice {
-                Section { Text(notice).foregroundStyle(.orange) }
-            }
-        } else if issue == nil {
-            Section { ProgressView("Checking sessions") }
+        } else if currentPreview == nil, issue == nil {
+            Section { ProgressView("Checking attendance") }
+        }
+        if let notice {
+            Section { Text(notice).foregroundStyle(.orange) }
         }
     }
 
@@ -497,7 +503,7 @@ struct PhoneGroupAttendanceEditor: View {
             case .review(let updated):
                 guard choice == nil, let reviewed else { throw AttendanceError.outcomeChanged }
                 self.reviewed = Reviewed(request: reviewed.request, preview: updated, operationID: UUID())
-                notice = "Available sessions changed. Review the updated payment before saving."
+                notice = "The attendance details changed. Review them before saving."
                 saving = false
             }
         } catch {

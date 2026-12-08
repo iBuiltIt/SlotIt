@@ -2,6 +2,7 @@ import Foundation
 
 public enum BillingPolicyField: String, CaseIterable, Codable, Sendable {
     case visitRate, guestPrice, guestUsage, allowsLateCancellationCharge, allowsNoShowCharge, guestAttending
+    case tracksPayments
 }
 
 public enum BillingPolicyValue: Equatable, Codable, Sendable {
@@ -9,6 +10,7 @@ public enum BillingPolicyValue: Equatable, Codable, Sendable {
     case usage(GuestUsage?)
     case permitsCharge(Bool)
     case guestAttending(Bool)
+    case tracksPayments(Bool)
 }
 
 public struct BillingPolicySelection: Equatable, Codable, Sendable {
@@ -41,7 +43,7 @@ package struct BillingPolicyProjection {
 
         var fields: [BillingPolicyField] {
             switch self {
-            case .practice: [.visitRate, .guestPrice, .guestUsage, .allowsLateCancellationCharge, .allowsNoShowCharge]
+            case .practice: [.visitRate, .guestPrice, .guestUsage, .allowsLateCancellationCharge, .allowsNoShowCharge, .tracksPayments]
             case .client: [.visitRate, .guestPrice, .guestUsage]
             case .visit: [.guestAttending, .guestPrice, .guestUsage]
             }
@@ -60,7 +62,8 @@ package struct BillingPolicyProjection {
             case (.practice, .practice(let settings)):
                 [.visitRate: .amount(settings.visitRate), .guestPrice: .amount(settings.guest.price),
                  .guestUsage: .usage(settings.guest.usage), .allowsLateCancellationCharge: .permitsCharge(settings.allowsLateCancellationCharge),
-                 .allowsNoShowCharge: .permitsCharge(settings.allowsNoShowCharge)]
+                 .allowsNoShowCharge: .permitsCharge(settings.allowsNoShowCharge),
+                 .tracksPayments: .tracksPayments(settings.tracksPayments)]
             case (.client, .client(let settings)):
                 [.visitRate: .amount(settings.visitRate), .guestPrice: .amount(settings.guest.price), .guestUsage: .usage(settings.guest.usage)]
             case (.visit(let id), .visit(let appointment, let settings)) where id == appointment:
@@ -77,7 +80,8 @@ package struct BillingPolicyProjection {
             case .practice:
                 return .practice(.init(visitRate: rate ?? 0, guest: guest,
                     allowsLateCancellationCharge: values[.allowsLateCancellationCharge] == .permitsCharge(true),
-                    allowsNoShowCharge: values[.allowsNoShowCharge] == .permitsCharge(true)))
+                    allowsNoShowCharge: values[.allowsNoShowCharge] == .permitsCharge(true),
+                    tracksPayments: values[.tracksPayments] != .tracksPayments(false)))
             case .client:
                 return .client(.init(visitRate: rate, guest: guest))
             case .visit(let id):
@@ -147,6 +151,12 @@ package struct BillingPolicyProjection {
 
     package var settled: BillingChange? {
         reviews.isEmpty ? scope.change(projectedValues(at: heads)) : nil
+    }
+
+    package var tracksPayments: Bool {
+        // If devices disagree, avoid new charges while the owner reviews the setting.
+        review(for: .tracksPayments, at: heads) == nil &&
+            projectedValues(at: heads)[.tracksPayments] != .tracksPayments(false)
     }
 
     package func chargingWitness(for kind: AttendanceKind?) -> UUID? {

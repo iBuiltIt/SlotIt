@@ -72,7 +72,10 @@ mkdir -p /private/tmp/slotit-keyboard-verification &&
 ```
 
 Use temporary fake stores for automated scenarios that need a fresh
-workspace. If Computer Use asks for approval while the owner is away,
+workspace. Launch the Debug verification app with
+`--local-verification-workspace <UUID>` to use a fresh store without
+changing the usual verification workspace. Use the same UUID to reopen it.
+If Computer Use asks for approval while the owner is away,
 continue independent implementation and automated checks and record
 the native walkthrough as pending.
 

@@ -375,6 +375,28 @@ enum GroupRecords {
 }
 
 extension PracticeStore {
+    public struct GroupSchedulingOptions: Sendable {
+        public let group: ClientGroup?
+        public let pricing: SessionPricing?
+        public let defaultDuration: Int?
+    }
+
+    public func groupSchedulingOptions(clientID: UUID, groupID: UUID?) throws -> GroupSchedulingOptions {
+        try db.read { db in
+            let group = try groupID.map { try clientGroup($0, in: db) }
+            let profile = try PracticeDataRecords.profile(for: clientID, in: db)
+            let ledger = try ledgerSnapshot(db)
+            let duration = group?.defaults.duration ?? profile.details.soloSessionLength
+            guard ledger.tracksPayments else {
+                return GroupSchedulingOptions(group: group, pricing: nil, defaultDuration: duration ?? 60)
+            }
+            let pricing = try sessionPricing(from: ledger).settings
+            let preferred = duration ?? pricing.durations.first
+            return GroupSchedulingOptions(group: group, pricing: pricing,
+                defaultDuration: pricing.durations.first { $0 == preferred })
+        }
+    }
+
     public func clientGroups() throws -> [ClientGroup] {
         try db.read { try GroupRecords.groups(in: $0) }
     }
@@ -453,7 +475,9 @@ extension PracticeStore {
         try db.write { db in
             guard memberIDs.count >= 2, Set(memberIDs).count == memberIDs.count
             else { throw ClientGroupError.selectMembers }
-            try defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: memberIDs.count)
+            let ledger = try ledgerSnapshot(db)
+            let pricing = try ledger.tracksPayments ? sessionPricing(from: ledger).settings : nil
+            try defaults.validate(pricing: pricing, memberCount: memberIDs.count)
             if let handover {
                 guard handover.clientID == memberIDs.first,
                       handover == (try groupScheduleHandover(for: handover.clientID, in: db))
@@ -509,11 +533,12 @@ extension PracticeStore {
             }
             guard Set(memberIDs).isDisjoint(with: current.members.map(\.id)) else { throw ClientGroupError.selectMembers }
             let memberCount = current.members.filter { $0.id != memberID }.count + memberIDs.count
-            let pricing = try sessionPricing(in: db)
-            try defaults.validate(pricing: pricing.settings, memberCount: memberCount)
+            let ledger = try ledgerSnapshot(db)
+            let pricing = try ledger.tracksPayments ? sessionPricing(from: ledger) : nil
+            try defaults.validate(pricing: pricing?.settings, memberCount: memberCount)
             try validateNewMembers(memberIDs, in: db)
             let pureEdit = memberID == nil ? !memberIDs.isEmpty : memberIDs.isEmpty
-            let evidence = if pureEdit, defaults == current.defaults,
+            let evidence = if let pricing, pureEdit, defaults == current.defaults,
                               let source = try PracticeGroupSync.stored(current.revisionID, in: db),
                               memberID.map({ $0 != source.ownerID }) != false {
                 try GroupRosterEvidence.ordinaryEdit(memberID == nil ? .addition : .removal, pricing: pricing.settings,
@@ -594,7 +619,9 @@ extension PracticeStore {
             try validateNewMembers(memberIDs.filter { !currentMembers.contains($0) }, in: db)
             if let ownerID, ownerID != latest.ownerID { try validateNewMembers([ownerID], in: db) }
             if defaults != latest.defaults || memberIDs != latest.memberIDs {
-                try defaults.validate(pricing: sessionPricing(in: db).settings, memberCount: memberIDs.count)
+                let ledger = try ledgerSnapshot(db)
+                let pricing = try ledger.tracksPayments ? sessionPricing(from: ledger).settings : nil
+                try defaults.validate(pricing: pricing, memberCount: memberIDs.count)
             }
             let witness = try ownerID.flatMap { ownerID in
                 ownerID == latest.ownerID ? nil : try GroupOwnerEligibilityWitness.capture(ownerID: ownerID,

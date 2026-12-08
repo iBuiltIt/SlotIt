@@ -423,6 +423,55 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testTracksGroupAttendanceWithAGuestWithoutPricing() {
+        let app = launchSamplePractice()
+        openWorkspacePage("Settings", in: app)
+        let tracking = app.switches["track-payments"]
+        XCTAssertTrue(tracking.waitForExistence(timeout: 5))
+        tracking.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["Pricing"].waitForNonExistence(timeout: 8), app.debugDescription)
+
+        openWorkspacePage("Clients", in: app)
+        labelled("Avery Example", in: app).tap()
+        element("create-group", in: app).tap()
+        let addMember = element("add-group-member", in: app)
+        XCTAssertTrue(addMember.waitForExistence(timeout: 5))
+        addMember.tap()
+        labelled("Robin Example", in: app).tap()
+        let name = app.textFields["Group name (optional)"]
+        name.tap()
+        name.typeText("Example Pair")
+        let saveGroup = app.buttons["save-group"]
+        XCTAssertTrue(saveGroup.isEnabled, app.debugDescription)
+        saveGroup.tap()
+        XCTAssertTrue(labelled("Example Pair", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(element("buy-sessions", in: app).exists)
+
+        openWorkspacePage("Calendar", in: app)
+        element("day.open.540", in: app).tap()
+        chooseClient("Example Pair", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8))
+        let actions = element("visit-actions-\(visit.identifier.dropFirst("day.visit.".count))", in: app)
+        actions.tap()
+        labelled("Attendance…", in: app).tap()
+        let addGuest = element("add-attendance-drop-in", in: app)
+        XCTAssertTrue(addGuest.waitForExistence(timeout: 8), app.debugDescription)
+        addGuest.tap()
+        XCTAssertTrue(app.buttons["Guest"].waitForExistence(timeout: 5))
+        app.buttons["Guest"].tap()
+        let saveAttendance = element("save-group-attendance", in: app)
+        XCTAssertTrue(saveAttendance.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        XCTAssertFalse(labelled("Charge Self", in: app).exists)
+        saveAttendance.tap()
+        XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(visit.label.contains("Attended"), visit.label)
+        actions.tap()
+        XCTAssertFalse(labelled("Review Payment…", in: app).exists)
+    }
+
+    @MainActor
     func testAnIntentionallyEmptyLocalPracticeStaysOpenAfterRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -433,6 +482,10 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         keepScreenshot(app, named: "Fresh iPhone practice setup")
         create.tap()
+        let useWithoutPayments = app.buttons["Use Without Payments"]
+        XCTAssertTrue(useWithoutPayments.waitForExistence(timeout: 8))
+        useWithoutPayments.tap()
+        XCTAssertTrue(useWithoutPayments.waitForNonExistence(timeout: 8))
         let menu = app.buttons["workspace-menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         XCTAssertFalse(app.tabBars.firstMatch.exists)
@@ -445,6 +498,7 @@ final class PhoneBookingTests: XCTestCase {
         app.launch()
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         XCTAssertFalse(create.exists)
+        XCTAssertFalse(useWithoutPayments.exists)
     }
 
     @MainActor

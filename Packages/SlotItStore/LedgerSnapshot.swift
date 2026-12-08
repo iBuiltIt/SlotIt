@@ -546,6 +546,8 @@ struct LedgerSnapshot {
         })
     }
 
+    var tracksPayments: Bool { billingPolicy(.practice).tracksPayments }
+
     func practiceBilling(charging kind: AttendanceKind? = nil) throws -> (settings: PracticeBilling, revision: UUID?) {
         let policy = billingPolicy(.practice)
         guard case .practice(let settings)? = policy.settled else { throw AttendanceError.billingTermsNeedReview }

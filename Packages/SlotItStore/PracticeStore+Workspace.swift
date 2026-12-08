@@ -45,6 +45,7 @@ public struct PracticeAttendanceSnapshot: Sendable {
 
 public struct PracticeWorkspaceSnapshot: Sendable {
     public let hours: PracticeHours
+    public let tracksPayments: Bool
     public let profiles: [ClientProfile]
     public let appointments: [Appointment]
     public let standingSlots: [StandingSlot]
@@ -74,7 +75,8 @@ extension PracticeStore {
             let states = try bookingStates(in: db)
             let ledger = try ledgerSnapshot(db)
             let profiles = try clientProfiles(in: db)
-            return try PracticeWorkspaceSnapshot(hours: PracticeDataRecords.hours(in: db), profiles: profiles,
+            return try PracticeWorkspaceSnapshot(hours: PracticeDataRecords.hours(in: db),
+                tracksPayments: ledger.tracksPayments, profiles: profiles,
                 appointments: Self.currentBookings(db, states: states), standingSlots: standingSlots(in: db),
                 trainerBlocks: TrainerBlockRecords.active(in: db, zone: timeZone), groups: GroupRecords.groups(in: db),
                 disbandedGroups: GroupRecords.disbandedGroups(in: db), bookings: states,
