@@ -37,9 +37,10 @@ public actor PracticeSyncRestoreExecutor {
     /// retain the original attempt, target zone, and source already on disk.
     /// Passing a reviewed attempt ID authorizes only continuing that attempt.
     public func replace(_ binding: PracticeSyncBinding, source: PracticeSyncBaseline? = nil,
-                        discardUnsent: Bool? = nil, expectedAttemptID: UUID? = nil) async throws -> PracticeSyncRestorePublication {
+                        discardUnsent: Bool? = nil, expectedAttemptID: UUID? = nil,
+                        isStartOver: Bool = false) async throws -> PracticeSyncRestorePublication {
         try await execute(account: binding.account, practiceID: binding.practiceID, accepted: binding, source: source,
-                          discardUnsent: discardUnsent, expectedAttemptID: expectedAttemptID)
+                          discardUnsent: discardUnsent, expectedAttemptID: expectedAttemptID, isStartOver: isStartOver)
     }
 
     /// Continue a server-observed attempt from a complete target. A fresh Mac
@@ -124,7 +125,7 @@ public actor PracticeSyncRestoreExecutor {
 
     private func execute(account: PracticeSyncAccount, practiceID: UUID, accepted: PracticeSyncBinding?,
                          source: PracticeSyncBaseline?, discardUnsent: Bool? = nil,
-                         expectedAttemptID: UUID?) async throws -> PracticeSyncRestorePublication {
+                         expectedAttemptID: UUID?, isStartOver: Bool = false) async throws -> PracticeSyncRestorePublication {
         guard !running else { throw PracticeSyncRestoreError.actionUnavailable }
         running = true
         defer { running = false }
@@ -137,7 +138,8 @@ public actor PracticeSyncRestoreExecutor {
             let claim = try PracticeSyncRestore.claim(source, replacing: accepted, using: state.evidence,
                                                       discardUnsent: discardUnsent == true)
             var next = state
-            next.attempt = .init(claim: claim, source: source, confirmedTarget: false, submission: .unsubmitted)
+            next.attempt = .init(claim: claim, source: source, confirmedTarget: false, submission: .unsubmitted,
+                                 isStartOver: isStartOver ? true : nil)
             try persist(next, in: &state)
         }
 

@@ -4,6 +4,28 @@ import GRDB
 import Testing
 
 @Suite struct PracticeSyncRestoreExecutorTests {
+    @Test func startOverTargetSurvivesReopenInOnlyTheInitiatingJournal() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let empty = try PracticeSyncBaseline(operations: [])
+        let cloud = fixture.cloud()
+        await cloud.failBeforeClaim()
+        let journal = try fixture.journal()
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
+        await #expect(throws: FakeLoss.interrupted) {
+            try await executor.replace(fixture.prior, source: empty, discardUnsent: true, isStartOver: true)
+        }
+        let reopened = try fixture.journal()
+        let old = try reopened.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID)
+        let intendedTarget = try #require(old.startOverTarget)
+        let publication = try await PracticeSyncRestoreExecutor(transport: cloud, store: reopened).replace(fixture.prior)
+        #expect(publication.binding == intendedTarget)
+        #expect(try reopened.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID).startOverTarget == intendedTarget)
+
+        let peer = try PracticeSyncRestoreLocalJournal(url: fixture.directory.appending(path: "peer.sqlite"))
+        #expect(try peer.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID).startOverTarget == nil)
+    }
+
     @Test func restartRetriesTheExactClaimAndResumesAPartiallyUploadedSource() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -47,6 +69,7 @@ import Testing
         let journal = try fixture.journal()
         let executor = PracticeSyncRestoreExecutor(transport: cloud, store: journal)
         let finished = try await executor.replace(fixture.prior, source: fixture.source)
+        #expect(try journal.restoreState(for: fixture.account, practiceID: fixture.prior.practiceID).startOverTarget == nil)
         #expect(await cloud.retired.map(\.binding) == [fixture.prior])
         #expect(await cloud.contains(finished.binding))
         #expect(await !cloud.contains(fixture.prior))

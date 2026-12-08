@@ -5,6 +5,7 @@ public struct PracticeReplacementPreparation {
     public let binding: PracticeSyncBinding
     public let baseline: PracticeSyncBaseline
     public let summary: PracticeBackupSummary
+    public let isStartOver: Bool
 }
 
 extension PracticeStore {
@@ -31,7 +32,7 @@ extension PracticeStore {
         try requireReplacementBinding(binding)
         let summary = PracticeBackupSummary(date: now(), clients: 0, bookings: 0, pending: 0,
                                              payments: [:], remainingSessions: 0, linkedFiles: [])
-        return PracticeReplacementPreparation(binding: binding, baseline: baseline, summary: summary)
+        return PracticeReplacementPreparation(binding: binding, baseline: baseline, summary: summary, isStartOver: true)
     }
 
     func preparePracticeReplacement(replacing binding: PracticeSyncBinding,
@@ -55,7 +56,7 @@ extension PracticeStore {
             return try Self.captureInitialSyncSource(in: db).baseline
         }
 
-        return PracticeReplacementPreparation(binding: binding, baseline: baseline, summary: preview.summary)
+        return PracticeReplacementPreparation(binding: binding, baseline: baseline, summary: preview.summary, isStartOver: false)
     }
 
     private func requireReplacementBinding(_ binding: PracticeSyncBinding) throws {

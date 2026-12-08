@@ -378,8 +378,11 @@ With the shared workspace open, choose **File > Start Over…** on Mac or
 online connection and explicit confirmation before publishing an empty
 replacement for all devices and discarding old unsent work. The initiating
 device shows **Starting over…** after confirmation and keeps it visible
-until the empty workspace opens or the app returns to recovery. An iPhone
-opening a replacement from another device shows **Updating SlotIt from iCloud…**.
+until the empty workspace opens or the app returns to recovery. After
+opening the empty workspace, the device that started the erase opens
+**Settings** on Mac or **Pricing Settings** on iPhone. You can close the
+editor and set up pricing later. An iPhone opening a replacement from
+another device shows **Updating SlotIt from iCloud…**.
 On the iPhone that started the erase, **Review Interrupted Erase…** can
 continue the same attempt or cancel it while the protocol still allows
 cancellation.

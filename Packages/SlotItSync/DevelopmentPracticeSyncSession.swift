@@ -261,10 +261,18 @@ public final class DevelopmentPracticeSyncSession {
         _ = try verify(request)
         if preparation != nil || initiatingReplacement {
             _ = try await executor.replace(source, source: preparation?.baseline, discardUnsent: discardUnsent,
-                                           expectedAttemptID: expectedAttemptID)
+                                           expectedAttemptID: expectedAttemptID, isStartOver: preparation?.isStartOver == true)
         } else {
             _ = try await executor.recover(account: source.account, practiceID: source.practiceID, expectedAttemptID: expectedAttemptID)
         }
+    }
+
+    public func startedOverLocally(from source: PracticeSyncBinding, to target: PracticeSyncBinding) -> Bool {
+        guard source.account == account,
+              let journal = try? restoreJournal(for: source, create: false),
+              let state = try? journal.restoreState(for: source.account, practiceID: source.practiceID)
+        else { return false }
+        return state.startOverTarget == target
     }
 
     public func abortPracticeReplacement(in store: PracticeStore, attemptID: UUID,

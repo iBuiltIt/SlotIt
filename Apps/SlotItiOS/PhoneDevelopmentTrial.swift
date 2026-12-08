@@ -20,6 +20,7 @@ struct PhoneDevelopmentTrial: View {
     @State private var checked = false
     @State private var loading = false
     @State private var replacementProgress: ReplacementProgress?
+    @State private var openPricingAfterStartOver = false
     @State private var foregroundRequest: UUID?
     @State private var verifyingForeground = false
     @State private var foregroundVerificationFailed = false
@@ -265,6 +266,7 @@ struct PhoneDevelopmentTrial: View {
             eraseReview = nil
             eraseFailure = nil
             replacementProgress = nil
+            openPricingAfterStartOver = false
             hasParkedSetupPractice = false
             showingPublish = false
             preservedWork = nil
@@ -309,6 +311,7 @@ struct PhoneDevelopmentTrial: View {
                     PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
                         history: scheduleHistory, syncRevision: revision, didSave: localEdit,
                         syncStatus: sync.statusMessage, canSync: canSyncNow, syncNow: syncNow,
+                        openPricingAfterStartOver: $openPricingAfterStartOver,
                         showsStartOver: ownerPractice, canStartOver: canStartOver,
                         startOver: {
                             if canStartOver, let binding = eraseBinding { eraseReview = EraseReview(binding: binding) }
@@ -712,6 +715,7 @@ struct PhoneDevelopmentTrial: View {
             loading = false
             replacementProgress = nil
         }
+        let opensPricing = sync.session.startedOverLocally(from: source, to: target)
         do {
             let accepted = try current.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
             let replacement: PracticeSyncBinding
@@ -721,6 +725,10 @@ struct PhoneDevelopmentTrial: View {
                   opened.binding == replacement else { throw PracticeSyncError.headChanged }
             try await connect(opened.practice, binding: replacement)
             await sync.syncNow()
+            if opensPricing, sync.cachedBinding == replacement, sync.access?.account == replacement.account {
+                navigation.open(.settings)
+                openPricingAfterStartOver = true
+            }
         } catch { sync.display(error) }
     }
 
@@ -836,6 +844,7 @@ private struct PhoneDevelopmentPricingSettings: View {
     let syncStatus: String
     let canSync: Bool
     let syncNow: @MainActor () async -> Void
+    @Binding var openPricingAfterStartOver: Bool
     let showsStartOver: Bool
     let canStartOver: Bool
     let startOver: () -> Void
@@ -912,6 +921,12 @@ private struct PhoneDevelopmentPricingSettings: View {
             .sheet(isPresented: $editing) {
                 PhonePricingSettingsView(practice: practice, onEdit: history.record, didSave: didSave,
                                          syncAccess: syncAccess, syncRevision: syncRevision)
+            }
+            .task(id: openPricingAfterStartOver) {
+                if openPricingAfterStartOver {
+                    openPricingAfterStartOver = false
+                    editing = true
+                }
             }
             .sheet(isPresented: Binding(get: { shownConflict != nil }, set: { if !$0 { shownConflict = nil } })) {
                 if let shownConflict, let binding = syncAccess.binding() {

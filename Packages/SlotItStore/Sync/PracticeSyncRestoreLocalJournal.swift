@@ -57,6 +57,7 @@ public struct PracticeSyncRestoreLocalJournal: PracticeSyncRestoreJournalStore {
         switch (current.attempt, next.attempt) {
         case (let original?, let candidate?):
             guard candidate.claim == original.claim, candidate.source == original.source,
+                  candidate.isStartOver == original.isStartOver,
                   !original.confirmedTarget || candidate.confirmedTarget else { throw PracticeSyncError.sourceChanged }
             if candidate.submission != original.submission {
                 guard original.submission == .unsubmitted, candidate.submission == .started || candidate.submission == .cancelled,

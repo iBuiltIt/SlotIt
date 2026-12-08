@@ -9,6 +9,7 @@ import Testing
         let fixture = try Fixture()
         let file = try fixture.export()
         let preview = try PracticeStore.previewPracticeReplacement(from: file, replacing: fixture.binding)
+        #expect(!preview.isStartOver)
         #expect(preview.baseline == fixture.source.baseline)
         #expect(preview.summary.clients == 1)
         let other = PracticeSyncBinding(account: fixture.binding.account, practiceID: UUID(), generation: fixture.binding.generation)
@@ -20,6 +21,7 @@ import Testing
     @Test func startingOverPreparesAnEmptyReplacementWithoutEditingTheOpenPractice() throws {
         let fixture = try Fixture()
         let prepared = try fixture.current.prepareEmptyPracticeReplacement(replacing: fixture.binding)
+        #expect(prepared.isStartOver)
         let replacement = try fixture.makeStore()
         let next = fixture.generation(2, baseline: prepared.baseline)
         try replacement.importInitialSyncDownload(.init(binding: next, baseline: prepared.baseline, laterOperations: []))

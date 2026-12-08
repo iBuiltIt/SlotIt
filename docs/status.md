@@ -20,20 +20,20 @@ See the [attendance contract](Phase-B-design.md#3-attendance-and-prepaid-session
 and [Help backlog](manual-update-backlog.md).
 
 **Start Over…** is in the connected Mac **File** menu and under
-**Settings > Account** on iPhone. The owner approved a Mac progress sheet
-and an iPhone progress screen. Both show **Starting over…** after confirmation.
-The iPhone shows **Updating SlotIt from iCloud…** when opening another
-device’s replacement. In an isolated signed development workspace, the
-Mac spinner stayed visible through a delayed erase and closed on the
-empty calendar. The iPhone showed the iCloud update message while opening
-a backup restored from Mac. An interrupted iPhone erase left the fake
-booking intact, offered recovery after relaunch, and showed the erase
-message again when continued. Both devices then opened the empty
-workspace, with **Sync Now** on Mac. A separately interrupted Mac erase
-closed the sheet and could be cancelled through **Review Sync Issues**.
-All 28 focused replacement preparation, adoption, and recovery tests passed.
-The regular signed development apps are installed on Mac and iPhone and
-reopened the existing Piper History Test visit.
+**Settings > Account** on iPhone. The owner approved opening **Settings** on
+Mac or **Pricing Settings** on iPhone after a successful erase, on the device
+that started it. Both show **Starting over…** during the erase. The iPhone
+shows **Updating SlotIt from iCloud…** when opening another device’s
+replacement. In an isolated signed workspace, each initiator opened its
+editor and the receiving device stayed in Calendar. Both confirmation
+cancellations kept the current screen. The Mac-authored 60-minute solo and
+two-person rates reached iPhone, and the iPhone-authored 45-minute solo
+rate reached Mac after **Sync Now**. Previous signed interruption checks
+verified that iPhone can continue a staged erase after relaunch and Mac can
+cancel it through **Review Sync Issues**. All 29 focused preparation,
+adoption, and recovery tests passed, including the check that keeps the
+erase intent only in the initiating device’s journal. The regular signed
+development builds are installed and reopened their usual workspace.
 
 Build 0.1 (3) is in each internal **Owner Verification** group and installed
 over 0.1 (2) on both devices. Both reopened the existing Avery TestFlight

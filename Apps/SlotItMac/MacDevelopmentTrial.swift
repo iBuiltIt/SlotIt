@@ -25,6 +25,7 @@ struct MacDevelopmentTrial: View {
     @State private var showingReplacementBackup = false
     @State private var confirmingStartOver: PracticeSyncBinding?
     @State private var startingOver = false
+    @State private var settingsAfterStartOver: PracticeSyncBinding?
     @State private var showingRecurringEndDates = false
     @State private var restoreReview: RestoreReview?
     @State private var syncIssues = PracticeSyncIssues()
@@ -434,7 +435,7 @@ struct MacDevelopmentTrial: View {
                     })
                 }
             }
-            .sheet(isPresented: $startingOver) {
+            .sheet(isPresented: $startingOver, onDismiss: showStartOverSettings) {
                 VStack(spacing: 12) {
                     ProgressView().progressViewStyle(.circular)
                     Text("Starting over…").font(.headline)
@@ -467,6 +468,7 @@ struct MacDevelopmentTrial: View {
         showingReplacementBackup = false
         confirmingStartOver = nil
         startingOver = false
+        settingsAfterStartOver = nil
         clearSyncReviews()
         usesLegacyWorkspace = false
         cloudChoice = nil
@@ -578,6 +580,14 @@ struct MacDevelopmentTrial: View {
         }
     }
 
+    private func showStartOverSettings() {
+        guard let binding = settingsAfterStartOver else { return }
+        settingsAfterStartOver = nil
+        guard openedWorkspace?.binding == binding, sync.cachedBinding == binding,
+              sync.access?.account == binding.account else { return }
+        openSettings()
+    }
+
     private func connect(_ opened: MacDevelopmentPracticeAdoption.Opened) async throws {
         let loaded = try await CalendarPractice.openDevelopmentAdoption(opened)
         let location = try JSONEncoder().encode(opened.location)
@@ -656,6 +666,7 @@ struct MacDevelopmentTrial: View {
             choosing = false
             startingOver = false
         }
+        let opensSettings = sync.session.startedOverLocally(from: previous.binding, to: target)
         do {
             let accepted = try previous.store.syncInitializationStore.initializationState(for: access.account).acceptedBinding
             let replacement: PracticeSyncBinding
@@ -663,7 +674,12 @@ struct MacDevelopmentTrial: View {
             else { replacement = try await sync.adoptRequiredReplacement(in: previous.store) }
             let adoption = MacDevelopmentPracticeAdoption(session: sync.session)
             let opened = try await adoption.reopenAfterReplacement(previous, to: replacement, access: access)
+            if opensSettings { checkedStartupSettings = true }
             try await connect(opened)
+            if opensSettings {
+                settingsAfterStartOver = replacement
+                if !startingOver { showStartOverSettings() }
+            }
         } catch { sync.display(error) }
     }
 

@@ -9,6 +9,8 @@ public struct PracticeSyncRestoreJournalState: Codable, Equatable, Sendable {
         public internal(set) var confirmedTarget: Bool
         // Older journals omit this field. Their claims may have been submitted.
         var submission: Submission?
+        // Local intent. Older journals and backups do not identify a Start Over.
+        let isStartOver: Bool?
 
         /// Whether the executor can check the original Active head and release
         /// this claim's local hold without an authenticated server abort.
@@ -32,6 +34,12 @@ public struct PracticeSyncRestoreJournalState: Codable, Equatable, Sendable {
     public internal(set) var attempt: Attempt?
     public internal(set) var observedAttempt: PracticeSyncHead.Attempt?
     public internal(set) var abortIntent: PracticeSyncRestoreChange?
+
+    public var startOverTarget: PracticeSyncBinding? {
+        guard let attempt, attempt.isStartOver == true,
+              case .staging(let staged) = attempt.claim.replacement.phase else { return nil }
+        return evidence.binding(for: staged.target)
+    }
 
     public init(account: PracticeSyncAccount, practiceID: UUID) {
         evidence = PracticeSyncRestoreEvidence(account: account, practiceID: practiceID)
