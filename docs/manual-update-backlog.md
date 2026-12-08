@@ -7,6 +7,10 @@ Remove the entry when the revised text and pictures are in the
 
 ## Open items
 
+- Mac and iPhone, **Record attendance and add a note**. Explain that Day
+  lets you mark someone present 15 minutes before the scheduled start.
+  **No-show** opens at the start, including when nobody is marked present
+  in the group editor. Keep the finished-visit steps for **Needs Attention**.
 - Mac, **Back up and restore your data**. Add **File → Start Over…** for a
   connected workspace. Explain the **Erase SlotIt Data on All Devices**
   confirmation and what happens to unsent changes on the next sync.

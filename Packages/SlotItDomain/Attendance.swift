@@ -3,6 +3,7 @@ import Foundation
 public enum AttendanceError: Error, Equatable {
     case invalidEntry
     case appointmentNotEligible
+    case noShowBeforeStart
     case outcomeChanged
     case outcomeNeedsReview
     case attendeesNeedReview
@@ -15,6 +16,18 @@ public enum AttendanceKind: String, Codable, Sendable {
 
     public var isCancellation: Bool {
         self == .onTimeCancellation || self == .lateCancellation || self == .professionalCancellation
+    }
+
+    public static func earliestCheckIn(for time: AppointmentTime) -> Date {
+        time.start.addingTimeInterval(-15 * 60)
+    }
+
+    public func canRecord(for time: AppointmentTime, at date: Date) -> Bool {
+        switch self {
+        case .attended: date >= Self.earliestCheckIn(for: time)
+        case .noShow: date >= time.start
+        case .onTimeCancellation, .lateCancellation, .professionalCancellation: false
+        }
     }
 }
 

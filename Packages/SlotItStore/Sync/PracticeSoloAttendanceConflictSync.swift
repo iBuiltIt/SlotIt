@@ -22,7 +22,7 @@ extension PracticeStore {
     }
 
     func isEligibleSoloAttendanceTrialBooking(_ booking: BookingState, binding: PracticeSyncBinding, in db: Database) throws -> Bool {
-        guard let time = booking.time, time.end <= now(), booking.phase == .scheduled,
+        guard let time = booking.time, AttendanceKind.attended.canRecord(for: time, at: now()), booking.phase == .scheduled,
               booking.overlappingBookingIDs.isEmpty, let root = booking.headIDs.first,
               try PracticeSoloAttendanceTypedOutbox.unchangedBookingReceipt(appointmentID: booking.id,
                 clientID: booking.clientID, time: time, rootID: root, binding: binding, in: db) != nil,
@@ -72,7 +72,7 @@ enum PracticeSoloAttendanceConflictSync {
                   operation.predecessors.contains(choice), let observed = operation.observedBookingHeads,
                   observed.count == 1, !observed.contains(ledger.id), operation.note == nil,
                   operation.refundContext == nil, operation.personalTransferSettlementID == nil, operation.reviewedMoveClear == nil,
-                  let decision = operation.decision, decision.scheduled.end <= ledger.entry.recordedAt,
+                  let decision = operation.decision, decision.kind.canRecord(for: decision.scheduled, at: ledger.entry.recordedAt),
                   PracticeSoloAttendanceSyncWire.isZeroEffect(decision)
             else { return nil }
             self.receipt = receipt

@@ -86,6 +86,15 @@ struct PhoneGroupAttendanceEditor: View {
         .interactiveDismissDisabled(saving)
         .task(id: setupRetry) { await load() }
         .task(id: request) { await review(request) }
+        .task(id: context?.session.appointment.time.start) {
+            guard let time = context?.session.appointment.time else { return }
+            let delay = time.start.timeIntervalSince(practice.now)
+            guard delay > 0 else { return }
+            do {
+                try await Task.sleep(for: .seconds(delay))
+                if AttendanceKind.noShow.canRecord(for: time, at: practice.now) { reviewRefresh += 1 }
+            } catch {}
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && canChange && context != nil { reviewRefresh += 1 }
         }
@@ -513,7 +522,9 @@ struct PhoneGroupAttendanceEditor: View {
         }
         switch error as? AttendanceError {
         case .appointmentNotEligible:
-            return Issue(message: "Record attendance after the visit ends and any scheduling conflict is resolved.", requiresReopening: true)
+            return Issue(message: "You can record attendance from 15 minutes before the start once scheduling conflicts are resolved.", requiresReopening: true)
+        case .noShowBeforeStart:
+            return Issue(message: "You can record a no-show once the visit starts.")
         case .outcomeChanged:
             return Issue(message: "The visit or attendance changed. Close this editor and open attendance again.", requiresReopening: true)
         case .outcomeNeedsReview:

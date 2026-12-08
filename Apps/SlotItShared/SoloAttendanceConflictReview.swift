@@ -16,6 +16,11 @@ struct SoloAttendanceTrialAccess: Sendable {
         case clear(SequentialNoShowClearPreview)
     }
 
+    static func nextRecordingChange(for times: [AppointmentTime], after now: Date) -> Date? {
+        times.flatMap { [AttendanceKind.earliestCheckIn(for: $0), $0.start] }
+            .filter { $0 > now }.min()
+    }
+
     static func actions(for ids: Set<UUID>, in store: PracticeStore,
                         binding: PracticeSyncBinding, includesFirstSoloPrepaidAttendance: Bool,
                         includesSequentialNoShowClear: Bool, includesRecording: Bool) -> [UUID: Action] {

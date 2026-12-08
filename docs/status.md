@@ -4,6 +4,21 @@ Updated 2026-12-08.
 
 ## Current focus
 
+The owner approved individual **Attended** from 15 minutes before the
+scheduled start and **No-show** from the scheduled start in Mac and iPhone
+Calendar. Group attendance uses the same cutoffs, including standing visits.
+**Needs Attention** and bulk reconciliation still use the scheduled end.
+The isolated Mac walkthrough saved attendance 12 minutes before a fake
+visit and blocked saving a no-show at that time. The iPhone Simulator
+checked 16 minutes before start, the 15-minute cutoff, and saving a no-show
+at the scheduled start. The existing prepaid and clear-attendance walkthrough
+passed on iPhone. Fake peers kept one debit for early paid solo and group
+attendance after duplicate delivery. Signed-device sync remains to be checked.
+Older builds can reject early attendance during replay. Update both apps in a
+connected workspace before using early attendance there.
+See the [attendance contract](Phase-B-design.md#3-attendance-and-prepaid-sessions)
+and [Help backlog](manual-update-backlog.md).
+
 **Start Over…** is in the connected Mac **File** menu and under
 **Settings > Account** on iPhone. In an isolated signed development
 workspace, the Mac confirmation and an iPhone cancellation during Staging
@@ -71,9 +86,9 @@ edits. The iPhone received the Mac edits without a manual refresh.
 See the [scheduling contract](Phase-B-design.md#standing-schedule-and-exceptions)
 and [Help backlog](manual-update-backlog.md).
 
-The [Mac Help](../manual/mac/index.md) and [iPhone Help](../manual/ios/index.md)
-backlog is clear. The owner-approved [manual pass](help.md#generate-help)
-added the repeat editing steps and prepared 23 pictures with fake data.
+The owner-approved [manual pass](help.md#generate-help) added the repeat
+editing steps to [Mac Help](../manual/mac/index.md) and
+[iPhone Help](../manual/ios/index.md) and prepared 23 pictures with fake data.
 Both offline editions generated successfully and match the source pictures
 and chapter links. Each Xcode target bundles its own edition on the next
 build. The existing signed and notarized Mac tester disk image is **0.1 (1)** and

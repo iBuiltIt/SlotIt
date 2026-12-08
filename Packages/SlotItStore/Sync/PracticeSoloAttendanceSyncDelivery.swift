@@ -31,7 +31,7 @@ enum PracticeSoloAttendanceSyncDelivery {
                   operation.predecessors.isEmpty, operation.note == nil, operation.chosenOperationID == nil,
                   operation.refundContext == nil, operation.personalTransferSettlementID == nil,
                   let observed = operation.observedBookingHeads, observed.count == 1, let bookingCreateID = observed.first,
-                  let decision = operation.decision, decision.scheduled.end <= entry.recordedAt,
+                  let decision = operation.decision, decision.kind.canRecord(for: decision.scheduled, at: entry.recordedAt),
                   decision.kind == .noShow || (decision.kind == .attended && decision.noCharge == true),
                   decision.actual == nil, decision.reportedCancellation == nil, !decision.chargedMissedVisit,
                   decision.policyRevision == nil, decision.packagePayment == nil, decision.requiredPeople == nil,

@@ -59,7 +59,7 @@ struct GroupAttendanceEditor: View {
         session.review?.decision?.attendeeIDs == attendees && (session.review?.decision?.guestCount ?? 0) == attendingGuestCount
     }
     private var canSave: Bool {
-        if soloKind != nil { return true }
+        if let soloKind { return soloKind.canRecord(for: session.appointment.time, at: .now) }
         guard let preview else { return false }
         return preview.operation.decision?.attendeeIDs == selection &&
             (preview.operation.decision?.guestCount ?? 0) == (clearing ? 0 : attendingGuestCount)
@@ -114,6 +114,14 @@ struct GroupAttendanceEditor: View {
         .padding(22)
         .frame(width: 460)
         .task { if !reviewingPayment { reload() } }
+        .task(id: session.appointment.time.start) {
+            let delay = session.appointment.time.start.timeIntervalSinceNow
+            guard delay > 0, !reviewingPayment else { return }
+            do {
+                try await Task.sleep(for: .seconds(delay))
+                reload()
+            } catch {}
+        }
         .onChange(of: attendees) { refreshSelection() }
         .onChange(of: attendingGuestCount) { refreshSelection() }
         .onChange(of: useSmallerPackage) { reload() }
@@ -150,7 +158,7 @@ struct GroupAttendanceEditor: View {
                 .toggleStyle(.checkbox)
         }
         if let soloKind {
-            if soloKind == .noShow { Text("Record a no-show for this visit.").font(.callout) }
+            if soloKind == .noShow, canSave { Text("Record a no-show for this visit.").font(.callout) }
         } else if let preview {
             Text(effectText(preview)).font(.callout.weight(.medium))
             personalPaymentRows(preview)
@@ -354,9 +362,10 @@ struct GroupAttendanceEditor: View {
     }
 
     private func reload() {
-        if soloKind != nil {
+        if let soloKind {
             preview = nil
-            notice = nil
+            notice = soloKind.canRecord(for: session.appointment.time, at: .now)
+                ? nil : "You can record a no-show once the visit starts."
             return
         }
         do {
@@ -386,6 +395,7 @@ struct GroupAttendanceEditor: View {
     private func save(choice: GroupAttendanceReview.RecordedChoice? = nil) {
         do {
             if let soloKind, let recordSolo {
+                guard canSave else { return }
                 try recordSolo(soloKind)
                 dismiss()
                 return

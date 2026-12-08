@@ -827,6 +827,7 @@ extension PracticeStore {
                 else { throw AttendanceError.appointmentNotEligible }
                 let snapshot = try ledgerSnapshot(db)
                 if hasUnrecordedOutcome(booking.id, ledger: snapshot) {
+                    guard time.end <= now() else { throw AttendanceError.appointmentNotEligible }
                     try requireAvailableForAttendance(time, in: db)
                 }
                 try record(input, booking: booking, id: UUID(), snapshot: snapshot, in: db)
@@ -1053,10 +1054,11 @@ extension PracticeStore {
             guard booking.phase == .cancelled || (cancellingBooking && booking.canEdit),
                   let time = booking.heads.first?.time else { throw AttendanceError.appointmentNotEligible }
             observed = time
-        } else if let historical, !historical.kind.isCancellation, historical.scheduled.end <= cutoff {
+        } else if let historical, !historical.kind.isCancellation,
+                  input.kind.canRecord(for: historical.scheduled, at: cutoff) {
             observed = historical.scheduled
         } else {
-            guard let time = booking.time, time.end <= cutoff, booking.overlappingBookingIDs.isEmpty
+            guard let time = booking.time, input.kind.canRecord(for: time, at: cutoff), booking.overlappingBookingIDs.isEmpty
             else { throw AttendanceError.appointmentNotEligible }
             observed = time
         }

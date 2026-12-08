@@ -249,6 +249,7 @@ struct CalendarView: View {
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
     @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
     @State private var soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action] = [:]
+    @State private var trialAttendanceRefresh = 0
     @State private var sequentialNoShowClear: SequentialNoShowClearRequest?
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var seriesEndID = UUID()
@@ -290,6 +291,9 @@ struct CalendarView: View {
         let week = mode == .week ? CalendarWeek(containing: day, calendar: calendar) : nil
         let month = mode == .month ? CalendarMonth(containing: day, calendar: calendar) : nil
         let year = mode == .year ? CalendarYear(containing: day, calendar: calendar) : nil
+        let nextAttendanceChange = if mode == .day, soloAttendanceTrial.isScoped, soloAttendanceBinding != nil {
+            SoloAttendanceTrialAccess.nextRecordingChange(for: dayAppointments.filter { $0.group == nil }.map(\.time), after: .now)
+        } else { nil as Date? }
         VStack(alignment: .leading, spacing: 0) {
             header(title: week?.title ?? month?.title ?? year?.title ?? day.formatted(dateFormat),
                    calendar: week?.calendar ?? month?.calendar ?? year?.calendar ?? calendar)
@@ -356,7 +360,8 @@ struct CalendarView: View {
             }
         }
         .task(id: CorrectionQuery(appointments: dayAppointments, revision: practice.ledgerRevision,
-                                  planning: practice.visitPlanningRevision, soloAttendanceBinding: soloAttendanceBinding)) {
+                                  planning: practice.visitPlanningRevision, soloAttendanceBinding: soloAttendanceBinding,
+                                  trialAttendanceRefresh: trialAttendanceRefresh)) {
             let ids = Set(dayAppointments.map(\.id))
             let includesPaid = soloAttendanceAccess?.includesFirstSoloPrepaidAttendance == true
             let includesClear = soloAttendanceAccess?.includesSequentialNoShowClear == true
@@ -390,6 +395,13 @@ struct CalendarView: View {
             soloAttendanceReviews = review?.1 ?? []
             prepaidSessionReviews = review?.2 ?? []
             soloAttendanceTrialActions = review?.3 ?? [:]
+        }
+        .task(id: nextAttendanceChange) {
+            guard let nextAttendanceChange else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, nextAttendanceChange.timeIntervalSinceNow)))
+                trialAttendanceRefresh += 1
+            } catch {}
         }
         .task(id: CorrectionQuery(appointments: reviewsAttendanceMoves ? dayAppointments : [],
                                   revision: practice.ledgerRevision, planning: practice.visitPlanningRevision)) {
@@ -967,6 +979,7 @@ struct CalendarView: View {
         let revision: Int
         let planning: Int
         var soloAttendanceBinding: PracticeSyncBinding? = nil
+        var trialAttendanceRefresh = 0
     }
 
     private struct BookedStartsQuery: Equatable {
@@ -2112,22 +2125,28 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
                             openGroup: @escaping (GroupAttendanceEditor.Mode) -> Void,
                             correct: @escaping (AttendanceCorrectionPreview, UUID) -> Void,
                             reviewPayment: (() -> Void)? = nil, prefersEditor: Bool = false) -> some View {
-    if outcome == .paymentConflict, appointment.time.end <= .now {
+    let now = Date.now
+    let attendedIsAvailable = AttendanceKind.attended.canRecord(for: appointment.time, at: now)
+    if outcome == .paymentConflict, attendedIsAvailable {
         Button("Review Payment…") { openGroup(.attendance) }
     } else if appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasAttendeePlan || (prefersEditor && outcome == nil))) {
-        if appointment.time.end <= .now {
+        if attendedIsAvailable {
             Button(outcome == nil ? "Record Attendance…" : "Edit Attendance…") { openGroup(.attendance) }
         }
-    } else if outcome == nil && appointment.time.end <= .now {
-        Button(VisitAttendance.attended.rawValue) { record(.attended) }
-        Button(VisitAttendance.noShow.rawValue) { record(.noShow) }
+    } else if outcome == nil {
+        if attendedIsAvailable {
+            Button(VisitAttendance.attended.rawValue) { record(.attended) }
+        }
+        if AttendanceKind.noShow.canRecord(for: appointment.time, at: now) {
+            Button(VisitAttendance.noShow.rawValue) { record(.noShow) }
+        }
     } else {
         ForEach(corrections(), id: \.replacement?.kind) { preview in
             let id = UUID()
             Button(attendanceCorrectionLabel(preview)) { correct(preview, id) }
         }
     }
-    if let reviewPayment, appointment.time.end <= .now, outcome?.hasPaymentIssue == true {
+    if let reviewPayment, appointment.time.end <= now, outcome?.hasPaymentIssue == true {
         Button("Review Payment…", action: reviewPayment)
     }
 }

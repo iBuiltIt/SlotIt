@@ -77,6 +77,16 @@ struct DayView: View {
         return access
     }
 
+    private var nextTrialAttendanceChange: Date? {
+        guard soloAttendanceTrial.isScoped, soloAttendanceAccess != nil, let currentDay else { return nil }
+        let times = currentDay.entries.compactMap { entry -> AppointmentTime? in
+            guard case .booked(let booking, let state) = entry.kind,
+                  booking.group == nil, state?.phase == .scheduled else { return nil }
+            return booking.time
+        }
+        return SoloAttendanceTrialAccess.nextRecordingChange(for: times, after: practice.now)
+    }
+
     private var developmentNoteAccess: SessionNoteComparisonAccess? {
         guard developmentSync, scenePhase == .active, writesEnabled, let access = noteComparisonAccess,
               access.allowsEdits, access.saveEdit != nil, access.isAvailable() else { return nil }
@@ -153,7 +163,8 @@ struct DayView: View {
     }
 
     var body: some View {
-        ScrollViewReader { scroll in
+        let nextAttendanceChange = nextTrialAttendanceChange
+        return ScrollViewReader { scroll in
             TimelineView(.everyMinute) { _ in
                 List {
                     schedule(zone: zoneLabel)
@@ -181,6 +192,13 @@ struct DayView: View {
                        reviewsAttendanceMoves: offersAttendanceMoveReview,
                        showsScopedRecurringGuests: showsScopedRecurringGuests,
                        soloAttendanceBinding: soloAttendanceAccess?.binding)) { await loadDay(for: date) }
+        .task(id: nextAttendanceChange) {
+            guard let next = nextAttendanceChange else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, next.timeIntervalSince(practice.now))))
+                if practice.now >= next { reload += 1 }
+            } catch {}
+        }
         .task(id: developmentNoteAccess != nil) { await restoreDevelopmentNoteDraft() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload += 1 }
@@ -508,9 +526,8 @@ struct DayView: View {
                     Button("Skip This Visit…") { scheduleSheet = ScheduleSheet(kind: .skip(visit)) }
                     Button("End Repeats…", role: .destructive) { scheduleSheet = ScheduleSheet(kind: .end(visit)) }
                     attendeePlanAction(.proposal(visit), standing: visit.slot, roster: roster)
-                    if !needsNewTime, roster.canRecordAttendance,
-                       visit.slot.group != nil || !roster.dropIns.isEmpty,
-                       let time = visit.time, practice.now >= time.end {
+                    if !paused, !needsNewTime, roster.canRecordAttendance,
+                       let time = visit.time, AttendanceKind.attended.canRecord(for: time, at: practice.now) {
                         Button("Attendance…") { visitSheet = VisitSheet(kind: .groupAttendance(.proposal(visit))) }
                     }
                 }
@@ -568,11 +585,11 @@ struct DayView: View {
                                     includesAttendance: Bool) -> some View {
         let shared = currentDay?.attendance?.shared[booking.id]
         let solo = currentDay?.attendance?.solo[booking.id]
-        let finished = practice.now >= booking.time.end
+        let now = practice.now
         if roster.status == .disputed || (solo?.decision == nil && shared?.decision == nil) {
             attendeePlanAction(.booking(booking), standing: nil, roster: roster)
         }
-        if finished || solo?.hasActiveCancellation == true {
+        if AttendanceKind.attended.canRecord(for: booking.time, at: now) || solo?.hasActiveCancellation == true {
             if includesAttendance, solo?.hasLedgerConflict == true || solo?.hasPendingOutcome == true {
                 Button("Review Attendance Conflict…") { visitSheet = VisitSheet(kind: .attendanceConflict(booking.id)) }
             } else if includesAttendance, !moveNeedsReview, roster.canRecordAttendance, currentDay?.attendance != nil {
@@ -590,10 +607,10 @@ struct DayView: View {
                     visitSheet = VisitSheet(kind: group ? .groupAttendance(.booking(booking)) : .soloAttendance(booking))
                 }
             }
-            if shared?.requiresPaymentChoice != true,
-               needsPayment(shared?.decision) || solo?.decision?.packagePayment == .needsPayment {
-                Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
-            }
+        }
+        if (now >= booking.time.end || solo?.hasActiveCancellation == true), shared?.requiresPaymentChoice != true,
+           needsPayment(shared?.decision) || solo?.decision?.packagePayment == .needsPayment {
+            Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
         }
     }
 
@@ -926,7 +943,8 @@ struct DayView: View {
         guard let access else { return [:] }
         let ids = Set(day.entries.compactMap { entry -> UUID? in
             guard case .booked(let booking, let state) = entry.kind, booking.group == nil,
-                  state?.phase == .scheduled, booking.time.end <= practice.now else { return nil }
+                  state?.phase == .scheduled, AttendanceKind.attended.canRecord(for: booking.time, at: practice.now)
+            else { return nil }
             return booking.id
         })
         guard !ids.isEmpty else { return [:] }

@@ -188,7 +188,7 @@ extension PracticeStore {
 
     private func standingGroupAttendanceSession(for selected: StandingVisit, snapshot: LedgerSnapshot? = nil,
                                                 in db: Database) throws -> GroupAttendanceSession {
-        guard let time = selected.time, time.end <= now() else {
+        guard let time = selected.time, AttendanceKind.attended.canRecord(for: time, at: now()) else {
             throw AttendanceError.appointmentNotEligible
         }
         let plan = try plannedAttendeesReview(for: .proposal(selected), ledger: snapshot, in: db)
@@ -203,7 +203,8 @@ extension PracticeStore {
         let bookings = try bookings ?? bookingStates(in: db)
         guard let booking = bookings.first(where: { $0.id == appointment.id }),
               booking.canEdit,
-              let time = booking.time, time.end <= now() else { throw AttendanceError.appointmentNotEligible }
+              let time = booking.time, AttendanceKind.attended.canRecord(for: time, at: now())
+        else { throw AttendanceError.appointmentNotEligible }
         guard time == appointment.time, booking.group == appointment.group, booking.clientID == appointment.client.id else {
             throw AttendanceError.outcomeChanged
         }
@@ -332,6 +333,10 @@ extension PracticeStore {
             }
         } else {
             guard previous != nil || session.review?.hasAttendanceConflict == true else { throw AttendanceError.invalidEntry }
+        }
+        if attendees?.isEmpty == true, guestCount == 0,
+           !AttendanceKind.noShow.canRecord(for: session.appointment.time, at: now()) {
+            throw AttendanceError.noShowBeforeStart
         }
         guard additionalOwnSessions.isSubset(of: (attendees ?? []).subtracting(roster.members.map(\.id))) else {
             throw AttendanceError.invalidEntry

@@ -30,7 +30,7 @@ lookup in the setup workflow applies when product sync is added.
 
 Weekly visits appear as scheduled appointments in Calendar. Move one with
 drag or **Edit Appointment…**, skip one with **Skip This Visit…**, or
-record attendance after it ends. Group visits also offer **Planned
+record attendance from 15 minutes before it starts. Group visits also offer **Planned
 Attendees…**. **Lock Time** is optional and protects just the selected
 date. **Unlock Time** makes it movable again.
 
@@ -173,6 +173,13 @@ still applies to that schedule effect.
 ## 3. Attendance and prepaid sessions
 
 Keep schedule, confirmation, and outcome visible as distinct facts. A past appointment is Unrecorded until the owner chooses an outcome. Default eligible bulk reconciliation to dated, uncancelled, conflict-free bookings whose scheduled end has passed. A past proposal can be booked and reconciled in one explicit action. Store actual start/duration when supplied, along with the scheduled time known when attendance was recorded. Preserve that context across a later schedule resolution.
+
+In Mac and iPhone Calendar, individual **Attended** opens 15 minutes before
+the scheduled start for solo and group visits, including standing occurrences.
+**No-show** opens at the scheduled start. Saving a group with nobody marked
+present follows the no-show cutoff. **Needs Attention** flags missing attendance
+after the scheduled end. Use the saved outcome timestamp when validating synced
+attendance so the same visit is accepted regardless of when a peer receives it.
 
 | Outcome or ledger action | Recommended result |
 | --- | --- |
@@ -1228,8 +1235,8 @@ still rechecks the schedule and commits with its local outbox entry.
 #### Planned attendees
 
 Open **Planned Attendees…** from Calendar or the person’s Session Log.
-Once a one-off solo or group visit ends, use **Record Attendance…**
-to enter who came. Repeating visits still offer access to attendee plans.
+Use **Record Attendance…** to enter who came starting 15 minutes before a
+solo or group visit. Repeating visits still offer access to attendee plans.
 The date and time appear on their own line below the client or group name.
 **Group members**
 lists the regular roster with an **Attending** checkbox for each person.

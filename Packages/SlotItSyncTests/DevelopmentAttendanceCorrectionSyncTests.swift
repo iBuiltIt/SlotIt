@@ -6,6 +6,49 @@ import Testing
 
 @MainActor
 struct DevelopmentAttendanceCorrectionSyncTests {
+    @Test(arguments: [false, true])
+    func attendanceRecordedBeforeTheStartReplaysWithOneDebit(forGroup: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture(maximumPeople: 2)
+        let time = try time(540)
+        let author = try await fixture.anotherPeer(now: time.start.addingTimeInterval(-15 * 60))
+        let receiver = fixture.first
+        let visit: Appointment
+        if forGroup {
+            let group = try author.store.createClientGroup(memberIDs: [fixture.clientID, fixture.recipientID],
+                defaults: GroupDefaults(planID: fixture.originalPlan.id, duration: time.duration))
+            let changes = try await fixture.upload(author)
+            try await fixture.fetch(changes.map(\.operation.id), on: receiver)
+            visit = try author.store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+        } else {
+            visit = try author.store.book(clientID: fixture.clientID, at: time)
+        }
+        let booking = try #require(try await fixture.upload(author).first)
+        try await fixture.fetch([booking.operation.id], on: receiver)
+
+        let id = UUID()
+        if forGroup {
+            let session = try author.store.groupAttendanceSession(for: visit)
+            #expect(throws: AttendanceError.noShowBeforeStart) {
+                try author.store.previewGroupAttendance([], in: session)
+            }
+            let preview = try author.store.previewGroupAttendance([fixture.clientID], in: session)
+            #expect(preview.operation.decision?.purchaseID == fixture.purchaseID)
+            _ = try author.store.saveGroupAttendance(preview, in: session, id: id)
+        } else {
+            let decision = try author.store.recordAttendance(.init(.attended), for: visit, id: id)
+            #expect(decision.packagePayment == .prepaid(fixture.purchaseID))
+        }
+        let sent = try await fixture.upload(author)
+        #expect(sent.map(\.operation.id) == [id])
+        try await fixture.fetch([id, id], on: receiver)
+        let local = try #require(try author.store.ledgerHistory().first { $0.id == id })
+        #expect(local.recordedAt == time.start.addingTimeInterval(-15 * 60))
+        #expect(try receiver.store.ledgerHistory().filter { $0.id == id } == [local])
+        for peer in [author, receiver] {
+            #expect(try peer.store.soloPackages(clientID: fixture.clientID).balances == [DevelopmentProfileCloudFixture.package: 1])
+        }
+    }
+
     @Test(arguments: [false, true], [false, true])
     func correctingOrClearingReturnsTheExactSoloDebit(useTransfer: Bool, clear: Bool) async throws {
         let fixture = try await DevelopmentProfileCloudFixture()

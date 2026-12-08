@@ -153,8 +153,9 @@ extension PracticeStore {
             let members = operation.roster.members.map(\.id)
             let decision = operation.decision
             let guests = decision?.guestCount ?? 0
+            let timing: AttendanceKind = decision?.attendeeIDs.isEmpty == true && guests == 0 ? .noShow : .attended
             guard entry.clientID == nil, operation.scheduled.zone == timeZone,
-                  operation.scheduled.end <= entry.recordedAt, !operation.bookingHeads.isEmpty,
+                  timing.canRecord(for: operation.scheduled, at: entry.recordedAt), !operation.bookingHeads.isEmpty,
                   !members.isEmpty, (0...1_000_000).contains(guests),
                   decision?.purchaseID == nil || (decision?.billedHeadcount ?? 0) > 0,
                   decision != nil || !operation.predecessors.isEmpty,

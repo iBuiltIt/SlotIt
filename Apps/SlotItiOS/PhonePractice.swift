@@ -346,8 +346,14 @@ private struct PhoneVerificationPractice {
         if let index = arguments.firstIndex(of: "--verification-date") {
             let next = arguments.index(after: index)
             guard arguments.indices.contains(next) else { throw ScheduleError.invalidTime }
-            let noon = try AppointmentTime(civilDate: arguments[next], minuteOfDay: 720, zone: zone, duration: 1).start
-            clock = { noon }
+            var minute = 720
+            if let flag = arguments.firstIndex(of: "--verification-minute") {
+                let value = arguments.index(after: flag)
+                guard arguments.indices.contains(value), let parsed = Int(arguments[value]) else { throw ScheduleError.invalidTime }
+                minute = parsed
+            }
+            let now = try AppointmentTime(civilDate: arguments[next], minuteOfDay: minute, zone: zone, duration: 1).start
+            clock = { now }
         } else {
             clock = Date.init
         }

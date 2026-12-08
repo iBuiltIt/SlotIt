@@ -1751,6 +1751,33 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(try practice.open().appointments().map(\.group) == [nil, nil])
 }
 
+@Test func projectedGroupNoShowOpensAtTheScheduledStart() throws {
+    let practice = GroupPractice()
+    let date = "2026-11-30"
+    let early = try practice.open(asOf: date, minute: 899)
+    let start = try practice.open(asOf: date, minute: 900)
+    try practice.setPricing(in: early)
+    let a = try early.addClient(name: "Avery Example")
+    let b = try early.addClient(name: "Robin Example")
+    let group = try early.createClientGroup(memberIDs: [a.id, b.id], defaults: practice.defaults)
+    let time = try practice.time(date)
+    let slot = try early.addGroupStandingSlot(groupID: group.id, expectedRevisionID: group.revisionID, startingAt: time)
+    let visit = try #require(slot.visit(on: time.start, includingEnded: false))
+    let arrival = try early.groupAttendanceSession(for: visit)
+    #expect(throws: AttendanceError.noShowBeforeStart) { try early.previewGroupAttendance([], in: arrival) }
+    #expect(try early.appointments().isEmpty)
+
+    let session = try start.groupAttendanceSession(for: visit)
+    let preview = try start.previewGroupAttendance([], in: session)
+    let id = UUID()
+    _ = try start.saveGroupAttendance(preview, in: session, id: id)
+    _ = try start.saveGroupAttendance(preview, in: session, id: id)
+    #expect(try start.appointments().map(\.id) == [visit.id])
+    let entries = try start.ledgerHistory().filter { $0.id == id }
+    #expect(entries.map(\.recordedAt) == [time.start])
+    #expect(preview.operation.decision?.headcount == 0 && preview.operation.decision?.purchaseID == nil)
+}
+
 @Test func groupAttendanceChoosesExactLengthAndHeadcountAndCorrectsBothLogsAndLedger() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-15")
@@ -3463,8 +3490,8 @@ private final class GroupPractice {
 
     deinit { try? FileManager.default.removeItem(at: directory) }
 
-    func open(asOf date: String = "2026-11-26") throws -> PracticeStore {
-        let now = try time(date).start
+    func open(asOf date: String = "2026-11-26", minute: Int = 900) throws -> PracticeStore {
+        let now = try time(date, minute: minute).start
         return try PracticeStore(url: database, initialTimeZone: .gmt, now: { now })
     }
 

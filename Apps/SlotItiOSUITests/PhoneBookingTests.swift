@@ -2,6 +2,64 @@ import XCTest
 
 final class PhoneBookingTests: XCTestCase {
     @MainActor
+    func testAttendanceOpensBeforeTheVisitAndNoShowStartsAtTheBookedTime() {
+        let app = launchSamplePractice(minute: 524)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let booked = visits(in: app).firstMatch
+        XCTAssertTrue(booked.waitForExistence(timeout: 8))
+        let id = String(booked.identifier.dropFirst("day.visit.".count))
+        let actions = element("visit-actions-\(id)", in: app)
+        let attendance = labelled("Attendance…", in: app)
+        let outcome = element("attendance.outcome", in: app)
+        let save = element("save-attendance", in: app)
+
+        actions.tap()
+        XCTAssertTrue(labelled("Planned Attendees…", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(attendance.exists)
+
+        func relaunch(at minute: Int) {
+            app.terminate()
+            app.launchArguments = Array(app.launchArguments.dropLast(2)) + ["--verification-minute", String(minute)]
+            app.launch()
+            XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
+        }
+
+        relaunch(at: 525)
+        actions.tap()
+        XCTAssertTrue(attendance.waitForExistence(timeout: 5))
+        attendance.tap()
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8))
+        outcome.tap()
+        XCTAssertTrue(labelled("Attended", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(labelled("No-show", in: app).exists)
+        labelled("Attended", in: app).tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        let attended = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "Attended")).firstMatch
+        XCTAssertTrue(attended.waitForExistence(timeout: 8), app.debugDescription)
+
+        relaunch(at: 540)
+        actions.tap()
+        attendance.tap()
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8))
+        outcome.tap()
+        labelled("Clear attendance", in: app).tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        actions.tap()
+        attendance.tap()
+        saveNoShow(in: app)
+        let missed = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "No Show")).firstMatch
+        XCTAssertTrue(missed.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
     func testPurchaseFundsAttendanceAndClearingReturnsTheSession() {
         let app = launchSamplePractice(priced: true)
         openWorkspacePage("Clients", in: app)
@@ -1634,7 +1692,8 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
-    private func launchSamplePractice(priced: Bool = false, atLargestText: Bool = false) -> XCUIApplication {
+    private func launchSamplePractice(priced: Bool = false, atLargestText: Bool = false,
+                                      minute: Int? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
@@ -1647,6 +1706,7 @@ final class PhoneBookingTests: XCTestCase {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
                                     "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US"]
         }
+        if let minute { app.launchArguments += ["--verification-minute", String(minute)] }
         if app.state != .notRunning { app.terminate() }
         app.launch()
         return app

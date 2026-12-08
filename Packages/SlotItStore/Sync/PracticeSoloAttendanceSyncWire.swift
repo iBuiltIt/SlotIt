@@ -61,7 +61,7 @@ enum PracticeSoloAttendanceSyncWire {
               outcome.refundContext == nil, outcome.personalTransferSettlementID == nil,
               outcome.directPrepaidSettlementID == nil, outcome.reviewedMoveClear == nil,
               outcome.observedBookingHeads == [proof.bookingCreateID],
-              let decision = outcome.decision, decision.scheduled.end <= ledger.entry.recordedAt,
+              let decision = outcome.decision, decision.kind.canRecord(for: decision.scheduled, at: ledger.entry.recordedAt),
               isZeroEffect(decision)
         else { throw PracticeSyncImportError.unsupportedPayload }
         return Record(proof: proof, ledger: ledger, clientID: clientID, appointmentID: outcome.appointmentID,

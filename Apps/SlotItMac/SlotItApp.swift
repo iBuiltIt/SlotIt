@@ -2051,7 +2051,9 @@ func saveMessage(_ error: Error) -> String {
     }
     switch error as? AttendanceError {
     case .appointmentNotEligible:
-        return "Attendance can be recorded after the visit ends and any scheduling conflict is cleared."
+        return "You can record attendance from 15 minutes before the start once scheduling conflicts are resolved."
+    case .noShowBeforeStart:
+        return "You can record a no-show once the visit starts."
     case .outcomeChanged:
         return "This visit’s attendance has changed. Open the visit menu again."
     case .outcomeNeedsReview:

@@ -7,14 +7,17 @@ import Testing
 @Suite struct PracticeSoloPrepaidAttendanceSyncOutboxTests {
     private typealias WireTests = PracticeSoloPrepaidAttendanceSyncWireTests
 
-    @Test func anExactLocalSaveAndAcknowledgementSurviveReopen() throws {
+    @Test(arguments: [false, true]) func anExactLocalSaveAndAcknowledgementSurviveReopen(early: Bool) throws {
         let fixture = try WireTests.Fixture()
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "Paid author.sqlite")
         let author = try fixture.openPeer(at: file)
         let binding = fixture.binding
-        let visit = try author.book(clientID: fixture.clientID, at: WireTests.time(540))
+        let time = if early {
+            try AppointmentTime(day: WireTests.clock(), minuteOfDay: 16 * 60 + 15, zone: .gmt, duration: 60)
+        } else { try WireTests.time(540) }
+        let visit = try author.book(clientID: fixture.clientID, at: time)
         let create = try #require(try author.pendingBookingSyncOperations(for: binding).first)
         let decision = try #require(try author.previewAttendance(.init(.attended), appointmentID: visit.id).proposed)
         let id = UUID()

@@ -79,6 +79,10 @@ struct PhoneSoloAttendanceEditor: View {
         let accessIsAvailable: Bool
     }
 
+    private var choices: [Outcome] {
+        session?.choices.filter { $0 != .noShow || AttendanceKind.noShow.canRecord(for: appointment.time, at: practice.now) } ?? []
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -107,6 +111,14 @@ struct PhoneSoloAttendanceEditor: View {
         }
         .interactiveDismissDisabled(saving)
         .task(id: Setup(retry: setupRetry, accessIsAvailable: accessIsAvailable)) { await prepare() }
+        .task(id: appointment.time.start) {
+            let delay = appointment.time.start.timeIntervalSince(practice.now)
+            guard delay > 0 else { return }
+            do {
+                try await Task.sleep(for: .seconds(delay))
+                if AttendanceKind.noShow.canRecord(for: appointment.time, at: practice.now) { setupRetry += 1 }
+            } catch {}
+        }
         .task(id: request) { await loadPreview(request) }
         .onChange(of: accessIsAvailable) { _, available in
             guard !available else { return }
@@ -188,7 +200,7 @@ struct PhoneSoloAttendanceEditor: View {
     private func outcomePicker(_ session: Session) -> some View {
         Picker("Outcome", selection: $choice) {
             Text("Choose an outcome").tag(nil as Outcome?)
-            ForEach(session.choices, id: \.self) { outcome in
+            ForEach(choices, id: \.self) { outcome in
                 Text(session.review.hasActiveCancellation ? "Clear cancellation outcome" :
                     (trialAccess?.includesFirstSoloPrepaidAttendance == false && outcome == .attended ? "Attended (No Charge)" : outcome.rawValue))
                     .tag(Optional(outcome))
@@ -350,7 +362,8 @@ struct PhoneSoloAttendanceEditor: View {
         if error is BookingError { return "The visit changed. Open attendance again from the calendar." }
         if error is PracticeSyncError { return "Attendance is unavailable. Open it again from the calendar." }
         switch error as? AttendanceError {
-        case .appointmentNotEligible: return "Record attendance after the visit ends and any scheduling conflict is resolved."
+        case .appointmentNotEligible: return "You can record attendance from 15 minutes before the start once scheduling conflicts are resolved."
+        case .noShowBeforeStart: return "You can record a no-show once the visit starts."
         case .outcomeChanged: return "Attendance or available sessions changed. Open attendance again to review them."
         case .outcomeNeedsReview: return "Review the existing attendance or cancellation outcome on your Mac."
         case .attendeesNeedReview: return "Review the planned attendees on your Mac before recording attendance."

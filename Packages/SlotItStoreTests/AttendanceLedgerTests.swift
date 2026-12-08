@@ -534,6 +534,50 @@ import Testing
     #expect(try practice.ledgerCounts() == [2, 2])
 }
 
+@Test(arguments: [false, true]) func individualAttendanceUsesTheScheduledCutoffs(projected: Bool) throws {
+    let practice = LedgerPractice()
+    let early = try practice.open(on: practice.date, minute: 524)
+    let window = try practice.open(on: practice.date, minute: 525)
+    let start = try practice.open(on: practice.date, minute: 540)
+    let client = try early.addClient(name: "Jamie Example")
+    let time = try practice.time(540)
+    let slot = projected ? try early.addStandingSlot(clientID: client.id, startingAt: time) : nil
+    let booking = projected ? nil : try early.book(clientID: client.id, at: time)
+    let id = try #require(booking?.id ?? slot?.visit(on: time.start, includingEnded: false)?.id)
+
+    func record(_ kind: AttendanceKind, in store: PracticeStore) throws {
+        if let slot {
+            try store.recordStandingAttendance(.init(kind), slotID: slot.id, on: time.start)
+        } else {
+            try store.recordAttendance(.init(kind), appointmentID: id)
+        }
+    }
+
+    #expect(throws: AttendanceError.appointmentNotEligible) { try record(.attended, in: early) }
+    #expect(throws: AttendanceError.appointmentNotEligible) { try record(.noShow, in: window) }
+    #expect(try early.appointments().count == (projected ? 0 : 1))
+    #expect(try practice.ledgerCounts() == [0, 0])
+
+    if !projected {
+        #expect(try window.eligibleForReconciliation(on: practice.date).isEmpty)
+        #expect(throws: AttendanceError.appointmentNotEligible) {
+            try window.reconcileAttendance([id: .init(.attended)])
+        }
+    }
+    let other = try practice.peer()
+    let missed = try other.open(on: practice.date, minute: 540)
+    try record(.noShow, in: missed)
+    #expect(try missed.attendanceReview(appointmentID: id).decision?.kind == .noShow)
+    #expect(try missed.sessionBalance(for: client.id).remainingQuarterUnits == 0)
+
+    try record(.attended, in: window)
+    try record(.attended, in: start)
+    #expect(try start.attendanceReview(appointmentID: id).decision?.kind == .attended)
+    #expect(try start.appointments().count == 1)
+    #expect(try start.sessionBalance(for: client.id).remainingQuarterUnits == -4)
+    #expect(try practice.ledgerCounts() == [1, 1])
+}
+
 @Test func batchAttendanceAllocatesTheLastLegacyCreditLikeSequentialRecording() throws {
     let practice = LedgerPractice()
     let batch = try practice.open()

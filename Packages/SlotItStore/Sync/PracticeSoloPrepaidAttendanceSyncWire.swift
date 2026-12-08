@@ -73,7 +73,7 @@ enum PracticeSoloPrepaidAttendanceSyncWire {
               decision.kind == .attended, decision.noCharge != true, !decision.chargedMissedVisit,
               decision.actual == nil, decision.reportedCancellation == nil, decision.policyRevision == nil,
               decision.requiredPeople == 1, decision.guestUsage == .none, decision.guestValue == 0,
-              decision.regularValue >= 0, decision.scheduled.end <= ledger.entry.recordedAt,
+              decision.regularValue >= 0, decision.kind.canRecord(for: decision.scheduled, at: ledger.entry.recordedAt),
               decision.packagePayment == .prepaid(proof.purchaseID)
         else { throw PracticeSyncImportError.unsupportedPayload }
         return Record(proof: proof, ledger: ledger, clientID: clientID, appointmentID: outcome.appointmentID,
