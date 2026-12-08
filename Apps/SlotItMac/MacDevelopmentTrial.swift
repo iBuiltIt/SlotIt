@@ -408,7 +408,13 @@ struct MacDevelopmentTrial: View {
     private var sharedRestoreAction: SharedPracticeRestore? {
         guard openedWorkspace != nil || (ownerPractice && cloudChoice != nil) else { return nil }
         let canRestore = sync.access?.canSync == true && !choosing && !sync.session.isBusy && !sync.editsPaused
-        return SharedPracticeRestore(present: canRestore ? { showingReplacementBackup = true } : nil)
+        let startOver: (() -> Void)?
+        if ownerPractice, canRestore, let binding = openedWorkspace?.binding, sync.session.binding == binding {
+            startOver = { confirmingStartOver = binding }
+        } else {
+            startOver = nil
+        }
+        return SharedPracticeRestore(present: canRestore ? { showingReplacementBackup = true } : nil, startOver: startOver)
     }
 
     private var restoreViews: some View {
@@ -547,8 +553,7 @@ struct MacDevelopmentTrial: View {
         try await openSharedPractice(binding)
         try await runRestoreCommand { store, access in
             let prepared = try preparation(store)
-            try await sync.session.replacePracticeFromMac(in: store, preparation: prepared,
-                                                         discardUnsent: discardUnsent, access: access)
+            try await sync.session.replacePractice(in: store, preparation: prepared, discardUnsent: discardUnsent, access: access)
         }
     }
 
@@ -583,8 +588,9 @@ struct MacDevelopmentTrial: View {
         choosing = true
         defer { choosing = false }
         do {
-            let attempt = try await sync.session.reviewMacReplacementAttempt(in: workspace.store, access: access)
-            restoreReview = RestoreReview(action: action, source: workspace.binding, attemptID: attempt)
+            let review = try await sync.session.reviewReplacementAttempt(in: workspace.store, access: access)
+            if action == .abort, !review.canCancel { throw PracticeSyncRestoreError.actionUnavailable }
+            restoreReview = RestoreReview(action: action, source: workspace.binding, attemptID: review.attemptID)
         } catch { sync.display(error) }
     }
 
@@ -597,10 +603,10 @@ struct MacDevelopmentTrial: View {
             try await runRestoreCommand { store, access in
                 switch review.action {
                 case .resume:
-                    try await sync.session.replacePracticeFromMac(in: store, preparation: nil,
-                                                                 expectedAttemptID: review.attemptID, access: access)
+                    try await sync.session.replacePractice(in: store, preparation: nil,
+                                                          expectedAttemptID: review.attemptID, access: access)
                 case .abort:
-                    try await sync.session.abortPracticeReplacementFromMac(in: store, attemptID: review.attemptID, access: access)
+                    try await sync.session.abortPracticeReplacement(in: store, attemptID: review.attemptID, access: access)
                 }
             }
         } catch { sync.display(error) }

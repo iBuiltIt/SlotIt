@@ -366,9 +366,12 @@ adopts the replacement. An export can recover pending local changes.
 
 When a fresh Mac finds an existing shared workspace, it asks whether to
 sync, restore a backup, or start over before downloading the data.
-The startup screen warns that starting over erases the current SlotIt data on
-all devices. After explicit confirmation, publish an empty replacement
-and discard old unsent work as part of the same restore protocol.
+With the shared workspace open, choose **File > Start Over…** on Mac or
+**Settings > Account > Start Over…** on iPhone. Both require a verified
+online connection and explicit confirmation before publishing an empty
+replacement for all devices and discarding old unsent work. On the iPhone
+that started the erase, **Review Interrupted Erase…** can continue the same
+attempt or cancel it while the protocol still allows cancellation.
 
 The restored data opens on each device without a review of individual
 changes. Edits made after the backup that already synced are rolled back by

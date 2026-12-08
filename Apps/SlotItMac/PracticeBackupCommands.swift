@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct SharedPracticeRestore {
     let present: (() -> Void)?
+    let startOver: (() -> Void)?
 }
 
 extension FocusedValues {
@@ -30,6 +31,10 @@ struct PracticeBackupCommands: Commands {
                 .disabled(practice == nil || workspace == nil)
             Button("Restore Backup…", action: restore)
                 .disabled(sharedRestore.map { $0.present == nil } ?? (practice == nil || workspace == nil))
+            if let sharedRestore, practice != nil {
+                Button("Start Over…") { sharedRestore.startOver?() }
+                    .disabled(sharedRestore.startOver == nil)
+            }
         }
     }
 

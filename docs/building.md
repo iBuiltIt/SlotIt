@@ -137,6 +137,10 @@ the distribution signing log. Run `xcodebuild -exportArchive` with
 Its child process can reject the system rsync extended-attributes option
 while Xcode packages the archive.
 
+Customer archives carry `ITSAppUsesNonExemptEncryption = false` for both
+platforms. Revisit the export declaration if SlotIt or a dependency changes
+how it uses encryption.
+
 For a data-retention check, assign builds manually. Save a fake visit on
 the first TestFlight build and verify it reaches the customer Mac app before
 assigning the second build. Update through TestFlight without removing

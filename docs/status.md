@@ -4,16 +4,30 @@ Updated 2026-12-08.
 
 ## Current focus
 
+**Start Over…** is in the connected Mac **File** menu and under
+**Settings > Account** on iPhone. In an isolated signed development
+workspace, the Mac confirmation and an iPhone cancellation during Staging
+left the synced fake booking intact. The iPhone resumed a second staged
+erase after relaunch, and both devices adopted the empty workspace after
+sync. A separate Mac-initiated erase also cleared both calendars. The 24
+replacement preparation and recovery tests passed. Build 0.1 (3) is in each
+internal **Owner Verification** group and installed over 0.1 (2) on both
+devices. Both reopened the existing Avery TestFlight Example booking and
+showed the new control. Actual erase checks used the isolated workspace.
+The owner approved the export-compliance answer on both App Store Connect
+records. Both rebuilt customer archives verified
+`ITSAppUsesNonExemptEncryption` as Boolean `false` for future uploads.
+
 The owner-approved Mac TestFlight trial passed. **SlotIt for Mac** uses the
 existing `dev.slotit.SlotIt` ID on its own App Store Connect record. Its
 **Owner Verification** group has one tester and manual build delivery.
 The customer Mac verified a backup before replacement. TestFlight downloaded
-0.1 (2) alongside the directly installed 0.1 (1). The signed beta now runs at
+0.1 (2) alongside the directly installed 0.1 (1). The signed beta ran at
 `/Applications/SlotIt.app`, with the previous bundle kept separately. It
 reopened the December 8, 8:00–9:00 a.m. Avery TestFlight Example booking.
 The Mac added **Mac TestFlight sync check** to that visit, and the iPhone
 TestFlight build showed the exact note without **Sync Now**. The installed
-Mac beta has Production CloudKit and push. Outside invites and public release
+Mac beta used Production CloudKit and push. Outside invites and public release
 require separate approval. [Mac TestFlight build steps](building.md#internal-testflight-for-mac)
 
 The owner-approved internal TestFlight trial passed on the iPhone 13. The
@@ -23,7 +37,7 @@ reopened the existing workspace. A one-time visit for Avery TestFlight Example
 saved on iPhone for December 8, 8:00–9:00 a.m. The Mac showed the same visit
 after **Sync Now**. TestFlight **Update** installed 0.1 (2) in place. The visit
 was visible when the new build opened, and iPhone Settings showed a fresh
-sync. Device metadata confirmed build 2 is installed. Both builds used
+sync. Device metadata confirmed the in-place update to build 2. Both builds used
 Production CloudKit and push. The **Owner Verification** group has one tester
 and manual build delivery. The approval covers internal testing with fake
 records. External testing and public release are pending owner approval.

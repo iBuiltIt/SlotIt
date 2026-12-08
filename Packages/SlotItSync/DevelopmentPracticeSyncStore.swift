@@ -98,7 +98,6 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         return effective
     }
 
-    #if os(macOS)
     func prepareRestoreClaim(_ claim: PracticeSyncRestoreChange, for binding: PracticeSyncBinding) throws {
         let current = try currentStore(for: binding)
         try current.beginInitiatingReplacementHold(for: binding, claim: claim)
@@ -116,8 +115,6 @@ final class DevelopmentPracticeSyncStore: PracticeSyncEngineStore {
         try current.releaseInitiatingReplacementHold(for: binding, claim: claim, authenticatedHead: claim.expected)
         observedWriteAccess(.active)
     }
-    #endif
-
     func localHeldAttendanceMoveCount(for binding: PracticeSyncBinding) throws -> Int {
         try currentStore(for: binding).localHeldAttendanceMoveCount(for: binding)
     }

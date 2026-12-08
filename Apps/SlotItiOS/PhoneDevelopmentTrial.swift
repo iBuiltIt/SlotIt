@@ -26,6 +26,8 @@ struct PhoneDevelopmentTrial: View {
     @State private var preservedWork: PracticePreservedWorkSummary?
     @State private var showingPreservedWork = false
     @State private var showingRecurringEndDates = false
+    @State private var eraseReview: EraseReview?
+    @State private var eraseFailure: String?
     @State private var hasParkedSetupPractice = false
     @State private var canCreatePractice = false
     @State private var syncIssues = PracticeSyncIssues()
@@ -36,6 +38,11 @@ struct PhoneDevelopmentTrial: View {
 
     @State private var scheduleHistory = PhoneScheduleHistory()
     private let ownerPractice = DevelopmentSyncHost.usesSharedPracticeSetup
+
+    private struct EraseReview {
+        let binding: PracticeSyncBinding
+        var interrupted: DevelopmentPracticeReplacementReview?
+    }
 
     init(setupWorkspace: PhoneSetupDevelopmentWorkspace? = nil, sync: DevelopmentSyncHost? = nil,
          onOpenLocal: (() -> Void)? = nil) {
@@ -67,8 +74,11 @@ struct PhoneDevelopmentTrial: View {
             showingPricingIssue = false
             showingPreservedWork = false
             showingRecurringEndDates = false
+            eraseReview = nil
+            scheduleHistory = PhoneScheduleHistory()
             navigation.removeSyncIssues()
         }
+        .modifier(eraseConfirmation)
         .confirmationDialog(setupWorkspace == nil && !ownerPractice ? "Publish this sample to iCloud?" : "Continue uploading your SlotIt data?",
                             isPresented: $showingPublish, titleVisibility: .visible) {
             Button(setupWorkspace == nil && !ownerPractice ? "Publish Sample Data" : "Connect to iCloud") { Task { await publishSample() } }
@@ -172,6 +182,21 @@ struct PhoneDevelopmentTrial: View {
             && !sampleNeedsRetry && !sync.editsPaused
     }
 
+    private var eraseBinding: PracticeSyncBinding? {
+        guard ownerPractice, scenePhase == .active, foregroundRequest == nil, !loading,
+              !sync.session.isBusy, sync.access?.canSync == true, sync.session.replacementRequired == nil,
+              let binding = sync.cachedBinding, sync.session.binding == binding else { return nil }
+        return binding
+    }
+
+    private var canStartOver: Bool { canEditWorkspace && eraseBinding != nil }
+
+    private var eraseConfirmation: some ViewModifier {
+        PhoneEraseConfirmation(review: $eraseReview, failure: $eraseFailure, onConfirm: { review, cancel in
+            Task { await runErase(review, cancel: cancel) }
+        })
+    }
+
     private func suspendForeground() {
         if sync.access != nil, practice != nil { foregroundRequest = UUID() }
     }
@@ -210,6 +235,8 @@ struct PhoneDevelopmentTrial: View {
             practice = nil
             localSample = nil
             cloudChoice = nil
+            eraseReview = nil
+            eraseFailure = nil
             hasParkedSetupPractice = false
             showingPublish = false
             preservedWork = nil
@@ -254,6 +281,13 @@ struct PhoneDevelopmentTrial: View {
                     PhoneDevelopmentPricingSettings(practice: practice, syncAccess: pricingAccess(for: practice),
                         history: scheduleHistory, syncRevision: revision, didSave: localEdit,
                         syncStatus: sync.statusMessage, canSync: canSyncNow, syncNow: syncNow,
+                        showsStartOver: ownerPractice, canStartOver: canStartOver,
+                        startOver: {
+                            if canStartOver, let binding = eraseBinding { eraseReview = EraseReview(binding: binding) }
+                        },
+                        showsInterruptedErase: ownerPractice && sync.session.initiatingReplacement && sync.session.replacementRequired == nil,
+                        canReviewInterruptedErase: eraseBinding != nil,
+                        reviewInterruptedErase: { Task { await reviewInterruptedErase() } },
                         openParkedPractice: hasParkedSetupPractice ? { Task { await openParkedSetupPractice() } } : nil)
                 } else {
                     NavigationStack {
@@ -356,7 +390,7 @@ struct PhoneDevelopmentTrial: View {
         if let target = sync.session.replacementRequired {
             return attemptedReplacement == target && !loading
         }
-        return sync.needsSyncAttention
+        return sync.session.initiatingReplacement || sync.needsSyncAttention
     }
 
     private struct SyncIssueRequest: Equatable {
@@ -393,7 +427,7 @@ struct PhoneDevelopmentTrial: View {
                     if let target = sync.session.replacementRequired {
                         Button("Open Restored Data") { Task { await installReplacement(target) } }
                             .disabled(loading || sync.session.isBusy)
-                    } else if canSyncNow {
+                    } else if sync.session.initiatingReplacement || canSyncNow {
                         Button("Open Sync Settings") { navigation.open(.settings) }
                     }
                 }
@@ -593,6 +627,48 @@ struct PhoneDevelopmentTrial: View {
         Task { await installReplacement(target) }
     }
 
+    private func reviewInterruptedErase() async {
+        guard let binding = eraseBinding, sync.session.initiatingReplacement,
+              let current = practice, let access = sync.access else { return }
+        do {
+            let review = try await sync.session.reviewReplacementAttempt(in: current.store, access: access)
+            guard eraseBinding == binding, sync.session.initiatingReplacement else { return }
+            eraseReview = EraseReview(binding: binding, interrupted: review)
+        } catch { showEraseFailure(error) }
+    }
+
+    private func runErase(_ review: EraseReview, cancel: Bool) async {
+        guard eraseBinding == review.binding, let current = practice, let access = sync.access else { return }
+        guard review.interrupted == nil ? canStartOver : sync.session.initiatingReplacement else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            if let interrupted = review.interrupted {
+                if cancel {
+                    try await sync.session.abortPracticeReplacement(in: current.store, attemptID: interrupted.attemptID, access: access)
+                } else {
+                    try await sync.session.replacePractice(in: current.store, preparation: nil,
+                        expectedAttemptID: interrupted.attemptID, access: access)
+                }
+            } else {
+                let prepared = try current.store.prepareEmptyPracticeReplacement(replacing: review.binding)
+                try await sync.session.replacePractice(in: current.store, preparation: prepared, discardUnsent: true, access: access)
+            }
+            try await connect(current, binding: review.binding)
+            await sync.syncNow()
+        } catch {
+            if sync.access?.account == access.account, sync.session.binding == nil {
+                try? await connect(current, binding: review.binding)
+            }
+            showEraseFailure(error)
+        }
+    }
+
+    private func showEraseFailure(_ error: any Error) {
+        sync.display(error)
+        eraseFailure = sync.failure ?? "Open Settings and check that SlotIt can reach iCloud, then try again."
+    }
+
     private func installReplacement(_ target: PracticeSyncBinding) async {
         guard !loading, !sync.session.isBusy, foregroundRequest == nil, let access = sync.access,
               let source = sync.cachedBinding, let current = practice, let location = current.developmentLocation,
@@ -675,6 +751,43 @@ struct PhoneDevelopmentTrial: View {
         let loaded = try PhonePractice.openDevelopmentCopy(binding: download.binding, download: download)
         try await connect(loaded, binding: download.binding)
     }
+
+    private struct PhoneEraseConfirmation: ViewModifier {
+        @Binding var review: EraseReview?
+        @Binding var failure: String?
+        let onConfirm: (EraseReview, Bool) -> Void
+
+        func body(content: Content) -> some View {
+            content
+                .confirmationDialog(review?.interrupted == nil ? "Erase your SlotIt data on all devices?" : "Finish erasing your SlotIt data?",
+                    isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } }),
+                    titleVisibility: .visible, presenting: review) { review in
+                        if let interrupted = review.interrupted {
+                            Button("Continue Erase", role: .destructive) { onConfirm(review, false) }
+                            if interrupted.canCancel {
+                                Button("Cancel Erase and Keep Data") { onConfirm(review, true) }
+                            }
+                            Button("Back", role: .cancel) {}
+                        } else {
+                            Button("Erase SlotIt Data on All Devices", role: .destructive) { onConfirm(review, false) }
+                            Button("Cancel", role: .cancel) {}
+                        }
+                    } message: { review in
+                        if review.interrupted == nil {
+                            Text("This removes your current clients, appointments, payments, and unsent changes. Your other devices start with an empty calendar the next time they sync.")
+                        } else {
+                            Text("SlotIt paused the erase. Continuing will open an empty calendar on all devices the next time they sync.")
+                        }
+                    }
+                .alert("Couldn’t complete the erase action", isPresented: Binding(
+                    get: { failure != nil }, set: { if !$0 { failure = nil } }
+                )) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(failure ?? "")
+                }
+        }
+    }
 }
 
 /// Use the footer's natural height until its contents need to scroll.
@@ -687,6 +800,12 @@ private struct PhoneDevelopmentPricingSettings: View {
     let syncStatus: String
     let canSync: Bool
     let syncNow: @MainActor () async -> Void
+    let showsStartOver: Bool
+    let canStartOver: Bool
+    let startOver: () -> Void
+    let showsInterruptedErase: Bool
+    let canReviewInterruptedErase: Bool
+    let reviewInterruptedErase: () -> Void
     var openParkedPractice: (() -> Void)?
     @State private var editing = false
     @State private var pricingConflict: SessionPricingConflictReview?
@@ -719,6 +838,13 @@ private struct PhoneDevelopmentPricingSettings: View {
                     }
                     Button("Backup & Restore", systemImage: "externaldrive") { showingBackup = true }
                         .disabled(syncAccess.binding() == nil)
+                    if showsInterruptedErase {
+                        Button("Review Interrupted Erase…", systemImage: "arrow.counterclockwise", action: reviewInterruptedErase)
+                            .disabled(!canReviewInterruptedErase)
+                    } else if showsStartOver {
+                        Button("Start Over…", systemImage: "trash", role: .destructive, action: startOver)
+                            .disabled(!canStartOver)
+                    }
                 }
                 Section("iCloud") {
                     Text(syncStatus).foregroundStyle(.secondary)

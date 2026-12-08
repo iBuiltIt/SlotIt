@@ -304,8 +304,9 @@ exists. Test positive restore evidence and a returning phone both with and
 without relaunch or deletion events. A normal offline launch stays editable.
 Restore evidence pauses edits, and verified adoption fences obsolete writes
 and quarantines old pending work. Exercise interrupted initialization, abort
-before cutover, and recovery after losing the initiating Mac. Complete these
-signed account and recovery checks before accepting product sync.
+before cutover, and recovery after losing the device that started the erase
+or restore. Complete these signed account and recovery checks before
+accepting product sync.
 [Local cases A7 and A9–A11](Phase-B-design.md#automated-domain-and-local-store-cases)
 · [Signed cases D4, D5, and D7](Phase-B-design.md#signed-mac-and-iphone-cases)
 

@@ -124,7 +124,8 @@ The owner approved creating a local copy of SlotIt on iPhone and later publishin
 it so an empty Mac can open it. The first signed trial starts on Mac. First
 connection checks for an existing copy in iCloud and preserves both copies
 when they differ. The owner can choose to open the copy in iCloud or continue
-locally. Mac starts cloud Replace and iPhone adopts the verified replacement.
+locally. Mac can replace the shared data with a backup. Either platform can
+start over with an empty shared workspace and adopts verified replacements.
 The owner approved resolving every supported conflict on either device.
 [Earlier phone boundary](ADR-001-shared-engine-persistence-and-sync.md#ios-companion-boundary)
 · [Production restore contract](ADR-001-shared-engine-persistence-and-sync.md#approved-production-restore-2026-11-24)

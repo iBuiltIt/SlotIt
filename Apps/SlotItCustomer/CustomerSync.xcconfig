@@ -2,6 +2,7 @@
 SLOTIT_MAC_SIGN_STYLE = Automatic
 SLOTIT_MAC_SIGN_IDENTITY = Apple Development
 SLOTIT_MAC_ENTITLEMENTS = Apps/SlotItCustomer/Mac.entitlements
+SLOTIT_MAC_INFO_PLIST = Apps/SlotItCustomer/MacInfo.plist
 SLOTIT_PHONE_ENTITLEMENTS[sdk=iphoneos*] = Apps/SlotItCustomer/iPhone.entitlements
 SLOTIT_PHONE_INFO_PLIST = Apps/SlotItDevelopment/iPhoneInfo.plist
 SLOTIT_DEVELOPMENT_CONDITION = SLOTIT_CUSTOMER_SYNC
