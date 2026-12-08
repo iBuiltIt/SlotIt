@@ -766,6 +766,12 @@ Append **+N** to the saved group name for recorded drop-ins who attended.
 Count named drop-ins and unnamed guests, including those who attended at
 no charge. Read the count aloud as attended drop-ins.
 
+On Mac, drag a divider between column headings to resize a column.
+Double-click it to fit the heading and the widest entry in the current
+filter and search results, including rows outside the viewport. Hover
+over clipped cell text to read the full value. Under **Needs Attention**,
+the **Status** column gives the specific reason directly.
+
 Search the person’s visits by date, attendee, group, status, or repeating
 versus one-off. A selected filter limits the search. **All Sessions** clears
 that limit. Finished visits come from saved records across all dates.
@@ -818,7 +824,12 @@ filters, search inside and across them, and a booked visit moving from
 **Scheduled** through **Needs Attention** to **History**. Verify that an
 elapsed, unbooked repeat has no row. Verify owner-paid, self-paid,
 no-charge, and unpaid rows, hover details, VoiceOver, and payer review after
-an ownership change. Follow the group name to a member’s card and back.
+an ownership change. Narrow and widen **Status** and another column by
+dragging their dividers. Double-click a divider to grow or shrink a column
+to fit, using a longest entry that starts offscreen. Narrow the search
+and fit again to check that the width follows the current results. Check
+that clipped text shows its full value on hover and that **Needs Attention**
+shows the reason directly. Follow the group name to a member’s card and back.
 Follow all three dots to a finished visit. Put it to sleep, confirm it
 stays out of **Needs Attention** after relaunch, and wake it from **All
 Sessions**. Check a new issue while the first sleeps and the return of

@@ -7,6 +7,9 @@ Remove the entry when the revised text and pictures are in the
 
 ## Open items
 
+- Mac, **Look up a client’s history and details**. Explain how to drag a
+  divider between column headings, double-click it to fit the current
+  results, and hover over clipped cell text.
 - Mac, **Find a visit or change the schedule** and **Quick reference**.
   Replace the fixed AM and PM cutoff with the Practice Hours rule for the
   selected date. Include `7:30`, using Tab to check the result, and adding

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SlotItDomain
 import SlotItStore
@@ -181,6 +182,17 @@ struct SessionsView: View {
         case removed = "Skipped and Cancelled"
         case all = "All Sessions"
     }
+
+    private enum TextColumn: String {
+        case date = "Date"
+        case start = "Start"
+        case duration = "Duration"
+        case group = "Group"
+        case status = "Status"
+    }
+
+    private static let groupSpacing: CGFloat = 4
+    private static let statusSpacing: CGFloat = 2
 
     private var filter: VisitFilter { reading.filter }
     private var search: String { reading.search }
@@ -370,54 +382,85 @@ struct SessionsView: View {
         let remaining = max(128, width - dateWidth - timeWidth - durationWidth - chargeWidth - actionsWidth - 133)
         let groupWidth = remaining * 0.54
         return Table(rows) {
-            TableColumn("Date") { row in
-                Text(row.time.start.formatted(format.month(.abbreviated).day().year()))
+            TableColumn(TextColumn.date.rawValue) { row in
+                SessionCellText(cellText(.date, for: row, asOf: now))
             }
-            .width(dateWidth)
-            TableColumn("Start") { row in
-                Text(row.time.start.formatted(format.hour().minute()))
+            .width(min: 54, ideal: dateWidth, max: 180)
+            TableColumn(TextColumn.start.rawValue) { row in
+                SessionCellText(cellText(.start, for: row, asOf: now))
             }
-            .width(timeWidth)
-            TableColumn("Duration") { row in
-                Text("\(row.time.duration) min")
+            .width(min: 48, ideal: timeWidth, max: 120)
+            TableColumn(TextColumn.duration.rawValue) { row in
+                SessionCellText(cellText(.duration, for: row, asOf: now))
             }
-            .width(durationWidth)
-            TableColumn("Group") { row in
+            .width(min: 52, ideal: durationWidth, max: 110)
+            TableColumn(TextColumn.group.rawValue) { row in
                 if let name = row.groupName {
                     let count = row.attendedDropIns
                     let label = count == 0 ? name : "\(name), \(count) \(count == 1 ? "drop-in" : "drop-ins") attended"
-                    HStack(spacing: 4) {
-                        Text(name).lineLimit(1)
-                        if count > 0 { Text("+\(count)").fixedSize() }
+                    HStack(spacing: Self.groupSpacing) {
+                        SessionCellText(name)
+                        if count > 0 { Text("+\(count)").fixedSize().help(label) }
                     }
-                    .help(label)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(label)
                 }
             }
-            .width(groupWidth)
-            TableColumn("Status") { row in
-                let label = status(for: row, asOf: now)
-                HStack(spacing: 2) {
-                    Text(status(for: row, asOf: now, compact: true)).lineLimit(1).help(label).accessibilityLabel(label)
+            .width(min: 55, ideal: groupWidth)
+            TableColumn(TextColumn.status.rawValue) { row in
+                HStack(spacing: Self.statusSpacing) {
+                    SessionCellText(cellText(.status, for: row, asOf: now), detail: status(for: row, asOf: now))
                     if let text = row.note?.text {
                         SessionNoteButton(text: text) { noteRequest = sessionNoteRequest(for: row) }
                     }
                 }
             }
-            .width(remaining - groupWidth)
+            .width(min: 58, ideal: remaining - groupWidth)
             TableColumn(chargeHeading) { row in
                 chargeCell(for: row, asOf: now)
             }
-            .width(chargeWidth)
+            .width(min: chargeWidth, ideal: chargeWidth, max: 170)
             TableColumn("Actions") { row in
                 Menu("Actions") { actions(for: row, asOf: now) }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                     .accessibilityLabel("Actions for \(row.time.start.formatted(format.month().day().hour().minute()))")
             }
-            .width(actionsWidth)
+            .width(min: actionsWidth, ideal: actionsWidth, max: 130)
         }
+        .background(SessionColumnFitting { title in
+            fittedContentWidth(for: title, rows: rows, asOf: now)
+        })
+    }
+
+    private func cellText(_ column: TextColumn, for row: SessionVisit, asOf now: Date) -> String {
+        switch column {
+        case .date: row.time.start.formatted(format.month(.abbreviated).day().year())
+        case .start: row.time.start.formatted(format.hour().minute())
+        case .duration: "\(row.time.duration) min"
+        case .group: row.groupName ?? ""
+        case .status: status(for: row, asOf: now, compact: true)
+        }
+    }
+
+    private func fittedContentWidth(for title: String, rows: [SessionVisit], asOf now: Date) -> CGFloat {
+        // The Charge and Actions columns already have minimum widths that fit their controls.
+        guard let column = TextColumn(rawValue: title) else { return 0 }
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]
+        func width(of text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: attributes).width
+        }
+        return rows.lazy.map { row in
+            let textWidth = width(of: cellText(column, for: row, asOf: now))
+            switch column {
+            case .group where row.groupName != nil && row.attendedDropIns > 0:
+                return textWidth + Self.groupSpacing + width(of: "+\(row.attendedDropIns)")
+            case .status where row.note != nil:
+                return textWidth + Self.statusSpacing + SessionNoteButton.iconWidth
+            default:
+                return textWidth
+            }
+        }.max() ?? 0
     }
 
     private var chargeHeading: String {
@@ -439,7 +482,7 @@ struct SessionsView: View {
         }.joined(separator: "\n")
         return Group {
             if charges.isEmpty {
-                Text("No")
+                SessionCellText("No")
             } else {
                 Text("Yes")
                     .help(detail)
@@ -864,6 +907,87 @@ struct SessionsView: View {
         do { try action() }
         catch { self.error = saveMessage(error) }
         reload()
+    }
+}
+
+private struct SessionColumnFitting: NSViewRepresentable {
+    let contentWidth: (String) -> CGFloat
+
+    func makeNSView(context: Context) -> DividerMonitor { DividerMonitor() }
+
+    func updateNSView(_ view: DividerMonitor, context: Context) {
+        view.contentWidth = contentWidth
+    }
+
+    final class DividerMonitor: NSView {
+        var contentWidth: ((String) -> CGFloat)?
+        private var eventMonitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+            eventMonitor = nil
+            guard window != nil else { return }
+            // Observe the native header without taking over SwiftUI's table delegate or its drag handling.
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                self?.fitColumn(for: event) == true ? nil : event
+            }
+        }
+
+        private func fitColumn(for event: NSEvent) -> Bool {
+            guard event.clickCount == 2, let window, event.window === window,
+                  let contentWidth, let table = enclosingTable(), table.allowsColumnResizing,
+                  let header = table.headerView else { return false }
+            let point = header.convert(event.locationInWindow, from: nil)
+            guard header.visibleRect.contains(point) else { return false }
+            for (index, column) in table.tableColumns.enumerated() where !column.isHidden {
+                let divider = header.headerRect(ofColumn: index).maxX
+                guard abs(divider - point.x) <= 4, column.resizingMask.contains(.userResizingMask) else { continue }
+                let fitted = ceil(max(column.headerCell.cellSize.width, contentWidth(column.title) + 10))
+                let resizing = table.columnAutoresizingStyle
+                table.columnAutoresizingStyle = .noColumnAutoresizing
+                column.width = min(column.maxWidth, max(column.minWidth, fitted))
+                table.tile()
+                table.columnAutoresizingStyle = resizing
+                return true
+            }
+            return false
+        }
+
+        private func enclosingTable() -> NSTableView? {
+            var ancestor = superview
+            while let view = ancestor {
+                if let table = Self.firstTable(in: view) { return table }
+                ancestor = view.superview
+            }
+            return nil
+        }
+
+        private static func firstTable(in view: NSView) -> NSTableView? {
+            (view as? NSTableView) ?? view.subviews.lazy.compactMap { firstTable(in: $0) }.first
+        }
+    }
+}
+
+private struct SessionCellText: View {
+    let text: String
+    let detail: String?
+
+    init(_ text: String, detail: String? = nil) {
+        self.text = text
+        self.detail = detail
+    }
+
+    var body: some View {
+        let label = Text(verbatim: text).lineLimit(1)
+        if let detail, detail != text {
+            label.help(detail).accessibilityLabel(detail)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                label.fixedSize(horizontal: true, vertical: false)
+                label.help(text)
+            }
+        }
     }
 }
 

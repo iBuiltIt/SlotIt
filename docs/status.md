@@ -2157,6 +2157,16 @@ group name opens the member list. Payment issues appear in the recorded
 payer’s **Needs Attention**. Past visits come from saved records across all
 dates. Standing repeats are projected while upcoming or in progress.
 
+The owner confirmed that dragging and double-clicking column dividers work.
+In the isolated Mac build at
+`/private/tmp/slotit-keyboard-verification/SlotIt.app`, **Needs Attention**
+for fake client Taylor Example had 63 rows. Fitting **Group** and **Status**
+from the top made the last row's long group name, full status, and note
+icon visible after scrolling. Fitting **Group** after a `solo` search
+shrank it, and dragging still worked after fitting. The status formatter
+shows the specific reason directly. The reported **Needs Attention**
+prefix did not reproduce. Pointer hover still needs a hands-on check.
+
 Red dots lead from **Clients** to the affected client and their **History**
 button. In **Needs Attention**, **Actions > Sleep Until…** defers the
 selected issue until the chosen date in the calendar time zone. Shared

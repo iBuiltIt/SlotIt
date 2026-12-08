@@ -112,6 +112,8 @@ struct SessionNoteEditor: View {
 }
 
 struct SessionNoteButton: View {
+    static let iconWidth: CGFloat = 22
+
     let text: String
     var previousTime: AppointmentTime?
     var edit: (() -> Void)?
@@ -130,7 +132,7 @@ struct SessionNoteButton: View {
         } label: {
             Image(systemName: previousTime == nil ? "note.text" : "clock.arrow.circlepath")
                 .font(.system(size: 13, weight: .medium))
-                .frame(width: 22, height: 22)
+                .frame(width: Self.iconWidth, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
