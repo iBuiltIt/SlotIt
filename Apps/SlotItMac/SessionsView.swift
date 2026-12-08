@@ -566,10 +566,10 @@ struct SessionsView: View {
                 Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.proposal(visit)) }
             }
             if !row.blackouts.isEmpty {
-                Button("Move Visit…") { draft = .edit(visit) }
+                Button("Edit Appointment…") { draft = .edit(visit) }
                 Button("Skip This Visit…", role: .destructive) { deletion = row }
             } else if row.issues.contains(.needsNewTime) {
-                Button("Edit Date & Time…") { draft = .edit(visit) }
+                Button("Edit Appointment…") { draft = .edit(visit) }
                 Button("Delete…", role: .destructive) { deletion = row }
             } else {
                 if !attendeeConflict {
@@ -577,7 +577,7 @@ struct SessionsView: View {
                 }
                 Button("Book This Visit") { perform { try practice.bookStandingVisit(visit) } }
                 Button("Lock Time") { perform { try practice.lockTime(for: visit) } }
-                Button("Edit Date & Time…") { draft = .edit(visit) }
+                Button("Edit Appointment…") { draft = .edit(visit) }
                 Button("Delete…", role: .destructive) { deletion = row }
             }
         case .booking(let booking):
@@ -595,7 +595,7 @@ struct SessionsView: View {
                     Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.booking(appointment)) }
                 }
                 if !row.blackouts.isEmpty {
-                    Button("Move Visit…") { perform { draft = try practice.blackoutMoveDraft(for: appointment) } }
+                    Button("Edit Appointment…") { perform { draft = try practice.blackoutMoveDraft(for: appointment) } }
                     Button("Cancel Without Charge…", role: .destructive) {
                         blackoutCancellation = .init(appointment: appointment,
                             revisionIDs: booking.headIDs.union(booking.confirmationIDs))
@@ -620,11 +620,10 @@ struct SessionsView: View {
                                     expectedRevisionIDs: booking.headIDs.union(booking.confirmationIDs))
                             }
                         }
-                        if booking.phase != .confirmed || slot != nil {
-                            Button("Edit Date & Time…") {
+                        if booking.phase != .confirmed || slot != nil || appointment.time.start > now {
+                            Button("Edit Appointment…") {
                                 perform {
-                                    let occurrence = try practice.store.editableStandingOccurrence(for: appointment)
-                                    draft = .edit(appointment, standing: occurrence, locked: booking.phase == .confirmed)
+                                    draft = try practice.editAppointmentDraft(for: appointment)
                                 }
                             }
                         }

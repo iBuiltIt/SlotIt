@@ -67,6 +67,7 @@ extension PracticeStore {
                   booking.canEdit, booking.time == appointment.time, let original = booking.heads.first,
                   let slotID = original.standingSlotID, let date = original.occurrenceDate else { return nil }
             let slots = try standingSlots(in: db)
+            guard !slots.contains(where: { $0.keptAppointmentID == booking.id }) else { return nil }
             guard let source = slots.first(where: { $0.id == slotID }) else { return nil }
             let cycle = source.cycleIndex(on: try standingDay(date))
             return slots.lazy.filter { $0.seriesID == source.seriesID }.compactMap { slot in
@@ -346,9 +347,12 @@ extension PracticeStore {
     }
 
     func appendStandingEnd(_ slotID: UUID, before date: String, id: UUID = UUID(),
-                           revisionID: UUID? = nil, publishIndependently: Bool = true, in db: Database) throws {
-        try db.execute(sql: "INSERT INTO standing_slot_end (id, standing_id, effective_date, revision_id) VALUES (?, ?, ?, ?)",
-                       arguments: [id, slotID, date, revisionID])
+                           revisionID: UUID? = nil, publishIndependently: Bool = true,
+                           keeping appointmentID: UUID? = nil, in db: Database) throws {
+        try db.execute(sql: """
+            INSERT INTO standing_slot_end (id, standing_id, effective_date, revision_id, kept_appointment_id)
+            VALUES (?, ?, ?, ?, ?)
+            """, arguments: [id, slotID, date, revisionID, appointmentID])
         if revisionID == nil && publishIndependently {
             try db.execute(sql: "INSERT INTO standing_slot_end_outbox VALUES (?)", arguments: [id])
         }

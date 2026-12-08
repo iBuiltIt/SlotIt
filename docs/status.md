@@ -1,8 +1,21 @@
 # Project status
 
-Updated 2026-12-07.
+Updated 2026-12-08.
 
 ## Current focus
+
+The owner approved **Edit Appointment…** on Mac. For an upcoming visit,
+change **Repeats** to start a series from the saved booking or keep a
+selected repeat as a one-off. The cancellation review shows later saved
+bookings, with locks, moves, notes and changed attendee plans called out.
+The isolated Mac walkthrough kept the time lock in both directions,
+backed out of the review with a later locked and noted booking intact,
+then confirmed cancellation. Store checks covered solo and group details,
+stale reviews, interrupted saves, past visits and Undo. The adapter checked
+the order of the kept booking and its schedule change on a peer. Signed
+device verification and the iPhone editor are open.
+See the [scheduling contract](Phase-B-design.md#standing-schedule-and-exceptions)
+and [Help backlog](manual-update-backlog.md).
 
 The owner approved separate [Mac Help](../manual/mac/index.md) and
 [iPhone Help](../manual/ios/index.md), transparent screenshot edges, and a
@@ -1848,7 +1861,7 @@ appointments and blackouts. Owner trial is open in the isolated Mac build.
 Choose **Custom…** to select days and the number of weeks between active
 weeks. The first date must be on a selected day.
 
-In **Edit Date & Time…**, choose **This and Future Repeats**, then change
+In **Edit Appointment…**, choose **This and Future Repeats**, then change
 **Repeats**. The review shows the current and new patterns, the new start,
 every booked move, and any time locks that saving will clear.
 
@@ -1870,7 +1883,7 @@ with all saved records and pending edits matching the original.
 
 ### Moving a visit to a day with another standing visit
 
-In **Edit Date & Time…**, a cross-date move now shows any other standing
+In **Edit Appointment…**, a cross-date move shows any other standing
 visits a participant has on the destination date. Review the times, then
 choose **Move and Keep Both Visits** or **Cancel**.
 

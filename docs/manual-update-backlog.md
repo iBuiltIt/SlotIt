@@ -7,6 +7,13 @@ Remove the entry when the revised text and pictures are in the
 
 ## Open items
 
+- In [Day Calendar on Mac](../manual/mac/day-calendar.md), replace the old
+  move and edit labels with **Edit Appointment…** and **Save Changes**.
+  Show how to start repeats on a one-off and choose **Never** under
+  **This and Future Repeats**. Capture a new `mac-keep-visit-end-repeats.png`
+  with the visit being kept, a later locked booking with a note, and the
+  confirmation button visible.
+
 - In [Day Calendar on Mac](../manual/mac/day-calendar.md), capture
   `mac-sync-issues.png` with the red dots on **Clients** and
   **Review Sync Issues** and a fake conflict.

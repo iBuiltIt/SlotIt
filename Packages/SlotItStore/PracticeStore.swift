@@ -303,6 +303,23 @@ public final class PracticeStore {
                                    migrate: PracticeRecurringAttendeeChanges.migrateStopWitness)
         migrator.registerMigration(PracticeRecurringAttendeeChanges.compatibleRevisionMigration,
                                    migrate: PracticeRecurringAttendeeChanges.migrateCompatibleRevisions)
+        migrator.registerMigration("appointment-repeat-conversion") { db in
+            try db.execute(sql: """
+                ALTER TABLE standing_slot ADD COLUMN continuing_appointment_id TEXT;
+                ALTER TABLE standing_slot_end ADD COLUMN kept_appointment_id TEXT;
+                UPDATE standing_slot SET continuing_appointment_id = (
+                    SELECT json_extract(json_extract(CAST(envelope AS TEXT), '$.operation.payloadJSON'),
+                                        '$.continuingAppointmentID')
+                    FROM practice_sync_received WHERE op_id = standing_slot.id AND NOT quarantined
+                );
+                UPDATE standing_slot_end SET kept_appointment_id = (
+                    SELECT json_extract(effect.value, '$.keptAppointmentID')
+                    FROM standing_sync_command, json_each(standing_sync_command.payload, '$.ends') effect
+                    WHERE json_extract(effect.value, '$.id') = standing_slot_end.id
+                      AND json_extract(effect.value, '$.keptAppointmentID') IS NOT NULL
+                );
+                """)
+        }
         return migrator
     }()
 
@@ -626,10 +643,11 @@ public final class PracticeStore {
         guard slot.recurrence.acceptsFirstDate(time.start, calendar: StandingSlot.weekCalendar(in: timeZone))
         else { throw ScheduleError.invalidTime }
         try db.execute(sql: """
-            INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence,
+                                       continuing_appointment_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [slot.id, slot.client.id, time.civilDate, time.minuteOfDay, time.duration,
-                              slot.group?.id, slot.recurrence.rawValue])
+                              slot.group?.id, slot.recurrence.rawValue, slot.continuingAppointmentID])
         if slot.group == nil {
             try db.execute(sql: "INSERT INTO personal_standing_slot_outbox VALUES (?)", arguments: [slot.id])
         } else {
@@ -926,6 +944,15 @@ public final class PracticeStore {
                    COALESCE(slot.group_id, revision.group_id) AS owner_group_id, handover.effective_date,
                    edit.series_id, edit.first_cycle_index, root.first_date AS series_first_date,
                    root.recurrence AS series_recurrence,
+                   COALESCE(root.continuing_appointment_id, slot.continuing_appointment_id) AS continuation_id,
+                   EXISTS(SELECT 1 FROM practice_sync_received received
+                          WHERE received.op_id = COALESCE(root.id, slot.id)
+                            AND received.quarantined) AS root_quarantined,
+                   (SELECT ending.kept_appointment_id FROM standing_slot_end ending
+                    WHERE ending.standing_id = slot.id AND ending.kept_appointment_id IS NOT NULL
+                      AND ending.id NOT IN inactive
+                      AND \(PracticeStandingCommandProjection.normalizedID("ending.id")) NOT IN suppressed
+                    ORDER BY ending.effective_date, ending.id LIMIT 1) AS kept_appointment_id,
                    (SELECT MIN(deletion.effective_date) FROM standing_series_deletion deletion
                     WHERE deletion.series_id = COALESCE(edit.series_id, slot.id)
                       AND deletion.id NOT IN inactive
@@ -973,13 +1000,17 @@ public final class PracticeStore {
                     }
                 }
                 let hiddenAlias = !includingInactive && work.slotAliases[id] != nil
-                let suppressedDate = work.suppressedEffects.contains(id) || hiddenAlias ? time.civilDate : nil
+                let continuationID: UUID? = row["continuation_id"]
+                let quarantinedContinuation = continuationID != nil && row["root_quarantined"] as Bool
+                let suppressedDate = work.suppressedEffects.contains(id) || hiddenAlias || quarantinedContinuation
+                    ? time.civilDate : nil
                 let mergedEnd = includingInactive ? nil : work.mergedEndDates[id]
                 let earliest = [row["ends_before"] as String?, holds[seriesID ?? id], suppressedDate, mergedEnd].compactMap { $0 }.min()
                 return try StandingSlot(id: id, client: PracticeDataRecords.client(row), firstTime: time,
                                     group: groupID.flatMap { groups[$0] }, groupStartsOn: row["effective_date"],
                                     endsBefore: earliest, series: series, deletedOn: row["deleted_on"],
-                                    recurrence: recurrence)
+                                    recurrence: recurrence, continuingAppointmentID: continuationID,
+                                    keptAppointmentID: hiddenAlias ? nil : row["kept_appointment_id"])
             }
     }
 

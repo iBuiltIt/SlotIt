@@ -575,8 +575,9 @@ extension PracticeStore {
         guard !bookingIDs.isEmpty else { return [:] }
         return try db.read { db in
             let slots = Dictionary(uniqueKeysWithValues: try standingSlots(in: db).map { ($0.id, $0) })
+            let kept = Set(slots.values.compactMap(\.keptAppointmentID))
             return try bookingStates(in: db).reduce(into: [:]) { result, booking in
-                guard bookingIDs.contains(booking.id), booking.canEdit,
+                guard bookingIDs.contains(booking.id), !kept.contains(booking.id), booking.canEdit,
                       let head = booking.heads.first, let slotID = head.standingSlotID,
                       let slot = slots[slotID],
                       let occurrence = head.occurrenceDate else { return }

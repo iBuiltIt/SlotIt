@@ -25,6 +25,62 @@ struct DevelopmentStandingCalendarPatternsSyncTests {
         ]
     }
 
+    @Test
+    func repeatConversionAndReviewedCancellationReplayAcrossPeers() async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let author = fixture.first
+        let peer = fixture.second
+        let start = try time("2026-12-08")
+        let booking = try author.store.book(clientID: fixture.clientID, at: start)
+        try author.store.startRepeating(booking, recurrence: .weekly)
+        let bookingEntries = try await fixture.upload(author)
+        let rootEntries = try await fixture.upload(author)
+        let root = try #require((bookingEntries + rootEntries).first {
+            $0.operation.recordType == PracticeStandingRootSync.recordType
+        })
+        try await fixture.fetch([root.operation.id], on: peer)
+        #expect(try peer.store.standingSlots().isEmpty)
+        let initial = (bookingEntries + rootEntries).filter { $0.operation.id != root.operation.id }
+        try await fixture.fetch(initial.map(\.operation.id), on: peer)
+        let future = try #require(try peer.store.firstContinuation(for: booking))
+        #expect(future.civilDate == "2026-12-15")
+        #expect(try peer.store.appointments() == [booking])
+
+        let booked = try peer.store.bookStandingVisit(slotID: future.slot.id, on: try time(future.civilDate).start)
+        let commitments = try await fixture.upload(peer)
+        try await fixture.fetch(commitments.map(\.operation.id), on: author)
+        let review = try author.store.previewKeepingOnly(.booking(booking), from: future)
+        #expect(review.cancelledIDs == [booked.id])
+        _ = try author.store.saveStandingDeletion(review, id: UUID())
+        let ending = try await fixture.upload(author)
+        try await fixture.fetch(ending.map(\.operation.id), on: peer)
+        #expect(try peer.store.firstContinuation(for: booking) == nil)
+        #expect(try peer.store.standingSlots().first?.keptAppointmentID == booking.id)
+        #expect(try peer.store.bookingStates().first { $0.id == booked.id }?.phase == .cancelled)
+        #expect(try peer.store.appointments() == [booking])
+    }
+
+    @Test func repeatConversionWaitsForTheKeptProjectedVisitToBecomeABooking() async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let author = fixture.first, peer = fixture.second
+        let first = try time("2026-12-08")
+        let root = try author.store.addStandingSlot(clientID: fixture.clientID, startingAt: first)
+        let initial = try await fixture.upload(author)
+        try await fixture.fetch(initial.map(\.operation.id), on: peer)
+        let visit = try #require(root.visit(on: first.start))
+        let review = try author.store.previewKeepingOnly(.proposal(visit), from: visit)
+        _ = try author.store.saveStandingDeletion(review, id: UUID())
+        let booking = try await fixture.upload(author)
+        let ending = try await fixture.upload(author)
+        #expect(booking.count == 1 && ending.count == 1)
+        try await fixture.fetch(ending.map(\.operation.id), on: peer)
+        #expect(try peer.store.standingSlots().first?.endsBefore == nil)
+        try await fixture.fetch(booking.map(\.operation.id), on: peer)
+        #expect(try peer.store.standingSlots().first?.keptAppointmentID == visit.id)
+        #expect(try peer.store.appointments().map(\.id) == [visit.id])
+        #expect(try peer.store.projectedStandingVisits(on: time("2026-12-15").start).isEmpty)
+    }
+
     @Test(arguments: Cadence.cases)
     func normalStandingSaveChangeEndUndoAndRedoKeepTheAuthoredCadence(pattern: Cadence) async throws {
         let fixture = try await DevelopmentProfileCloudFixture(withThirdClient: true, maximumPeople: pattern.groupBooking ? 2 : 1)

@@ -86,6 +86,9 @@ struct BookingDraft: Identifiable {
     var standingMove: StandingMoveSelection?
     var occurrenceToMove: StandingVisit?
     var seriesEdit: StandingVisit?
+    var originalBooking: Appointment?
+    var continuation: StandingVisit?
+    var offersOneOffConversion = false
     var isLocked = false
     var resolvingBlackout = false
     var recurrence: StandingRecurrence = .weekly
@@ -101,7 +104,8 @@ struct BookingDraft: Identifiable {
     static func edit(_ appointment: Appointment, standing: StandingVisit? = nil, locked: Bool = false) -> Self {
         Self(appointmentID: appointment.id, clientID: appointment.client.id, day: appointment.time.start,
              clockTime: clock(appointment.time), duration: String(appointment.time.duration),
-             originalTime: appointment.time, group: appointment.group, seriesEdit: standing, isLocked: locked)
+             originalTime: appointment.time, group: appointment.group, seriesEdit: standing,
+             originalBooking: appointment, isLocked: locked)
     }
 
     static func edit(_ occurrence: StandingVisit) -> Self? {
@@ -948,10 +952,7 @@ struct CalendarView: View {
 
     private func edit(_ appointment: Appointment) {
         do {
-            let standing = try practice.store.editableStandingOccurrence(for: appointment)
-            let locked = practice.confirmedBookingIDs.contains(appointment.id)
-            guard !locked || standing != nil else { throw BookingError.confirmedVisitLocked }
-            draft = .edit(appointment, standing: standing, locked: locked)
+            draft = try practice.editAppointmentDraft(for: appointment)
         } catch {
             self.error = bookedVisitMoveMessage(error)
         }
@@ -1487,7 +1488,8 @@ private struct DayTimeline: View {
         let scheduleConflict = conflictIDs.contains(card.id)
         let canEdit = !confirmed && outcome == nil && !card.isPaused && !scheduleConflict
         let repeats = card.proposal != nil || bookedStandingStarts[card.id].map { $0.slot.deletedOn == nil } == true
-        let canOpenEditor = !scheduleConflict && outcome == nil && (canEdit || repeats || card.isPaused)
+        let canOpenEditor = !scheduleConflict && outcome == nil &&
+            (canEdit || repeats || card.isPaused || appointment.time.start > .now)
         let canDelete = !scheduleConflict && (outcome == nil || repeats)
         let blackoutVisit = card.proposal.map(BlackoutVisit.proposal) ?? .booking(appointment)
         let editDate = {
@@ -1519,7 +1521,7 @@ private struct DayTimeline: View {
             } else if scheduleConflict {
                 face.gesture(TapGesture(count: 2).onEnded { reviewConflict(.booking(card.id)) }
                     .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
-            } else if card.isPaused {
+            } else if canOpenEditor {
                 face.gesture(TapGesture(count: 2).onEnded { editDate() }
                     .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
             } else {
@@ -1542,23 +1544,25 @@ private struct DayTimeline: View {
         .accessibilityActions {
             noteAction(for: card)
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button(card.isPaused ? "Move Visit" : "Edit Date & Time", action: editDate) }
+            if canOpenEditor { Button("Edit Appointment", action: editDate) }
             if canDelete { Button(removalTitle(for: card), action: remove) }
         }
         .contextMenu {
             noteAction(for: card)
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button(card.isPaused ? "Move Visit…" : "Edit Date & Time…", action: editDate) }
+            if canOpenEditor { Button("Edit Appointment…", action: editDate) }
             Divider()
             Button(removalTitle(for: card), role: .destructive, action: remove)
                 .disabled(!canDelete)
         }
-        .help(bookingHelp(for: card, canEdit: canEdit))
+        .help(bookingHelp(for: card, canEdit: canOpenEditor, canDrag: canEdit))
     }
 
-    private func bookingHelp(for card: Card, canEdit: Bool) -> String {
+    private func bookingHelp(for card: Card, canEdit: Bool, canDrag: Bool) -> String {
         if conflictIDs.contains(card.id) { return "Double-click or press Return to review the booking conflict." }
-        let actions = canEdit ? "Click to select. Double-click to edit, or drag to move." : "Click to select."
+        let actions = if canDrag { "Click to select. Double-click to edit, or drag to move." }
+            else if canEdit { "Click to select. Double-click to edit." }
+            else { "Click to select." }
         return isRepeating(card) ? "Repeating appointment. \(actions)" : actions
     }
 
@@ -2304,39 +2308,51 @@ struct BookingEditor: View {
     @State private var invalidStartTime: String?
     @State private var movePreview: BookingMovePreview?
     @State private var standingPreview: StandingRevisionPreview?
+    @State private var endPreview: StandingDeletionPreview?
     @State private var choosesParticipant = false
     @State private var participantQuery = ""
     @State private var highlightedParticipant: BookingParticipant.ID?
     @State private var durationEdited = false
     @State private var scope = EditScope.thisVisit
     @State private var revisedRecurrence: StandingRecurrence?
+    @State private var stopsRepeating = false
     @FocusState private var focusExactTime: Bool
     @FocusState private var focusParticipantSearch: Bool
 
     private var title: String {
-        if draft.seriesEdit != nil { return "Edit Date & Time" }
         if draft.standingRevision != nil { return "Edit Repeating Schedule" }
         if draft.standingMove != nil { return "Move Booked Visit" }
-        if draft.occurrenceToMove != nil { return "Move This Visit" }
-        return draft.isNew ? "New Appointment" : "Move Appointment"
+        return draft.isNew ? "New Appointment" : "Edit Appointment"
     }
 
     private var saveTitle: String {
         if revisionTarget != nil { return "Review Changes" }
         if draft.standingMove != nil { return "Move This Visit" }
         if draft.isNew { return draft.isStanding ? "Save Repeating Appointment" : "Book Appointment" }
-        if draft.seriesEdit != nil { return "Move This Visit" }
-        return title
+        if startsRepeating { return "Start Repeating" }
+        return "Save Changes"
     }
 
     private var isChoosingParticipant: Bool { choosesParticipant || draft.participant == nil }
 
+    private var seriesTarget: StandingVisit? { draft.continuation ?? draft.seriesEdit }
+
     private var revisionTarget: StandingVisit? {
-        draft.standingRevision ?? (scope == .repeats ? draft.seriesEdit : nil)
+        draft.standingRevision ?? (scope == .repeats ? seriesTarget : nil)
     }
 
+    private var canConvert: Bool {
+        if draft.resolvingBlackout { return false }
+        return draft.originalTime.map { $0.start > .now } == true
+    }
+
+    private var offersOneOffConversion: Bool { draft.offersOneOffConversion && canConvert }
+    private var startsRepeating: Bool { offersOneOffConversion && revisedRecurrence != nil }
+    private var endsRepeats: Bool { stopsRepeating && revisionTarget != nil && seriesTarget != nil }
+
     private var selectedRecurrence: StandingRecurrence? {
-        if let revisionTarget { return revisedRecurrence ?? revisionTarget.slot.recurrence }
+        if let revisionTarget { return endsRepeats ? nil : (revisedRecurrence ?? revisionTarget.slot.recurrence) }
+        if offersOneOffConversion { return revisedRecurrence }
         return draft.isNew && draft.isStanding ? draft.recurrence : nil
     }
 
@@ -2351,13 +2367,22 @@ struct BookingEditor: View {
                 draft.isStanding = recurrence != nil
                 if let recurrence { draft.recurrence = recurrence }
             } else {
+                let wasEnding = endsRepeats
+                stopsRepeating = recurrence == nil && revisionTarget != nil
                 revisedRecurrence = recurrence
+                if startsRepeating || endsRepeats { resetScheduleFields(to: draft.originalTime) }
+                else if wasEnding, let continuation = draft.continuation { resetScheduleFields(to: continuation.time) }
             }
         })
     }
 
     var body: some View {
-        if let standingPreview {
+        if let endPreview {
+            StandingSeriesEndReview(preview: endPreview, back: { self.endPreview = nil }) {
+                try practice.deleteStandingSchedule(endPreview, id: draft.id)
+                didSave(endPreview.keptTime?.start ?? draft.day)
+            }
+        } else if let standingPreview {
             StandingRevisionReview(preview: standingPreview, back: { self.standingPreview = nil }) {
                 try practice.saveStandingRevision(standingPreview, id: draft.id)
                 didSave(standingPreview.firstTime.start)
@@ -2390,20 +2415,21 @@ struct BookingEditor: View {
                         LabeledContent("Client", value: client.name)
                     }
                 }
-                if draft.seriesEdit != nil {
+                if seriesTarget != nil {
                     Picker("Apply Changes To", selection: $scope) {
                         Text("This Visit").tag(EditScope.thisVisit)
                         Text("This and Future Repeats").tag(EditScope.repeats)
                     }
                 }
-                if draft.isLocked && scope == .thisVisit {
+                if draft.isLocked && scope == .thisVisit && !startsRepeating {
                     Text(draft.resolvingBlackout ? "Moving this visit clears its time lock." :
                             "Unlock this visit in Calendar before moving it on its own.")
                         .foregroundStyle(.secondary)
                 }
-                if draft.isNew || revisionTarget != nil {
+                if draft.isNew || revisionTarget != nil || offersOneOffConversion {
                     RepeatPresetPicker(recurrence: recurrenceSelection, day: draft.day,
-                                       calendar: practice.calendar, allowsNever: draft.isNew)
+                                       calendar: practice.calendar, allowsNever: draft.isNew || offersOneOffConversion ||
+                                           (canConvert && seriesTarget != nil))
                 }
                 if let remaining = sessionsRemaining {
                     LabeledContent(practice.balanceRefreshFailed ? "Sessions remaining (last read)" : "Sessions remaining",
@@ -2414,11 +2440,14 @@ struct BookingEditor: View {
                     LabeledContent("Currently booked for",
                                    value: current.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute()))
                 }
-                DatePicker(draft.standingMove != nil ? "New date" : (selectedRecurrence != nil ? "First date" : "Date"),
+                DatePicker(draft.standingMove != nil ? "New date" :
+                               (selectedRecurrence != nil && !startsRepeating ? "First date" : "Date"),
                            selection: $draft.day, displayedComponents: .date)
+                    .disabled(startsRepeating || endsRepeats)
                 TextField("Start time", text: $exactStartTime, prompt: Text("e.g. 10 or 7 pm"))
                     .monospacedDigit()
                     .focused($focusExactTime)
+                    .disabled(startsRepeating || endsRepeats)
                     .onChange(of: focusExactTime) {
                         if !focusExactTime { _ = commitStartTime() }
                     }
@@ -2435,12 +2464,16 @@ struct BookingEditor: View {
                             draft.duration = value
                         }), prompt: Text("Minutes"))
                             .labelsHidden()
+                            .disabled(startsRepeating || endsRepeats)
                             .frame(width: 70)
                     }
                 }
             }
             if let selectedRecurrence {
                 RepeatPatternSummary(recurrence: selectedRecurrence, day: draft.day, calendar: practice.calendar)
+            }
+            if startsRepeating || endsRepeats {
+                Text("This visit keeps its current date, time, and duration.").foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
@@ -2463,7 +2496,7 @@ struct BookingEditor: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled((draft.isNew && isChoosingParticipant) ||
-                          (draft.isLocked && scope == .thisVisit && !draft.resolvingBlackout) ||
+                          (draft.isLocked && scope == .thisVisit && !draft.resolvingBlackout && !startsRepeating) ||
                           selectedRecurrence?.acceptsFirstDate(draft.day, calendar: practice.calendar) == false)
             }
         }
@@ -2472,6 +2505,13 @@ struct BookingEditor: View {
         .onChange(of: draft.isStanding) {
             guard draft.isNew else { return }
             suggestDuration()
+        }
+        .onChange(of: scope) {
+            stopsRepeating = false
+            revisedRecurrence = nil
+            if let continuation = draft.continuation {
+                resetScheduleFields(to: scope == .repeats ? continuation.time : draft.originalTime)
+            }
         }
         .onAppear {
             if exactStartTime.isEmpty {
@@ -2487,6 +2527,15 @@ struct BookingEditor: View {
             }
         }
         .saveError($error)
+    }
+
+    private func resetScheduleFields(to time: AppointmentTime?) {
+        guard let time else { return }
+        draft.day = time.start
+        draft.clockTime = Date(timeIntervalSinceReferenceDate: TimeInterval(time.minuteOfDay * 60))
+        draft.duration = String(time.duration)
+        exactStartTime = String(format: "%02d:%02d", time.minuteOfDay / 60, time.minuteOfDay % 60)
+        invalidStartTime = nil
     }
 
     private func commitStartTime() -> Bool {
@@ -2643,13 +2692,21 @@ struct BookingEditor: View {
         if let selection = draft.standingMove {
             savedDate = try practice.saveStandingMove(selection, draft: draft)
         } else if let visit = revisionTarget {
+            if endsRepeats {
+                let target = draft.originalBooking.map(PlannedAttendeesTarget.booking) ?? .proposal(visit)
+                endPreview = try practice.store.previewKeepingOnly(target, from: visit)
+                return
+            }
             let clock = CalendarView.clock.dateComponents([.hour, .minute], from: draft.clockTime)
             let time = try AppointmentTime(day: draft.day, minuteOfDay: (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
                                            zone: practice.store.timeZone, duration: Int(draft.duration) ?? 0)
             standingPreview = try practice.store.previewStandingRevision(from: visit, startingAt: time,
                                                                        recurrence: selectedRecurrence,
-                                                                       movingBookedVisits: draft.seriesEdit != nil)
+                                                                       movingBookedVisits: seriesTarget != nil)
             return
+        } else if startsRepeating, let appointment = draft.originalBooking, let recurrence = selectedRecurrence {
+            try practice.startRepeating(appointment, recurrence: recurrence)
+            savedDate = appointment.time.start
         } else if draft.appointmentID != nil || draft.occurrenceToMove != nil {
             let preview = try practice.previewMove(draft)
             guard preview.changes.first?.originalTime == draft.originalTime else { throw BookingError.appointmentChanged }
@@ -2777,6 +2834,7 @@ private struct StandingRevisionReview: View {
 
 struct StandingSeriesEndReview: View {
     let preview: StandingDeletionPreview
+    var back: (() -> Void)? = nil
     let save: () throws -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.calendar) private var calendar
@@ -2785,9 +2843,18 @@ struct StandingSeriesEndReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("End Repeating Schedule").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(preview.keptTime == nil ? "End Repeating Schedule" : "Keep This Visit and End Repeats")
+                .font(.headline).accessibilityAddTraits(.isHeader)
             Text(preview.slot.displayName)
-            Text("End repeats from \(cutoff).")
+            if let kept = preview.keptTime {
+                LabeledContent("Keep", value: formatted(kept))
+                Text("Later repeats will leave the calendar, including their planned attendees.")
+                if !preview.cancelledIDs.isEmpty {
+                    Text("The visits below will be cancelled without charge. Saved notes stay with the cancelled visits.")
+                }
+            } else {
+                Text("End repeats from \(cutoff).")
+            }
             if !preview.visits.isEmpty {
                 Text("Booked Visits").font(.subheadline.weight(.semibold))
                 ScrollView {
@@ -2803,22 +2870,36 @@ struct StandingSeriesEndReview: View {
                                 case .needsReview:
                                     Text("Review this visit before ending the series.")
                                 }
+                                if preview.keptTime != nil {
+                                    let details = [
+                                        visit.wasMoved ? "Moved visit" : nil,
+                                        visit.hasNote ? "Session note" : nil,
+                                        visit.hasAttendeeChanges ? "Planned attendee changes" : nil,
+                                    ].compactMap { $0 }
+                                    if !details.isEmpty { Text(details.joined(separator: " · ")).foregroundStyle(.secondary) }
+                                }
                             }
                             .accessibilityElement(children: .combine)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(height: min(CGFloat(preview.visits.count) * 55, 200))
+                .frame(height: min(CGFloat(preview.visits.count) * (preview.keptTime == nil ? 55 : 70), 240))
             }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("End Series", role: .destructive) {
+                Button(back == nil ? "Cancel" : "Back", role: .cancel) {
+                    if let back { back() } else { dismiss() }
+                }.keyboardShortcut(.cancelAction)
+                Button(preview.keptTime == nil ? "End Series" : "Keep Visit and End Repeats", role: .destructive) {
                     do {
                         try save()
                         dismiss()
-                    } catch { self.error = weeklyScheduleSaveMessage(error) }
+                    } catch {
+                        self.error = (error as? BookingError) == .appointmentChanged && back != nil
+                            ? "The schedule or a listed visit changed. Go back and review the changes again."
+                            : weeklyScheduleSaveMessage(error)
+                    }
                 }
                 .disabled(!preview.canDelete)
             }

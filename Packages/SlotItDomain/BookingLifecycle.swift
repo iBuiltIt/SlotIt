@@ -12,6 +12,7 @@ public enum BookingError: Error, Equatable {
     case cancellationReasonRequired
     case confirmedVisitLocked
     case visitHasRecordedOutcome
+    case repeatConversionAlreadyStarted
 }
 
 public struct BookingOperation: Identifiable, Equatable, Sendable {

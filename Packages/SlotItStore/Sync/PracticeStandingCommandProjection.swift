@@ -497,7 +497,8 @@ struct PracticeStandingCommandProjection {
                     else { throw PracticeSyncImportError.unsupportedPayload }
                     date = AppointmentTime.dayKey(projected, in: calendar)
                 }
-                return .init(standingID: aliases[end.standingID] ?? end.standingID, date: date)
+                return .init(standingID: aliases[end.standingID] ?? end.standingID, date: date,
+                             keptAppointmentID: end.keptAppointmentID)
             }
             return try EndSignature(cutoffs: Set(cutoffs), cancellations: Set(Self.bookings(in: records).map {
                 .init(appointmentID: $0.appointmentID, predecessors: $0.predecessors, reason: $0.reason)
@@ -511,6 +512,7 @@ struct PracticeStandingCommandProjection {
         struct Cutoff: Hashable {
             let standingID: UUID
             let date: String
+            let keptAppointmentID: UUID?
         }
 
         struct Cancellation: Hashable {

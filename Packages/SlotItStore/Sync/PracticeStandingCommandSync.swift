@@ -217,7 +217,8 @@ enum PracticeStandingCommandSync {
 
     private static func readyToSend(_ wire: PracticeStandingCommandWire, in db: Database) throws -> Bool {
         guard try !PracticeBookingSync.isQuarantined(wire.seriesID, in: db),
-              try wire.parents.allSatisfy({ try !PracticeBookingSync.isQuarantined($0, in: db) }) else { return false }
+              try wire.parents.allSatisfy({ try !PracticeBookingSync.isQuarantined($0, in: db) }),
+              try keptBookingIsReady(wire, forSend: true, in: db) else { return false }
         let slots = Set([wire.seriesID] + (wire.replacement.map { [$0.sourceID] } ?? []) + wire.ends.map(\.standingID))
         guard try slots.allSatisfy({ id in
             try Bool.fetchOne(db, sql: """
@@ -229,7 +230,8 @@ enum PracticeStandingCommandSync {
     }
 
     private static func readyToApply(_ wire: PracticeStandingCommandWire, zone: TimeZone, in db: Database) throws -> Bool {
-        guard try isStanding(wire.seriesID, in: wire.seriesID, db: db) else { return false }
+        guard try isStanding(wire.seriesID, in: wire.seriesID, db: db),
+              try keptBookingIsReady(wire, forSend: false, in: db) else { return false }
         for parent in wire.parents {
             guard let owner = try UUID.fetchOne(db, sql: "SELECT series_id FROM \(table) WHERE id = ?", arguments: [parent]),
                   try !PracticeBookingSync.isQuarantined(parent, in: db) else { return false }
@@ -281,6 +283,21 @@ enum PracticeStandingCommandSync {
         return true
     }
 
+    private static func keptBookingIsReady(_ wire: PracticeStandingCommandWire, forSend: Bool, in db: Database) throws -> Bool {
+        guard let keptID = wire.ends.compactMap(\.keptAppointmentID).first else { return true }
+        return try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (
+                SELECT 1 FROM appointment_op booking JOIN standing_slot root ON root.id = ?
+                WHERE booking.appointment_id = ? AND booking.kind = 'create'
+                  AND (root.continuing_appointment_id = booking.appointment_id OR root.id = booking.standing_id
+                       OR EXISTS (SELECT 1 FROM standing_slot_revision
+                                  WHERE replacement_id = booking.standing_id AND series_id = root.id))
+                  AND NOT EXISTS (SELECT 1 FROM practice_sync_received WHERE op_id = booking.id AND quarantined)
+                  AND (NOT ? OR NOT EXISTS (SELECT 1 FROM appointment_outbox WHERE op_id = booking.id))
+            )
+            """, arguments: [wire.seriesID, keptID, forSend]) == true
+    }
+
     private static func apply(_ wire: PracticeStandingCommandWire, id: UUID, payload: String, for binding: PracticeSyncBinding,
                               in store: PracticeStore, db: Database) throws {
         let effectIDs = wire.effects.union(wire.ends.map(\.id))
@@ -304,8 +321,10 @@ enum PracticeStandingCommandSync {
                 """, arguments: [replacement.id, replacement.sourceID, wire.seriesID, replacement.effectiveDate, replacement.firstCycle])
         }
         for end in wire.ends {
-            try db.execute(sql: "INSERT INTO standing_slot_end (id, standing_id, effective_date, revision_id) VALUES (?, ?, ?, ?)",
-                           arguments: [end.id, end.standingID, end.effectiveDate, end.revisionID])
+            try db.execute(sql: """
+                INSERT INTO standing_slot_end (id, standing_id, effective_date, revision_id, kept_appointment_id)
+                VALUES (?, ?, ?, ?, ?)
+                """, arguments: [end.id, end.standingID, end.effectiveDate, end.revisionID, end.keptAppointmentID])
         }
         if let deletion = wire.deletion {
             try db.execute(sql: "INSERT INTO standing_series_deletion VALUES (?, ?, ?)",
@@ -334,10 +353,11 @@ enum PracticeStandingCommandSync {
     }
 
     private static func end(_ id: UUID, in db: Database) throws -> PracticeStandingCommandWire.End {
-        guard let row = try Row.fetchOne(db, sql: "SELECT standing_id, effective_date, revision_id FROM standing_slot_end WHERE id = ?",
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM standing_slot_end WHERE id = ?",
                                          arguments: [id]) else { throw PracticeSyncImportError.unsupportedPayload }
         return try .init(id: id, standingID: row.decode(forColumn: "standing_id"),
-                         effectiveDate: row.decode(forColumn: "effective_date"), revisionID: row.decode(forColumn: "revision_id"))
+                         effectiveDate: row.decode(forColumn: "effective_date"), revisionID: row.decode(forColumn: "revision_id"),
+                         keptAppointmentID: row.decode(forColumn: "kept_appointment_id"))
     }
 
     private static func effectDate(_ id: UUID, in db: Database) throws -> String? {

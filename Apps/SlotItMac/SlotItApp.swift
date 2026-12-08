@@ -1045,7 +1045,7 @@ final class CalendarPractice {
         let bookings = snapshot.bookings
         materializedBookingIDs = Set(bookings.map(\.id))
         confirmedBookingIDs = Set(bookings.filter { $0.phase == .confirmed }.map(\.id))
-        repeatingBookingIDs = Self.repeatingIDs(in: bookings)
+        repeatingBookingIDs = Self.repeatingIDs(in: bookings, slots: snapshot.standingSlots)
         let attendance = CalendarAttendance(solo: snapshot.attendanceReviews, shared: snapshot.groupAttendanceReviews)
         legacySoloAttendanceIDs = attendance.soloIDs
         sharedAttendanceIDs = attendance.sharedIDs
@@ -1060,8 +1060,11 @@ final class CalendarPractice {
         return calendar
     }
 
-    private static func repeatingIDs(in bookings: [BookingState]) -> Set<UUID> {
-        Set(bookings.lazy.filter { $0.heads.contains { $0.standingSlotID != nil } }.map(\.id))
+    private static func repeatingIDs(in bookings: [BookingState], slots: [StandingSlot]) -> Set<UUID> {
+        let kept = Set(slots.compactMap(\.keptAppointmentID))
+        let continuing = slots.filter { $0.hasVisits(onOrAfter: .now) }.compactMap(\.continuingAppointmentID)
+        return Set(bookings.lazy.filter { $0.heads.contains { $0.standingSlotID != nil } }.map(\.id))
+            .subtracting(kept).union(continuing)
     }
 
     var clientSidebarDetails: [UUID: String] {
@@ -1134,7 +1137,8 @@ final class CalendarPractice {
             standingSlots.append(contentsOf: handover.slots.map {
                 StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime,
                              group: group, groupStartsOn: handover.effectiveDate, endsBefore: $0.endsBefore,
-                             series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence)
+                             series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence,
+                             continuingAppointmentID: $0.continuingAppointmentID, keptAppointmentID: $0.keptAppointmentID)
             })
         }
     }
@@ -1215,7 +1219,8 @@ final class CalendarPractice {
             guard $0.group?.id == group.id else { return $0 }
             return StandingSlot(id: $0.id, client: $0.client, firstTime: $0.firstTime, group: group,
                                 groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore,
-                                series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence)
+                                series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence,
+                                continuingAppointmentID: $0.continuingAppointmentID, keptAppointmentID: $0.keptAppointmentID)
         }
         visitPlanningChanged()
     }
@@ -1363,13 +1368,13 @@ final class CalendarPractice {
     }
 
     func refreshAfterSessionBookingEdit(refreshingBlackouts: Bool = false) {
+        if let currentSlots = try? store.standingSlots() { standingSlots = currentSlots }
         if let states = try? store.bookingStates(), let currentAppointments = try? store.appointments() {
             materializedBookingIDs = Set(states.map(\.id))
             confirmedBookingIDs = Set(states.filter { $0.phase == .confirmed }.map(\.id))
-            repeatingBookingIDs = Self.repeatingIDs(in: states)
+            repeatingBookingIDs = Self.repeatingIDs(in: states, slots: standingSlots)
             appointments = currentAppointments
         }
-        if let currentSlots = try? store.standingSlots() { standingSlots = currentSlots }
         if refreshingBlackouts, let currentBlocks = try? store.trainerBlocks() { trainerBlocks = currentBlocks }
         visitPlanningChanged()
     }
@@ -1413,7 +1418,8 @@ final class CalendarPractice {
             guard $0.client.id == client.id else { return $0 }
             return StandingSlot(id: $0.id, client: client, firstTime: $0.firstTime, group: $0.group,
                                 groupStartsOn: $0.groupStartsOn, endsBefore: $0.endsBefore,
-                                series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence)
+                                series: $0.series, deletedOn: $0.deletedOn, recurrence: $0.recurrence,
+                                continuingAppointmentID: $0.continuingAppointmentID, keptAppointmentID: $0.keptAppointmentID)
         }
         visitPlanningChanged()
     }
@@ -1615,6 +1621,15 @@ final class CalendarPractice {
         return draft
     }
 
+    func editAppointmentDraft(for appointment: Appointment) throws -> BookingDraft {
+        let standing = try store.editableStandingOccurrence(for: appointment)
+        var draft = BookingDraft.edit(appointment, standing: standing, locked: confirmedBookingIDs.contains(appointment.id))
+        draft.continuation = try store.firstContinuation(for: appointment)
+        draft.offersOneOffConversion = standing == nil && draft.continuation == nil &&
+            !repeatingBookingIDs.contains(appointment.id)
+        return draft
+    }
+
     func isPausedByBlackout(_ appointment: Appointment) -> Bool {
         visitAttendance[appointment.id] == nil && !sharedAttendanceIDs.contains(appointment.id) &&
             trainerBlocks.contains { $0.affectsBooking(at: appointment.time) }
@@ -1694,13 +1709,23 @@ final class CalendarPractice {
     }
 
     func deleteStandingSchedule(_ preview: StandingDeletionPreview, id: UUID) throws {
-        standingSlots = try store.saveStandingDeletion(preview, id: id, capture: recordStandingEdit("End Series"))
+        let title = preview.keptTime == nil ? "End Series" : "Keep One Appointment"
+        standingSlots = try store.saveStandingDeletion(preview, id: id, capture: recordStandingEdit(title))
+        if preview.keptTime != nil {
+            refreshAfterSessionBookingEdit()
+            return
+        }
         let cancelled = preview.cancelledIDs
         appointments.removeAll { cancelled.contains($0.id) }
         materializedBookingIDs.formUnion(cancelled)
         confirmedBookingIDs.subtract(cancelled)
         for id in cancelled { visitAttendance.removeValue(forKey: id) }
         visitPlanningChanged()
+    }
+
+    func startRepeating(_ appointment: Appointment, recurrence: StandingRecurrence) throws {
+        try store.startRepeating(appointment, recurrence: recurrence, capture: recordStandingEdit("Start Repeating"))
+        refreshAfterSessionBookingEdit()
     }
 
     func saveStandingRevision(_ preview: StandingRevisionPreview, id: UUID) throws {
@@ -2040,6 +2065,8 @@ func saveMessage(_ error: Error) -> String {
     }
     if let bookingError = error as? BookingError {
         switch bookingError {
+        case .repeatConversionAlreadyStarted:
+            return "You can change whether a visit repeats before it starts."
         case .sameDayVisitNeedsReview:
             return "This client has a standing visit that day. Choose a different date."
         case .standingRevisionDate:

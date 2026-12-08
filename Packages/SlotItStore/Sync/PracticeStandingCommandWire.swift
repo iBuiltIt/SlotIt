@@ -10,6 +10,7 @@ struct PracticeStandingCommandWire: Codable {
         let standingID: UUID
         let effectiveDate: String
         let revisionID: UUID?
+        let keptAppointmentID: UUID?
     }
 
     struct Replacement: Codable {
@@ -75,13 +76,14 @@ struct PracticeStandingCommandWire: Codable {
         case .end:
             guard !value.ends.isEmpty, value.replacement == nil, value.deletion == nil, value.toggles.isEmpty,
                   value.ends.allSatisfy({ $0.revisionID == nil }),
+                  Set(value.ends.compactMap(\.keptAppointmentID)).count <= 1,
                   value.effectiveDate == value.ends.map(\.effectiveDate).min() else {
                 throw PracticeSyncImportError.unsupportedPayload
             }
         case .revise:
             guard let replacement = value.replacement, value.deletion == nil, value.toggles.isEmpty,
                   value.effectiveDate == replacement.effectiveDate,
-                  value.ends.allSatisfy({ $0.revisionID == replacement.id }),
+                  value.ends.allSatisfy({ $0.revisionID == replacement.id && $0.keptAppointmentID == nil }),
                   replacement.sourceID != replacement.id,
                   replacement.firstCycle.map({ $0 >= 0 }) != false,
                   replacement.handover.map({ Self.isCivilDate($0.effectiveDate, zone: zone) }) != false,

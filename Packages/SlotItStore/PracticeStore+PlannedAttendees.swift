@@ -525,10 +525,13 @@ extension PracticeStore {
             group = booking.group ?? .solo(appointment.client)
             time = appointment.time
             seriesID = try standingSeriesID(for: booking, in: db)
-            if let head = booking.heads.first, let slotID = head.standingSlotID, let date = head.occurrenceDate,
-               let slot = try standingSlots(in: db).first(where: { $0.id == slotID && $0.deletedOn == nil }) {
-                start = StandingBookingStart(slot: slot, date: try AppointmentTime(civilDate: date, minuteOfDay: 720,
-                                                                                 zone: timeZone, duration: 1).start)
+            if let head = booking.heads.first, let slotID = head.standingSlotID, let date = head.occurrenceDate {
+                let slots = try standingSlots(in: db)
+                if !slots.contains(where: { $0.keptAppointmentID == appointment.id }),
+                   let slot = slots.first(where: { $0.id == slotID && $0.deletedOn == nil }) {
+                    start = StandingBookingStart(slot: slot, date: try AppointmentTime(civilDate: date, minuteOfDay: 720,
+                                                                                     zone: timeZone, duration: 1).start)
+                } else { start = nil }
             } else { start = nil }
         case .proposal(let visit):
             guard booking == nil, let slot = try standingSlots(in: db).first(where: { $0.id == visit.slot.id }),

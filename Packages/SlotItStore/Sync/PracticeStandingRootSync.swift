@@ -13,6 +13,7 @@ enum PracticeStandingRootSync {
         let duration: Int
         let timeZone: String
         let recurrence: StandingRecurrence
+        let continuingAppointmentID: UUID?
 
         init(slot: StandingSlot) {
             clientID = slot.client.id
@@ -22,6 +23,7 @@ enum PracticeStandingRootSync {
             duration = slot.firstTime.duration
             timeZone = slot.firstTime.zone.identifier
             recurrence = slot.recurrence
+            continuingAppointmentID = slot.continuingAppointmentID
         }
 
         init(row: Row, zone: TimeZone) throws {
@@ -34,6 +36,7 @@ enum PracticeStandingRootSync {
             let rule: String = try row.decode(forColumn: "recurrence")
             guard let recurrence = StandingRecurrence(rawValue: rule) else { throw PracticeSyncImportError.unsupportedPayload }
             self.recurrence = recurrence
+            continuingAppointmentID = try row.decode(forColumn: "continuing_appointment_id")
         }
 
         func entry(id: UUID, binding: PracticeSyncBinding) throws -> PracticeSyncStoredOperation {
@@ -64,6 +67,16 @@ enum PracticeStandingRootSync {
                       AND (NOT ? OR NOT EXISTS(SELECT 1 FROM practice_data_outbox WHERE client_op_id = client.id))
                 )
                 """, arguments: [clientID, forSend]) == true else { return false }
+            if let continuingAppointmentID {
+                guard try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS (
+                        SELECT 1 FROM appointment_op op
+                        WHERE op.appointment_id = ? AND op.kind = 'create' AND op.client_id = ?
+                          AND NOT EXISTS (SELECT 1 FROM practice_sync_received WHERE op_id = op.id AND quarantined)
+                          AND (NOT ? OR NOT EXISTS (SELECT 1 FROM appointment_outbox WHERE op_id = op.id))
+                    )
+                    """, arguments: [continuingAppointmentID, clientID, forSend]) == true else { return false }
+            }
             guard let groupID else { return true }
             return try Bool.fetchOne(db, sql: """
                 SELECT EXISTS (
@@ -158,10 +171,11 @@ enum PracticeStandingRootSync {
             let root = try Root.decode(entry, zone: zone)
             guard try root.isReady(forSend: false, in: db) else { continue }
             try db.execute(sql: """
-                INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO standing_slot (id, client_id, first_date, minute_of_day, duration, group_id, recurrence,
+                                           continuing_appointment_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [entry.operation.id, root.clientID, root.firstDate, root.startMinute,
-                                  root.duration, root.groupID, root.recurrence.rawValue])
+                                  root.duration, root.groupID, root.recurrence.rawValue, root.continuingAppointmentID])
         }
     }
 

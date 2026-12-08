@@ -29,7 +29,7 @@ lookup in the setup workflow applies when product sync is added.
 ### Standing schedule and exceptions
 
 Weekly visits appear as scheduled appointments in Calendar. Move one with
-drag or **Edit Date & Time…**, skip one with **Skip This Visit…**, or
+drag or **Edit Appointment…**, skip one with **Skip This Visit…**, or
 record attendance after it ends. Group visits also offer **Planned
 Attendees…**. **Lock Time** is optional and protects just the selected
 date. **Unlock Time** makes it movable again.
@@ -51,12 +51,24 @@ it in the Session Log’s **Needs Attention** and choose **Record
 Attendance…**. Later dates follow the series until booked. Undo and Redo
 apply to the series and first booking together while the edit remains valid.
 
-Use **Edit Date & Time…** and **This and Future Repeats** to revise a series
+Use **Edit Appointment…** and **This and Future Repeats** to revise a series
 from a selected visit. Change its repeat pattern, date, time, or duration.
 Review the new pattern and any booked dates and time locks affected by the
 change. Earlier visits keep their times. Each edited repeat retains its
 occurrence identity. A booked, moved, or skipped occurrence uses its place
 in the series. [Series editing](#mac-calendar-sessions-and-purchase-follow-up)
+
+On Mac, use **Edit Appointment…** to change **Repeats** before a visit
+starts. Starting repeats keeps the existing dated booking, along with its
+time lock, note, and visit-specific attendees. The rule projects later dates
+on the chosen cadence. To keep a single visit from a series, choose **This
+and Future Repeats**, then **Never**. Keep the selected visit, booking it if
+it was still projected, and preserve earlier occurrences. The review shows
+which later bookings will be cancelled without charge, including moved and
+locked bookings and any saved notes or attendee changes. Retain notes with
+cancelled bookings in History. Check the preview again on save and commit
+it with the updated schedule and pending sync intents. An interrupted save
+leaves the series and dated bookings as they were.
 
 Use Calendar or the [person’s Session Log](#personal-session-log) for dated
 visit actions. Restore a skipped occurrence with its original identity.
@@ -557,7 +569,7 @@ the same Sunday-first weeks as Calendar.
   In Day view, **New Appointment…** starts at the clicked time rounded to the
   nearest 15 minutes on the displayed date. The start time is editable.
   Visit actions put attendance and planned attendees before time lock,
-  **Edit Date & Time…**, and **Delete…**, when applicable. Add an actual
+  **Edit Appointment…**, and **Delete…**, when applicable. Add an actual
   drop-in inside **Record Attendance…**. Use **Planned Attendees…** for an
   expected attendee.
 - **Delete…** can remove one visit or end a repeating schedule from the
@@ -565,7 +577,7 @@ the same Sunday-first weeks as Calendar.
   that date, including locked bookings, before cancelling them. Recorded
   attendance and past visits remain available. Earlier upcoming repeats keep
   their schedule.
-- **Edit Date & Time…** offers **This Visit** and **This and Future Repeats**
+- **Edit Appointment…** offers **This Visit** and **This and Future Repeats**
   for a repeating visit. **This and Future Repeats** offers the repeating
   presets from **New Appointment…**. A change to the repeat pattern can
   be saved on its own. **Review Changes** shows the current and new
@@ -657,8 +669,8 @@ checks with the owner.
 ### Mac calendar selection and deletion
 
 A click selects one calendar card and outlines it. Double-click or Return
-opens the date and time editor for an editable booking. Right-click offers
-**Edit Date & Time…** where available and keeps the existing visit actions.
+opens **Edit Appointment** for an editable booking. Right-click offers
+**Edit Appointment…** where available and keeps the existing visit actions.
 Dragging an editable booking still moves it through the existing review.
 
 Press Delete on a selected card or choose **Delete…** from its menu. The

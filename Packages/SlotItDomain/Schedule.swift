@@ -584,6 +584,8 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
     public let endsBefore: String?
     public let series: Series?
     public let deletedOn: String?
+    public let continuingAppointmentID: UUID?
+    public let keptAppointmentID: UUID?
 
     public var seriesID: UUID { series?.id ?? id }
     public var displayName: String { group?.roster.name ?? client.name }
@@ -595,7 +597,8 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
 
     public init(id: UUID, client: Client, firstTime: AppointmentTime, group: ClientGroup? = nil,
                 groupStartsOn: String? = nil, endsBefore: String? = nil, series: Series? = nil,
-                deletedOn: String? = nil, recurrence: StandingRecurrence = .weekly) {
+                deletedOn: String? = nil, recurrence: StandingRecurrence = .weekly,
+                continuingAppointmentID: UUID? = nil, keptAppointmentID: UUID? = nil) {
         self.id = id
         self.client = client
         self.firstTime = firstTime
@@ -605,6 +608,8 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
         self.series = series
         self.deletedOn = deletedOn
         self.recurrence = recurrence
+        self.continuingAppointmentID = continuingAppointmentID
+        self.keptAppointmentID = keptAppointmentID
     }
 
     public func visit(on day: Date) -> StandingVisit? {
@@ -737,7 +742,8 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
                                         zone: firstTime.zone, duration: firstTime.duration)
         let slot = groupStartsOn.map { civilDate < $0 } == true
             ? StandingSlot(id: id, client: client, firstTime: firstTime, endsBefore: endsBefore,
-                           series: series, deletedOn: deletedOn, recurrence: recurrence)
+                           series: series, deletedOn: deletedOn, recurrence: recurrence,
+                           continuingAppointmentID: continuingAppointmentID, keptAppointmentID: keptAppointmentID)
             : self
         return StandingVisit(slot: slot, civilDate: civilDate, time: time)
     }

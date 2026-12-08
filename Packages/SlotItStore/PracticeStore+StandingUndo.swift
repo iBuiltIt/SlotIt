@@ -22,6 +22,8 @@ public struct StandingEditState: Equatable, Sendable {
         let endsBefore: String?
         let deletedOn: String?
         let series: StandingSlot.Series?
+        let continuingAppointmentID: UUID?
+        let keptAppointmentID: UUID?
 
         init(_ slot: StandingSlot) {
             id = slot.id
@@ -33,6 +35,8 @@ public struct StandingEditState: Equatable, Sendable {
             endsBefore = slot.endsBefore
             deletedOn = slot.deletedOn
             series = slot.series
+            continuingAppointmentID = slot.continuingAppointmentID
+            keptAppointmentID = slot.keptAppointmentID
         }
     }
 
