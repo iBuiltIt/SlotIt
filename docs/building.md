@@ -125,6 +125,38 @@ the customer app. Use a simulator or a separate device for the generic
 development build, which uses the customer iPhone app identifier. Production
 schema deployment requires separate owner approval.
 
+### Internal TestFlight for iPhone
+
+Archive **SlotIt iPhone** with the customer Release configuration and a
+new build number. Use the App Store Connect record for `dev.slotit.SlotIt.iOS`.
+For an internal-only upload, set `testFlightInternalTestingOnly` to `true`
+and `iCloudContainerEnvironment` to `Production` in the App Store Connect
+export options. Verify production push and the customer iCloud container in
+the distribution signing log. Run `xcodebuild -exportArchive` with
+`PATH=/usr/bin:/bin:/usr/sbin:/sbin` if Homebrew rsync is on the path.
+Its child process can reject the system rsync extended-attributes option
+while Xcode packages the archive.
+
+For a data-retention check, assign builds manually. Save a fake visit on
+the first TestFlight build and verify it reaches the customer Mac app before
+assigning the second build. Update through TestFlight without removing
+SlotIt. Reopen the visit and check that the date and time match.
+
+### Internal TestFlight for Mac
+
+Archive **SlotIt** with the customer Release configuration for arm64 and
+x86_64. Upload to the separate **SlotIt for Mac** record for
+`dev.slotit.SlotIt`, using the same internal-only export options as iPhone.
+Install through Apple's Mac TestFlight app. The Mac and iPhone records share
+the production CloudKit container through their signed entitlements.
+
+Before replacing a directly installed Mac copy, verify a portable backup and
+open the fake visit in the existing workspace. TestFlight may download a
+second bundle to Applications. Verify the downloaded version, receipt and
+signature, then stop the running app, keep the earlier bundle separately,
+and put the verified beta at the original app path. Reopen the visit, save a
+fake note on Mac, and compare the note and visit time on iPhone.
+
 ### Try the shared test workspace
 
 Use fake clients and the same Apple Account on both devices. `./run-test.sh`
