@@ -28,8 +28,6 @@ the Debug app. Use the same UUID to reopen it. Use the signed launcher
 below for iCloud verification.
 
 **Help > SlotIt Help** opens the bundled edition from `manual/mac/`.
-Xcode compiles `Apps/SlotItMac/AppIcon.icon` and generates the fallback
-for older macOS releases.
 
 ## SlotIt for iPhone
 
@@ -102,8 +100,8 @@ xcrun devicectl device process launch --device DEVICE_ID --terminate-existing \
 - For conflict checks, begin with both apps on the same saved revision.
   Hold one device offline, edit on both, then reconnect. Check the exact
   competing values, the booking hold or charge as applicable, and
-  resolution on either device. The [sync acceptance matrix](sync-acceptance-matrix.md)
-  lists the edits and pending signed cases.
+  resolution on either device. See the [signed checks](sync.md#signed-release-checks)
+  and [outstanding workflows](sync.md#outstanding-signed-workflows).
 - For recovery, use **File > Back Up SlotIt Data…** on Mac and verify the
   backup. Make and sync a later change. Use **File > Restore Backup…** and
   **Restore on All Devices** in the disposable workspace. Reconnect the
@@ -159,6 +157,31 @@ xcrun stapler validate SlotIt.dmg
 
 Check the exact stapled image with Gatekeeper. Test first launch and a
 replacement with fake data.
+
+## Release readiness
+
+- Release 1 is the local Mac app for real client records. The owner
+  declares Release 1 after the Developer ID-signed, notarized package
+  passes clean-install and replacement checks. Verify device protection
+  and that an exported backup can be stored and restored. Retain a
+  populated Release 1 database and verified export with fake records for
+  future migration, backup, and first-sync checks. Add upgrade migrations
+  for shipped databases.
+- Before Release 1, finish the signed account isolation, delivery timing,
+  mixed-build compatibility, and restore recovery checks, plus the
+  iPhone readiness checks below.
+- Before enabling iCloud for real records, complete
+  [signed sync and recovery acceptance](sync.md#signed-release-checks)
+  and agree on delivery freshness and supported hardware with the owner.
+  Schema promotion, external testing, and public release each require
+  separate approval. Smoke-test the approved production environment
+  with fake data.
+- Verify iPhone workflows on supported hardware at the oldest supported
+  iOS version and a current one. Check launch, search, Calendar, History,
+  attendance, and Overview with [representative data](#representative-data-verification).
+  Exercise spoken VoiceOver, Dynamic Type, touch equivalents, and
+  returning from Help to an active workflow. Check About, version and
+  build, notices, and icon in the release apps.
 
 ## Shared tests
 

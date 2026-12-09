@@ -3,19 +3,6 @@
 [Mac Help](../manual/mac/index.md) and [iPhone Help](../manual/ios/index.md)
 have separate chapters and illustrations. Both are available offline.
 
-## In the app
-
-- On Mac, choose **Help → SlotIt Help**. **⌘F** focuses **Search Help**.
-  **Option–Left** and **Option–Right** move between matching sections.
-  Click a picture to enlarge it and close it with **Escape** or **Close**.
-- On iPhone, tap **Menu → Settings → Help**. Tap a search match, then
-  **Previous** or **Next** to move between matches. Use the lower-left
-  arrows to retrace chapter navigation. Tap **Enlarge Picture** and
-  **Close** to return to the article.
-- In either app, **Results** returns to the last selected match. **Contents**
-  opens the index and ends the search. Returning from Help preserves
-  the current screen and edits.
-
 ## Generate Help
 
 A manual pass covers writing, screenshot preparation, and Help generation.
@@ -39,7 +26,7 @@ Run zero tests. File connected workflow checks with the app work they verify.
 
 The generator writes `HelpTopics.json` and the referenced PNGs. The Mac and
 iPhone Xcode targets use the same generator to package their own copies
-during an app build. Close a [backlog entry](manual-update-backlog.md) when
+during an app build. Close a [backlog entry](#open-help-work) when
 its revised text and pictures are in the generated edition.
 
 ## Prepare screenshots
@@ -92,3 +79,11 @@ For either app, check the staged PNG over light and dark backgrounds at
 reading size. Inspect all sides for a solid border, shadow or fringe and
 verify that no control is clipped. Check the alpha of pixels outside the
 outline. A PNG can have an alpha channel and still have an opaque frame.
+
+## Open Help work
+
+Track pending chapters, wording, and pictures here. For a picture, record
+the edition, chapter, image filename, and state it should show. Remove the
+entry after the revised material is in the generated edition.
+
+No open items.

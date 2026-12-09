@@ -7,11 +7,17 @@ account to sync and each works from a local copy.
 
 ## Start here
 
-1. Read [current status](docs/status.md) and the [docs index](docs/README.md).
-2. Read the relevant parts of the [product brief](SlotIt.md) and decisions.
-   Inspect the code for the area you will touch. For app changes, also read
-   the relevant acceptance cases and tests.
-3. Check the owner-approved scope before changing product behavior.
+Read [current status](docs/status.md) first for approvals, blockers, and
+pending checks. Before changing app behavior, inspect the code and read the
+relevant acceptance checks and tests. Use the guide for the area you are
+changing.
+
+| Area | Guide |
+| --- | --- |
+| Product scope and workflow rules | [Product contracts](docs/product.md) |
+| Shared storage, CloudKit, backups, and acceptance | [Sync and recovery](docs/sync.md) |
+| Xcode, test workspaces, and distribution | [Build and test](docs/building.md) |
+| Bundled Help, screenshots, and open Help work | [Help guide](docs/help.md) |
 
 ## Discuss, get Go, build, iterate
 
@@ -47,7 +53,7 @@ account to sync and each works from a local copy.
   Use version history for implementation chronology. Remove superseded or
   duplicated material from the docs when it has no current use.
 - Record Help work made necessary by user-visible changes in the
-  [manual update backlog](docs/manual-update-backlog.md). Track only
+  [Help backlog](docs/help.md#open-help-work). Track only
   chapters, wording, and pictures. When a screen changes, review the
   pictures that show it. For a misleading picture, record the chapter,
   image filename, and what the new picture should show.
@@ -62,7 +68,7 @@ account to sync and each works from a local copy.
   of SwiftUI, SQLite, and CloudKit. Commit a local edit and its pending sync
   intent atomically. Preserve conflicting edits for resolution. Prevent double
   booking after a conflict becomes visible and apply each charge at most once.
-- Follow [ADR-001](docs/ADR-001-shared-engine-persistence-and-sync.md) for local
+- Follow the [sync and recovery contract](docs/sync.md) for local
   GRDB storage, immutable CloudKit operations, account isolation, and rotating
   zones for restore. Verified exports are the backup path. Keep development
   records and containers separate from production. Use fake clients in tests,
@@ -79,7 +85,10 @@ account to sync and each works from a local copy.
 - Use warm, plain English for UI, accessibility text, messages, and Help.
   Every line should name an action, report a meaningful outcome, or explain a
   consequence the user needs. Skip restatements of facts that still hold
-  unless they affect the current choice. See [user-facing language](docs/user-facing-language.md).
+  unless they affect the current choice. Use the labels people see in the
+  app. Distinguish a local save, iCloud acknowledgement, and delivery to
+  another device. Treat an opened mail draft as prepared. Use **Account**
+  for shared settings, **Apple Account** for sign-in, and **iCloud** for sync.
 - Each app bundles its own [offline Help](docs/help.md). Edit the manual and
   refresh pictures in an owner-authorized manual pass or when included in
   the agreed slice. Write the steps from the current UI and behavior code.
@@ -92,11 +101,8 @@ account to sync and each works from a local copy.
 
 ## Where information belongs
 
-- `SlotIt.md` holds the product brief. `docs/` holds current status,
-  contracts, build guidance, and evidence that informs future work. Use
-  relative links.
-- `SlotIt.xcodeproj` builds the product Mac app in `Apps/SlotItMac/`.
-  `Packages/` holds its shared Swift domain, store, and tests.
-  See the [build and test guide](docs/building.md) for entry points.
+- Use relative links in repository docs.
+- `SlotIt.xcodeproj` builds `Apps/SlotItMac/` and `Apps/SlotItiOS/`.
+  `Packages/` holds the shared Swift domain, store, sync, and tests.
 - `manual/mac/` and `manual/ios/` contain the Help sources. Each app bundles
   its own edition at build time.
