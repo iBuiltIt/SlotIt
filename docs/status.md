@@ -19,6 +19,9 @@ Updated 2026-12-08.
 
 ## Verification that affects current work
 
+- Routine command-line builds use the [managed build cache](building.md#build-storage).
+  Its 20 GiB budget covers rebuildable output and excludes release archives,
+  debug symbols, and backup exports.
 - Signed peers have verified booking and note delivery, repeat conversion
   both ways, local-first iPhone setup, Mac-led restore, and Start Over
   cancellation and interrupted erase recovery. Earlier signed workflows

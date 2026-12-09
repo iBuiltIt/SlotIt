@@ -4,6 +4,27 @@ Open `SlotIt.xcodeproj` for either platform. Use **SlotIt** for Mac and
 **SlotIt iPhone** for iPhone. Use Xcode for local checks, **SlotIt Test** for
 signed checks with fake data, and TestFlight for owner updates.
 
+## Build storage
+
+Use `python3 tools/build-cache.py` for command-line builds and tests. The
+commands below reuse a directory under `.build/cache` for each build
+configuration, with a shared Xcode dependency checkout. SwiftPM tests also
+reuse their scratch directory.
+
+After each managed build, the tool trims the oldest inactive caches toward
+a 20 GiB budget. It keeps the latest build's output available for testing.
+Archives, debug symbols, and backup exports are excluded from the budget.
+The tool looks only at the caches it manages. For a manual cleanup, run
+`python3 tools/build-cache.py prune`. Cleanup skips an active managed build.
+Run `python3 -m unittest discover -s tools -p test_build_cache.py` to check
+the cache tooling with disposable fixtures.
+
+For a one-off build that needs its own directory, use
+`python3 tools/build-cache.py scratch -- COMMAND`. The command receives
+`SLOTIT_BUILD_SCRATCH` and can use it for its temporary build paths. The
+tool removes the disposable output when the command exits and preserves
+any archives, symbols, and backup exports there.
+
 ## SlotIt for Mac
 
 The local Debug build targets macOS 14. For Mac verification, always use
@@ -17,12 +38,13 @@ In Xcode, override `PRODUCT_BUNDLE_IDENTIFIER` for the local Debug build or
 build from the command line:
 
 ```sh
-xcodebuild -project SlotIt.xcodeproj -scheme SlotIt -configuration Debug \
-  -destination 'platform=macOS' -derivedDataPath .build/mac-verification \
+python3 tools/build-cache.py xcode mac-verification -- \
+  -project SlotIt.xcodeproj -scheme SlotIt -configuration Debug -destination 'platform=macOS' \
   PRODUCT_BUNDLE_IDENTIFIER=dev.slotit.KeyboardVerification build
 ```
 
-Open the resulting app after stopping the current verification instance.
+Open `.build/cache/mac-verification/Build/Products/Debug/SlotIt.app` after
+stopping the current verification instance.
 For a fresh local store, pass `--local-verification-workspace <UUID>` to
 the Debug app. Use the same UUID to reopen it. Use the signed launcher
 below for iCloud verification.
@@ -38,9 +60,9 @@ with three fake clients. Its database keeps bookings between launches.
 Run the booking test on a simulator from `xcrun simctl list devices available`:
 
 ```sh
-xcodebuild -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
-  -destination 'platform=iOS Simulator,id=SIMULATOR_ID' \
-  -derivedDataPath .build/ios -parallel-testing-enabled NO test
+python3 tools/build-cache.py xcode iphone-simulator -- \
+  -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
+  -destination 'platform=iOS Simulator,id=SIMULATOR_ID' -parallel-testing-enabled NO test
 ```
 
 The app targets iOS 17. **Menu > Settings > Help** opens the bundled
@@ -62,13 +84,13 @@ Use the approved iPhone’s ID from `xcrun devicectl list devices`. Stop any
 running **SlotIt Test** before installing the build. From the repository root:
 
 ```sh
-xcodebuild -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
+python3 tools/build-cache.py xcode iphone-test -- -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
   -configuration Debug -destination 'platform=iOS,id=DEVICE_ID' \
-  -derivedDataPath .build/stefan-iphone -xcconfig Apps/SlotItDevelopment/OwnerPractice.xcconfig \
+  -xcconfig Apps/SlotItDevelopment/OwnerPractice.xcconfig \
   "DEVELOPMENT_TEAM=${SLOTIT_DEVELOPMENT_TEAM:-$(cat private/apple-development-team)}" \
   -allowProvisioningUpdates build
 xcrun devicectl device install app --device DEVICE_ID \
-  .build/stefan-iphone/Build/Products/Debug-iphoneos/SlotIt.app
+  .build/cache/iphone-test/Build/Products/Debug-iphoneos/SlotIt.app
 ```
 
 Launch **SlotIt Test** on the phone. Use **Set Up SlotIt** on either
@@ -118,8 +140,10 @@ xcrun devicectl device process launch --device DEVICE_ID --terminate-existing \
 
 Archive both apps with **Release** and
 `Apps/SlotItCustomer/CustomerSync.xcconfig`. Use a new build number and
-the existing App Store Connect records. Export for App Store Connect with
-`testFlightInternalTestingOnly = true` and
+the existing App Store Connect records. For command-line archives, use the
+`mac-release` or `iphone-release` cache and save archives under
+`.build/testflight-mac` or `.build/testflight`, respectively. Export for
+App Store Connect with `testFlightInternalTestingOnly = true` and
 `iCloudContainerEnvironment = Production`. Check the distribution signing
 log for production push and `iCloud.dev.slotit.SlotIt`. Both customer
 archives declare `ITSAppUsesNonExemptEncryption = false`. Revisit that
@@ -185,8 +209,8 @@ replacement with fake data.
 
 ## Shared tests
 
-Run `swift test` for shared Swift checks. The two peer acceptance batches
-use temporary stores and fake CloudKit transport:
+Run `python3 tools/build-cache.py swift` for shared Swift checks. The two
+peer acceptance batches use temporary stores and fake CloudKit transport.
 
 ```sh
 bash tools/test-sync-acceptance.sh compatible
@@ -199,7 +223,7 @@ Use disposable SQLite stores and compare measurements from the same
 configuration and workload.
 
 ```sh
-SLOTIT_VERIFY_PRACTICE=1 swift test -c release --filter verifyRepresentativePractice
+SLOTIT_VERIFY_PRACTICE=1 python3 tools/build-cache.py swift -- -c release --filter verifyRepresentativePractice
 ```
 
 For signed iPhone screen-load timing, attach the device console to a

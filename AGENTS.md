@@ -37,6 +37,9 @@ changing.
 - Settle product decisions when they affect the slice. Run checks before
   relying on the behavior they cover. An unresolved release check can coexist
   with development on fake data.
+- Use the [managed build paths](docs/building.md#build-storage) for routine
+  builds and tests. Use the scratch command for one-off output so verification
+  runs do not accumulate under `.build`.
 
 ## Keep project docs current
 

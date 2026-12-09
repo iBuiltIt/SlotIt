@@ -35,12 +35,6 @@ if [ -z "$development_team" ]; then
 fi
 
 bundle_id=dev.slotit.KeyboardVerification
-build_dir=.build/stefan-mac
-xcodebuild -project SlotIt.xcodeproj -scheme SlotIt -configuration Debug -destination 'platform=macOS' \
-  -derivedDataPath "$build_dir" -xcconfig Apps/SlotItDevelopment/OwnerPractice.xcconfig \
-  "DEVELOPMENT_TEAM=$development_team" build
-
-build_app="$PWD/$build_dir/Build/Products/Debug/SlotIt.app"
 verification_dir=/private/tmp/slotit-keyboard-verification
 mkdir -p "$verification_dir"
 app_bundle="$verification_dir/SlotIt.app"
@@ -49,7 +43,9 @@ trap 'rm -rf "$staging_dir"' EXIT
 trap 'exit 1' HUP INT TERM
 staged_app="$staging_dir/SlotIt.app"
 
-ditto "$build_app" "$staged_app"
+python3 tools/build-cache.py xcode --stage-test-app "$staged_app" mac-test -- \
+  -project SlotIt.xcodeproj -scheme SlotIt -configuration Debug -destination 'platform=macOS' \
+  -xcconfig Apps/SlotItDevelopment/OwnerPractice.xcconfig "DEVELOPMENT_TEAM=$development_team" build
 built_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$staged_app/Contents/Info.plist")
 if [ "$built_id" != "$bundle_id" ]; then
   printf '%s\n' 'The build did not produce the signed verification app.' >&2

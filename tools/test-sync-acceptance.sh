@@ -12,7 +12,7 @@ run_batch() {
     local filter
     filter=$(printf '%s\n' "$tests" | paste -sd '|' -)
     printf '\n%s\n\n' "$heading"
-    swift test --package-path "$repo" "$@" --filter "$filter"
+    python3 "$repo/tools/build-cache.py" swift -- "$@" --filter "$filter"
 }
 
 compatible='compatibleNameAndPhoneMergeAndTheNextEditObservesBothSources
