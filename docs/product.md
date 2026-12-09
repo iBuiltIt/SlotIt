@@ -116,6 +116,11 @@ data, backend paths, and native conflict reviews for those records.
   panel to review the roster first. Opening the panel creates no outcome.
   With the panel open, the circle saves the checked attendees and their
   payment choices together. The saved check opens the panel for corrections.
+  In Mac Day, **Attendees** adds people to the attendance draft or opens the
+  roster for a future visit. Uncheck anyone who did not come and use the
+  circle again to save the correction. The card opens its details even when
+  attendance needs review. Offer available review actions and visit notes
+  there.
   Day shows the actual headcount for multiple attendees, including guests.
   **Needs Attention** shows missing attendance after the end of a dated
   visit. An elapsed unbooked repeat has no finished visit to reconcile.
@@ -159,6 +164,9 @@ data, backend paths, and native conflict reviews for those records.
   roster, and billed duration until review. Keeping the outcome preserves
   those terms. Clearing returns its credit. Collected payments remain in
   payment history.
+  A settled clear of shared attendance allows a later solo outcome. Keep
+  review for shared attendance with a competing active outcome or missing
+  evidence.
 
 ## History, attention, and safe editing
 

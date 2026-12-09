@@ -137,7 +137,7 @@ private struct PlannedAttendeesEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Planned Attendees").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Attendees").font(.headline).accessibilityAddTraits(.isHeader)
                 if isSoloVisit {
                     Text(review.group.name).lineLimit(1).foregroundStyle(.secondary)
                 } else {
@@ -159,7 +159,7 @@ private struct PlannedAttendeesEditor: View {
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Planned Attendees", action: save)
+                Button("Save Attendees", action: save)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.needsReload || !hasChanges)

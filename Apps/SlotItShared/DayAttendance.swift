@@ -74,15 +74,15 @@ final class DayAttendanceState {
         waitingForNoShow = false
     }
 
-    func toggle(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date) {
+    func toggle(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date, allowsAttendance: Bool = true) {
         if opened?.id == visit.id { close() }
-        else { open(visit, store: store, now: now) }
+        else { open(visit, store: store, now: now, allowsAttendance: allowsAttendance) }
     }
 
-    private func open(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date) {
+    private func open(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date, allowsAttendance: Bool = true) {
         resetEditor()
         opened = visit
-        guard AttendanceKind.attended.canRecord(for: visit.time, at: now) else { return }
+        guard allowsAttendance, AttendanceKind.attended.canRecord(for: visit.time, at: now) else { return }
         do {
             try load(visit, store: store)
             recheck(store: store)
@@ -215,6 +215,7 @@ final class DayAttendanceState {
     private var legacyClearing = false
     var recorded: Bool { legacy != nil || session?.review?.decision != nil }
     var canAddDropIn: Bool { session != nil && !clearing }
+    var canAddGuest: Bool { (draft?.guestCount ?? 0) < GroupAttendanceDraft.maximumGuests }
     var additionalGuestCount: Int { draft?.additionalGuests ?? 0 }
 
     var people: [Person] {
@@ -534,10 +535,15 @@ struct DayAttendancePanel: View {
     var editVisit: (() -> Void)?
     var plannedAttendees: (() -> Void)?
     var editNote: (() -> Void)?
+    var allowsAttendance = true
+    #if os(macOS)
+    var macPractice: CalendarPractice?
+    @State private var showsAttendeePicker = false
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if AttendanceKind.attended.canRecord(for: visit.time, at: now) {
+            if canShowAttendance {
                 if !state.clearing {
                     ForEach(state.people) { person in
                         attendee(person)
@@ -553,15 +559,30 @@ struct DayAttendancePanel: View {
                 attendanceDetails
             }
             visitActions
+            #if os(macOS)
+            if showsAttendeePicker, canShowAttendance, state.canAddDropIn, let macPractice {
+                DropInPicker(practice: macPractice, clients: state.dropInCandidates, allowsGuest: state.canAddGuest) { person in
+                    switch person {
+                    case .client(let id): state.addDropIn(id, store: store)
+                    case .guest: state.addDropIn(nil, store: store)
+                    }
+                }
+                .frame(maxWidth: 320)
+            }
+            #endif
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: AttendanceKind.attended.canRecord(for: visit.time, at: now)) {
-            state.preparePanel(store: store, now: now)
+        .task(id: canShowAttendance) {
+            if canShowAttendance { state.preparePanel(store: store, now: now) }
         }
         .onChange(of: AttendanceKind.noShow.canRecord(for: visit.time, at: now)) { _, canRecord in
-            if canRecord { state.refreshEligibility(store: store) }
+            if canRecord, canShowAttendance { state.refreshEligibility(store: store) }
         }
+    }
+
+    private var canShowAttendance: Bool {
+        allowsAttendance && AttendanceKind.attended.canRecord(for: visit.time, at: now)
     }
 
     private func attendee(_ person: DayAttendanceState.Person) -> some View {
@@ -610,15 +631,13 @@ struct DayAttendancePanel: View {
     }
 
     @ViewBuilder private var attendanceDetails: some View {
+        #if os(iOS)
         if state.recorded {
             Toggle("Clear recorded attendance", isOn: Binding(get: { state.clearing },
                 set: { state.setClearing($0, store: store) }))
-                #if os(macOS)
-                .toggleStyle(.checkbox)
-                #else
                 .toggleStyle(DayAttendanceCheckbox())
-                #endif
         }
+        #endif
         if let smaller = state.smallerPackage {
             Toggle("Use 1 \(dayAttendancePackage(smaller)) and record overage", isOn: Binding(get: { state.usesSmallerPackage },
                 set: { state.setUsesSmallerPackage($0, store: store) }))
@@ -652,6 +671,14 @@ struct DayAttendancePanel: View {
 
     @ViewBuilder private var actions: some View {
         if let editVisit { Button("Edit Visit…", action: editVisit) }
+        #if os(macOS)
+        if canShowAttendance && state.canAddDropIn {
+            Button("Attendees") { showsAttendeePicker.toggle() }
+                .accessibilityHint(showsAttendeePicker ? "Closes the attendee picker" : "Opens the attendee picker")
+        } else if let plannedAttendees {
+            Button("Attendees…", action: plannedAttendees)
+        }
+        #else
         if state.canAddDropIn {
             Menu("Add Drop-in…") {
                 Button("Guest") { state.addDropIn(nil, store: store) }
@@ -662,6 +689,7 @@ struct DayAttendancePanel: View {
             .accessibilityIdentifier("day.add-attendance-drop-in")
         }
         if let plannedAttendees { Button("Planned Attendees…", action: plannedAttendees) }
+        #endif
         if let editNote { Button("Visit Note…", action: editNote) }
     }
 }

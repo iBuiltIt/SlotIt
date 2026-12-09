@@ -232,6 +232,7 @@ struct CalendarView: View {
     @State private var prepaidSessionReviews: Set<UUID> = []
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
     @Environment(\.soloAttendanceTrial) private var soloAttendanceTrial
+    @Environment(\.macSyncReview) private var macSyncReview
     @State private var soloAttendanceTrialActions: [UUID: SoloAttendanceTrialAccess.Action] = [:]
     @State private var trialAttendanceRefresh = 0
     @State private var sequentialNoShowClear: SequentialNoShowClearRequest?
@@ -811,6 +812,9 @@ struct CalendarView: View {
                 recordSolo: { kind in try practice.recordAttendance(kind, for: appointment) })
         } catch PracticeRevisionConflict.attendees {
             conflictReview = .attendees(.booking(appointment))
+        } catch AttendanceError.outcomeNeedsReview {
+            if let macSyncReview { macSyncReview() }
+            else { error = "This visit’s attendance is waiting for related changes before it can be reviewed." }
         } catch {
             self.error = saveMessage(error)
         }
@@ -1168,7 +1172,7 @@ private struct DayTimeline: View {
         let allDay = blackouts.filter { $0.block.isAllDay }
         let cards = placements(in: bounds, timed: timed)
         let expanded = cards.first { $0.id == dayAttendance.opened?.id }?.card
-        let expandedVisit = expanded.flatMap(attendanceVisit(for:))
+        let expandedVisit = expanded.flatMap(dayVisit(for:))
         let gap = expandedVisit == nil ? nil : expanded.map { attendanceGap(after: $0, cards: cards, bounds: bounds) }
         let unplaced = proposals.map(\.visit).filter { $0.time == nil }
         return ScrollView {
@@ -1512,30 +1516,50 @@ private struct DayTimeline: View {
               !soloAttendanceReviews.contains(card.id), outcome?.status != .needsReview,
               outcome?.status != .paymentConflict
         else { return nil }
+        return dayVisit(for: card)
+    }
+
+    private func dayVisit(for card: Card) -> DayAttendanceVisit? {
         let target: PlannedAttendeesTarget
         if let proposal = card.proposal { target = .proposal(proposal) }
         else if let appointment = card.appointment { target = .booking(appointment) }
         else { return nil }
-        return DayAttendanceVisit(target: target, time: card.time, recordedCount: outcome?.attendedCount,
+        return DayAttendanceVisit(target: target, time: card.time, recordedCount: attendance[card.id]?.attendedCount,
                                   reviewsRoster: plannedVisitIDs.contains(card.id))
     }
 
     private func attendancePanel(_ visit: DayAttendanceVisit, card: Card, now: Date) -> some View {
-        let canEdit = visit.recordedCount == nil &&
-            (!confirmedIDs.contains(card.id) || isRepeating(card) || visit.time.start > now)
-        return DayAttendancePanel(visit: visit, state: dayAttendance, store: practice.store, now: now,
-            openClient: { openVisitClient($0, visit.id) },
-            editVisit: canEdit ? {
-                if let proposal = card.proposal { editOccurrence(proposal) }
-                else if let appointment = card.appointment { edit(appointment) }
-            } : nil,
-            plannedAttendees: visit.recordedCount == nil ? {
-                openPlannedAttendees(visit.target, card.proposal?.slot)
-            } : nil,
-            editNote: sessionNotes != nil && canEditNote(for: card) ? { openNote(noteRequest(for: card)) } : nil)
-            .background(.background, in: RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary) }
-            .id(visit.id)
+        let allowsAttendance = attendanceVisit(for: card) != nil
+        let canEdit = attendance[card.id] == nil && !conflictIDs.contains(card.id) &&
+            (!confirmedIDs.contains(card.id) || isRepeating(card) || card.isPaused || visit.time.start > now)
+        let slot = card.proposal?.slot ?? bookedStandingStarts[card.id]?.slot
+        let canPlan = !card.isPaused && !conflictIDs.contains(card.id) && !conflictedPlans.contains(card.id) &&
+            !attendeePlansUnavailable && PlannedAttendeesSheet.canOpen(for: visit.time, recurringSlot: slot, outcome: attendance[card.id])
+        return VStack(alignment: .leading, spacing: 0) {
+            if !allowsAttendance {
+                HStack {
+                    visitReviewActions(for: card, inPanel: true)
+                }
+                .padding([.top, .horizontal], 10)
+            }
+            DayAttendancePanel(visit: visit, state: dayAttendance, store: practice.store, now: now,
+                openClient: { openVisitClient($0, visit.id) },
+                editVisit: canEdit ? {
+                    if let proposal = card.proposal {
+                        if card.isPaused { moveBlackoutVisit(.proposal(proposal)) }
+                        else { editOccurrence(proposal) }
+                    } else if let appointment = card.appointment {
+                        if card.isPaused { moveBlackoutVisit(.booking(appointment)) }
+                        else { edit(appointment) }
+                    }
+                } : nil,
+                plannedAttendees: canPlan ? { openPlannedAttendees(visit.target, slot) } : nil,
+                editNote: sessionNotes != nil && canEditNote(for: card) ? { openNote(noteRequest(for: card)) } : nil,
+                allowsAttendance: allowsAttendance, macPractice: practice)
+        }
+        .background(.background, in: RoundedRectangle(cornerRadius: 7))
+        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary) }
+        .id(visit.id)
     }
 
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval,
@@ -1583,8 +1607,8 @@ private struct DayTimeline: View {
         let canDelete = !scheduleConflict && (outcome == nil || repeats)
         let select = {
             selectedID = card.id
-            if let visit = attendanceVisit(for: card) {
-                dayAttendance.toggle(visit, store: practice.store, now: .now)
+            if let visit = dayVisit(for: card) {
+                dayAttendance.toggle(visit, store: practice.store, now: .now, allowsAttendance: attendanceVisit(for: card) != nil)
             }
         }
         let blackoutVisit = card.proposal.map(BlackoutVisit.proposal) ?? .booking(appointment)
@@ -1619,7 +1643,7 @@ private struct DayTimeline: View {
                     .exclusively(before: TapGesture().onEnded { select() }))
             } else if canOpenEditor {
                 face.gesture(TapGesture(count: 2).onEnded { editDate() }
-                    .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
+                    .exclusively(before: TapGesture().onEnded { select() }))
             } else {
                 face.onTapGesture { select() }
             }
@@ -1638,6 +1662,7 @@ private struct DayTimeline: View {
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
         .accessibilityAction { select() }
         .accessibilityActions {
+            Button(dayAttendance.opened?.id == card.id ? "Close Visit Details" : "Open Visit Details", action: select)
             noteAction(for: card)
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
             if canOpenEditor { Button("Edit Appointment", action: editDate) }
@@ -1655,10 +1680,10 @@ private struct DayTimeline: View {
     }
 
     private func bookingHelp(for card: Card, canEdit: Bool, canDrag: Bool) -> String {
-        if conflictIDs.contains(card.id) { return "Double-click or press Return to review the booking conflict." }
-        let actions = if canDrag { "Click to select. Double-click to edit, or drag to move." }
-            else if canEdit { "Click to select. Double-click to edit." }
-            else { "Click to select." }
+        if conflictIDs.contains(card.id) { return "Click to open visit details. Double-click or press Return to review the booking conflict." }
+        let actions = if canDrag { "Click to open visit details. Double-click to edit, or drag to move." }
+            else if canEdit { "Click to open visit details. Double-click to edit." }
+            else { "Click to open visit details." }
         return isRepeating(card) ? "Repeating appointment. \(actions)" : actions
     }
 
@@ -1713,44 +1738,27 @@ private struct DayTimeline: View {
         return "Delete…"
     }
 
+    private func hasConnectedAttendanceAction(for card: Card) -> Bool {
+        !card.isPaused && !conflictIDs.contains(card.id) && !attendanceMoveReviews.contains(card.id) &&
+            !prepaidSessionReviews.contains(card.id) && soloAttendanceTrial.access?.isAvailable() == true &&
+            soloAttendanceTrialActions[card.id] != nil
+    }
+
     @ViewBuilder
-    private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
+    private func visitReviewActions(for card: Card, inPanel: Bool = false) -> some View {
         let scheduleConflict = conflictIDs.contains(card.id)
         let attendeeConflict = conflictedPlans.contains(card.id)
-        let clientID: UUID? = if let group = appointment.group {
-            groupOwnerID(group)
-        } else {
-            appointment.client.id
-        }
-        if let clientID {
-            Button("Open Client") { openVisitClient(clientID, card.id) }
-        }
         if scheduleConflict {
             Button("Review Booking Conflict…") { reviewConflict(.booking(card.id)) }
         }
-        if let visit = card.proposal {
-            if attendeeConflict {
-                Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.proposal(visit))) }
-            }
-            if !soloAttendanceTrial.isScoped && !card.isPaused && !attendeeConflict &&
-                !attendeePlansUnavailable && card.proposalIssue == nil {
-                visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
-                                       corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
-                                       openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance,
-                                       prefersEditor: true)
-            }
-            if !card.isPaused {
-                if !attendeeConflict {
-                    Button("Planned Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
-                }
-                if card.proposalIssue == nil {
-                    Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
-                }
-            }
-        } else {
-            let soloReview = soloAttendanceReviews.contains(appointment.id) && !sharedAttendanceIDs.contains(appointment.id)
-            let moveReview = attendanceMoveReviews.contains(appointment.id)
-            let prepaidReview = prepaidSessionReviews.contains(appointment.id)
+        if attendeeConflict, let visit = dayVisit(for: card) {
+            Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(visit.target)) }
+        }
+        if let appointment = card.appointment, card.proposal == nil {
+            let moveReview = attendanceMoveReviews.contains(card.id)
+            let prepaidReview = prepaidSessionReviews.contains(card.id)
+            let soloReview = soloAttendanceReviews.contains(card.id) && !sharedAttendanceIDs.contains(card.id)
+            let connectedAction = hasConnectedAttendanceAction(for: card)
             if moveReview, let access = attendanceMoveTrialAccess {
                 Button("Review Moved Visit…") {
                     guard access.isAvailable() else { return }
@@ -1764,17 +1772,60 @@ private struct DayTimeline: View {
                     guard access.isAvailable() else { return }
                     reviewConflict(.prepaidSession(appointment.id, access))
                 }
-                    .accessibilityIdentifier("review-prepaid-session")
+                .accessibilityIdentifier("review-prepaid-session")
             }
             #endif
-            let hasConnectedAction = !card.isPaused && !scheduleConflict && !moveReview && !prepaidReview &&
-                soloAttendanceTrial.access?.isAvailable() == true && soloAttendanceTrialActions[appointment.id] != nil
-            if !soloAttendanceTrial.isScoped && !hasConnectedAction && soloReview && !prepaidReview {
+            if !soloAttendanceTrial.isScoped && !connectedAction && soloReview && !prepaidReview {
                 Button("Review Attendance Conflict…") { reviewConflict(.attendance(appointment.id)) }
             }
-            if attendeeConflict {
-                Button("Review Attendee Plan Conflict…") { reviewConflict(.attendees(.booking(appointment))) }
+            if inPanel {
+                if connectedAction {
+                    trialAttendanceActions(for: appointment)
+                } else if !soloAttendanceTrial.isScoped, !soloReview, !moveReview, !prepaidReview,
+                          !card.isPaused, !scheduleConflict, !attendeeConflict, !attendeePlansUnavailable,
+                          let status = attendance[card.id]?.status, status == .needsReview || status == .paymentConflict {
+                    Button(status == .paymentConflict ? "Review Payment…" : "Review Attendance…") {
+                        openGroupAttendance(appointment, .attendance)
+                    }
+                }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
+        let scheduleConflict = conflictIDs.contains(card.id)
+        let attendeeConflict = conflictedPlans.contains(card.id)
+        let clientID: UUID? = if let group = appointment.group {
+            groupOwnerID(group)
+        } else {
+            appointment.client.id
+        }
+        if let clientID {
+            Button("Open Client") { openVisitClient(clientID, card.id) }
+        }
+        visitReviewActions(for: card)
+        if let visit = card.proposal {
+            if !soloAttendanceTrial.isScoped && !card.isPaused && !attendeeConflict &&
+                !attendeePlansUnavailable && card.proposalIssue == nil {
+                visitAttendanceActions(for: appointment, outcome: nil, hasAttendeePlan: plannedVisitIDs.contains(visit.id),
+                                       corrections: { [] }, record: { recordOccurrenceAttendance($0, visit) },
+                                       openGroup: { openOccurrenceAttendance(visit, $0) }, correct: correctAttendance,
+                                       prefersEditor: true)
+            }
+            if !card.isPaused {
+                if !attendeeConflict {
+                    Button("Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
+                }
+                if card.proposalIssue == nil {
+                    Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
+                }
+            }
+        } else {
+            let soloReview = soloAttendanceReviews.contains(appointment.id) && !sharedAttendanceIDs.contains(appointment.id)
+            let moveReview = attendanceMoveReviews.contains(appointment.id)
+            let prepaidReview = prepaidSessionReviews.contains(appointment.id)
+            let hasConnectedAction = hasConnectedAttendanceAction(for: card)
             let ordinaryAttendance = !card.isPaused && !scheduleConflict && !soloReview &&
                 !moveReview && !prepaidReview && !attendeeConflict && !attendeePlansUnavailable
             if hasConnectedAction {
@@ -1792,7 +1843,7 @@ private struct DayTimeline: View {
             let recurringSlot = bookedStandingStarts[appointment.id]?.slot
             if !card.isPaused && !scheduleConflict {
                 if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: recurringSlot, outcome: outcome) {
-                    Button("Planned Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
+                    Button("Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
                 }
                 confirmationAction(for: appointment, confirm: !confirmed)
             }

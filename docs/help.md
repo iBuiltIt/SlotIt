@@ -96,6 +96,12 @@ entry after the revised material is in the generated edition.
   to show the circle on an eligible and a recorded visit. In both
   Follow-up chapters, show how
   to open **Review Payment…** directly from the visit’s Day actions.
+- Mac Day Calendar, Attendance, and Groups chapters. Open the card and use
+  **Attendees** to add a drop-in or to plan a future roster. Show corrections
+  by unchecking names and saving with the circle. For a flagged visit, open
+  its details and use the review action shown there. Replace Mac Groups
+  `planned-attendees.png` with the **Attendees** editor showing an unchecked
+  regular and an added guest.
 - Mac and iPhone Day Calendar chapters. Describe the padlock beside the
   visit name and the **Unlock Time** action. Update Mac
   `mac-blackout-lock-resumed.png` and iPhone `ios-calendar-periods.png`,

@@ -3323,6 +3323,25 @@ func absentDropInKeepsThePlannedDatesAndUsesTheActualHeadcount(byCount: Bool) th
     let clear = try reopened.previewGroupAttendance(nil, in: corrected)
     _ = try reopened.saveGroupAttendance(clear, in: corrected)
     #expect(try reopened.soloPackages(clientID: host.id).balances == [doubles: 1])
+    let cleared = try #require(try reopened.groupAttendanceReviews()[booking.id])
+    #expect(!cleared.blocksBookingEdit)
+
+    try reopened.savePlannedAttendees([], oneTimeDropIns: [],
+                                     review: reopened.reviewPlannedAttendees(for: .booking(booking)), id: UUID())
+    _ = try reopened.recordAttendance(.init(.noShow), for: booking)
+    let restored = try practice.open(asOf: "2026-12-31")
+    #expect(try restored.attendanceReview(appointmentID: booking.id).decision?.kind == .noShow)
+    #expect(try restored.groupAttendanceReviews()[booking.id] == cleared)
+    #expect(try restored.soloPackages(clientID: host.id).balances == [doubles: 1])
+
+    let competing = GroupAttendanceOperation(appointmentID: booking.id, roster: session.roster, scheduled: time,
+        bookingHeads: session.bookingHeads, predecessors: cleared.headIDs,
+        decision: preview.operation.decision, soloHostID: host.id)
+    try restored.replayLedgerEntries([
+        LedgerEntry(clientID: nil, recordedAt: try practice.time("2026-12-30").start, fact: .groupAttendance(competing)),
+    ])
+    #expect(try restored.groupAttendanceReviews()[booking.id]?.hasPendingOperations == true)
+    #expect(try restored.soloPackages(clientID: host.id).balances == [doubles: 1])
 }
 
 @Test(arguments: [false, true])

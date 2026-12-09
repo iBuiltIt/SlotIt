@@ -2,6 +2,18 @@
 
 Updated 2026-12-09.
 
+## Current focus
+
+- The owner approved the Mac Day follow-up. The panel has one **Attendees**
+  action and uses its checkboxes and the circle for attendance corrections.
+  Visit details open even when attendance is unavailable. Avery’s affected
+  toy visit reopened as its saved no-show after the fix. The Mac walkthrough
+  checked a self-paying drop-in, a partial correction, a no-show, planning
+  tomorrow’s roster, and opening notes on a paused visit. Six shared tests
+  passed, including recovery after clearing drop-in attendance and keeping
+  review for a competing later outcome. The Mac verification app is ready
+  for owner feedback.
+
 ## Approved work
 
 - The owner approved Day attendance on Mac and iPhone. The circle records
@@ -15,6 +27,10 @@ Updated 2026-12-09.
   previews, and duplicate charges. Four iPhone simulator checks covered
   one-tap solo attendance, no-show correction, a partial group and saved
   drop-in payer, attendance cutoffs, and drag with an occupied drop.
+  The signed SlotIt Test build opened the compact sample calendar on the
+  iPhone 13. Device Hub showed the attendance circle beside the visit
+  menu. Tapping the group card opened the inline roster, and tapping a
+  name enabled the save circle. The walkthrough left attendance untouched.
 - The owner approved the compact Day and Client History pass on Mac and
   iPhone. History keeps the timing and shows repeat and lock icons by the
   date. **Charge Details** in the ellipsis menu holds forecasts and actual

@@ -585,7 +585,6 @@ public struct GroupAttendanceProjection: Sendable {
         var projected = Dictionary(grouping: operations, by: { $0.operation.appointmentID }).mapValues { stream in
             let ready = stream.filter { item in
                 let operation = item.operation
-                guard !existingSoloOutcomes.contains(operation.appointmentID) else { return false }
                 return operation.bookingHeads.allSatisfy { id in
                     bookingRevisions[id].map(operation.matchesBooking) == true
                 } && unmatchedPurchases(operation, includeHistory: predecessorIDs.contains(item.id)).isEmpty
@@ -660,6 +659,16 @@ public struct GroupAttendanceProjection: Sendable {
             }
             let effect = project(graph.ready)
             let heads = history.heads(in: history.ready)
+            let settled = effect.merged ?? effect.id.flatMap { byID[$0] }
+            let hasPending = history.ready.count != stream.count || !heads.isDisjoint(with: heldAssignmentAttendance)
+            if let appointmentID = stream.first?.operation.appointmentID, existingSoloOutcomes.contains(appointmentID) {
+                // A fully settled clear can precede a new solo outcome. Hold shared
+                // attendance for review if it still has an outcome or missing evidence.
+                guard let settled, settled.decision == nil, !effect.conflict, !hasPending else {
+                    return GroupAttendanceReview(settled: nil, headIDs: [], hasPendingOperations: true,
+                                                 hasAttendanceConflict: false, settledID: nil, choices: [])
+                }
+            }
             func recordedChoices() -> [GroupAttendanceReview.RecordedChoice] {
                 let payments = GroupAttendanceOperation.paidAlternatives(at: heads, in: byID, ledger: paymentEntries)
                 if !payments.isEmpty {
@@ -686,10 +695,8 @@ public struct GroupAttendanceProjection: Sendable {
                 }
             }
             let displayedChoices = effect.conflict ? recordedChoices() : []
-            let review = GroupAttendanceReview(settled: effect.merged ?? effect.id.flatMap { byID[$0] },
-                                               headIDs: heads,
-                                               hasPendingOperations: history.ready.count != stream.count ||
-                                                   !heads.isDisjoint(with: heldAssignmentAttendance),
+            let review = GroupAttendanceReview(settled: settled, headIDs: heads,
+                                               hasPendingOperations: hasPending,
                                                hasAttendanceConflict: effect.conflict, settledID: effect.id, choices: displayedChoices)
             if stream.contains(where: { $0.operation.overageResolution != nil || $0.operation.dropInPaymentResolution == .upgrade }) {
                 let competing = GroupAttendanceOperation.competingUpgradeCash(in: byID, ready: history.ready, ordered: ordered)
