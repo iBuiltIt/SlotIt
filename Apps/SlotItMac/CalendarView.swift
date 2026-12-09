@@ -1093,7 +1093,7 @@ private struct DayTimeline: View {
     @State private var dragWasCancelled = false
     @State private var scroll = TimelineScroll()
     @State private var dayAttendance = DayAttendanceState()
-    @State private var attendancePanelHeight: CGFloat = 0
+    @State private var measuredAttendancePanel: AttendancePanelMeasurement?
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.requiresVerifiedSessionNoteEditing) private var requiresVerifiedNoteEditing
     @FocusState private var selectedID: UUID?
@@ -1105,9 +1105,17 @@ private struct DayTimeline: View {
     private enum CoordinateSpace { case viewport }
     private enum ScrollAnchor: Hashable { case visit(UUID) }
 
+    private struct AttendancePanelMeasurement: Equatable {
+        let visitID: UUID
+        let height: CGFloat
+    }
+
     private struct AttendanceGap {
         let top: CGFloat
-        let height: CGFloat
+        let panelHeight: CGFloat
+
+        var panelTop: CGFloat { top + 4 }
+        var height: CGFloat { panelHeight + 8 }
 
         func display(_ y: CGFloat) -> CGFloat { y < top ? y : y + height }
 
@@ -1173,7 +1181,11 @@ private struct DayTimeline: View {
         let cards = placements(in: bounds, timed: timed)
         let expanded = cards.first { $0.id == dayAttendance.opened?.id }?.card
         let expandedVisit = expanded.flatMap(dayVisit(for:))
-        let gap = expandedVisit == nil ? nil : expanded.map { attendanceGap(after: $0, cards: cards, bounds: bounds) }
+        let measurement = measuredAttendancePanel.flatMap { $0.visitID == expandedVisit?.id ? $0 : nil }
+        let gap = expandedVisit == nil ? nil : expanded.map {
+            attendanceGap(after: $0, cards: cards, bounds: bounds, panelHeight: measurement?.height ?? 0)
+        }
+        let timelineHeight = position(of: bounds.end, from: bounds.start) + (gap?.height ?? 0) + 12
         let unplaced = proposals.map(\.visit).filter { $0.time == nil }
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -1251,13 +1263,17 @@ private struct DayTimeline: View {
                             attendancePanel(expandedVisit, card: expanded, now: now)
                                 .frame(width: max(0, width - 5))
                                 .fixedSize(horizontal: false, vertical: true)
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { attendancePanelHeight = $0 }
-                                .offset(x: labelWidth, y: gap.top + 4)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                    if dayAttendance.opened?.id == expanded.id, height > 0 {
+                                        measuredAttendancePanel = AttendancePanelMeasurement(visitID: expanded.id, height: height)
+                                    }
+                                }
+                                .offset(x: labelWidth, y: gap.panelTop)
                                 .zIndex(1)
                         }
                     }
                 }
-                .frame(height: position(of: bounds.end, from: bounds.start) + (gap?.height ?? 0) + 12)
+                .frame(height: timelineHeight)
                 .background {
                     TimelineScrollProbe(scroll: scroll)
                         .allowsHitTesting(false)
@@ -1320,6 +1336,14 @@ private struct DayTimeline: View {
         .task(id: drag?.appointment.id) {
             guard let appointmentID = drag?.appointment.id else { return }
             await scrollWhileDragging(appointmentID, in: bounds, gap: gap)
+        }
+        .task(id: measurement) {
+            guard let measurement, let expanded, let gap,
+                  await scroll.waitForLayout(minimumHeight: timelineHeight),
+                  dayAttendance.opened?.id == measurement.visitID, measuredAttendancePanel == measurement
+            else { return }
+            scroll.revealPanel(top: gap.panelTop, height: gap.panelHeight,
+                               cardTop: displayCardTop(expanded.time, in: bounds, gap: gap))
         }
         .task(id: request) {
             guard let request, request != .now || isToday,
@@ -1437,7 +1461,8 @@ private struct DayTimeline: View {
         return gap?.display(y) ?? y
     }
 
-    private func attendanceGap(after card: Card, cards: [Placement], bounds: DateInterval) -> AttendanceGap {
+    private func attendanceGap(after card: Card, cards: [Placement], bounds: DateInterval,
+                               panelHeight: CGFloat) -> AttendanceGap {
         let start = cardTop(card.time, in: bounds)
         var bottom = start + cardHeight(card.time, in: bounds)
         // Keep cards in overlapping lanes whole before inserting the panel.
@@ -1449,7 +1474,7 @@ private struct DayTimeline: View {
         }
         // An immediate next card starts at the same boundary as the next hour line.
         let withinTimeline = min(position(of: bounds.end, from: bounds.start), bottom + 2)
-        return AttendanceGap(top: withinTimeline, height: attendancePanelHeight + 8)
+        return AttendanceGap(top: withinTimeline, panelHeight: panelHeight)
     }
 
     private func placements(in bounds: DateInterval, timed: [TrainerBlock.Occurrence]) -> [Placement] {
@@ -2200,11 +2225,12 @@ private final class TimelineScroll {
         return clip.isFlipped ? clip.bounds.minY : -clip.bounds.minY
     }
 
-    func waitForLayout() async -> Bool {
+    func waitForLayout(minimumHeight: CGFloat = 0) async -> Bool {
         await Task.yield()
         while !Task.isCancelled {
             if let anchor, let scrollView, let document = scrollView.documentView,
-               anchor.bounds.height > 0, document.bounds.height >= anchor.bounds.height,
+               anchor.bounds.height > 0, anchor.bounds.height >= minimumHeight - 1,
+               document.bounds.height >= anchor.bounds.height,
                scrollView.contentView.bounds.height > 0 {
                 return true
             }
@@ -2226,6 +2252,16 @@ private final class TimelineScroll {
             scroll(by: top - margin, in: scrollView)
         } else if top + height > viewportHeight - margin {
             scroll(by: top + height + margin - viewportHeight, in: scrollView)
+        }
+    }
+
+    func revealPanel(top: CGFloat, height: CGFloat, cardTop: CGFloat) {
+        guard let viewportHeight = scrollView?.contentView.bounds.height else { return }
+        let visitHeight = top + height - cardTop
+        if visitHeight <= viewportHeight {
+            reveal(top: cardTop, height: visitHeight)
+        } else {
+            reveal(top: top, height: height)
         }
     }
 

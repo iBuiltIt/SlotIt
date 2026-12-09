@@ -120,7 +120,8 @@ data, backend paths, and native conflict reviews for those records.
   roster for a future visit. Uncheck anyone who did not come and use the
   circle again to save the correction. The card opens its details even when
   attendance needs review. Offer available review actions and visit notes
-  there.
+  there. Scroll just enough to reveal the panel as it opens or grows,
+  keeping the visit card in view when there is room for both.
   Day shows the actual headcount for multiple attendees, including guests.
   **Needs Attention** shows missing attendance after the end of a dated
   visit. An elapsed unbooked repeat has no finished visit to reconcile.

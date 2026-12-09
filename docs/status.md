@@ -11,8 +11,10 @@ Updated 2026-12-09.
   checked a self-paying drop-in, a partial correction, a no-show, planning
   tomorrow’s roster, and opening notes on a paused visit. Six shared tests
   passed, including recovery after clearing drop-in attendance and keeping
-  review for a competing later outcome. The Mac verification app is ready
-  for owner feedback.
+  review for a competing later outcome. Opening Avery’s card at the bottom
+  of Day scrolled the card and panel into view, including when the
+  **Attendees** picker expanded. The Mac verification app is ready for
+  owner feedback.
 
 ## Approved work
 
