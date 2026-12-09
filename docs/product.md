@@ -33,6 +33,7 @@ data, backend paths, and native conflict reviews for those records.
   cancelled, or restored. A standing or availability edit preserves dated
   commitments except for the dated changes the owner reviews and explicitly
   saves. A confirmation describes the agreed date, time, and duration.
+  In Day, a padlock immediately after the visit name marks a locked time.
   Moving or resizing requires fresh agreement and keeps the old confirmation
   in history. Cancellation preserves the dated identity. Reinstatement checks
   current occupancy. A batch commit covers at most seven consecutive dates.
@@ -42,6 +43,8 @@ data, backend paths, and native conflict reviews for those records.
   or a cancelled gesture changes nothing. Revalidate the move on release,
   show the existing review where needed, and record the saved move for Undo.
   **Edit Visit…** provides the touch and VoiceOver route for editing times.
+- An opening in iPhone Day shows its time range and **+**. Tapping anywhere
+  on that row opens a new visit with the slot’s start time filled in.
 - Before a visit starts, turning on repeats keeps the booked date, lock,
   note, and attendee changes. Turning repeats to **Never** for **This and
   Future Repeats** keeps the selected visit and earlier occurrences. Review
@@ -107,6 +110,8 @@ data, backend paths, and native conflict reviews for those records.
 
 - Day allows **Attended** 15 minutes before the start. **No-show**, including
   saving a group with nobody present, becomes available at the start.
+  Day shows recorded attendance as a check beside the visit name, with
+  the actual headcount for multiple attendees, including guests.
   **Needs Attention** shows missing attendance after the end of a dated
   visit. An elapsed unbooked repeat has no finished visit to reconcile.
   Validate early outcomes at their saved action time during replay.
@@ -131,10 +136,11 @@ data, backend paths, and native conflict reviews for those records.
   Refunds are bounded by eligible receipt amounts and available credit.
   A transfer retains the session shape and original funding.
 - Review payment per recorded payer as soon as attendance is saved, including
-  before the scheduled end. Applying a full-size session to an
-  overage returns the smaller session. **Buy & Apply** records and spends
-  from the same receipt atomically. Waiving an overage, taking a paid
-  upgrade, or marking a drop-in as complimentary keeps the smaller
+  before the scheduled end. In Day, the payment-due icon sits beside the visit
+  name and the visit’s actions offer **Review Payment…**. Applying a full-size
+  session to an overage returns the smaller session. **Buy & Apply** records
+  and spends from the same receipt atomically. Waiving an overage, taking a
+  paid upgrade, or marking a drop-in as complimentary keeps the smaller
   session. An upgrade records the collected difference without issuing
   credit. Each choice preserves the visit and separate personal debits.
 - Use linked corrections to clear or replace a saved outcome and return
@@ -149,11 +155,21 @@ data, backend paths, and native conflict reviews for those records.
 
 ## History, attention, and safe editing
 
+- In Client History, a repeat icon beside the date marks booked and projected
+  repeating visits that are still on the schedule. A padlock there marks a
+  locked time. **Charge Details** in the visit’s menu shows forecast session
+  use in **Scheduled** and **All Sessions**, and the breakdown of actual charges
+  on recorded visits. On iPhone, ordinary rows show the date and then the start
+  time, duration, and any recorded session charge. The note icon opens the
+  full note. Group names and warnings stay visible when applicable.
 - At larger accessibility text sizes, the selected iPhone History filter
   wraps as needed.
 - A client's Session Log answers who attended, when, and whose balance was
   charged. Named drop-ins get their own entry. The recorded payer sees
-  unpaid and overage reviews even after ownership changes. Overview keeps
+  unpaid and overage reviews even after ownership changes. An active
+  **Needs Payment** issue uses a dollar sign with an exclamation mark on
+  the dated row. Omit **Charged · No** when that icon is shown. Keep the
+  start time and duration visible. Overview keeps
   projected value, earned value before sales tax, and cash collected
   distinct. Attendance summaries use actual dates when available.
 - Derive attention from unresolved issues. Sleeping a shared issue applies

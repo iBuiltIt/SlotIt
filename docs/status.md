@@ -4,6 +4,23 @@ Updated 2026-12-09.
 
 ## Approved work
 
+- The owner approved the compact Day and Client History pass on Mac and
+  iPhone. History keeps the timing and shows repeat and lock icons by the
+  date. **Charge Details** in the ellipsis menu holds forecasts and actual
+  charge breakdowns. iPhone History shows actual session use inline and
+  opens the full note from its icon. Day shows the payment-due icon beside
+  the visit name, and iPhone Day shows open times on one line. The Mac
+  verification build and signed iPhone 13 build opened the charge breakdown,
+  full note, and early-attendance **Review Payment…** with fake data. The
+  noon opening saved at its displayed time on both devices. At the same
+  window or text size, Mac Scheduled fit 21 full rows instead of 19, iPhone
+  Scheduled fit six instead of three, and iPhone Day fit seven visits and
+  two openings instead of six visits and one opening. Mac Day fit five visits
+  at the same timeline scale. Five focused shared tests and four iPhone UI
+  tests passed, including the forecast sheet, return from Calendar, and
+  early group payment. Day rows and the History forecast were readable at
+  the largest simulator text size. Owner feedback on the compact layout is
+  pending.
 - The Mac meets the owner's daily-use needs. Continue approved iPhone
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.
@@ -50,7 +67,8 @@ Updated 2026-12-09.
 - **Review Payment** is available once attendance is saved and payment is due.
   The local Mac walkthrough, iPhone simulator, and shared tests cover
   settling a group visit before its scheduled end. Verify this workflow on
-  matching current TestFlight installs.
+  matching current TestFlight installs. The earlier purchase Undo walkthrough
+  stopped at menu navigation after opening payment review.
 - Signed Mac and iPhone 13 verification showed a one-off note on the first
   repeat before the one-off started or attendance was saved. Two edits to
   that note appeared in **Review Sync Issues** on both devices after the

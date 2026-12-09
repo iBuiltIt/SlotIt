@@ -422,6 +422,7 @@ struct DayView: View {
                 ForEach(day.entries) { entry in
                     row(entry)
                         .id(entry.id)
+                        .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
                         .listRowBackground(entry.id == selectedRowID ? Color.accentColor.opacity(0.16) : nil)
                 }
             } else {
@@ -444,9 +445,10 @@ struct DayView: View {
     private func row(_ entry: PhoneDay.Entry) -> some View {
         switch entry.kind {
         case .available(let time):
+            let range = timeLabel(entry.interval)
             Button { openEditor(at: time) } label: {
                 trailingRow {
-                    entryLabel("Available", time: entry.interval, isAvailable: true)
+                    Text(range).monospacedDigit()
                 } action: {
                     PhoneRowActionIcon(systemName: "plus.circle")
                         .accessibilityHidden(true)
@@ -454,7 +456,7 @@ struct DayView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Available, \(range)")
             .accessibilityHint("Opens a new visit at this time.")
             .accessibilityIdentifier(entry.id)
             .disabled(!writesEnabled)
@@ -467,30 +469,33 @@ struct DayView: View {
             let prepaidNeedsReview = hasPrepaidReview(for: booking.id)
             let soloAttendance = currentDay?.attendance?.solo[booking.id]
             let groupAttendance = currentDay?.attendance?.shared[booking.id]
+            let hasPaymentDue = paymentDue(for: booking.id)
             let repeating = currentDay?.repeatingBookingIDs.contains(booking.id) == true
             let locked = state?.phase == .confirmed
             let connectedAccess = !paused && !hasOverlap && !moveNeedsReview && !prepaidNeedsReview && state?.canEdit == true &&
                 soloAttendanceTrialActions[booking.id] != nil ? soloAttendanceAccess : nil
             let scheduling: String? = if hasOverlap { "Booking conflict" }
                 else if paused { "Paused by blackout" }
-                else if locked { "Time locked" }
                 else { nil }
-            let attendance: String? = if moveNeedsReview { "Moved visit needs review" }
+            let attendanceReview: String? = if moveNeedsReview { "Moved visit needs review" }
                 else if prepaidNeedsReview { "Prepaid session needs review" }
-                else if soloAttendance?.hasLedgerConflict == true { "Attendance needs review" }
-                else if !tracksPayments, groupAttendance?.hasAttendanceConflict == true { "Attendance needs review" }
-                else if !tracksPayments, let decision = groupAttendance?.decision {
-                    decision.headcount > 0 ? "Attended" : "No Show"
+                else if groupAttendance?.requiresPaymentChoice == true { "Payment needs review" }
+                else if soloAttendance?.hasLedgerConflict == true || soloAttendance?.hasPendingOutcome == true ||
+                    soloAttendance?.hasActiveCancellation == true || groupAttendance?.needsReview == true {
+                    "Attendance needs review"
                 }
-                else if soloAttendance?.decision?.kind == .attended { "Attended" }
-                else if soloAttendance?.decision?.kind == .noShow { "No Show" }
                 else { nil }
+            let groupCount = groupAttendance?.decision?.headcount
+            let soloOutcome = soloAttendance?.decision?.kind
+            let attendedCount = attendanceReview == nil ? (groupCount ?? (soloOutcome == .attended ? 1 : 0)) : 0
+            let noShow = groupCount.map { $0 == 0 } ?? (soloOutcome == .noShow)
+            let attendance = attendanceReview ?? (noShow ? "No-show" : nil)
             let status = [scheduling, attendance].compactMap { $0 }
-            visitRow(entry, name: booking.displayName, status: status,
+            visitRow(entry, name: booking.displayName, status: status, attendedCount: attendedCount,
                      noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
                                      time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
                      visitID: booking.id, clientID: booking.client.id, roster: roster, group: booking.group, isPaused: paused,
-                     isRepeating: repeating, isLocked: locked) {
+                     isRepeating: repeating, isLocked: locked, paymentDue: hasPaymentDue) {
                 if let connectedAccess {
                     trialAttendanceActions(for: booking, access: connectedAccess)
                 }
@@ -514,6 +519,10 @@ struct DayView: View {
                                                     fromBlackout: true)
                     }
                 } else if let state, state.canEdit {
+                    if showsPracticeActions, !prepaidNeedsReview, hasPaymentDue,
+                       groupAttendance?.requiresPaymentChoice != true {
+                        Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
+                    }
                     Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.booking(booking)))) }
                         .disabled(locked && !repeating && booking.time.start <= practice.now)
                     Button(state.phase == .confirmed ? "Unlock Time" : "Lock Time") { setLock(for: booking, state: state) }
@@ -637,10 +646,6 @@ struct DayView: View {
                 }
             }
         }
-        if tracksPayments, shared?.requiresPaymentChoice != true,
-           needsPayment(shared?.decision) || solo?.decision?.packagePayment == .needsPayment {
-            Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
-        }
     }
 
     @ViewBuilder
@@ -671,8 +676,10 @@ struct DayView: View {
         }
     }
 
-    private func needsPayment(_ decision: GroupAttendanceDecision?) -> Bool {
-        guard let decision else { return false }
+    private func paymentDue(for visitID: UUID) -> Bool {
+        guard tracksPayments, let attendance = currentDay?.attendance else { return false }
+        if attendance.solo[visitID]?.decision?.packagePayment == .needsPayment { return true }
+        guard let decision = attendance.shared[visitID]?.decision else { return false }
         if case .open = decision.overage { return true }
         return decision.needsPayment || !decision.attendeesNeedingPayment.isEmpty
     }
@@ -685,11 +692,11 @@ struct DayView: View {
         }
     }
 
-    private func visitRow<Actions: View>(_ entry: PhoneDay.Entry, name: String, status: [String],
+    private func visitRow<Actions: View>(_ entry: PhoneDay.Entry, name: String, status: [String], attendedCount: Int = 0,
                                         noteRequest: PhoneSessionNoteRequest?, visitID: UUID, clientID: UUID,
                                         roster: PhoneAttendeeRosterState,
                                         group: GroupRoster?, showsActions: Bool = true, isPaused: Bool = false,
-                                        isRepeating: Bool, isLocked: Bool = false,
+                                        isRepeating: Bool, isLocked: Bool = false, paymentDue: Bool = false,
                                         @ViewBuilder actions: () -> Actions) -> some View {
         let previous = currentDay?.notes.previous[visitID]
         let current = currentDay?.notes.current[visitID]?.text
@@ -697,9 +704,10 @@ struct DayView: View {
         let canOpenProfile = showsPracticeActions && onOpenClient != nil && profileID != nil
         let links = showsPracticeActions && group == nil ? currentDay?.clientWebLinks[clientID] ?? [] : []
         return trailingRow {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 entryLabel(name, time: entry.interval, status: status.isEmpty ? nil : status.joined(separator: " · "),
-                           isPaused: isPaused, isRepeating: isRepeating, isLocked: isLocked)
+                           isPaused: isPaused, isRepeating: isRepeating, isLocked: isLocked,
+                           attendedCount: attendedCount, paymentDue: paymentDue)
                 if showsPracticeActions {
                     if let group, roster.status != .current || !roster.away.isEmpty || !roster.dropIns.isEmpty {
                         PhoneAttendeeRosterSummary(state: roster, group: group,
@@ -762,7 +770,7 @@ struct DayView: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .modifier(PhoneCalendarVisitSurface(isRepeating: isRepeating, isPaused: isPaused, showsLeadingEdge: true))
     }
 
@@ -916,28 +924,43 @@ struct DayView: View {
         }
     }
 
-    private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil, isAvailable: Bool = false,
+    private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil,
                             isPaused: Bool = false, isRepeating: Bool = false, isLocked: Bool = false,
-                            titleIcon: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+                            attendedCount: Int = 0, paymentDue: Bool = false, titleIcon: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isRepeating { PhoneCalendarRepeatIcon() }
                 if let titleIcon { Image(systemName: titleIcon).accessibilityHidden(true) }
-                Text(name)
+                entryTitle(name, isLocked: isLocked, attendedCount: attendedCount, paymentDue: paymentDue)
             }
             .font(.headline)
-            .foregroundStyle(isAvailable ? Color.accentColor : isPaused ? .secondary : .primary)
-            Text(timeLabel(time)).monospacedDigit().foregroundStyle(isAvailable ? .primary : .secondary)
+            .foregroundStyle(isPaused ? .secondary : .primary)
+            Text(timeLabel(time)).monospacedDigit().foregroundStyle(.secondary)
             if let status {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if isLocked { Image(systemName: "lock.fill").accessibilityHidden(true) }
-                    Text(status)
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                Text(status)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func entryTitle(_ name: String, isLocked: Bool, attendedCount: Int, paymentDue: Bool) -> some View {
+        var title = Text(name)
+        var spoken = [name]
+        if isLocked {
+            title = Text("\(title) \(VisitLockIndicator.inline)")
+            spoken.append(VisitLockIndicator.label)
+        }
+        if attendedCount > 0 {
+            title = Text("\(title) \(AttendanceIndicator(count: attendedCount).inline)")
+            spoken.append(AttendanceIndicator.label(for: attendedCount))
+        }
+        if paymentDue {
+            title = Text("\(title) \(PaymentDueIndicator.inline)")
+            spoken.append(PaymentDueIndicator.label)
+        }
+        return title.accessibilityLabel(spoken.joined(separator: ", "))
     }
 
     private func timeLabel(_ span: Range<Date>) -> String {

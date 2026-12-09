@@ -160,6 +160,7 @@ extension PracticeStore {
         }
         let blocks = validation.blocks
         let absences = validation.absences
+        let repeatingBookings = Self.repeatingBookingIDs(for: bookings, slots: validation.slots, at: cutoff)
         let savedAttention = try SessionAttentionRecords.current(in: db, calendar: sessionCalendar)
         let notes = clientID != nil && visitID == nil ? try currentSessionNotes(in: db) : [:]
         var visitsByClient: [UUID: [SessionVisit]] = [:]
@@ -304,7 +305,7 @@ extension PracticeStore {
             guard let head = booking.heads.first, let host = people[booking.clientID] else { continue }
             try addRows(id: booking.id, source: .booking(booking), roster: head.group ?? .solo(host),
                            groupName: head.group?.name, time: booking.time ?? booking.heldTimes.first ?? head.time,
-                           repeating: head.standingSlotID != nil,
+                           repeating: repeatingBookings.contains(booking.id),
                            soloHostID: head.group == nil ? host.id : nil, booking: booking)
         }
         if visitID.map(seen.contains) != true {

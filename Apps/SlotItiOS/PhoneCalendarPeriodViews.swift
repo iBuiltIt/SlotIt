@@ -423,11 +423,19 @@ struct PhoneCalendarVisitSurface: ViewModifier {
 struct PhoneCalendarRepeatIcon: View {
     @Environment(\.colorScheme) private var colorScheme
 
+    static let label = "Repeating appointment"
+    private static let symbol = Image(systemName: "repeat")
+    private static let font = Font.caption.weight(.semibold)
+
+    static func inline(for colorScheme: ColorScheme) -> Text {
+        Text(symbol).font(font).foregroundColor(PhoneCalendarVisitSurface.repeatTint(for: colorScheme))
+    }
+
     var body: some View {
-        Image(systemName: "repeat")
-            .font(.caption.weight(.semibold))
+        Self.symbol
+            .font(Self.font)
             .foregroundStyle(PhoneCalendarVisitSurface.repeatTint(for: colorScheme))
-            .accessibilityLabel("Repeating appointment")
+            .accessibilityLabel(Self.label)
     }
 }
 

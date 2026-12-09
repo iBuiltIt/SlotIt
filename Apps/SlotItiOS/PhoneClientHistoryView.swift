@@ -25,6 +25,7 @@ struct PhoneClientHistoryView: View {
     let didChangeAttention: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.phoneClientSyncNow) private var syncNow
     @Environment(\.phoneWorkspaceRevision) private var workspaceRevision
@@ -48,6 +49,7 @@ struct PhoneClientHistoryView: View {
     @State private var refresh = 0
     @State private var sleepRequest: SleepRequest?
     @State private var visitNote: VisitNote?
+    @State private var chargeDetails: HistoryChargeDetails?
     @State private var reviewRequest: ReviewRequest?
     @State private var visitReview: VisitReview?
     @State private var reviewAvailability = ReviewAvailability()
@@ -210,6 +212,7 @@ struct PhoneClientHistoryView: View {
         .sheet(item: $visitReview) { review in
             reviewSheet(review)
         }
+        .sheet(item: $chargeDetails) { $0 }
         .sheet(item: $noteEdit) { edit in
             PhoneSessionNoteEditor(practice: practice, request: edit.request, recoveredText: edit.recoveredText,
                                    developmentAccess: edit.developmentAccess, didSave: reviewSaved)
@@ -345,15 +348,13 @@ struct PhoneClientHistoryView: View {
     private func visitRow(_ visit: SessionVisit, asOf now: Date) -> some View {
         let date = visit.time.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year())
         let time = visit.time.start.formatted(format.hour().minute())
-        let statuses = statusLabels(for: visit, asOf: now)
-        let expected = categories(of: visit, asOf: now).contains(.scheduled)
-        return HStack(spacing: 12) {
+        return HStack(spacing: 8) {
             Button {
                 showInCalendar(visit)
             } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(date).font(.headline)
-                    Text("\(time) · \(visit.time.duration) min").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    visitDate(date, for: visit, asOf: now)
+                    visitTiming(time, for: visit, asOf: now)
                     if let name = visit.groupName {
                         if visit.attendedDropIns > 0 {
                             Text("\(name) +\(visit.attendedDropIns)")
@@ -362,15 +363,8 @@ struct PhoneClientHistoryView: View {
                             Text(name)
                         }
                     }
-                    ForEach(statuses, id: \.self) { status in
+                    ForEach(statusLabels(for: visit, asOf: now, includesIndicators: false), id: \.self) { status in
                         Text(status).foregroundStyle(.secondary)
-                    }
-                    if let text = visit.note?.text {
-                        Label(text, systemImage: "note.text").lineLimit(2).foregroundStyle(.secondary)
-                    }
-                    if showsBilling {
-                        Text(chargeLabel(for: visit, expected: expected))
-                            .font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .font(.subheadline)
@@ -381,27 +375,76 @@ struct PhoneClientHistoryView: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint("Shows the visit in Calendar")
             .accessibilityIdentifier("history-visit-\(visit.id.uuidString)")
-            Menu {
-                if writesEnabled { editActions(visit, asOf: now) }
-                Button("Show in Calendar") { showInCalendar(visit) }
+            HStack(spacing: 0) {
                 if let text = visit.note?.text {
-                    Button("Read Note") { visitNote = VisitNote(id: visit.id, text: text) }
-                }
-                if writesEnabled {
-                    reviewActions(visit)
-                    if filter == .attention || filter == .all {
-                        attentionActions(visit, asOf: now)
+                    Button {
+                        visitNote = VisitNote(id: visit.id, text: text)
+                    } label: {
+                        PhoneRowActionIcon(systemName: "note.text")
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Read Note for \(date), \(time)")
+                    .accessibilityIdentifier("history-visit-note-\(visit.id.uuidString)")
                 }
-            } label: {
-                PhoneRowActionIcon(systemName: "ellipsis.circle")
+                Menu {
+                    if writesEnabled { editActions(visit, asOf: now) }
+                    Button("Show in Calendar") { showInCalendar(visit) }
+                    if showsBilling {
+                        Button("Charge Details") {
+                            let expected = categories(of: visit, asOf: now).contains(.scheduled)
+                            chargeDetails = HistoryChargeDetails(visit: visit, expected: expected)
+                        }
+                    }
+                    if let text = visit.note?.text {
+                        Button("Read Note") { visitNote = VisitNote(id: visit.id, text: text) }
+                    }
+                    if writesEnabled {
+                        reviewActions(visit)
+                        if filter == .attention || filter == .all {
+                            attentionActions(visit, asOf: now)
+                        }
+                    }
+                } label: {
+                    PhoneRowActionIcon(systemName: "ellipsis.circle")
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Actions for \(date), \(time)")
+                .accessibilityIdentifier("history-visit-actions-\(visit.id.uuidString)")
             }
-            .menuIndicator(.hidden)
-            .buttonStyle(.plain)
-            .accessibilityLabel("Actions for \(date), \(time)")
-            .accessibilityIdentifier("history-visit-actions-\(visit.id.uuidString)")
         }
-        .padding(.vertical, 3)
+    }
+
+    private func visitDate(_ date: String, for visit: SessionVisit, asOf now: Date) -> some View {
+        var title = Text(verbatim: date)
+        var spoken = [date]
+        if visit.isRepeating && visit.outcome == nil && !visit.wasRemoved {
+            title = Text("\(title) \(PhoneCalendarRepeatIcon.inline(for: colorScheme))")
+            spoken.append(PhoneCalendarRepeatIcon.label)
+        }
+        if VisitLockIndicator.showsInHistory(for: visit, at: now) {
+            title = Text("\(title) \(VisitLockIndicator.inline)")
+            spoken.append(VisitLockIndicator.label)
+        }
+        return title.font(.headline).accessibilityLabel(spoken.joined(separator: ", "))
+    }
+
+    private func visitTiming(_ time: String, for visit: SessionVisit, asOf now: Date) -> some View {
+        let timing = "\(time) · \(visit.time.duration) min"
+        var title = Text(verbatim: timing).foregroundColor(.secondary)
+        var spoken = [timing]
+        if showsBilling, !visit.charges.isEmpty {
+            let units = visit.charges.reduce(0) { $0 + $1.quarterUnits }
+            let count = phoneSessionCount(units)
+            let amount = units == 4 ? "\(count) session" : "\(count) sessions"
+            title = Text("\(title) · \(Text(verbatim: amount).foregroundColor(.secondary))")
+            spoken.append("Charged \(amount)")
+        }
+        if PaymentDueIndicator.isDue(for: visit, at: now) {
+            title = Text("\(title) \(PaymentDueIndicator.inline)")
+            spoken.append(PaymentDueIndicator.label)
+        }
+        return title.accessibilityLabel(spoken.joined(separator: ", "))
     }
 
     @ViewBuilder
@@ -631,18 +674,7 @@ struct PhoneClientHistoryView: View {
         }
     }
 
-    private func chargeLabel(for visit: SessionVisit, expected: Bool) -> String {
-        let charges = expected ? visit.expectedCharges : visit.charges
-        if charges.isEmpty { return expected ? "Expected charge · No" : "Charged · No" }
-        return charges.map { charge in
-            let count = phoneSessionCount(charge.quarterUnits)
-            let sessions = charge.quarterUnits == 4 ? "\(count) session" : "\(count) sessions"
-            let package = charge.package.map { " from a \($0.people)-person package (\($0.duration) min)" } ?? ""
-            return expected ? "Expected to use \(sessions)\(package)" : "Charged \(sessions)\(package)"
-        }.joined(separator: "\n")
-    }
-
-    private func statusLabels(for visit: SessionVisit, asOf now: Date) -> [String] {
+    private func statusLabels(for visit: SessionVisit, asOf now: Date, includesIndicators: Bool = true) -> [String] {
         let issues = visit.attentionIssues(at: now)
         var labels = issues.compactMap { issue -> String? in
             if issue.isSleeping(at: now) {
@@ -650,7 +682,7 @@ struct PhoneClientHistoryView: View {
                 let date = wake.formatted(format.month(.abbreviated).day().year())
                 return "\(phoneAttentionTitle(issue.kind)) sleeps until \(date)"
             }
-            return phoneAttentionTitle(issue.kind)
+            return issue.kind == .needsPayment && !includesIndicators ? nil : phoneAttentionTitle(issue.kind)
         }
         if !visit.blackouts.isEmpty { labels.append("Paused by blackout") }
         if visit.outcome == .noShow {
@@ -661,11 +693,10 @@ struct PhoneClientHistoryView: View {
             } else {
                 labels.append("Cancelled")
             }
-        } else if visit.outcome == nil, visit.time.end > now,
-                  case .booking(let booking) = visit.source, booking.phase == .confirmed {
-            labels.append("Time locked")
         }
-        if visit.isRepeating && visit.outcome == nil && !visit.wasRemoved { labels.append("Repeating") }
+        if includesIndicators && VisitLockIndicator.showsInHistory(for: visit, at: now) {
+            labels.append(VisitLockIndicator.label)
+        }
         return labels
     }
 

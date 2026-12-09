@@ -1677,7 +1677,7 @@ private struct DayTimeline: View {
                 trialAttendanceActions(for: appointment)
             } else if !soloAttendanceTrial.isScoped && scheduleConflict && !card.isPaused && !moveReview,
                       sharedAttendanceIDs.contains(appointment.id), let outcome,
-                      outcome != .needsReview && outcome != .paymentConflict {
+                      outcome.status != .needsReview && outcome.status != .paymentConflict {
                 Button("Clear Attendance…") { openGroupAttendance(appointment, .attendance) }
             } else if !soloAttendanceTrial.isScoped && ordinaryAttendance {
                 attendanceActions(for: appointment)
@@ -1776,16 +1776,21 @@ private struct DayTimeline: View {
                                reviewPayment: { reviewPayment(appointment) }, prefersEditor: true)
     }
 
-    private func bookingStatusLabels(for card: Card, confirmed: Bool, outcome: VisitAttendance?) -> [String] {
+    private func bookingStatusLabels(for card: Card, outcome: VisitAttendance?) -> [String] {
         let scheduling: String?
         if conflictIDs.contains(card.id) { scheduling = "Booking conflict" }
         else if card.isPaused { scheduling = "Paused by blackout" }
         else if card.proposalIssue != nil { scheduling = "Needs a new time" }
-        else { scheduling = confirmed ? "Time locked" : nil }
-        let attendance = if !tracksPayments, outcome?.hasPaymentIssue == true {
-            VisitAttendance.attended.rawValue
+        else { scheduling = nil }
+        let attendance: String? = if let outcome {
+            switch outcome.status {
+            case .attended, .needsPayment, .attendeeNeedsPayment: nil
+            case .overage where !tracksPayments: nil
+            case .noShow: "No-show"
+            default: outcome.status.rawValue
+            }
         } else {
-            outcome?.rawValue ?? dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
+            dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
         }
         let plan = conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
         let moveReview = attendanceMoveReviews.contains(card.id) ? "Moved visit needs review" : nil
@@ -1797,8 +1802,9 @@ private struct DayTimeline: View {
         let remaining = remaining(for: card)
         return HStack(spacing: 8) {
             if isRepeating(card) { CalendarRepeatIcon() }
-            cardDetails(name: card.name, status: bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome), time: card.time,
-                        compact: compact, locked: confirmed,
+            cardDetails(name: card.name, status: bookingStatusLabels(for: card, outcome: outcome), time: card.time,
+                        compact: compact, locked: confirmed, attendedCount: outcome?.attendedCount ?? 0,
+                        paymentDue: tracksPayments && outcome?.hasPaymentIssue == true,
                         away: outcome == nil ? awayNames(card.id, card.roster) : nil)
             Spacer(minLength: 0)
             if let remaining {
@@ -1830,8 +1836,11 @@ private struct DayTimeline: View {
     }
 
     private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
-        var status = bookingStatusLabels(for: card, confirmed: confirmed, outcome: outcome)
+        var status = bookingStatusLabels(for: card, outcome: outcome)
+        if confirmed { status.insert(VisitLockIndicator.label, at: 0) }
         if isRepeating(card) { status.insert("Repeating appointment", at: 0) }
+        if let count = outcome?.attendedCount, count > 0 { status.append(AttendanceIndicator.label(for: count)) }
+        if tracksPayments && outcome?.hasPaymentIssue == true { status.append(PaymentDueIndicator.label) }
         var label = ([card.name] + status + [timeRange(card.time)]).joined(separator: ", ")
         switch card.proposalIssue {
         case .overlap(let name): label += ", Overlaps \(name)’s booking"
@@ -1856,20 +1865,20 @@ private struct DayTimeline: View {
     }
 
     private func cardDetails(name: String, status: [String], time: AppointmentTime, compact: Bool,
-                             locked: Bool = false, away: String? = nil) -> some View {
+                             locked: Bool, attendedCount: Int, paymentDue: Bool, away: String?) -> some View {
         ViewThatFits(in: .horizontal) {
             if compact && away == nil {
                 HStack(spacing: 8) {
-                    Text(name).font(.callout.weight(.semibold))
-                    cardStatus(status, locked: locked)
+                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue)
+                    cardStatus(status)
                     Text(timeRange(time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    Text(name).font(.callout.weight(.semibold))
-                    cardStatus(status, locked: locked)
+                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue)
+                    cardStatus(status)
                 }
                 HStack(spacing: 8) {
                     Text(timeRange(time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -1882,15 +1891,26 @@ private struct DayTimeline: View {
         }
     }
 
-    @ViewBuilder
-    private func cardStatus(_ status: [String], locked: Bool) -> some View {
-        if !status.isEmpty {
-            HStack(spacing: 4) {
-                if locked { Image(systemName: "lock.fill").accessibilityHidden(true) }
-                Text(status.joined(separator: " · "))
+    private func cardTitle(_ name: String, locked: Bool, attendedCount: Int, paymentDue: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(name).font(.callout.weight(.semibold))
+            if locked {
+                VisitLockIndicator.inline
+                    .fixedSize()
+                    .help(VisitLockIndicator.label)
+                    .accessibilityHidden(true)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            if attendedCount > 0 { AttendanceIndicator(count: attendedCount) }
+            if paymentDue { PaymentDueIndicator() }
+        }
+    }
+
+    @ViewBuilder
+    private func cardStatus(_ status: [String]) -> some View {
+        if !status.isEmpty {
+            Text(status.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -2104,7 +2124,7 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
                             reviewPayment: (() -> Void)? = nil, prefersEditor: Bool = false) -> some View {
     let now = Date.now
     let attendedIsAvailable = AttendanceKind.attended.canRecord(for: appointment.time, at: now)
-    if outcome == .paymentConflict, attendedIsAvailable {
+    if outcome?.status == .paymentConflict, attendedIsAvailable {
         Button("Review Payment…") { openGroup(.attendance) }
     } else if appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasAttendeePlan || (prefersEditor && outcome == nil))) {
         if attendedIsAvailable {
@@ -2112,10 +2132,10 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
         }
     } else if outcome == nil {
         if attendedIsAvailable {
-            Button(VisitAttendance.attended.rawValue) { record(.attended) }
+            Button(VisitAttendance.Status.attended.rawValue) { record(.attended) }
         }
         if AttendanceKind.noShow.canRecord(for: appointment.time, at: now) {
-            Button(VisitAttendance.noShow.rawValue) { record(.noShow) }
+            Button(VisitAttendance.Status.noShow.rawValue) { record(.noShow) }
         }
     } else {
         ForEach(corrections(), id: \.replacement?.kind) { preview in

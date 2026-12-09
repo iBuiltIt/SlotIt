@@ -874,22 +874,32 @@ struct WorkspaceView: View {
     }
 }
 
-enum VisitAttendance: String {
-    case attended = "Attended"
-    case noShow = "No Show"
-    case needsReview = "Attendance needs review"
-    case needsPayment = "Needs Payment"
-    case attendeeNeedsPayment = "Attendee needs payment"
-    case overage = "Overage"
-    case paymentConflict = "Payment needs review"
+struct VisitAttendance: Sendable {
+    enum Status: String, Sendable {
+        case attended = "Attended"
+        case noShow = "No Show"
+        case needsReview = "Attendance needs review"
+        case needsPayment = "Needs Payment"
+        case attendeeNeedsPayment = "Attendee needs payment"
+        case overage = "Overage"
+        case paymentConflict = "Payment needs review"
+    }
+
+    let status: Status
+    let attendedCount: Int
 
     var hasPaymentIssue: Bool {
-        self == .needsPayment || self == .attendeeNeedsPayment || self == .overage
+        status == .needsPayment || status == .attendeeNeedsPayment || status == .overage
+    }
+
+    private init(_ status: Status, attendedCount: Int = 0) {
+        self.status = status
+        self.attendedCount = attendedCount
     }
 
     init?(review: AttendanceReview) {
         if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
-            self = .needsReview
+            self.init(.needsReview)
             return
         }
         guard let decision = review.decision else { return nil }
@@ -898,22 +908,24 @@ enum VisitAttendance: String {
 
     init(decision: AttendanceDecision) {
         switch decision.kind {
-        case .attended: self = decision.packagePayment == .needsPayment ? .needsPayment : .attended
-        case .noShow: self = .noShow
-        default: self = .needsReview
+        case .attended: self.init(decision.packagePayment == .needsPayment ? .needsPayment : .attended, attendedCount: 1)
+        case .noShow: self.init(.noShow)
+        default: self.init(.needsReview)
         }
     }
 
     init?(groupReview: GroupAttendanceReview) {
         if groupReview.requiresPaymentChoice {
-            self = .paymentConflict
+            self.init(.paymentConflict)
         } else if groupReview.needsReview {
-            self = .needsReview
+            self.init(.needsReview)
         } else if let decision = groupReview.decision {
-            if case .open = decision.overage { self = .overage }
-            else if decision.headcount == 0 { self = .noShow }
-            else if decision.needsPayment { self = .needsPayment }
-            else { self = decision.attendeesNeedingPayment.isEmpty ? .attended : .attendeeNeedsPayment }
+            let status: Status = if case .open = decision.overage { .overage }
+                else if decision.headcount == 0 { .noShow }
+                else if decision.needsPayment { .needsPayment }
+                else if !decision.attendeesNeedingPayment.isEmpty { .attendeeNeedsPayment }
+                else { .attended }
+            self.init(status, attendedCount: decision.headcount)
         } else {
             return nil
         }
@@ -1875,7 +1887,7 @@ final class CalendarPractice {
     }
 
     func correctAttendance(_ preview: AttendanceCorrectionPreview, id: UUID) throws {
-        let outcome: VisitAttendance?
+        let outcome: VisitAttendance.Status?
         switch preview.replacement?.kind {
         case .attended: outcome = .attended
         case nil: outcome = nil

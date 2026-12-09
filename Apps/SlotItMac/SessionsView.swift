@@ -157,6 +157,7 @@ struct SessionsView: View {
     @State private var attendeePlansUnavailable = true
     @State private var soloAttendanceReviews: Set<UUID> = []
     @State private var noteRequest: SessionNoteRequest?
+    @State private var chargeDetails: HistoryChargeDetails?
     @State private var payment: Appointment?
     @State private var deletion: SessionVisit?
     @State private var seriesEnd: StandingDeletionPreview?
@@ -194,6 +195,8 @@ struct SessionsView: View {
 
     private static let groupSpacing: CGFloat = 4
     private static let statusSpacing: CGFloat = 2
+    private static let dateIconSpacing: CGFloat = 4
+    private static let dateIconWidth: CGFloat = 16
 
     private var filter: VisitFilter { reading.filter }
     private var search: String { reading.search }
@@ -233,7 +236,7 @@ struct SessionsView: View {
                 }
             }
             .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            .padding(22)
+            .padding(.horizontal, 22).padding(.vertical, 12)
 
             HStack(spacing: 12) {
                 Picker("Filter sessions", selection: $reading.filter) {
@@ -266,7 +269,7 @@ struct SessionsView: View {
                 }
                 .disabled(client.map(practice.isArchived) ?? true)
             }
-            .padding(.horizontal, 22).padding(.vertical, 9)
+            .padding(.horizontal, 22).padding(.vertical, 6)
             Divider()
 
             if visits != nil && attendeePlansUnavailable {
@@ -308,6 +311,7 @@ struct SessionsView: View {
             VisitPaymentReview(practice: practice, appointment: appointment)
         }
         .sheet(item: $noteRequest) { SessionNoteEditor(practice: practice, request: $0) }
+        .sheet(item: $chargeDetails) { $0 }
         .sheet(item: $seriesEnd, onDismiss: reload) { preview in
             StandingSeriesEndReview(preview: preview) { try practice.deleteStandingSchedule(preview, id: UUID()) }
         }
@@ -374,27 +378,31 @@ struct SessionsView: View {
                         reload()
                     }
                 }
-                .padding(.horizontal, 22).padding(.vertical, 7)
+                .padding(.horizontal, 22).padding(.vertical, 5)
             }
         }
     }
 
     private func visitColumns(_ rows: [SessionVisit], width: CGFloat, asOf now: Date) -> some View {
-        let chargeWidth: CGFloat = filter == .scheduled ? 98 : 63
+        let showsChargeColumn = showsBilling && filter != .scheduled
+        let chargeWidth: CGFloat = 63
+        let actionsWidth: CGFloat = 36
+        let dateWidth = max(96, ceil(fittedContentWidth(for: TextColumn.date.rawValue, rows: rows, asOf: now)) + 4)
+        let startWidth = max(62, ceil(fittedContentWidth(for: TextColumn.start.rawValue, rows: rows, asOf: now)) + 4)
         // Allow room for the divider insets and scroller.
-        let remaining = max(128, width - 96 - 62 - 52 - (showsBilling ? chargeWidth : 0) - 65 - 133)
+        let remaining = max(128, width - dateWidth - startWidth - 52 - (showsChargeColumn ? chargeWidth : 0) - actionsWidth - 133)
         return Group {
-            if showsBilling {
+            if showsChargeColumn {
                 Table(rows) {
-                    visitDetailsColumns(remaining: remaining, asOf: now)
-                    TableColumn(chargeHeading) { row in chargeCell(for: row, asOf: now) }
+                    visitDetailsColumns(dateWidth: dateWidth, startWidth: startWidth, remaining: remaining, asOf: now)
+                    TableColumn("Charged") { row in chargeCell(for: row, asOf: now) }
                         .width(min: chargeWidth, ideal: chargeWidth, max: 170)
-                    visitActionsColumn(asOf: now)
+                    visitActionsColumn(width: actionsWidth, asOf: now)
                 }
             } else {
                 Table(rows) {
-                    visitDetailsColumns(remaining: remaining, asOf: now)
-                    visitActionsColumn(asOf: now)
+                    visitDetailsColumns(dateWidth: dateWidth, startWidth: startWidth, remaining: remaining, asOf: now)
+                    visitActionsColumn(width: actionsWidth, asOf: now)
                 }
             }
         }
@@ -404,16 +412,30 @@ struct SessionsView: View {
     }
 
     @TableColumnBuilder<SessionVisit, Never>
-    private func visitDetailsColumns(remaining: CGFloat, asOf now: Date) -> some TableColumnContent<SessionVisit, Never> {
+    private func visitDetailsColumns(
+        dateWidth: CGFloat, startWidth: CGFloat, remaining: CGFloat, asOf now: Date
+    ) -> some TableColumnContent<SessionVisit, Never> {
         let groupWidth = remaining * 0.54
         TableColumn(TextColumn.date.rawValue) { row in
-            SessionCellText(cellText(.date, for: row, asOf: now))
+            let date = cellText(.date, for: row, asOf: now)
+            let repeating = row.isRepeating && row.outcome == nil && !row.wasRemoved
+            let locked = VisitLockIndicator.showsInHistory(for: row, at: now)
+            HStack(alignment: .firstTextBaseline, spacing: Self.dateIconSpacing) {
+                SessionCellText(date)
+                if repeating { CalendarRepeatIcon().help("Repeating appointment") }
+                if locked {
+                    VisitLockIndicator.inline.fixedSize().help(VisitLockIndicator.label)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(([date] + (repeating ? ["Repeating appointment"] : []) +
+                                 (locked ? [VisitLockIndicator.label] : [])).joined(separator: ", "))
         }
-        .width(min: 54, ideal: 96, max: 180)
+        .width(min: dateWidth, ideal: dateWidth, max: max(180, dateWidth))
         TableColumn(TextColumn.start.rawValue) { row in
             SessionCellText(cellText(.start, for: row, asOf: now))
         }
-        .width(min: 48, ideal: 62, max: 120)
+        .width(min: startWidth, ideal: startWidth, max: max(120, startWidth))
         TableColumn(TextColumn.duration.rawValue) { row in
             SessionCellText(cellText(.duration, for: row, asOf: now))
         }
@@ -432,8 +454,12 @@ struct SessionsView: View {
         }
         .width(min: 55, ideal: groupWidth)
         TableColumn(TextColumn.status.rawValue) { row in
+            let compact = cellText(.status, for: row, asOf: now)
             HStack(spacing: Self.statusSpacing) {
-                SessionCellText(cellText(.status, for: row, asOf: now), detail: status(for: row, asOf: now))
+                if PaymentDueIndicator.isDue(for: row, at: now) { PaymentDueIndicator() }
+                if !compact.isEmpty {
+                    SessionCellText(compact, detail: status(for: row, asOf: now, includesIndicators: false))
+                }
                 if let text = row.note?.text {
                     SessionNoteButton(text: text) { noteRequest = sessionNoteRequest(for: row) }
                 }
@@ -442,14 +468,20 @@ struct SessionsView: View {
         .width(min: 58, ideal: remaining - groupWidth)
     }
 
-    private func visitActionsColumn(asOf now: Date) -> some TableColumnContent<SessionVisit, Never> {
-        TableColumn("Actions") { row in
-            Menu("Actions") { actions(for: row, asOf: now) }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .accessibilityLabel("Actions for \(row.time.start.formatted(format.month().day().hour().minute()))")
+    private func visitActionsColumn(width: CGFloat, asOf now: Date) -> some TableColumnContent<SessionVisit, Never> {
+        TableColumn("") { row in
+            Menu {
+                actions(for: row, asOf: now)
+            } label: {
+                Image(systemName: "ellipsis.circle").padding(.horizontal, 4)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Visit actions")
+            .accessibilityLabel("Actions for \(row.time.start.formatted(format.month().day().year().hour().minute()))")
         }
-        .width(min: 65, ideal: 65, max: 130)
+        .width(width)
     }
 
     private func cellText(_ column: TextColumn, for row: SessionVisit, asOf now: Date) -> String {
@@ -458,7 +490,7 @@ struct SessionsView: View {
         case .start: row.time.start.formatted(format.hour().minute())
         case .duration: "\(row.time.duration) min"
         case .group: row.groupName ?? ""
-        case .status: status(for: row, asOf: now, compact: true)
+        case .status: status(for: row, asOf: now, compact: true, includesIndicators: false)
         }
     }
 
@@ -472,41 +504,32 @@ struct SessionsView: View {
         return rows.lazy.map { row in
             let textWidth = width(of: cellText(column, for: row, asOf: now))
             switch column {
+            case .date:
+                let repeating = row.isRepeating && row.outcome == nil && !row.wasRemoved
+                let locked = VisitLockIndicator.showsInHistory(for: row, at: now)
+                let count = (repeating ? 1 : 0) + (locked ? 1 : 0)
+                return textWidth + CGFloat(count) * (Self.dateIconSpacing + Self.dateIconWidth)
             case .group where row.groupName != nil && row.attendedDropIns > 0:
                 return textWidth + Self.groupSpacing + width(of: "+\(row.attendedDropIns)")
-            case .status where row.note != nil:
-                return textWidth + Self.statusSpacing + SessionNoteButton.iconWidth
+            case .status:
+                var parts = textWidth > 0 ? [textWidth] : []
+                if PaymentDueIndicator.isDue(for: row, at: now) { parts.append(18) }
+                if row.note != nil { parts.append(SessionNoteButton.iconWidth) }
+                return parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * Self.statusSpacing
             default:
                 return textWidth
             }
         }.max() ?? 0
     }
 
-    private var chargeHeading: String {
-        switch filter {
-        case .all: "Charge"
-        case .scheduled: "Expected Charge"
-        default: "Charged"
-        }
-    }
-
+    @ViewBuilder
     private func chargeCell(for row: SessionVisit, asOf now: Date) -> some View {
-        let expected = filter == .scheduled || (filter == .all && categories(for: row, asOf: now).contains(.scheduled))
-        let charges = expected ? row.expectedCharges : row.charges
-        let detail = charges.map { charge -> String in
-            let count = sessionCountText(charge.quarterUnits)
-            let sessions = charge.quarterUnits == 4 ? "\(count) session" : "\(count) sessions"
-            let package = charge.package.map { " from a \($0.people)-person package (\($0.duration) min)" } ?? ""
-            return expected ? "Expected to use \(sessions)\(package)." : "\(sessions) deducted\(package)."
-        }.joined(separator: "\n")
-        return Group {
-            if charges.isEmpty {
-                SessionCellText("No")
-            } else {
-                Text("Yes")
-                    .help(detail)
-                    .accessibilityValue(detail)
-            }
+        if !row.charges.isEmpty {
+            let detail = HistoryChargeDetails(visit: row, expected: false).lines.joined(separator: "\n")
+            Text("Yes").help(detail).accessibilityValue(detail)
+        } else if !categories(for: row, asOf: now).contains(.scheduled),
+                  !PaymentDueIndicator.isDue(for: row, at: now) {
+            SessionCellText("No")
         }
     }
 
@@ -564,9 +587,11 @@ struct SessionsView: View {
         return words.allSatisfy { searchable.localizedStandardContains(String($0)) }
     }
 
-    private func status(for row: SessionVisit, asOf now: Date, compact: Bool = false) -> String {
+    private func status(for row: SessionVisit, asOf now: Date, compact: Bool = false, includesIndicators: Bool = true) -> String {
         let attention = row.attentionIssues(at: now)
-        var labels = attention.filter { !$0.isSleeping(at: now) }.map { attentionLabel($0.kind) }
+        var labels = attention.filter {
+            !$0.isSleeping(at: now) && (includesIndicators || $0.kind != .needsPayment)
+        }.map { attentionLabel($0.kind) }
         if !row.blackouts.isEmpty { labels.append("Paused by blackout") }
         if filter == .all {
             for issue in attention where issue.isSleeping(at: now) {
@@ -583,11 +608,10 @@ struct SessionsView: View {
         } else if row.wasRemoved {
             if case .booking(let booking) = row.source, booking.canRestoreStandingProposal { labels.append("Skipped") }
             else { labels.append("Cancelled") }
-        } else if row.outcome == nil && labels.isEmpty && row.time.end > now,
-                  case .booking(let booking) = row.source, booking.phase == .confirmed {
-            labels.append("Time locked")
         }
-        if row.isRepeating && row.outcome == nil && !row.wasRemoved { labels.append("Repeating") }
+        if includesIndicators && VisitLockIndicator.showsInHistory(for: row, at: now) {
+            labels.append(VisitLockIndicator.label)
+        }
         return labels.joined(separator: " · ")
     }
 
@@ -619,6 +643,12 @@ struct SessionsView: View {
     @ViewBuilder
     private func actions(for row: SessionVisit, asOf now: Date) -> some View {
         let attendeeConflict = attendeePlans?.conflicts.contains(row.id) == true
+        if showsBilling {
+            Button("Charge Details") {
+                let expected = categories(for: row, asOf: now).contains(.scheduled)
+                chargeDetails = HistoryChargeDetails(visit: row, expected: expected)
+            }
+        }
         if let request = sessionNoteRequest(for: row) {
             Button(request.title) { noteRequest = request }
         }

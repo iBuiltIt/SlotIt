@@ -86,6 +86,31 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
+- Mac and iPhone Day Calendar and Attendance chapters. Explain the check
+  beside the visit name, the count for multiple people including guests, and
+  the payment-due icon beside the name. In both Follow-up chapters, show how
+  to open **Review Payment…** directly from the visit’s Day actions.
+- Mac and iPhone Day Calendar chapters. Describe the padlock beside the
+  visit name and the **Unlock Time** action. Update Mac
+  `mac-blackout-lock-resumed.png` and iPhone `ios-calendar-periods.png`,
+  `ios-day-calendar-sample.png`, `ios-blackout-lock-resumed.png`, and
+  `ios-skipped-blackout.png` to show Morgan’s padlock beside the name.
+  Keep the blackout status or restore prompt where it applies. On iPhone,
+  tell the reader to tap an open time range or its **+** to book. Show the
+  time and **+** together wherever those pictures include an opening. In
+  `ios-day-large-text.png`, keep the practice clock note and show the opening
+  at the enlarged text size.
+- Mac and iPhone Client History chapters. Explain the repeat and lock icons
+  beside the date, the payment-due icon, and **… → Charge Details** for a
+  forecast or an actual charge. Describe the short recorded charge and the
+  note button on iPhone. Update `client-history.png` on Mac to show the
+  ellipsis, readable timing columns, and an unpaid visit with a payment icon
+  and a blank Charged cell. Update `ios-clients-history.png` to show a compact
+  payment-due entry with its date, start time, duration, and ellipsis. Keep
+  the Back and Forward controls that illustrate returning from Calendar.
+- Mac Client History, Day Calendar, Attendance, and Follow-up chapters.
+  Refer to the History visit menu as the ellipsis wherever the steps refer
+  to **Actions**. Keep the separate blackout editor’s **Actions** wording.
 - Mac and iPhone Attendance chapters. Explain that saving the note makes it
   available from the next eligible visit immediately. Update the steps for
   **Compare Note Versions** to start in **Review Sync Issues** and choose the

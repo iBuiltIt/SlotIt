@@ -90,7 +90,7 @@ final class PhoneBookingTests: XCTestCase {
         actions.tap()
         attendance.tap()
         saveNoShow(in: app)
-        let missed = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "No Show")).firstMatch
+        let missed = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "No-show")).firstMatch
         XCTAssertTrue(missed.waitForExistence(timeout: 8), app.debugDescription)
     }
 
@@ -190,11 +190,18 @@ final class PhoneBookingTests: XCTestCase {
             app.buttons["History"].tap()
             XCTAssertTrue(filter.label.contains("History"), filter.label)
         }
-        XCTAssertTrue(element("history-visit-\(id)", in: app).waitForExistence(timeout: 8))
+        let paymentDue = element("history-visit-\(id)", in: app)
+        XCTAssertTrue(paymentDue.waitForExistence(timeout: 8))
+        XCTAssertTrue(paymentDue.label.contains("Needs Payment"), paymentDue.label)
+        XCTAssertFalse(paymentDue.label.contains("Charged · No"), paymentDue.label)
+        XCTAssertTrue(paymentDue.label.contains("60 min"), paymentDue.label)
+        if needsAttention { keepScreenshot(app, named: "Payment due in Needs Attention") }
         let actions = element("history-visit-actions-\(id)", in: app)
         XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
         actions.tap()
-        labelled("Review Payment", in: app).tap()
+        let reviewPayment = labelled("Review Payment", in: app)
+        XCTAssertTrue(reviewPayment.waitForExistence(timeout: 8), app.debugDescription)
+        reviewPayment.tap()
         let record = labelled("Record Purchase for Avery Example", in: app)
         XCTAssertTrue(record.waitForExistence(timeout: 8), app.debugDescription)
         record.tap()
@@ -214,23 +221,32 @@ final class PhoneBookingTests: XCTestCase {
         let receiptID = receipts.firstMatch.identifier
 
         openWorkspacePage("Calendar", in: app)
-        let schedule = element("day.schedule-actions", in: app)
-        schedule.tap()
+        openDayScheduleActions(in: app)
         let undo = labelled("Undo Purchase", in: app)
         XCTAssertTrue(undo.waitForExistence(timeout: 5), app.debugDescription)
         undo.tap()
         XCTAssertTrue(element("day.visit.\(id)", in: app).exists)
 
-        openWorkspacePage("Clients", in: app)
-        XCTAssertTrue(app.navigationBars["Purchases"].waitForExistence(timeout: 8))
+        func reopenPurchases() {
+            openWorkspacePage("Clients", in: app)
+            let client = labelled("Avery Example", in: app)
+            XCTAssertTrue(client.waitForExistence(timeout: 8), app.debugDescription)
+            client.tap()
+            let history = element("open-purchase-history", in: app)
+            XCTAssertTrue(history.waitForExistence(timeout: 8), app.debugDescription)
+            history.tap()
+            XCTAssertTrue(app.navigationBars["Purchases"].waitForExistence(timeout: 8), app.debugDescription)
+        }
+
+        reopenPurchases()
         XCTAssertTrue(element(receiptID, in: app).waitForNonExistence(timeout: 8))
 
         openWorkspacePage("Calendar", in: app)
-        schedule.tap()
+        openDayScheduleActions(in: app)
         XCTAssertFalse(undo.exists, app.debugDescription)
         labelled("Redo Purchase", in: app).tap()
 
-        openWorkspacePage("Clients", in: app)
+        reopenPurchases()
         XCTAssertTrue(element(receiptID, in: app).waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(receipts.count, 1)
     }
@@ -458,6 +474,7 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(visit.waitForExistence(timeout: 8), app.debugDescription)
         let id = String(visit.identifier.dropFirst("day.visit.".count))
         let dayActions = element("visit-actions-\(id)", in: app)
+        XCTAssertFalse(visit.label.contains("Needs Payment"), visit.label)
         dayActions.tap()
         XCTAssertFalse(labelled("Review Payment…", in: app).exists)
         labelled("Attendance…", in: app).tap()
@@ -465,6 +482,7 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(saveAttendance.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
         saveAttendance.tap()
         XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(visit.label.contains("Needs Payment"), visit.label)
 
         dayActions.tap()
         let dayReview = labelled("Review Payment…", in: app)
@@ -561,7 +579,8 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertFalse(labelled("Charge Self", in: app).exists)
         saveAttendance.tap()
         XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 8))
-        XCTAssertTrue(visit.label.contains("Attended"), visit.label)
+        XCTAssertTrue(visit.label.localizedCaseInsensitiveContains("3 people attended"), visit.label)
+        keepScreenshot(app, named: "Day attendance count with a guest")
         actions.tap()
         XCTAssertFalse(labelled("Review Payment…", in: app).exists)
     }
@@ -1001,8 +1020,18 @@ final class PhoneBookingTests: XCTestCase {
         element("session-log-filter", in: app).tap()
         labelled("Scheduled", in: app).tap()
         assertSearchClearsNavigation("Search sessions", in: app)
+        let historyVisit = element("history-visit-\(id)", in: app)
+        XCTAssertTrue(historyVisit.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(historyVisit.label.contains("60 min"), historyVisit.label)
+        XCTAssertFalse(historyVisit.label.contains("Expected to use"), historyVisit.label)
+        element("history-visit-actions-\(id)", in: app).tap()
+        labelled("Charge Details", in: app).tap()
+        let details = app.navigationBars["Charge Details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Expected to use 1 session from a 1-person package (60 min)."].exists, app.debugDescription)
+        details.buttons["Done"].tap()
         keepScreenshot(app, named: "Client history")
-        element("history-visit-\(id)", in: app).tap()
+        historyVisit.tap()
 
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
@@ -1100,7 +1129,7 @@ final class PhoneBookingTests: XCTestCase {
         tapCalendarForward(in: app)
         XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5))
         XCTAssertTrue(calendarVisit.isSelected)
-        XCTAssertTrue(calendarVisit.label.localizedCaseInsensitiveContains("No Show"), calendarVisit.label)
+        XCTAssertTrue(calendarVisit.label.localizedCaseInsensitiveContains("No-show"), calendarVisit.label)
     }
 
     @MainActor
@@ -1926,12 +1955,26 @@ final class PhoneBookingTests: XCTestCase {
         let visit = visits(in: app).firstMatch
         XCTAssertTrue(visit.waitForExistence(timeout: 5))
         let bookedID = visit.identifier
+        let id = String(bookedID.dropFirst("day.visit.".count))
+        element("visit-actions-\(id)", in: app).tap()
+        labelled("Attendance…", in: app).tap()
+        let outcome = element("attendance.outcome", in: app)
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8))
+        outcome.tap()
+        labelled("Attended", in: app).tap()
+        let save = element("save-attendance", in: app)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(visit.label.contains("Attended"), visit.label)
         keepScreenshot(app, named: "Day standard text")
 
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
         app.launch()
-        XCTAssertTrue(element(bookedID, in: app).waitForExistence(timeout: 10))
+        let enlarged = element(bookedID, in: app)
+        XCTAssertTrue(enlarged.waitForExistence(timeout: 10))
+        XCTAssertTrue(enlarged.label.contains("Attended"), enlarged.label)
         keepScreenshot(app, named: "Day accessibility text")
     }
 
