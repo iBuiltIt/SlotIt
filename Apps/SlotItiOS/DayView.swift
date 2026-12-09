@@ -12,7 +12,7 @@ struct DayView: View {
     private let includesScopedRecurringPlanRoots: Bool
     private let canWrite: () -> Bool
     let onLocalEdit: () -> Void
-    let onOpenClient: (UUID) -> Void
+    let onOpenClient: ((UUID, UUID) -> Void)?
     @Binding private var date: Date
     @State private var day: PhoneDay?
     @State private var dayFailed = false
@@ -32,6 +32,7 @@ struct DayView: View {
     @State private var skippedBlackout: TrainerBlock.Occurrence?
     @State private var cancellation: Cancellation?
     @State private var actionError = false
+    @State private var webLinkAddress: URL?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
@@ -54,7 +55,7 @@ struct DayView: View {
          scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
          includesScopedRecurringPlanRoots: Bool = false,
          writesEnabled: @escaping () -> Bool = { true }, onLocalEdit: @escaping () -> Void = {},
-         onOpenClient: @escaping (UUID) -> Void = { _ in }) {
+         onOpenClient: ((UUID, UUID) -> Void)? = nil) {
         self.practice = practice
         self.selectedVisit = selectedVisit
         self.dataRevision = dataRevision
@@ -259,6 +260,14 @@ struct DayView: View {
         } message: {
             Text("The visit or available time may have changed. Review the calendar and try again.")
         }
+        .alert("Web Link", isPresented: Binding(
+            get: { webLinkAddress != nil }, set: { if !$0 { webLinkAddress = nil } }
+        ), presenting: webLinkAddress) { address in
+            Button("Copy Address") { UIPasteboard.general.string = address.absoluteString }
+            Button("Done", role: .cancel) {}
+        } message: { address in
+            Text(address.absoluteString)
+        }
     }
 
     @ViewBuilder
@@ -272,7 +281,7 @@ struct DayView: View {
             PhonePlannedAttendeesEditor(practice: practice, target: target, recurringSlot: standing, lastRoster: roster,
                 onOpenClient: { client in
                     visitSheet = nil
-                    onOpenClient(client)
+                    onOpenClient?(client, target.id)
                 }, onEdit: { scheduleHistory?.record($0) }, didSave: didEdit)
         case .payment(let visit):
             PhonePaymentReview(practice: practice, appointment: visit, onPurchaseEdit: { scheduleHistory?.record($0) }, didSave: didEdit)
@@ -462,7 +471,7 @@ struct DayView: View {
             visitRow(entry, name: booking.displayName, status: status,
                      noteRequest: offersNoteEdit ? PhoneSessionNoteRequest(target: .booking(booking.id), name: booking.displayName,
                                      time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
-                     visitID: booking.id, roster: roster, group: booking.group, isPaused: paused,
+                     visitID: booking.id, clientID: booking.client.id, roster: roster, group: booking.group, isPaused: paused,
                      isRepeating: repeating, isLocked: locked) {
                 if let connectedAccess {
                     trialAttendanceActions(for: booking, access: connectedAccess)
@@ -520,7 +529,8 @@ struct DayView: View {
                 else if needsNewTime { ["Needs a new time"] }
                 else { [String]() }
             visitRow(entry, name: visit.slot.displayName, status: status,
-                     noteRequest: request, visitID: visit.id, roster: roster, group: visit.slot.group?.roster,
+                     noteRequest: request, visitID: visit.id, clientID: visit.slot.client.id,
+                     roster: roster, group: visit.slot.group?.roster,
                      showsActions: showsPracticeActions, isPaused: paused, isRepeating: true) {
                 if showsPracticeActions {
                     Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.proposal(visit)))) }
@@ -658,12 +668,16 @@ struct DayView: View {
     }
 
     private func visitRow<Actions: View>(_ entry: PhoneDay.Entry, name: String, status: [String],
-                                        noteRequest: PhoneSessionNoteRequest?, visitID: UUID, roster: PhoneAttendeeRosterState,
+                                        noteRequest: PhoneSessionNoteRequest?, visitID: UUID, clientID: UUID,
+                                        roster: PhoneAttendeeRosterState,
                                         group: GroupRoster?, showsActions: Bool = true, isPaused: Bool = false,
                                         isRepeating: Bool, isLocked: Bool = false,
                                         @ViewBuilder actions: () -> Actions) -> some View {
         let previous = currentDay?.notes.previous[visitID]
         let current = currentDay?.notes.current[visitID]?.text
+        let profileID = group == nil ? clientID : group.flatMap { currentDay?.groupOwners[$0.id] }
+        let canOpenProfile = showsPracticeActions && onOpenClient != nil && profileID != nil
+        let links = showsPracticeActions && group == nil ? currentDay?.clientWebLinks[clientID] ?? [] : []
         return trailingRow {
             VStack(alignment: .leading, spacing: 4) {
                 entryLabel(name, time: entry.interval, status: status.isEmpty ? nil : status.joined(separator: " · "),
@@ -686,7 +700,7 @@ struct DayView: View {
             .accessibilityIdentifier(entry.id)
             .accessibilityAddTraits(entry.id == selectedRowID ? .isSelected : [])
         } action: {
-            if (writesEnabled && showsActions) || previous != nil {
+            if (writesEnabled && showsActions) || previous != nil || canOpenProfile || !links.isEmpty {
                 Menu {
                     if writesEnabled { actions() }
                     if writesEnabled, let noteRequest {
@@ -694,6 +708,22 @@ struct DayView: View {
                     }
                     if let previous {
                         Button("Previous Visit Note") { previousNote = PreviousNoteSheet(id: visitID, note: previous) }
+                    }
+                    if canOpenProfile, let profileID {
+                        Button("Open Client") { onOpenClient?(profileID, visitID) }
+                    }
+                    if !links.isEmpty {
+                        Menu("Web Links", systemImage: "link") {
+                            ForEach(links) { reference in
+                                if case .web(let url) = reference.target {
+                                    if url.scheme?.lowercased() == "https" {
+                                        Link(reference.label, destination: url)
+                                    } else {
+                                        Button(reference.label) { webLinkAddress = url }
+                                    }
+                                }
+                            }
+                        }
                     }
                 } label: {
                     PhoneRowActionIcon(systemName: current == nil ? "ellipsis.circle" : "note.text")

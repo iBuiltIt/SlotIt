@@ -90,3 +90,11 @@ entry after the revised material is in the generated edition.
   available from the next eligible visit immediately. Update the steps for
   **Compare Note Versions** to start in **Review Sync Issues** and choose the
   affected client and visit date.
+- iPhone Day Calendar and Client History chapters. Explain **Open Client**
+  and **Web Links** in a visit’s actions, **Back** to the visit, and
+  **Menu → Clients** to the client list from a card or History. Update the
+  caption for `ios-client-profile-navigation.png` to reflect that Back
+  returns to the previous screen.
+- iPhone Attendance chapter, `ios-visit-actions.png`. Show the current
+  visit action menu with **Edit Visit…**, **Open Client**, and **Web Links**
+  for a fake solo client with a saved link.

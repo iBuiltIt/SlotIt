@@ -1,15 +1,15 @@
 # Project status
 
-Updated 2026-12-08.
+Updated 2026-12-09.
 
 ## Approved work
 
 - The Mac meets the owner's daily-use needs. Continue approved iPhone
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.
-- TestFlight is the owner's update path on both platforms. **Owner
-  Verification** has 0.1 (4) for Mac and iPhone. The last confirmed installs
-  are 0.1 (3). Production iCloud is approved for a private trial with fake
+- TestFlight is the owner's update path on both platforms. Mac and iPhone
+  have 0.1 (4) installed from **Owner Verification**, and both reopened to
+  Calendar. Production iCloud is approved for a private trial with fake
   records. External testing, public release, and further production schema
   promotion each need separate approval.
   [TestFlight procedure](building.md#testflight-updates)
@@ -19,6 +19,9 @@ Updated 2026-12-08.
   before using a different account or device. `./iphone-test.sh` installs
   and opens SlotIt Test on the locally configured iPhone 13. Signed
   launches were checked with the usual and a disposable workspace.
+- The owner tried **Web Links**, **Open Client**, and the **Menu → Clients**
+  list shortcut in **SlotIt Test** on iPhone 13 and confirmed they look
+  good. Press-and-drag in iPhone Day is under discussion and awaits Go.
 
 ## Verification that affects current work
 
@@ -32,8 +35,7 @@ Updated 2026-12-08.
   on the peer, and a new edit after restore. **Sync Now** worked on Mac.
   Passive delivery timing still needs a dedicated check.
 - **Track payments** and early attendance have app and shared checks.
-  Update both connected apps and verify delivery on matching signed devices
-  before relying on them.
+  Verify delivery on the matching signed installs before relying on them.
 - **Review Payment** is available once attendance is saved and payment is due.
   The local Mac walkthrough, iPhone simulator, and shared tests cover
   settling a group visit before its scheduled end. Verify this workflow on
@@ -49,6 +51,11 @@ Updated 2026-12-08.
   lost-initiator recovery still need signed release evidence. See the
   [signed checks](sync.md#signed-release-checks) and
   [release checklist](building.md#release-readiness).
+- The iPhone simulator checked **Menu → Clients** from a card, History,
+  and Calendar, **Open Client** from solo and group visits with Back to
+  the visit, and a saved link opening in the browser from Day. The shared
+  profile test delivered a web reference in both directions. Delivery of
+  a Mac-saved link through iCloud to iPhone Day remains unverified.
 
 ## Open decisions
 

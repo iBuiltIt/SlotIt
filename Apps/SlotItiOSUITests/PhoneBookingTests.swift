@@ -386,6 +386,10 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(groupVisit.waitForExistence(timeout: 10), app.debugDescription)
         keepScreenshot(app, named: "Booked pair in Day")
         let id = String(groupVisit.identifier.dropFirst("day.visit.".count))
+        element("visit-actions-\(id)", in: app).tap()
+        labelled("Open Client", in: app).tap()
+        goBack(from: "Avery Example", to: "Day", in: app)
+        XCTAssertTrue(groupVisit.isSelected)
         openNeedsAttention(in: app)
         let actions = element("history-visit-actions-\(id)", in: app)
         XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
@@ -855,6 +859,84 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(element(bookingID, in: app).waitForExistence(timeout: 10))
         XCTAssertEqual(visits(in: app).count, 1)
         XCTAssertFalse(opening.exists)
+    }
+
+    @MainActor
+    func testVisitOpensClientAndShowsTheirSavedWebLink() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8))
+        let id = String(visit.identifier.dropFirst("day.visit.".count))
+        let actions = element("visit-actions-\(id)", in: app)
+        actions.tap()
+        let openClient = labelled("Open Client", in: app)
+        XCTAssertTrue(openClient.waitForExistence(timeout: 5))
+        XCTAssertFalse(labelled("Web Links", in: app).exists)
+        openClient.tap()
+
+        let editProfile = app.buttons["Edit Profile"]
+        XCTAssertTrue(editProfile.waitForExistence(timeout: 8), app.debugDescription)
+        editProfile.tap()
+        let addLink = app.buttons["Add Web Link"]
+        for _ in 0..<5 where !addLink.isHittable { app.swipeUp() }
+        XCTAssertTrue(addLink.isHittable, app.debugDescription)
+        addLink.tap()
+        let address = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://")).firstMatch
+        if !address.isHittable { app.swipeUp() }
+        let name = app.textFields["Name"]
+        name.tap()
+        name.typeText("Visit checklist")
+        if !address.isHittable { app.swipeUp() }
+        address.tap()
+        address.typeText("https://example.invalid/checklist")
+        let save = element("save-client-profile", in: app)
+        for _ in 0..<3 where !save.isHittable { app.swipeDown() }
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        goBack(from: "Avery Example", to: "Day", in: app)
+        XCTAssertTrue(visit.isSelected)
+        actions.tap()
+        let webLinks = labelled("Web Links", in: app)
+        XCTAssertTrue(webLinks.waitForExistence(timeout: 5), app.debugDescription)
+        webLinks.tap()
+        let link = labelled("Visit checklist", in: app)
+        XCTAssertTrue(link.waitForExistence(timeout: 5), app.debugDescription)
+        link.tap()
+        XCTAssertTrue(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 10))
+    }
+
+    @MainActor
+    func testClientsMenuReturnsToListFromCardHistoryAndCalendar() {
+        let app = launchSamplePractice()
+        openWorkspacePage("Clients", in: app)
+        let avery = labelled("Avery Example", in: app)
+        let list = app.navigationBars["Clients"]
+        let card = app.navigationBars["Avery Example"]
+        XCTAssertTrue(avery.waitForExistence(timeout: 8), app.debugDescription)
+        avery.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+        openWorkspacePage("Clients", in: app)
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+
+        avery.tap()
+        element("open-client-history", in: app).tap()
+        let history = app.navigationBars["History"]
+        XCTAssertTrue(history.waitForExistence(timeout: 8), app.debugDescription)
+        openWorkspacePage("Clients", in: app)
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        goBack(from: "Clients", to: "History", in: app)
+        openWorkspacePage("Calendar", in: app)
+        XCTAssertTrue(app.navigationBars["Day"].waitForExistence(timeout: 5), app.debugDescription)
+        openWorkspacePage("Clients", in: app)
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
     }
 
     @MainActor

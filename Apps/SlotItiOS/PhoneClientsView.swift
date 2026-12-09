@@ -116,11 +116,6 @@ struct PhoneClientsView: View {
                     attentionOnly = false
                 }
             }
-            .task(id: refresh) { await load() }
-            .onChange(of: dataRevision) { refresh += 1 }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { refresh += 1 }
-            }
             .refreshable {
                 await syncNow?()
                 await load()
@@ -141,6 +136,11 @@ struct PhoneClientsView: View {
                     detailScreen(destination.content)
                 }
             }
+        }
+        .task(id: refresh) { await load() }
+        .onChange(of: dataRevision) { refresh += 1 }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh += 1 }
         }
     }
 

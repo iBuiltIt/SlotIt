@@ -363,8 +363,8 @@ struct PhoneDevelopmentTrial: View {
                     dataRevision: revision, scheduleHistory: scheduleHistory, developmentSync: true,
                     includesScopedRecurringPlanRoots: sync.cachedBinding != nil,
                     writesEnabled: { canEditWorkspace },
-                    onLocalEdit: localEdit, onOpenClient: { id in
-                        navigation.openClient(id)
+                    onLocalEdit: localEdit, onOpenClient: { id, visitID in
+                        navigation.openClient(id, fromVisit: visitID)
                     })
                 .environment(\.attendanceMoveTrialAccess,
                              sync.attendanceMoveTrialAccess(in: practice.store) { canEditWorkspace })

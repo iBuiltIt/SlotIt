@@ -284,6 +284,11 @@ final class PhoneWorkspaceNavigation {
         }
     }
 
+    func openClientsList() {
+        guard page != .clients || !clients.isEmpty else { return }
+        push(.clients([]))
+    }
+
     func openCalendar(_ jump: PhoneCalendarJump, in practiceCalendar: Calendar) {
         let date = practiceCalendar.startOfDay(for: jump.date)
         var position = calendar ?? PhoneCalendarPosition(date: date)
@@ -295,8 +300,12 @@ final class PhoneWorkspaceNavigation {
         push(.calendar(position))
     }
 
-    func openClient(_ id: UUID) {
-        push(.clients(clients + [.profile(id)]))
+    func openClient(_ id: UUID, fromVisit visitID: UUID? = nil) {
+        if page == .calendar, let visitID {
+            calendar?.page.visitID = visitID
+        }
+        let path = page == .clients ? clients : []
+        push(.clients(path + [.profile(id)]))
     }
 
     func setClientPath(_ path: [PhoneClientDestination]) {
@@ -572,7 +581,11 @@ struct PhoneWorkspaceMenu: View {
             ForEach(PhoneWorkspacePage.mainPages, id: \.self) { destination in
                 item(destination.title, icon: destination.icon, selected: selected == destination,
                      needsAttention: destination == .clients && clientsNeedAttention) {
-                    navigation.open(destination)
+                    if destination == .clients {
+                        navigation.openClientsList()
+                    } else {
+                        navigation.open(destination)
+                    }
                 }
             }
             if hasSyncIssues {
@@ -670,8 +683,8 @@ private struct PhonePracticeTabs: View {
         PhoneCalendarView(practice: practice, dataRevision: dataRevision) { selection in
             DayView(practice: practice, date: selection.date, selectedVisit: selection.visitID,
                     dataRevision: dataRevision, scheduleHistory: scheduleHistory,
-                    onLocalEdit: { dataRevision += 1 }, onOpenClient: { id in
-                        navigation.openClient(id)
+                    onLocalEdit: { dataRevision += 1 }, onOpenClient: { id, visitID in
+                        navigation.openClient(id, fromVisit: visitID)
                     })
         }
     }

@@ -6,6 +6,8 @@ struct PhoneDay: Sendable {
     let date: Date
     let clients: [Client]
     let groups: [ClientGroup]
+    let groupOwners: [UUID: UUID]
+    let clientWebLinks: [UUID: [ClientReference]]
     let entries: [Entry]
     let pausedBookingIDs: Set<UUID>
     let repeatingBookingIDs: Set<UUID>
@@ -39,7 +41,8 @@ struct PhoneDay: Sendable {
     static func read(_ date: Date, calendar: Calendar, from store: PracticeStore, includesVisitDetails: Bool = true) throws -> Self {
         guard let day = calendar.dateInterval(of: .day, for: date) else { throw ScheduleError.invalidTime }
         let span = day.start..<day.end
-        let clients = try store.clients()
+        let profiles = includesVisitDetails ? try store.clientProfiles() : []
+        let clients = includesVisitDetails ? profiles.map(\.client) : try store.clients()
         let states = try store.bookingStates()
         let statesByID = Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) })
         let names = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0.name) })
@@ -92,9 +95,20 @@ struct PhoneDay: Sendable {
         }
         let notes = try store.calendarSessionNotes(for: visibleBookings, proposals: visibleProposals)
         let groups = includesVisitDetails ? try store.clientGroups() : []
+        let historicalGroupIDs = Set(visibleBookings.compactMap { $0.group?.id }).subtracting(groups.map(\.id))
+        let historicalGroups = includesVisitDetails && !historicalGroupIDs.isEmpty
+            ? try store.disbandedClientGroups().filter { historicalGroupIDs.contains($0.id) } : []
+        let groupOwners = (groups + historicalGroups).reduce(into: [UUID: UUID]()) { owners, group in
+            owners[group.id] = group.ownerID
+        }
+        let clientWebLinks: [UUID: [ClientReference]] = Dictionary(uniqueKeysWithValues: profiles.compactMap { profile in
+            let links = profile.details.references.filter { $0.target != .desktopFile }
+            return links.isEmpty ? nil : (profile.client.id, links)
+        })
         let attendeePlans = includesVisitDetails ? try? store.dayAttendeePlans() : nil
         let attendance = includesVisitDetails ? try? store.attendanceSnapshot() : nil
-        return Self(date: day.start, clients: clients, groups: groups, entries: entries,
+        return Self(date: day.start, clients: clients, groups: groups, groupOwners: groupOwners,
+                    clientWebLinks: clientWebLinks, entries: entries,
                     pausedBookingIDs: pausedBookingIDs, repeatingBookingIDs: try store.repeatingBookingIDs(for: states),
                     trainerBlocks: trainerBlocks, skippedBlackouts: skippedBlackouts, notes: notes,
                     attendeePlans: attendeePlans, attendance: attendance)
