@@ -7,11 +7,12 @@ Updated 2026-12-08.
 - The Mac meets the owner's daily-use needs. Continue approved iPhone
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.
-- TestFlight is the owner's update path on both platforms. The installed
-  apps are 0.1 (3), delivered manually to **Owner Verification**. Production
-  iCloud is approved for a private trial with fake records. External
-  testing, public release, and further production schema promotion each
-  need separate approval. [TestFlight procedure](building.md#testflight-updates)
+- TestFlight is the owner's update path on both platforms. **Owner
+  Verification** has 0.1 (4) for Mac and iPhone. The last confirmed installs
+  are 0.1 (3). Production iCloud is approved for a private trial with fake
+  records. External testing, public release, and further production schema
+  promotion each need separate approval.
+  [TestFlight procedure](building.md#testflight-updates)
 - Use [SlotIt Test](building.md#try-the-shared-test-workspace) for signed
   checks with fake records. The existing signing team, Apple Account,
   and connected iPhone 13 are approved for routine verification. Ask
@@ -35,8 +36,8 @@ Updated 2026-12-08.
   before relying on them.
 - **Review Payment** is available once attendance is saved and payment is due.
   The local Mac walkthrough, iPhone simulator, and shared tests cover
-  settling a group visit before its scheduled end. TestFlight delivery is
-  pending.
+  settling a group visit before its scheduled end. Verify this workflow on
+  matching TestFlight installs of 0.1 (4).
 - The signed Mac stopped at account verification on cold launch with its
   iCloud transport simulated offline. Account switching, mixed builds,
   passive and cellular timing, a peer returning during restore, and
