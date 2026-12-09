@@ -16,7 +16,7 @@ When two visits used the same session, choose **Needs Attention → Actions → 
 
 ## Apply a session to an unpaid visit
 
-Choose **Actions → Review Payment…** in the payer’s **Needs Attention**. You can also right-click the finished visit in Day and choose **Review Payment…**. Check the payer’s name, visit length, number of people covered, and any session already used.
+If payment is due, **Review Payment…** is available as soon as you save attendance, even before the visit’s scheduled end. In **Day**, right-click the visit and choose **Review Payment…**. You can also choose **Actions → Review Payment…** in the payer’s **History → Needs Attention**. Check the payer’s name, visit length, number of people covered, and any session already used.
 
 Start with the name on the payment. If you see **Choose Payer…**, select the group member who’s paying and choose **Change Payer**. If there’s already a name and someone else is paying, use **Change Payer…** when offered.
 

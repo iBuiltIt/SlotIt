@@ -86,6 +86,4 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-- Mac and iPhone **Follow up on a visit** (`follow-up.md`). In “Apply a
-  session to an unpaid visit,” explain that **Review Payment** is available
-  as soon as attendance is saved.
+No open Help work.
