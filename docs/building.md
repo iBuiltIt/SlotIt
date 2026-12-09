@@ -73,36 +73,36 @@ edition from `manual/ios/`. For manual-only work, follow the
 
 Use the same Apple Account on both devices and fake clients. `./run-test.sh`
 builds, verifies and opens the Mac app at the established verification
-path. **SlotIt Test** on iPhone uses `dev.slotit.SlotIt.iOS.Test` and can
-sit beside the TestFlight app. Both test builds use the Development
-environment of `iCloud.dev.slotit.SlotItDevelopment`. Your TestFlight apps
-open the customer workspace in the production container. Xcode signs the
-test builds using the Apple Developer Team ID from the Git-ignored
+path. `./iphone-test.sh` builds, installs and opens **SlotIt Test** on the
+approved iPhone. Connect and unlock the phone before running the script.
+For one-time setup, use `xcrun devicectl list devices` and save the approved
+physical iPhone’s UDID on a single line in the Git-ignored
+`private/iphone-test-device`.
+
+**SlotIt Test** uses `dev.slotit.SlotIt.iOS.Test` and can sit beside the
+TestFlight app. Both test builds use the Development environment of
+`iCloud.dev.slotit.SlotItDevelopment`. Your TestFlight apps open the customer
+workspace in the production container. Xcode signs the test builds using
+the Apple Developer Team ID from the Git-ignored
 `private/apple-development-team` or the `SLOTIT_DEVELOPMENT_TEAM` override.
 
-Use the approved iPhone’s ID from `xcrun devicectl list devices`. Stop any
-running **SlotIt Test** before installing the build. From the repository root:
-
-```sh
-python3 tools/build-cache.py xcode iphone-test -- -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' \
-  -configuration Debug -destination 'platform=iOS,id=DEVICE_ID' \
-  -xcconfig Apps/SlotItDevelopment/OwnerPractice.xcconfig \
-  "DEVELOPMENT_TEAM=${SLOTIT_DEVELOPMENT_TEAM:-$(cat private/apple-development-team)}" \
-  -allowProvisioningUpdates build
-xcrun devicectl device install app --device DEVICE_ID \
-  .build/cache/iphone-test/Build/Products/Debug-iphoneos/SlotIt.app
-```
-
-Launch **SlotIt Test** on the phone. Use **Set Up SlotIt** on either
-device to create the shared workspace. A fresh Mac offers **Sync Existing
-SlotIt Data**. A fresh iPhone opens the existing test workspace. For
-destructive verification, generate a fresh UUID and pass the same one
-to both builds for a separate local workspace and development iCloud zone:
+Use **Set Up SlotIt** on either device to create the shared workspace. A
+fresh Mac offers **Sync Existing SlotIt Data**. A fresh iPhone opens the
+existing test workspace. For destructive verification, use the same fresh
+UUID on both devices to open a separate local workspace and development
+iCloud zone.
 
 ```sh
 workspace_id=$(uuidgen)
 ./run-test.sh --test-workspace "$workspace_id"
-xcrun devicectl device process launch --device DEVICE_ID --terminate-existing \
+./iphone-test.sh --test-workspace "$workspace_id"
+```
+
+To pass additional verification arguments, launch the installed test app
+with `devicectl`.
+
+```sh
+xcrun devicectl device process launch --device "$(cat private/iphone-test-device)" --terminate-existing \
   -- dev.slotit.SlotIt.iOS.Test --test-workspace "$workspace_id"
 ```
 

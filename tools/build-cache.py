@@ -155,7 +155,7 @@ def main():
     commands = parser.add_subparsers(dest="kind", required=True)
     xcode = commands.add_parser("xcode", help="Run xcodebuild with reusable DerivedData.")
     xcode.add_argument("--stage-test-app", type=Path,
-                       help="Copy the signed Mac test app before releasing its build lock.")
+                       help="Copy the signed test app before releasing its build lock.")
     xcode.add_argument("cache", choices=XCODE_CACHES)
     commands.add_parser("swift", help="Run SwiftPM tests with reusable scratch storage.")
     commands.add_parser("scratch", help="Run a command with a disposable SLOTIT_BUILD_SCRATCH directory.")
@@ -179,8 +179,8 @@ def main():
             arguments = arguments[1:]
         if options.kind == "scratch" and not arguments:
             parser.error("scratch requires a command after --")
-        if options.kind == "xcode" and options.stage_test_app and options.cache != "mac-test":
-            parser.error("--stage-test-app requires the mac-test cache")
+        if options.kind == "xcode" and options.stage_test_app and options.cache not in {"mac-test", "iphone-test"}:
+            parser.error("--stage-test-app requires the mac-test or iphone-test cache")
         managed_options = {
             "xcode": {"-derivedDataPath", "-clonedSourcePackagesDirPath"},
             "swift": {"--scratch-path", "--build-path", "--package-path"},
@@ -223,7 +223,8 @@ def main():
 
         result = run(command, lock, env)
         if result == 0 and destination is not None:
-            result = run(["ditto", str(derived / "Build/Products/Debug/SlotIt.app"), str(destination)], lock, env)
+            products = "Debug-iphoneos" if options.cache == "iphone-test" else "Debug"
+            result = run(["ditto", str(derived / "Build/Products" / products / "SlotIt.app"), str(destination)], lock, env)
         for path in keep:
             path.touch()
         maintain(root, BUDGET, keep)

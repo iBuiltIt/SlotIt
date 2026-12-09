@@ -15,7 +15,9 @@ Updated 2026-12-08.
 - Use [SlotIt Test](building.md#try-the-shared-test-workspace) for signed
   checks with fake records. The existing signing team, Apple Account,
   and connected iPhone 13 are approved for routine verification. Ask
-  before using a different account or device.
+  before using a different account or device. `./iphone-test.sh` installs
+  and opens SlotIt Test on the locally configured iPhone 13. Signed
+  launches were checked with the usual and a disposable workspace.
 
 ## Verification that affects current work
 
