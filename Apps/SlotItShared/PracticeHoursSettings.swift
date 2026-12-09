@@ -39,7 +39,7 @@ struct PracticeHoursSettings: View {
                             .accessibilityIdentifier("practice-hours.day.\(weekday)")
                         }
                     } footer: {
-                        Text("These hours set the default Day view in \(store.timeZone.localizedName(for: .generic, locale: .current) ?? store.timeZone.identifier). You can still book visits at other times.")
+                        Text("These hours set the default Day view. You can still book visits at other times.")
                             .textCase(nil)
                     }
                 } else if loadFailed {

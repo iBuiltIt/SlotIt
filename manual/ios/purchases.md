@@ -62,7 +62,7 @@ After a group assignment review releases a charge, look for **Released session c
 
 In **Menu → Calendar → Day**, tap the action button beside either visit and choose **Review Prepaid Session…**. Compare the booked and recorded times and read what each choice does to the payment or transfer.
 
-![Taylor’s 9 a.m. visit is selected to keep the prepaid session and release the transfer to the 11 a.m. visit.](images/ios-prepaid-session-review.png "Compare both recorded times and read what each choice does to the transfer.")
+![Review Prepaid Session shows Morgan’s 9 a.m. visit selected to keep the session. Robin’s 11 a.m. visit needs separate payment.](images/ios-prepaid-session-review.png "Compare the visit times and read what each choice does to its transfer.")
 
 Tap the visit that keeps the session, then tap **Save Choice**. Both visits stay attended. The other visit needs payment. Open **Review Payment…** for that visit to apply a different session or record its payment.
 

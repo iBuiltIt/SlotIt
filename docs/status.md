@@ -7,11 +7,12 @@ Updated 2026-12-09.
 - The Mac meets the owner's daily-use needs. Continue approved iPhone
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.
-- TestFlight is the owner's update path on both platforms. Mac and iPhone
-  have 0.1 (4) installed from **Owner Verification**, and both reopened to
-  Calendar. Production iCloud is approved for a private trial with fake
-  records. External testing, public release, and further production schema
-  promotion each need separate approval.
+- TestFlight is the owner's update path on both platforms. The Mac and
+  iPhone 0.1 (5) builds include the updated Help and are available to
+  **Owner Verification**. The owner tried 0.1 (5) on both devices and
+  confirmed the updated Help looks good. Production iCloud is approved
+  for a private trial with fake records. External testing, public release,
+  and further production schema promotion each need separate approval.
   [TestFlight procedure](building.md#testflight-updates)
 - Use [SlotIt Test](building.md#try-the-shared-test-workspace) for signed
   checks with fake records. The existing signing team, Apple Account,
@@ -25,6 +26,10 @@ Updated 2026-12-09.
 - The owner confirmed same-day press-and-drag works well in **SlotIt Test**
   on iPhone 13. The gesture moves one occurrence at a time for unlocked
   visits without recorded attendance.
+- The owner approved keeping one practice clock and showing a time-zone note
+  only on Calendar when the device uses a different zone. Both apps use
+  **Times in …** in the calendar header. Both bundled Help editions cover
+  the note and show the current attendance and prepaid-session reviews.
 
 ## Verification that affects current work
 
@@ -42,7 +47,7 @@ Updated 2026-12-09.
 - **Review Payment** is available once attendance is saved and payment is due.
   The local Mac walkthrough, iPhone simulator, and shared tests cover
   settling a group visit before its scheduled end. Verify this workflow on
-  matching TestFlight installs of 0.1 (4).
+  matching current TestFlight installs.
 - Signed Mac and iPhone 13 verification showed a one-off note on the first
   repeat before the one-off started or attendance was saved. Two edits to
   that note appeared in **Review Sync Issues** on both devices after the
@@ -64,6 +69,14 @@ Updated 2026-12-09.
   occurrence. **Edit Visit…**, Undo and Redo, and Day actions at the
   largest text size also passed. Shared checks passed for overlap
   protection, occurrence identity, and Undo.
+- With fake data and simulated device zones, the Mac calendar showed the
+  note only when the clocks differed. **Today** and an 8 a.m. booking kept
+  the practice date and time. New Appointment and Block Time used plain
+  time labels. On iPhone Simulator, the calendar note passed in all four
+  calendar views, stayed out of the visit editor, and disappeared when the
+  clocks matched. Booking time and no-show eligibility checks passed.
+  The signed **SlotIt Test** build showed the note in Day on iPhone 13
+  with a disposable Eastern Time practice.
 
 ## Open decisions
 

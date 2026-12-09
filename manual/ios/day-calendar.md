@@ -4,11 +4,13 @@
 
 Tap **Menu → Calendar** and choose **Day**, **Week**, **Month**, or **Year**. Tap a date in Year to open its month. In Month, tap a date and choose **Open Day** in its preview. The lower-left **Back** and **Forward** arrows retrace those steps.
 
-Use the arrows beside or below the date to move through the current period. Tap the date to jump to another day, or tap **Today** to return to the current date. In Day, the schedule is below the date and any time zone label.
+Use the arrows beside or below the date to move through the current period. Tap the date to jump to another day. Tap **Today** to return to the current date at your practice.
 
 ![The iPhone Calendar shows the four period buttons above a blue one-time visit and a purple repeating visit.](images/ios-calendar-periods.png "The lock marks Morgan’s booked time. The repeat symbol marks Taylor’s standing appointment.")
 
-![At the largest text size, iPhone Day shows Thursday and the date above the arrows, followed by Times in Eastern Time.](images/ios-day-large-text.png "Use the arrows below the date when the text needs more room.")
+When your iPhone uses a different time zone from your practice, look below the calendar date controls for **Times in …**.
+
+![The iPhone calendar shows Times in Eastern Time below the date controls at the largest text size.](images/ios-day-large-text.png "Check the calendar heading for the clock SlotIt is using.")
 
 ## Book and move an appointment
 
@@ -26,7 +28,7 @@ In **New Visit**, open the client and group picker. **Search names** finds any p
 
 ![New Visit on iPhone shows Avery Example selected and fields for Repeats, Date, Start time and Duration.](images/ios-new-visit.png "Check the date and time before saving the visit.")
 
-Use the time zone shown in Day. If your practice is in New York and you’re visiting Vancouver, choose the time your client expects in New York. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). If the visit runs past midnight, check both dates.
+Choose the time your client expects at the practice. If your practice is in New York and you’re visiting Vancouver, choose the time you agreed to in New York. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). If the visit runs past midnight, check both dates.
 
 A standing visit appears on each date it’s due. Viewing the date leaves the visit on the standing schedule. If you’ve promised a booked time, tap its action button and choose **Lock Time**.
 

@@ -72,7 +72,7 @@ For a disputed solo outcome, tap **Review Attendance Conflict…**. For a group,
 
 In **Review Moved Visit…**, compare the original and new times with the recorded outcome. **Keep Outcome** keeps the recorded attendance. **Clear Attendance…** keeps the move and returns any prepaid session used for the visit. If the outcome was already cleared, use **Keep Attendance Cleared** when offered.
 
-![The iPhone moved visit review compares the new 10 a.m. booking with attendance recorded at 9 a.m. and one session charged.](images/ios-moved-visit-review.png "Compare the booked time and the recorded charge before choosing Keep Outcome or Clear Attendance.")
+![The iPhone moved visit review shows the new 10 a.m. booking, the 9 a.m. time that was scheduled when attendance was recorded, and one session charged.](images/ios-moved-visit-review.png "Compare the booked time and the recorded charge before choosing Keep Outcome or Clear Attendance.")
 
 ![At the largest iPhone text size, Clear Attendance and Keep Outcome are fully visible in the moved visit review.](images/ios-moved-visit-review-large-text.png "Scroll the comparison above the actions to read the booked time and recorded charge.")
 
@@ -80,7 +80,7 @@ In **Review Moved Visit…**, compare the original and new times with the record
 
 ![The iPhone moved visit review shows the new 11:30 a.m. booking and the 10:15 a.m. time whose attendance was cleared.](images/ios-keep-attendance-cleared.png "Keep Attendance Cleared leaves the new time booked and keeps the attendance cleared.")
 
-![The moved group visit is booked at 11 a.m. Attendance for three people was recorded at 9 a.m. with one prepaid session charged.](images/ios-moved-group-attendance-review.png "Keep Outcome keeps the attendance and charge with the new time. Clear Attendance returns the session to the balance that paid for it.")
+![The moved group visit is booked at 11 a.m. The review shows the original 9 a.m. time, three attendees, and one prepaid session charged.](images/ios-moved-group-attendance-review.png "Keep Outcome keeps the attendance and charge with the new time. Clear Attendance returns the session to the balance that paid for it.")
 
 ![The clear attendance confirmation says prepaid sessions return to the balances that paid for the visit.](images/ios-clear-moved-group-attendance.png "Check where the sessions will go before confirming.")
 

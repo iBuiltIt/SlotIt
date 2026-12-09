@@ -64,13 +64,13 @@ For two different results on a solo visit, choose **Review Attendance Conflict�
 
 If you see **Review Moved Visit…**, compare the original and new time with the recorded outcome. Check the payment change before choosing **Keep Outcome** or **Clear Attendance…**. Clearing keeps the moved booking and returns any prepaid session used for the visit. If attendance was already cleared and a later move still needs review, choose **Keep Attendance Cleared** to keep that outcome.
 
-![The Mac moved visit review shows a 10 a.m. booking, attendance recorded at 9 a.m., and one session charged.](images/mac-moved-visit-review.png "Compare both times and the charge before choosing Keep Outcome or Clear Attendance.")
+![The Mac moved visit review shows a new 10 a.m. booking, the 9 a.m. time that was scheduled when attendance was recorded, and one session charged.](images/mac-moved-visit-review.png "Compare both times and the charge before choosing Keep Outcome or Clear Attendance.")
 
 ![The Mac clear-attendance confirmation says the recorded session charge returns to the original balance.](images/mac-clear-moved-visit-attendance.png "Check which balance will receive the session before choosing Clear Attendance.")
 
 ![The moved visit review compares the new booked time with the time whose attendance was cleared.](images/mac-keep-attendance-cleared.png "Keep Attendance Cleared leaves the new time booked and the attendance cleared.")
 
-![The moved group visit is booked at 11 a.m. Attendance for three people was recorded at 9 a.m. with one prepaid session charged.](images/mac-moved-group-attendance-review.png "Keep Outcome keeps the attendance and charge with the new time. Clear Attendance returns the session to the balance that paid for it.")
+![The moved group visit is booked at 11 a.m. The review shows the original 9 a.m. time, three attendees, and one prepaid session charged.](images/mac-moved-group-attendance-review.png "Keep Outcome keeps the attendance and charge with the new time. Clear Attendance returns the session to the balance that paid for it.")
 
 When **Review Billing Conflict…** appears in the attendance editor, compare the saved rates or charging policies before recording the outcome. If **Review Payment…** opens with competing payment decisions, compare which receipt, payer or no-charge choice belongs to this visit before saving.
 

@@ -70,7 +70,7 @@ After a group assignment review releases a charge, look for **Released session c
 
 In Day, right-click either visit and choose **Review Prepaid Session…**. On the client’s card, you can also use **History → Needs Attention → Actions → Review Prepaid Session…**. Compare the booked and recorded times and read what each choice does to the payment or transfer.
 
-![Which visit should this payment cover compares Taylor’s 9 a.m. visit and Robin’s 11 a.m. visit. The selected visit keeps the session and releases the transfer.](images/mac-prepaid-session-review.png "Check which visit will need separate payment.")
+![Which visit should this payment cover shows Morgan’s 9 a.m. visit selected to keep the prepaid session. Robin’s 11 a.m. visit needs separate payment.](images/mac-prepaid-session-review.png "Check which visit will need separate payment and which transfer will be released.")
 
 At **Which visit should this payment cover?**, choose the visit that keeps the session and choose **Save Choice**. Both visits stay attended. The other visit needs payment. Open **Review Payment…** for that visit to apply a different session or record its payment.
 

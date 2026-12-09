@@ -46,7 +46,7 @@ If two devices saved different payments for the same drop-in, reopen the visit�
 
 ## Come back to a visit later
 
-If you’re waiting to hear from someone, choose **Actions → Sleep Until…** in **Needs Attention**. When there’s more than one issue, choose the one you want to put aside. Pick tomorrow or a later **Wake date** and choose **Sleep**. If it still needs attention, it returns on that date in the calendar time zone.
+If you’re waiting to hear from someone, choose **Actions → Sleep Until…** in **Needs Attention**. When there’s more than one issue, choose the one you want to put aside. Pick tomorrow or a later **Wake date** and choose **Sleep**. If it still needs attention, it returns on that date.
 
 To find it sooner, choose **All Sessions**. You’ll see the wake date beside the visit. Choose **Actions → Wake Now** to put it back in **Needs Attention**. A shared attendance reminder sleeps for everyone on the visit. A payment reminder sleeps for the payer. A different issue can still show a red dot.
 

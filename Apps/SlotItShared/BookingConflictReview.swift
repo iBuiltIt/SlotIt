@@ -454,7 +454,7 @@ func conflictReviewError(_ error: Error) -> String {
     case .standingOverlap(let name): "The proposed time overlaps a standing visit with \(name). Choose another time."
     case .trainerBlocked: "The proposed time overlaps a blackout. Choose another time."
     case .outsideClientAvailability, .clientInactive: "Choose a time when the client is available."
-    case .invalidTime: "Choose a valid date and time in the calendar time zone."
+    case .invalidTime: "Choose another date or time."
     default: "Try again."
     }
 }

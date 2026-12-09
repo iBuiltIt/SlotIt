@@ -191,10 +191,7 @@ struct BlackoutEditor: View {
     }
 
     private func heading(_ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.headline).accessibilityAddTraits(.isHeader)
-            PracticeTimeZoneLabel()
-        }
+        Text(value).font(.headline).accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder

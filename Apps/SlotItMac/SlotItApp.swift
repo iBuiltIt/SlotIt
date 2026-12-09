@@ -419,7 +419,6 @@ struct WorkspaceView: View {
     let profileDraftGuard: ProfileDraftGuard
     @Environment(\.macSyncReview) private var macSyncReview
     @Environment(\.macSyncEditsPaused) private var macSyncEditsPaused
-    @Environment(\.timeZone) private var deviceTimeZone
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Date.now
     @State private var calendarMode = CalendarDisplayMode.day
@@ -487,8 +486,6 @@ struct WorkspaceView: View {
         }
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
-        .environment(\.travelPracticeZone, deviceTimeZone.identifier == practice.store.timeZone.identifier
-                     ? nil : practice.store.timeZone)
         .task(id: AttentionRefresh(visits: practice.visitPlanningRevision,
                                    ledger: practice.ledgerRevision, phase: scenePhase)) {
             await practice.refreshSessionAttention()

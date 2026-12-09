@@ -173,7 +173,7 @@ struct DayView: View {
         return ScrollViewReader { scroll in
             TimelineView(.everyMinute) { _ in
                 List {
-                    schedule(zone: zoneLabel)
+                    schedule
                 }
                 .onChange(of: selectedRowID) {
                     if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
@@ -407,15 +407,7 @@ struct DayView: View {
         }?.id
     }
 
-    private var zoneLabel: String? {
-        let zone = practice.store.timeZone
-        guard zone.identifier != TimeZone.autoupdatingCurrent.identifier else { return nil }
-        let zoneName = zone.localizedName(for: .generic, locale: .current) ?? zone.identifier
-        return "Times in \(zoneName)"
-    }
-
-    @ViewBuilder
-    private func schedule(zone: String?) -> some View {
+    private var schedule: some View {
         Section {
             if dayFailed {
                 VStack(alignment: .leading, spacing: 8) {
@@ -436,12 +428,7 @@ struct DayView: View {
                 ProgressView("Loading day…")
             }
         } header: {
-            if zone != nil || showsSampleLabel {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let zone { Text(zone).textCase(nil) }
-                    if showsSampleLabel { Text("Sample data") }
-                }
-            }
+            if showsSampleLabel { Text("Sample data") }
         }
     }
 

@@ -42,9 +42,8 @@ struct PhonePrepaidReviewScope: Sendable {
             // Use the practice time zone from each immutable attendance claim.
             static func label(for time: AppointmentTime, locale: Locale) -> String {
                 let date = Date.FormatStyle(locale: locale, timeZone: time.zone)
-                    .weekday(.wide).month(.wide).day().hour().minute().timeZone(.specificName(.short))
-                let clock = Date.FormatStyle(locale: locale, timeZone: time.zone)
-                    .hour().minute().timeZone(.specificName(.short))
+                    .weekday(.wide).month(.wide).day().hour().minute()
+                let clock = Date.FormatStyle(locale: locale, timeZone: time.zone).hour().minute()
                 var calendar = Calendar(identifier: .gregorian)
                 calendar.timeZone = time.zone
                 let end = time.end.formatted(calendar.isDate(time.start, inSameDayAs: time.end) ? clock : date)

@@ -186,8 +186,8 @@ struct AttendanceMoveConflictReview: View {
 
     private func timeLabel(_ time: AppointmentTime) -> String {
         let dateTime = Date.FormatStyle(locale: locale, timeZone: time.zone)
-            .weekday(.wide).month(.wide).day().year().hour().minute().timeZone(.specificName(.short))
-        let clock = Date.FormatStyle(locale: locale, timeZone: time.zone).hour().minute().timeZone(.specificName(.short))
+            .weekday(.wide).month(.wide).day().year().hour().minute()
+        let clock = Date.FormatStyle(locale: locale, timeZone: time.zone).hour().minute()
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = time.zone
         let endLabel = time.end.formatted(calendar.isDate(time.start, inSameDayAs: time.end) ? clock : dateTime)

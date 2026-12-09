@@ -3,10 +3,6 @@ import SwiftUI
 import SlotItDomain
 import SlotItStore
 
-extension EnvironmentValues {
-    @Entry var travelPracticeZone: TimeZone?
-}
-
 enum DayTimelineJump: Equatable {
     case visit(UUID)
     case now
@@ -32,18 +28,6 @@ struct RefreshNotice: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.bar)
-    }
-}
-
-struct PracticeTimeZoneLabel: View {
-    @Environment(\.travelPracticeZone) private var zone
-
-    var body: some View {
-        if let zone {
-            Text("Calendar time (\(zone.identifier))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
     }
 }
 
@@ -698,13 +682,13 @@ struct CalendarView: View {
                     .accessibilityLabel("Next \(unit)")
                     .help("Next \(unit) (⌥→)")
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font(.title2.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .accessibilityAddTraits(.isHeader)
-                PracticeTimeZoneLabel()
+                CalendarPracticeTimeNote(practiceTimeZone: calendar.timeZone)
             }
             .layoutPriority(1)
             Button("Today") {
@@ -2413,10 +2397,7 @@ struct BookingEditor: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-                PracticeTimeZoneLabel()
-            }
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             if draft.isNew { participantPicker }
             Form {
                 if !draft.isNew {

@@ -2,7 +2,11 @@
 
 ## Find a booking again
 
-In **Calendar**, use the date picker to go straight to a date. Choose **Day**, **Week**, **Month**, or **Year** to see that date in context. **Today** brings you back to today in the calendar time zone.
+In **Calendar**, use the date picker to go straight to a date. Choose **Day**, **Week**, **Month**, or **Year** to see that date in context. **Today** returns to the current date at your practice.
+
+When your Mac uses a different time zone from your practice, look below the calendar heading for **Times in …**.
+
+![The Mac calendar shows Times in Eastern Time below the date.](images/practice-time.png "Check the calendar heading for the clock SlotIt is using.")
 
 From Calendar, Clients, or a client’s history, press **⌘1**, **⌘2**, **⌘3**, or **⌘4** to open Calendar in Day, Week, Month, or Year. When you’re in Overview, those keys change the report period.
 
@@ -40,9 +44,7 @@ In Calendar, press **⌘N** to start a booking on the selected date. If you can 
 
 Enter a start time such as **3 pm** or **15:00**. For a single-digit hour with no **am** or **pm**, SlotIt uses the first matching time within your **Practice Hours** for the selected date. If your hours are 8 a.m. to 10 p.m. that day, **7:30** means 7:30 p.m. If both times fit, SlotIt uses the morning time. Press **Tab** to check the result. Add **am** or **pm** when neither time fits or when booking outside your usual hours. When the rest of the form is ready, press **Return**.
 
-When you travel, the Calendar, **New Appointment**, and **Block Time** show the calendar time zone. If your practice is in New York and you’re visiting Vancouver, enter the time your client expects in New York.
-
-![The Calendar date, New Appointment, and Block Time each show Calendar time (America/Vancouver) below the heading.](images/practice-time.png "When the Mac is in another time zone, these screens show the time zone SlotIt uses for appointments.")
+Enter the time your client expects at the practice. If your practice is in New York and you’re visiting Vancouver, enter the time you agreed to in New York.
 
 You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). Check that the time works for each participant. For a visit that runs past midnight, check both days. A visit ending exactly at midnight only needs room on the day it starts.
 

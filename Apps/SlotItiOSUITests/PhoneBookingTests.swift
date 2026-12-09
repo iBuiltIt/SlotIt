@@ -2,6 +2,41 @@ import XCTest
 
 final class PhoneBookingTests: XCTestCase {
     @MainActor
+    func testPracticeTimeNoteAppearsOnlyOnCalendarWhenDeviceClockDiffers() {
+        let app = launchSamplePractice(deviceTimeZoneID: "Pacific/Auckland")
+        let note = app.staticTexts["calendar.practice-time"]
+        XCTAssertTrue(note.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(note.label.hasPrefix("Times in "))
+
+        for period in ["Week", "Month", "Year", "Day"] {
+            labelled(period, in: app).tap()
+            XCTAssertTrue(note.isHittable, app.debugDescription)
+        }
+
+        element("day.next", in: app).tap()
+        app.buttons["day.today"].tap()
+        XCTAssertEqual(element("day.weekday", in: app).label, "Thursday")
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        XCTAssertTrue(app.buttons["booking.save"].waitForExistence(timeout: 5))
+        XCTAssertFalse(note.isHittable)
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let booked = visits(in: app).firstMatch
+        XCTAssertTrue(booked.waitForExistence(timeout: 8), app.debugDescription)
+        let bookedLabel = booked.label
+        XCTAssertTrue(note.isHittable)
+
+        app.terminate()
+        app.launchEnvironment["TZ"] = "America/New_York"
+        app.launch()
+        XCTAssertTrue(booked.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(booked.label, bookedLabel)
+        XCTAssertFalse(note.exists)
+    }
+
+    @MainActor
     func testAttendanceOpensBeforeTheVisitAndNoShowStartsAtTheBookedTime() {
         let app = launchSamplePractice(minute: 524)
         let opening = element("day.open.540", in: app)
@@ -2001,7 +2036,7 @@ final class PhoneBookingTests: XCTestCase {
 
     @MainActor
     private func launchSamplePractice(priced: Bool = false, atLargestText: Bool = false,
-                                      minute: Int? = nil) -> XCUIApplication {
+                                      minute: Int? = nil, deviceTimeZoneID: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
@@ -2015,6 +2050,7 @@ final class PhoneBookingTests: XCTestCase {
                                     "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US"]
         }
         if let minute { app.launchArguments += ["--verification-minute", String(minute)] }
+        if let deviceTimeZoneID { app.launchEnvironment["TZ"] = deviceTimeZoneID }
         if app.state != .notRunning { app.terminate() }
         app.launch()
         return app
